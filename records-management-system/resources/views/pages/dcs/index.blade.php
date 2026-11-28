@@ -107,6 +107,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ? RegisterQueryHelper::dashboardRecentDrafts(5)
             : ['total' => 0, 'items' => []];
         $calendarPeek = \App\Helpers\CalendarHelper::todayPeek();
+        $canReports = RegisterQueryHelper::canAccessDcsModule('reports');
 
         return [
             'isDcsPathPending' => false,
@@ -121,6 +122,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'headerTime' => $headerTime,
             'canDatabase' => RegisterQueryHelper::canAccessDcsModule('database'),
             'canRegister' => $canRegister,
+            'canReports' => $canReports,
             'dashAttentionItems' => $attentionItems,
             'dashAttentionTotal' => $attentionTotal,
             'dashDraftTotal' => (int) ($draftPayload['total'] ?? 0),
@@ -483,6 +485,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @include('pages.dcs.partials.admin-dashboard.overview')
             @include('pages.dcs.partials.admin-dashboard.search')
             @include('pages.dcs.partials.admin-dashboard.quick-actions')
+            @if(!empty($canReports))
+                <livewire:pages.dcs.partials.admin-dashboard.distribution-retrieval-widget />
+            @endif
             @include('pages.dcs.partials.admin-dashboard.workspace-grid')
         </div>
     </div>

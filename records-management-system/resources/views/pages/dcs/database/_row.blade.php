@@ -119,8 +119,10 @@ Column expand/collapse is driven by [data-dcs-db-root][data-open-*] CSS (not per
 <td class="col-group-distribution db-offices-cell" wire:key="dist-offices-{{ $r['request_id'] ?? 0 }}">
     @include('pages.dcs.database._offices-clamp', [
         'officesText' => $r['dist_offices'] ?? '',
+        'officesItems' => array_column($r['dist_office_list'] ?? [], 'name'),
         'clampKey' => 'd' . ($r['request_id'] ?? 0),
         'highlightOffice' => $receivedByOfficeName ?? '',
+        'unreceivedOffices' => $r['dist_unreceived_offices'] ?? [],
     ])
 </td>
 <td class="col-group-distribution">@include('pages.dcs.database._scan', ['url' => $r['dist_scan'] ?? null])</td>

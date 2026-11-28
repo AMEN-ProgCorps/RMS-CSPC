@@ -1475,6 +1475,15 @@ mark.db-office-hit {
     border-radius: 3px;
 }
 
+.db-office-unreceived {
+    color: #dc2626;
+    font-weight: 600;
+}
+
+[data-theme="dark"] .db-office-unreceived {
+    color: #f87171;
+}
+
 [data-theme="dark"] .db-columns-panel {
     background: #131c2e;
     border-color: #1e293b;
@@ -2427,46 +2436,78 @@ mark.db-office-hit {
 }
 
 .db-table tbody tr.db-course-sub-row > td {
-    background: #f3f7ff !important;
-    border-top: 1px solid #dbeafe;
-    border-bottom: 1px solid #dbeafe;
+    background: #ecfdf5 !important;
+    border-top: 1px solid #bbf7d0;
+    border-bottom: 1px solid #bbf7d0;
     padding-top: 7px;
     padding-bottom: 7px;
     font-size: 0.77rem;
 }
 
 .db-table tbody tr.db-course-sub-row.is-course-alt > td {
-    background: #eaf1ff !important;
+    background: #e2f9ee !important;
 }
 
 .db-table tbody tr.db-course-sub-row.is-course-first > td {
-    border-top: 2px solid #60a5fa !important;
+    border-top: 2px solid #34d399 !important;
 }
 
 .db-table tbody tr.db-course-sub-row.is-course-last > td {
-    border-bottom: 2.5px solid #2563eb !important;
+    border-bottom: 2.5px solid #059669 !important;
 }
 
 .db-table tbody tr.db-course-sub-row > td.col-group-drf,
 .db-table tbody tr.db-course-sub-row > td.col-group-summary-drf {
-    background: #e6f0ff !important;
+    background: #d1fae5 !important;
 }
 
 .db-table tbody tr.db-course-sub-row.is-course-alt > td.col-group-drf,
 .db-table tbody tr.db-course-sub-row.is-course-alt > td.col-group-summary-drf {
-    background: #dce8ff !important;
-}
-
-.db-table tbody tr.db-course-sub-row:hover > td {
-    background: #dbeafe !important;
+    background: #c2f5dc !important;
 }
 
 .db-table tbody tr.db-course-sub-row > td:first-child {
-    border-left: 3px solid #2563eb;
-    color: #64748b;
+    border-left: 3px solid #10b981;
+    color: #047857;
     font-size: 0.72rem;
     font-weight: 700;
     text-align: center;
+}
+
+.db-table tbody tr.db-course-sub-row:hover > td {
+    background: #d1fae5 !important;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf > td {
+    background: #fef2f2 !important;
+    border-top-color: #fecaca;
+    border-bottom-color: #fecaca;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-alt > td {
+    background: #fde8e8 !important;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-first > td {
+    border-top: 2px solid #f87171 !important;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-last > td {
+    border-bottom: 2.5px solid #dc2626 !important;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf > td:first-child {
+    border-left: 3px solid #ef4444;
+    color: #b91c1c;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf > td.col-group-drf,
+.db-table tbody tr.db-course-sub-row.is-course-no-drf > td.col-group-summary-drf {
+    background: #fee2e2 !important;
+}
+
+.db-table tbody tr.db-course-sub-row.is-course-no-drf:hover > td {
+    background: #fee2e2 !important;
 }
 
 .db-course-sub-muted {
@@ -2534,34 +2575,59 @@ mark.db-office-hit {
     color: #ffffff;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row > td {
-    background: #101b33 !important;
-    border-top-color: #1e293b;
-    border-bottom-color: #1e293b;
+    background: #0b241a !important;
+    border-top-color: #14532d;
+    border-bottom-color: #14532d;
     color: #e2e8f0;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-alt > td {
-    background: #142240 !important;
+    background: #0f2e21 !important;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-first > td {
-    border-top: 2px solid #3b82f6 !important;
+    border-top: 2px solid #34d399 !important;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-last > td {
-    border-bottom: 2.5px solid #60a5fa !important;
+    border-bottom: 2.5px solid #10b981 !important;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row > td.col-group-drf,
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row > td.col-group-summary-drf {
-    background: #16274a !important;
+    background: #103526 !important;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-alt > td.col-group-drf,
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-alt > td.col-group-summary-drf {
-    background: #1b2f58 !important;
-}
-[data-theme="dark"] .db-table tbody tr.db-course-sub-row:hover > td {
-    background: #172554 !important;
+    background: #133f2d !important;
 }
 [data-theme="dark"] .db-table tbody tr.db-course-sub-row > td:first-child {
-    border-left-color: #60a5fa;
-    color: #94a3b8;
+    border-left-color: #10b981;
+    color: #6ee7b7;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row:hover > td {
+    background: #143d2c !important;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf > td {
+    background: #2a1215 !important;
+    border-top-color: #7f1d1d;
+    border-bottom-color: #7f1d1d;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-alt > td {
+    background: #33161a !important;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-first > td {
+    border-top: 2px solid #f87171 !important;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf.is-course-last > td {
+    border-bottom: 2.5px solid #ef4444 !important;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf > td:first-child {
+    border-left-color: #ef4444;
+    color: #fca5a5;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf > td.col-group-drf,
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf > td.col-group-summary-drf {
+    background: #3b171c !important;
+}
+[data-theme="dark"] .db-table tbody tr.db-course-sub-row.is-course-no-drf:hover > td {
+    background: #451a20 !important;
 }
 [data-theme="dark"] .db-ct-course,
 [data-theme="dark"] .db-ct-course-name { color: #f8fafc; }

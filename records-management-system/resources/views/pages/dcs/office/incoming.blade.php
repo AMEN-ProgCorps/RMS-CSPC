@@ -98,7 +98,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $pending = OfficeIntakeHelper::officeIncomingAttentionTotal();
 
         $this->dispatch('office-incoming-count', count: $pending);
-        $this->dispatch('dcs-toast', message: $result['message'], type: $result['ok'] ? 'success' : 'error');
+        if (empty($result['ok'])) {
+            $this->dispatch('dcs-toast', message: $result['message'], type: 'error');
+        }
     }
 
     /**

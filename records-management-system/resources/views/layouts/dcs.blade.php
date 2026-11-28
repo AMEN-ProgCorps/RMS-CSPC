@@ -343,5 +343,13 @@
     @endauth
     @stack('scripts')
     @livewireScripts
+    <script>
+        window.addEventListener('unhandledrejection', function (e) {
+            var r = e && e.reason;
+            if (r && typeof r === 'object' && r.status === null && r.body === null && r.json === null && r.errors === null) {
+                e.preventDefault();
+            }
+        });
+    </script>
 </body>
 </html>

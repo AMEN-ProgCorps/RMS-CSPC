@@ -9492,7 +9492,7 @@ class RegisterQueryHelper
             return $rev;
         });
 
-        $retrieval = DB::table('dcs_document_retrieval')->where('request_id', $id)->first();
+        $retrieval = DB::table('dcs_document_retrieval')->where('request_id', $id)->orderByDesc('id')->first();
         $retrievalOfficeColumns = ['r.office_id', 'r.copies', 'o.office_name'];
         if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_status')) {
             $retrievalOfficeColumns[] = 'r.retrieval_status';
@@ -9555,17 +9555,38 @@ class RegisterQueryHelper
                 'copies' => max(1, (int) ($row->copies ?? 1)),
             ];
         }
+        $priorRetrievedByOffice = [];
         foreach ($priorRetrieved as $row) {
             $oid = (int) ($row['office_id'] ?? 0);
-            if ($oid <= 0 || isset($seedForPendingRetrieval[$oid])) {
+            if ($oid <= 0) {
                 continue;
             }
-            $seedForPendingRetrieval[$oid] = [
-                'office_id' => $oid,
-                'office_name' => $row['office_name'],
-                'copies' => $row['copies'],
-            ];
+            $priorRetrievedByOffice[$oid] = $row;
+            if (! isset($seedForPendingRetrieval[$oid])) {
+                $seedForPendingRetrieval[$oid] = [
+                    'office_id' => $oid,
+                    'office_name' => $row['office_name'],
+                    'copies' => $row['copies'],
+                ];
+            }
         }
+
+        // If an office is already marked Retrieved on the prior revision, reflect that on any pending row here too.
+        $retrievalOffices = $retrievalOffices->map(function ($ro) use ($priorRetrievedByOffice) {
+            $oid = (int) ($ro->office_id ?? 0);
+            $st = strtolower((string) ($ro->retrieval_status ?? 'pending'));
+            if ($st !== 'retrieved' && isset($priorRetrievedByOffice[$oid])) {
+                $ro->retrieval_status = 'retrieved';
+                if (empty($ro->retrieval_date) && ! empty($priorRetrievedByOffice[$oid]['retrieval_date'])) {
+                    $ro->retrieval_date = $priorRetrievedByOffice[$oid]['retrieval_date'];
+                }
+                if (empty($ro->retrieval_time) && ! empty($priorRetrievedByOffice[$oid]['retrieval_time'])) {
+                    $ro->retrieval_time = $priorRetrievedByOffice[$oid]['retrieval_time'];
+                }
+            }
+
+            return $ro;
+        });
 
         $ownRetrievedIds = $ownRetrieved->pluck('office_id')->map(fn ($id) => (int) $id)->all();
         $havePending = $retrievalOffices->pluck('office_id')->map(fn ($id) => (int) $id)->all();
@@ -9573,11 +9594,14 @@ class RegisterQueryHelper
             if ($oid <= 0 || in_array($oid, $havePending, true) || in_array($oid, $ownRetrievedIds, true)) {
                 continue;
             }
+            $priorHit = $priorRetrievedByOffice[$oid] ?? null;
             $retrievalOffices->push((object) [
                 'office_id' => $oid,
                 'office_name' => $row['office_name'],
                 'copies' => $row['copies'],
-                'retrieval_status' => 'pending',
+                'retrieval_status' => $priorHit ? 'retrieved' : 'pending',
+                'retrieval_date' => $priorHit['retrieval_date'] ?? null,
+                'retrieval_time' => $priorHit['retrieval_time'] ?? null,
             ]);
             $havePending[] = $oid;
         }
@@ -9969,15 +9993,23 @@ class RegisterQueryHelper
             return [];
         }
 
+        $priorCols = ['r.office_id', 'o.office_name', 'r.copies'];
+        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_date')) {
+            $priorCols[] = 'r.retrieval_date';
+        }
+        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_time')) {
+            $priorCols[] = 'r.retrieval_time';
+        }
+
         $rows = DB::table('dcs_retrieval_offices as r')
             ->join('dcs_document_retrieval as ret', 'ret.id', '=', 'r.retrieval_id')
             ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
             ->whereIn('ret.request_id', $priorRequestIds)
-            ->where('r.retrieval_status', 'retrieved')
+            ->whereRaw('LOWER(r.retrieval_status) = ?', ['retrieved'])
             ->whereNotNull('r.office_id')
             ->orderByDesc('ret.id')
             ->orderByDesc('r.id')
-            ->get(['r.office_id', 'o.office_name', 'r.copies']);
+            ->get($priorCols);
 
         $byOffice = [];
         foreach ($rows as $row) {
@@ -9990,6 +10022,8 @@ class RegisterQueryHelper
                 'office_name' => $row->office_name ?? 'Unknown Office',
                 'copies' => max(1, (int) ($row->copies ?? 1)),
                 'retrieval_status' => 'retrieved',
+                'retrieval_date' => property_exists($row, 'retrieval_date') ? $row->retrieval_date : null,
+                'retrieval_time' => property_exists($row, 'retrieval_time') ? $row->retrieval_time : null,
             ];
         }
 
@@ -10165,13 +10199,17 @@ class RegisterQueryHelper
                 ->keyBy('request_id') // last row per request = latest distribution
             : collect();
         $distIds = $dists->pluck('id')->all();
+        $distOfficeSelect = ['dof.distribution_id', 'dof.office_id', 'dof.copies', 'o.office_name'];
+        if (Schema::hasColumn('dcs_distribution_offices', 'office_received_at')) {
+            $distOfficeSelect[] = 'dof.office_received_at';
+        }
         $distOffices = $distIds
             ? DB::table('dcs_distribution_offices as dof')
                 ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'dof.office_id')
                 ->whereIn('dof.distribution_id', $distIds)
                 ->orderBy('dof.sort_order')
                 ->orderBy('dof.id')
-                ->get(['dof.distribution_id', 'dof.office_id', 'dof.copies', 'o.office_name'])
+                ->get($distOfficeSelect)
                 ->groupBy('distribution_id')
                 ->map(fn ($rows) => $rows->map(function ($row) {
                     $row->office = (object) ['office_name' => $row->office_name];

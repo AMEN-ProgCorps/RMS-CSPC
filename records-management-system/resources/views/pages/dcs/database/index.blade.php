@@ -1388,6 +1388,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $distOffices = null;
         $distOfficeIds = [];
         $distOfficeList = [];
+        $distUnreceivedOffices = [];
         if ($dist && $dist->offices) {
             $distOfficeIds = $dist->offices
                 ->map(fn ($o) => (int) ($o->office_id ?? 0))
@@ -1406,6 +1407,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         'copies' => $o->copies !== null && $o->copies !== '' ? (string) (int) $o->copies : '',
                     ];
                 })
+                ->filter()
+                ->values()
+                ->all();
+            $distUnreceivedOffices = $dist->offices
+                ->filter(fn ($o) => empty($o->office_received_at))
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
                 ->filter()
                 ->values()
                 ->all();
@@ -1505,6 +1512,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'dist_actual_date' => ($dist && $dist->doc_distribution_date_actual) ? RegisterQueryHelper::formatSmartDate($dist->doc_distribution_date_actual) : null,
             'dist_actual_time' => $dist && $dist->doc_distribution_time_actual ? $this->formatTime($dist->doc_distribution_time_actual) : null,
             'dist_offices' => $distOffices,
+            'dist_unreceived_offices' => $distUnreceivedOffices,
             'dist_office_ids' => $distOfficeIds,
             'dist_office_list' => $distOfficeList,
             'dist_print_date' => ($dist && $dist->doc_distribution_date_actual)
@@ -3006,9 +3014,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </td>
                                 </tr>
                                 @foreach($pGrp['courses'] as $cIdx => $cd)
+                                    @php
+                                        $rowHasDrf = !empty($cd['drf_available']) || !empty($cd['drf_no']) || !empty($cd['drf_date']) || !empty($cd['drf_received']) || !empty($cd['drf_scan']);
+                                    @endphp
                                     <tr
                                         wire:key="course-sub-{{ $r['request_id'] }}-{{ $pIdx }}-{{ $cIdx }}"
-                                        class="db-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastProgGroup && $cIdx === $progCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
+                                        class="db-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ! $rowHasDrf ? 'is-course-no-drf' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastProgGroup && $cIdx === $progCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
                                         @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
                                         data-course-req="{{ $r['request_id'] }}"
                                         data-course-prog="{{ $progToggleKey }}"
@@ -3070,9 +3081,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         </td>
                                     </tr>
                                     @foreach($pGrp['courses'] as $cIdx => $cd)
+                                        @php
+                                            $childRowHasDrf = !empty($cd['drf_available']) || !empty($cd['drf_no']) || !empty($cd['drf_date']) || !empty($cd['drf_received']) || !empty($cd['drf_scan']);
+                                        @endphp
                                         <tr
                                             wire:key="child-course-sub-{{ $child['request_id'] }}-{{ $pIdx }}-{{ $cIdx }}"
-                                            class="db-course-sub-row db-child-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastChildProgGroup && $cIdx === $childProgCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
+                                            class="db-course-sub-row db-child-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ! $childRowHasDrf ? 'is-course-no-drf' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastChildProgGroup && $cIdx === $childProgCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
                                             @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
                                             data-rev-key="{{ $revKey }}"
                                             data-course-req="{{ $child['request_id'] }}"
@@ -3492,10 +3506,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
  * @param {*} offices
  * @param {*} highlightOffice
  */
-window.dcsOfficesClamp = function (offices, highlightOffice) {
+window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) {
+    const unreceivedSet = new Set(
+        (Array.isArray(unreceivedOffices) ? unreceivedOffices : [])
+            .map((n) => String(n || '').trim().toLowerCase())
+            .filter(Boolean)
+    );
     return {
         offices: Array.isArray(offices) ? offices.filter(Boolean) : [],
         highlightOffice: String(highlightOffice || '').trim(),
+        unreceivedSet,
         expanded: false,
         visibleCount: 0,
         visibleHtml: '',
@@ -3513,15 +3533,22 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             if (!this.highlightOffice) return false;
             return String(name).localeCompare(this.highlightOffice, undefined, { sensitivity: 'accent' }) === 0;
         },
+        isUnreceived(name) {
+            if (!this.unreceivedSet || this.unreceivedSet.size === 0) return false;
+            return this.unreceivedSet.has(String(name || '').trim().toLowerCase());
+        },
         hasHighlight() {
             return this.offices.some((name) => this.isHit(name));
         },
         renderHtml(list) {
             return (Array.isArray(list) ? list : []).map((name) => {
                 const safe = this.escapeHtml(name);
-                return this.isHit(name)
-                    ? '<mark class="db-office-hit">' + safe + '</mark>'
+                const inner = this.isUnreceived(name)
+                    ? '<span class="db-office-unreceived">' + safe + '</span>'
                     : safe;
+                return this.isHit(name)
+                    ? '<mark class="db-office-hit">' + inner + '</mark>'
+                    : inner;
             }).join(', ');
         },
         init() {

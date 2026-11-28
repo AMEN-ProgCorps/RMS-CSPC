@@ -363,30 +363,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tr>
                         <tr class="mon-leaf" x-show="hasLeaf()" x-cloak>
                             <th x-show="openSyllabi">Syllabi</th>
-                            <th x-show="openSyllabi">Target</th>
                             <th x-show="openSyllabi">Actual</th>
+                            <th x-show="openSyllabi">Target</th>
                             <th x-show="openSyllabi">Percentage</th>
                             <th x-show="openSyllabi">Lacking</th>
                             <th x-show="openSyllabi">Submission Dates</th>
                             <th x-show="openSyllabi">Effectivity Date</th>
                             <th x-show="openSyllabi">Released Date</th>
                             <th x-show="openSyllabiDrf">DRF</th>
-                            <th x-show="openSyllabiDrf">Target</th>
                             <th x-show="openSyllabiDrf">Actual</th>
+                            <th x-show="openSyllabiDrf">Target</th>
                             <th x-show="openSyllabiDrf">Percentage</th>
                             <th x-show="openSyllabiDrf">Lacking</th>
                             <th x-show="openSyllabiDrf">Received Date</th>
                             <th x-show="openTos">TOS</th>
-                            <th x-show="openTos">Target</th>
                             <th x-show="openTos">Actual</th>
+                            <th x-show="openTos">Target</th>
                             <th x-show="openTos">Percentage</th>
                             <th x-show="openTos">Lacking</th>
                             <th x-show="openTos">Submission Dates</th>
                             <th x-show="openTos">Effectivity Date</th>
                             <th x-show="openTos">Released Date</th>
                             <th x-show="openTosDrf">DRF</th>
-                            <th x-show="openTosDrf">Target</th>
                             <th x-show="openTosDrf">Actual</th>
+                            <th x-show="openTosDrf">Target</th>
                             <th x-show="openTosDrf">Percentage</th>
                             <th x-show="openTosDrf">Lacking</th>
                             <th x-show="openTosDrf">Received Date</th>
@@ -411,8 +411,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </div>
                                 </td>
                                 <td class="mon-ratio" x-show="openSyllabi" x-cloak>{{ $row['syllabi_label'] }}</td>
-                                <td x-show="openSyllabi" x-cloak>{{ $row['syllabi_target'] }}</td>
                                 <td x-show="openSyllabi" x-cloak>{{ $row['syllabi_actual'] }}</td>
+                                <td x-show="openSyllabi" x-cloak>{{ $row['syllabi_target'] }}</td>
                                 <td x-show="openSyllabi" x-cloak>{!! $this->pctSpan($row['syllabi_pct']) !!}</td>
                                 <td x-show="openSyllabi" x-cloak class="mon-list">
                                     @if(count($row['syllabi_lacking_groups']) > 0)
@@ -444,8 +444,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </div>
                                 </td>
                                 <td class="mon-ratio" x-show="openSyllabiDrf" x-cloak>{{ $row['drf_label'] }}</td>
-                                <td x-show="openSyllabiDrf" x-cloak>{{ $row['drf_target'] }}</td>
                                 <td x-show="openSyllabiDrf" x-cloak>{{ $row['drf_actual'] }}</td>
+                                <td x-show="openSyllabiDrf" x-cloak>{{ $row['drf_target'] }}</td>
                                 <td x-show="openSyllabiDrf" x-cloak>{!! $this->pctSpan($row['drf_pct']) !!}</td>
                                 <td x-show="openSyllabiDrf" x-cloak class="mon-list">
                                     @if(count($row['drf_lacking_groups']) > 0)
@@ -490,8 +490,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </div>
                                 </td>
                                 <td class="mon-ratio" x-show="openTos" x-cloak>{{ $row['tos_label'] }}</td>
-                                <td x-show="openTos" x-cloak>{{ $row['tos_target'] }}</td>
                                 <td x-show="openTos" x-cloak>{{ $row['tos_actual'] }}</td>
+                                <td x-show="openTos" x-cloak>{{ $row['tos_target'] }}</td>
                                 <td x-show="openTos" x-cloak>{!! $this->pctSpan($row['tos_pct']) !!}</td>
                                 <td x-show="openTos" x-cloak class="mon-list">
                                     @if(count($row['tos_lacking_groups']) > 0)
@@ -523,8 +523,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </div>
                                 </td>
                                 <td class="mon-ratio" x-show="openTosDrf" x-cloak>{{ $row['tos_drf_label'] }}</td>
-                                <td x-show="openTosDrf" x-cloak>{{ $row['tos_drf_target'] }}</td>
                                 <td x-show="openTosDrf" x-cloak>{{ $row['tos_drf_actual'] }}</td>
+                                <td x-show="openTosDrf" x-cloak>{{ $row['tos_drf_target'] }}</td>
                                 <td x-show="openTosDrf" x-cloak>{!! $this->pctSpan($row['tos_drf_pct']) !!}</td>
                                 <td x-show="openTosDrf" x-cloak class="mon-list">
                                     @if(count($row['tos_drf_lacking_groups']) > 0)
@@ -573,8 +573,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span class="mon-ratio">{{ $report['totals']['syllabi_actual'] }} / {{ $report['totals']['syllabi_target'] }}</span>
                                 </td>
                                 <td class="mon-ratio" x-show="openSyllabi" x-cloak>{{ $report['totals']['syllabi_actual'] }} / {{ $report['totals']['syllabi_target'] }}</td>
-                                <td x-show="openSyllabi" x-cloak>{{ $report['totals']['syllabi_target'] }}</td>
                                 <td x-show="openSyllabi" x-cloak>{{ $report['totals']['syllabi_actual'] }}</td>
+                                <td x-show="openSyllabi" x-cloak>{{ $report['totals']['syllabi_target'] }}</td>
                                 <td x-show="openSyllabi" x-cloak>{!! $this->pctSpan($report['totals']['syllabi_pct']) !!}</td>
                                 <td x-show="openSyllabi" x-cloak>{{ $report['totals']['syllabi_lacking'] }}</td>
                                 <td x-show="openSyllabi" x-cloak colspan="3"></td>
@@ -582,8 +582,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span class="mon-ratio">{{ $report['totals']['drf_actual'] }} / {{ $report['totals']['drf_target'] }}</span>
                                 </td>
                                 <td class="mon-ratio" x-show="openSyllabiDrf" x-cloak>{{ $report['totals']['drf_actual'] }} / {{ $report['totals']['drf_target'] }}</td>
-                                <td x-show="openSyllabiDrf" x-cloak>{{ $report['totals']['drf_target'] }}</td>
                                 <td x-show="openSyllabiDrf" x-cloak>{{ $report['totals']['drf_actual'] }}</td>
+                                <td x-show="openSyllabiDrf" x-cloak>{{ $report['totals']['drf_target'] }}</td>
                                 <td x-show="openSyllabiDrf" x-cloak>{!! $this->pctSpan($report['totals']['drf_pct']) !!}</td>
                                 <td x-show="openSyllabiDrf" x-cloak>{{ $report['totals']['drf_lacking'] }}</td>
                                 <td x-show="openSyllabiDrf" x-cloak></td>
@@ -593,8 +593,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span class="mon-ratio">{{ $report['totals']['tos_actual'] }} / {{ $report['totals']['tos_target'] }}</span>
                                 </td>
                                 <td class="mon-ratio" x-show="openTos" x-cloak>{{ $report['totals']['tos_actual'] }} / {{ $report['totals']['tos_target'] }}</td>
-                                <td x-show="openTos" x-cloak>{{ $report['totals']['tos_target'] }}</td>
                                 <td x-show="openTos" x-cloak>{{ $report['totals']['tos_actual'] }}</td>
+                                <td x-show="openTos" x-cloak>{{ $report['totals']['tos_target'] }}</td>
                                 <td x-show="openTos" x-cloak>{!! $this->pctSpan($report['totals']['tos_pct']) !!}</td>
                                 <td x-show="openTos" x-cloak>{{ $report['totals']['tos_lacking'] }}</td>
                                 <td x-show="openTos" x-cloak colspan="3"></td>
@@ -602,8 +602,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span class="mon-ratio">{{ $report['totals']['tos_drf_actual'] }} / {{ $report['totals']['tos_drf_target'] }}</span>
                                 </td>
                                 <td class="mon-ratio" x-show="openTosDrf" x-cloak>{{ $report['totals']['tos_drf_actual'] }} / {{ $report['totals']['tos_drf_target'] }}</td>
-                                <td x-show="openTosDrf" x-cloak>{{ $report['totals']['tos_drf_target'] }}</td>
                                 <td x-show="openTosDrf" x-cloak>{{ $report['totals']['tos_drf_actual'] }}</td>
+                                <td x-show="openTosDrf" x-cloak>{{ $report['totals']['tos_drf_target'] }}</td>
                                 <td x-show="openTosDrf" x-cloak>{!! $this->pctSpan($report['totals']['tos_drf_pct']) !!}</td>
                                 <td x-show="openTosDrf" x-cloak>{{ $report['totals']['tos_drf_lacking'] }}</td>
                                 <td x-show="openTosDrf" x-cloak></td>

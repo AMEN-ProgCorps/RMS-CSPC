@@ -6,12 +6,18 @@
 <?php
 
 /**
- * DCS file: Distribution and Retrieval. Column widths are fixed. The subtype column is omitted when no row in the group has a subtype. Opening ?doc= selects that document.
+ * DCS file: Distribution and Retrieval Command Center.
+ * Two dedicated views:
+ *   - Distribution: tracks 3-working-day multi-batch handover & 3-working-day office receipt deadlines.
+ *   - Retrieval: tracks obsolete/previous revision copies pending return from offices.
+ * Opening any document shows a unified modal for its latest revision (Rev N) containing BOTH
+ * distribution and (when revised) old-copy retrieval synced directly with Registration Edit.
  */
 
 use App\Helpers\DistributionRetrievalMonitorHelper;
 use App\Helpers\RegisterQueryHelper;
 use App\Support\ErrorDiagnosis;
+use Carbon\Carbon;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -28,101 +34,141 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $type = '';
 
     #[Url]
-    public bool $showObsolete = false;
+    public string $subtype = '';
 
-    #[Url(as: 'doc')]
     public ?int $openId = null;
 
-    /**
-     * Initializes component state, authorization gates, and default configurations.
-     * @return void
-     */
+    public string $actionDate = '';
+
+    private const ALLOWED_STATUSES = [
+        'all',
+        'pending_distribution',
+        'overdue_distribution',
+        'awaiting',
+        'overdue_receipt',
+        'previous_out',
+        'completed',
+    ];
+
     public function mount(): void
     {
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
-        if (! in_array($this->status, ['all', 'awaiting', 'not_retrieved', 'previous_out'], true)) {
+        if (! in_array($this->status, self::ALLOWED_STATUSES, true)) {
             $this->status = 'all';
         }
+        $this->actionDate = Carbon::now('Asia/Manila')->format('Y-m-d');
     }
 
-    /**
-     * Lifecycle hook executed after updating the q property.
-     * @return void
-     */
+    public function setType(string $typeName): void
+    {
+        $this->type = trim($typeName);
+        $this->subtype = '';
+        $this->openId = null;
+    }
+
+    public function setSubtype(string $subName): void
+    {
+        $this->subtype = trim($subName);
+        $this->openId = null;
+    }
+
     public function updatedQ(): void
     {
         $this->openId = null;
     }
 
-    /**
-     * Lifecycle hook executed after updating the status property.
-     * @return void
-     */
     public function updatedStatus(): void
     {
-        if (! in_array($this->status, ['all', 'awaiting', 'not_retrieved', 'previous_out'], true)) {
+        if (! in_array($this->status, self::ALLOWED_STATUSES, true)) {
             $this->status = 'all';
         }
         $this->openId = null;
     }
 
-    /**
-     * Lifecycle hook executed after updating the type property.
-     * @return void
-     */
-    public function updatedType(): void
-    {
-        $this->type = trim($this->type);
-        $this->openId = null;
-    }
-
-    /**
-     * Lifecycle hook executed after updating the show obsolete property.
-     * @return void
-     */
-    public function updatedShowObsolete(): void
-    {
-        $this->openId = null;
-    }
-
-    /**
-     * Sets the active obsolete.
-     *
-     * @param string $value
-     *
-     * @return void
-     */
-    public function setObsolete(string $value): void
-    {
-        $this->showObsolete = $value === '1';
-        $this->openId = null;
-    }
-
-    /**
-     * Displays the revision dialog or panel.
-     *
-     * @param int $requestId
-     *
-     * @return void
-     */
     public function showRevision(int $requestId): void
     {
         $this->openId = $requestId > 0 ? $requestId : null;
+        if ($this->actionDate === '') {
+            $this->actionDate = Carbon::now('Asia/Manila')->format('Y-m-d');
+        }
     }
 
-    /**
-     * Closes or dismisses the revision.
-     * @return void
-     */
     public function closeRevision(): void
     {
         $this->openId = null;
     }
 
     /**
-     * Supplies view data, query collections, and metrics to the Blade template.
-     * @return array
+     * Batch-marks selected offices as distributed on $date (defaults to today).
+     * @param  list<int>  $officeIds
      */
+    public function markDistributedBatch(int $requestId, array $officeIds, ?string $date = null): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $dateToUse = trim((string) ($date ?: $this->actionDate));
+        $res = DistributionRetrievalMonitorHelper::markOfficesDistributed(
+            $requestId,
+            $officeIds,
+            $dateToUse !== '' ? $dateToUse : null,
+            (int) (auth()->id() ?? 0)
+        );
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
+    public function unmarkDistributedOffice(int $requestId, int $officeId): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $res = DistributionRetrievalMonitorHelper::unmarkOfficesDistributed($requestId, [$officeId]);
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
+    /**
+     * Batch-marks selected offices' old copies as Retrieved across BOTH Rev N (Registration Edit)
+     * and the older revision(s) so Registration Edit's Document Retrieval reflects it immediately.
+     *
+     * @param  list<int>  $oldRequestIds
+     * @param  list<int>  $officeIds
+     */
+    public function markRetrievedBatch(int $leadRequestId, array $oldRequestIds, array $officeIds, ?string $date = null): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $dateToUse = trim((string) ($date ?: $this->actionDate));
+        $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
+            $leadRequestId,
+            $oldRequestIds,
+            $officeIds,
+            true,
+            $dateToUse !== '' ? $dateToUse : null,
+            (int) (auth()->id() ?? 0)
+        );
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
+    /**
+     * Reverts an office's retrieval status back to Pending on BOTH Rev N and older revision(s).
+     *
+     * @param  list<int>  $oldRequestIds
+     */
+    public function unmarkRetrievedOffice(int $leadRequestId, array $oldRequestIds, int $officeId): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
+            $leadRequestId,
+            $oldRequestIds,
+            [$officeId],
+            false
+        );
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
     public function with(): array
     {
         try {
@@ -133,20 +179,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return $this->emptyBoard($diagnosed);
         }
 
-        $open = null;
         $openCard = null;
         if ($this->openId) {
-            foreach ($grouped['cards'] as $card) {
+            foreach ($grouped['allCards'] as $card) {
+                if ((int) ($card['lead']['request_id'] ?? 0) === (int) $this->openId) {
+                    $openCard = $card;
+                    break;
+                }
                 foreach ($card['revisions'] as $revision) {
-                    if ((int) $revision['request_id'] === (int) $this->openId) {
-                        $open = $revision;
+                    if ((int) ($revision['request_id'] ?? 0) === (int) $this->openId) {
                         $openCard = $card;
                         break 2;
                     }
                 }
             }
         }
-        if ($open === null) {
+        if ($openCard === null) {
             $this->openId = null;
         }
 
@@ -154,11 +202,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'summary' => $grouped['summary'],
             'groups' => $grouped['groups'],
             'typeOptions' => $grouped['typeOptions'],
-            'open' => $open,
+            'subtypeOptions' => $grouped['subtypeOptions'],
+            'totalActiveInView' => $grouped['totalActiveInView'],
+            'distDocCount' => $grouped['distDocCount'],
+            'retDocCount' => $grouped['retDocCount'],
             'openCard' => $openCard,
-            'positionTotal' => count($grouped['cards']),
-            'obsoleteCount' => $grouped['obsoleteCount'],
-            'totalRows' => $grouped['totalRows'],
             'loadError' => null,
         ];
     }
@@ -171,61 +219,56 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         return [
             'summary' => [
                 'documents' => 0,
-                'received' => 0,
-                'awaiting' => 0,
-                'retrieved' => 0,
+                'pending_distribution' => 0,
+                'awaiting_receipt' => 0,
+                'overdue_receipt' => 0,
+                'overdue_distribution_docs' => 0,
                 'previous_out' => 0,
+                'received' => 0,
+                'retrieved' => 0,
+                'completed_documents' => 0,
             ],
             'groups' => [],
             'typeOptions' => [],
-            'open' => null,
+            'subtypeOptions' => [],
+            'totalActiveInView' => 0,
+            'distDocCount' => 0,
+            'retDocCount' => 0,
             'openCard' => null,
-            'positionTotal' => 0,
-            'obsoleteCount' => 0,
-            'totalRows' => 0,
             'loadError' => $diagnosed,
         ];
     }
 
-    /**
-     * @return array{summary: array<string, int>, groups: list<array<string, mixed>>, typeOptions: list<array{name: string, count: int}>, cards: list<array<string, mixed>>, obsoleteCount: int, totalRows: int}
-     */
     private function grouped(): array
     {
-        $monitor = DistributionRetrievalMonitorHelper::monitor($this->q, $this->status);
-        $cards = [];
-        $obsoleteOnly = 0;
+        $isCompletedView = $this->status === 'completed';
+
+        $monitor = DistributionRetrievalMonitorHelper::monitor(
+            $this->q,
+            $this->status,
+            $isCompletedView
+        );
+
+        $allCards = [];
         foreach ($monitor['families'] as $family) {
-            $latest = [];
-            $older = [];
-            foreach ($family['revisions'] as $revision) {
-                if ($this->isObsolete($revision)) {
-                    $older[] = $revision;
-                } else {
-                    $latest[] = $revision;
-                }
-            }
-            if ($latest === []) {
-                $obsoleteOnly++;
-                if (! $this->showObsolete || $older === []) {
-                    continue;
-                }
-                $lead = array_shift($older);
-                $cards[] = [
-                    'lead' => $lead,
-                    'revisions' => array_merge([$lead], $older),
-                ];
+            if (empty($family['revisions'])) {
                 continue;
             }
-            $lead = array_shift($latest);
-            $cards[] = [
+            $lead = $family['revisions'][0];
+            $allCards[] = [
                 'lead' => $lead,
-                'revisions' => array_merge([$lead], $latest, $older),
+                'revisions' => $family['revisions'],
+                'is_completed' => ! empty($family['is_completed']),
+                'old_copy_total' => (int) ($family['old_copy_total'] ?? 0),
+                'old_copy_retrieved' => (int) ($family['old_copy_retrieved'] ?? 0),
+                'old_copy_pending' => (int) ($family['old_copy_pending'] ?? 0),
             ];
         }
 
+        $activeCards = $allCards;
+
         $buckets = [];
-        foreach ($cards as $card) {
+        foreach ($activeCards as $card) {
             $name = trim((string) ($card['lead']['doc_type_name'] ?? ''));
             $buckets[$name !== '' ? $name : 'Unclassified'][] = $card;
         }
@@ -249,13 +292,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         foreach ($names as $name) {
             $groupCards = $buckets[$name];
             usort($groupCards, function ($a, $b) {
-                $age = ($this->isObsolete($a['lead']) ? 1 : 0) <=> ($this->isObsolete($b['lead']) ? 1 : 0);
-                if ($age !== 0) {
-                    return $age;
+                $overA = (! empty($a['lead']['dist_window']['overdue']) || (int) ($a['lead']['overdue_receipt_count'] ?? 0) > 0) ? 0 : 1;
+                $overB = (! empty($b['lead']['dist_window']['overdue']) || (int) ($b['lead']['overdue_receipt_count'] ?? 0) > 0) ? 0 : 1;
+                if ($overA !== $overB) {
+                    return $overA <=> $overB;
                 }
-                $doc = strnatcasecmp((string) $a['lead']['doc_no'], (string) $b['lead']['doc_no']);
 
-                return $doc !== 0 ? $doc : ((int) $b['lead']['revise_no']) <=> ((int) $a['lead']['revise_no']);
+                return strnatcasecmp((string) $a['lead']['doc_no'], (string) $b['lead']['doc_no']);
             });
             $typeOptions[] = ['name' => $name, 'count' => count($groupCards)];
             $allGroups[] = ['name' => $name, 'rows' => $groupCards];
@@ -270,14 +313,43 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ));
             if ($groups === []) {
                 $this->type = '';
+                $this->subtype = '';
                 $groups = $allGroups;
             }
         }
 
-        $visible = [];
-        foreach ($groups as $group) {
-            foreach ($group['rows'] as $card) {
-                $visible[] = $card;
+        $subtypeCounts = [];
+        foreach ($groups as $g) {
+            foreach ($g['rows'] as $c) {
+                $st = trim((string) ($c['lead']['sub_type_name'] ?? ''));
+                if ($st !== '') {
+                    $subtypeCounts[$st] = ($subtypeCounts[$st] ?? 0) + 1;
+                }
+            }
+        }
+        ksort($subtypeCounts, SORT_NATURAL | SORT_FLAG_CASE);
+        $subtypeOptions = [];
+        foreach ($subtypeCounts as $stName => $stCount) {
+            $subtypeOptions[] = ['name' => $stName, 'count' => $stCount];
+        }
+
+        $selectedSubtype = trim($this->subtype);
+        if ($selectedSubtype !== '') {
+            $filteredGroups = [];
+            foreach ($groups as $g) {
+                $matched = array_values(array_filter(
+                    $g['rows'],
+                    fn (array $c) => strcasecmp(trim((string) ($c['lead']['sub_type_name'] ?? '')), $selectedSubtype) === 0
+                ));
+                if ($matched !== []) {
+                    $g['rows'] = $matched;
+                    $filteredGroups[] = $g;
+                }
+            }
+            if ($filteredGroups !== []) {
+                $groups = $filteredGroups;
+            } else {
+                $this->subtype = '';
             }
         }
 
@@ -285,42 +357,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'summary' => $monitor['summary'],
             'groups' => $groups,
             'typeOptions' => $typeOptions,
-            'cards' => $visible,
-            'obsoleteCount' => $obsoleteOnly,
-            'totalRows' => count($cards),
+            'subtypeOptions' => $subtypeOptions,
+            'totalActiveInView' => count($activeCards),
+            'distDocCount' => count($activeCards),
+            'retDocCount' => 0,
+            'allCards' => $allCards,
         ];
-    }
-
-    /** @param  array<string, mixed>  $revision */
-    private function isObsolete(array $revision): bool
-    {
-        return ! in_array(strtolower(trim((string) ($revision['revision_status'] ?? 'latest'))), ['', 'latest'], true);
-    }
-
-    /** @param  array<string, mixed>  $revision */
-    public function revisionChoiceLabel(array $revision, bool $isLead, string $leadDocNo = ''): string
-    {
-        $docNo = trim((string) ($revision['doc_no'] ?? ''));
-        $label = 'Rev ' . (int) ($revision['revise_no'] ?? 0);
-        if ($leadDocNo !== '' && strcasecmp($docNo, $leadDocNo) !== 0) {
-            $label = $docNo . ' · ' . $label;
-        }
-        $when = trim((string) ($revision['effectivity'] ?? ''));
-        if ($when !== '') {
-            $label = $when . ' · ' . $label;
-        }
-        if ($isLead && ! $this->isObsolete($revision)) {
-            return $label . ' · Latest';
-        }
-        if (! $isLead && ! $this->isObsolete($revision)) {
-            return $label . ' · Earlier copy';
-        }
-
-        return $label . ' · Previous';
     }
 }; ?>
 
-<div class="rpt-page">
+<div class="rpt-page" wire:poll.4s.visible>
     <header class="rpt-hdr">
         <div class="rpt-hdr-copy">
             <div class="rpt-crumb">Document Control System / Monitoring /<span> Distribution &amp; Retrieval</span></div>
@@ -328,24 +374,119 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </header>
 
-    <section class="rpt-inline-filters drt-filters">
-        <div class="rpt-inline-filters-grid">
-            <div class="rpt-filter-group">
-                <label for="drtType">Document type</label>
-                <select id="drtType" wire:model.live="type">
-                    <option value="">All types</option>
-                    @foreach($typeOptions as $option)
-                        <option value="{{ $option['name'] }}">{{ $option['name'] }}</option>
-                    @endforeach
-                </select>
+    {{-- KPI Summary Strip --}}
+    <div class="mon-kpi-strip drt-kpi-strip">
+        <div class="mon-kpi-card is-syllabi">
+            <div class="mon-kpi-icon"><i class="fa-solid fa-file-lines" aria-hidden="true"></i></div>
+            <div class="mon-kpi-body">
+                <span class="mon-kpi-label">Active Documents</span>
+                <div class="mon-kpi-row">
+                    <span class="mon-kpi-val">{{ (int) ($summary['documents'] ?? 0) }}</span>
+                    @if((int) ($summary['completed_documents'] ?? 0) > 0)
+                        <span class="mon-kpi-pct">{{ (int) $summary['completed_documents'] }} completed</span>
+                    @endif
+                </div>
+                <span class="mon-kpi-sub">Clears automatically once all offices receive &amp; return old copies</span>
             </div>
+        </div>
+
+        <div class="mon-kpi-card is-lacking">
+            <div class="mon-kpi-icon"><i class="fa-solid fa-file-export" aria-hidden="true"></i></div>
+            <div class="mon-kpi-body">
+                <span class="mon-kpi-label">Pending Distribution</span>
+                <div class="mon-kpi-row">
+                    <span class="mon-kpi-val">{{ (int) ($summary['pending_distribution'] ?? 0) }}</span>
+                    @if((int) ($summary['overdue_distribution_docs'] ?? 0) > 0)
+                        <span class="drt-kpi-alert">{{ (int) $summary['overdue_distribution_docs'] }} overdue</span>
+                    @endif
+                </div>
+                <span class="mon-kpi-sub">3 working days allowed starting from 1st batch handover</span>
+            </div>
+        </div>
+
+        <div class="mon-kpi-card is-tos">
+            <div class="mon-kpi-icon"><i class="fa-solid fa-clock" aria-hidden="true"></i></div>
+            <div class="mon-kpi-body">
+                <span class="mon-kpi-label">Awaiting Office Receipt</span>
+                <div class="mon-kpi-row">
+                    <span class="mon-kpi-val">{{ (int) ($summary['awaiting_receipt'] ?? 0) }}</span>
+                </div>
+                <span class="mon-kpi-sub">Distributed copies waiting for office receipt confirmation</span>
+            </div>
+        </div>
+
+        <div class="mon-kpi-card is-complete">
+            <div class="mon-kpi-icon"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></div>
+            <div class="mon-kpi-body">
+                <span class="mon-kpi-label">Old Copies to Retrieve</span>
+                <div class="mon-kpi-row">
+                    <span class="mon-kpi-val">{{ (int) ($summary['previous_out'] ?? 0) }}</span>
+                    @if((int) ($summary['retrieved'] ?? 0) > 0)
+                        <span class="mon-kpi-pct">{{ (int) $summary['retrieved'] }} returned</span>
+                    @endif
+                </div>
+                <span class="mon-kpi-sub">Obsolete copies from revised documents pending return</span>
+            </div>
+        </div>
+    </div>
+
+    {{-- Inline Document Type + Subtype Pills & Status/Search Bar --}}
+    <section class="rpt-inline-filters drt-filters">
+        @if(! empty($typeOptions))
+            <div class="drt-inline-nav">
+                <div class="drt-type-pills" role="tablist" aria-label="Document types">
+                    <button
+                        type="button"
+                        class="drt-type-pill {{ $type === '' ? 'is-active' : '' }}"
+                        wire:click="setType('')"
+                    >
+                        All Types <span class="drt-pill-cnt">{{ (int) $totalActiveInView }}</span>
+                    </button>
+                    @foreach($typeOptions as $option)
+                        <button
+                            type="button"
+                            class="drt-type-pill {{ strcasecmp($type, $option['name']) === 0 ? 'is-active' : '' }}"
+                            wire:click="setType(@js($option['name']))"
+                        >
+                            {{ $option['name'] }} <span class="drt-pill-cnt">{{ (int) $option['count'] }}</span>
+                        </button>
+                    @endforeach
+                </div>
+
+                @if(! empty($subtypeOptions))
+                    <div class="drt-subtype-pills" role="tablist" aria-label="Document subtypes">
+                        <span class="drt-sub-label">Subtype:</span>
+                        <button
+                            type="button"
+                            class="drt-subtype-pill {{ $subtype === '' ? 'is-active' : '' }}"
+                            wire:click="setSubtype('')"
+                        >
+                            All
+                        </button>
+                        @foreach($subtypeOptions as $subOpt)
+                            <button
+                                type="button"
+                                class="drt-subtype-pill {{ strcasecmp($subtype, $subOpt['name']) === 0 ? 'is-active' : '' }}"
+                                wire:click="setSubtype(@js($subOpt['name']))"
+                            >
+                                {{ $subOpt['name'] }} <span class="drt-pill-cnt">{{ (int) $subOpt['count'] }}</span>
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+        @endif
+
+        <div class="rpt-inline-filters-grid drt-filters-grid-2">
             <div class="rpt-filter-group">
                 <label for="drtStatus">Status</label>
                 <select id="drtStatus" wire:model.live="status">
-                    <option value="all">All open documents</option>
-                    <option value="awaiting">Waiting for receipt</option>
-                    <option value="not_retrieved">Not yet retrieved</option>
-                    <option value="previous_out">Old copy still out</option>
+                    <option value="all">All Active</option>
+                    <option value="pending_distribution">For Distribution</option>
+                    <option value="overdue_distribution">Overdue Distribution (&gt; 3 Working Days)</option>
+                    <option value="awaiting">Waiting Office Receipt</option>
+                    <option value="previous_out">For Retrieval (Old Copies)</option>
+                    <option value="completed">Completed ({{ (int) ($summary['completed_documents'] ?? 0) }})</option>
                 </select>
             </div>
             <div class="rpt-filter-group">
@@ -353,7 +494,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <input id="drtSearch" type="search" wire:model.live.debounce.300ms="q" placeholder="Document no., title, keywords, or office">
             </div>
         </div>
-        <p class="rpt-template-status">A document leaves this list when every office has received the copy and returned it. Until then, open Offices: each office is marked Retrieved or Not yet retrieved, including offices that already received the new copy.</p>
     </section>
 
     @if($loadError)
@@ -374,79 +514,102 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <span class="rpt-results-count">{{ count($group['rows']) }} {{ count($group['rows']) === 1 ? 'document' : 'documents' }}</span>
                 </div>
             </div>
-            @php
-                $showSubtype = collect($group['rows'])->contains(function ($card) {
-                    return trim((string) ($card['lead']['sub_type_name'] ?? '')) !== '';
-                });
-            @endphp
             <div class="rpt-table-scroll">
-                <table class="rpt-table drt-board">
+                <table class="rpt-table drt-board drt-board-v3">
                     <colgroup>
                         <col class="drt-col-no">
                         <col class="drt-col-title">
-                        @if($showSubtype)
-                            <col class="drt-col-sub">
-                        @endif
                         <col class="drt-col-rev">
-                        <col class="drt-col-num">
-                        <col class="drt-col-num">
-                        <col class="drt-col-ret">
-                        <col class="drt-col-prev">
+                        <col class="drt-col-prog">
+                        <col class="drt-col-prog">
                         <col class="drt-col-act">
                     </colgroup>
                     <thead>
                         <tr>
                             <th>Document No.</th>
                             <th>Title</th>
-                            @if($showSubtype)
-                                <th>Subtype</th>
-                            @endif
-                            <th>Revision</th>
+                            <th>Rev</th>
                             <th>Distributed</th>
-                            <th>Received</th>
-                            <th>Retrieved</th>
-                            <th>Previous copy</th>
+                            <th>Office Receipt</th>
                             <th></th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach($group['rows'] as $card)
                             @php
-                                $revision = $card['lead'];
-                                $officeCount = count($revision['offices']);
-                                $receivedCount = 0;
-                                $retrievedCount = 0;
-                                $pendingReturn = 0;
-                                foreach ($revision['offices'] as $office) {
-                                    if (! empty($office['received'])) {
-                                        $receivedCount++;
-                                    }
-                                    if (! empty($office['retrieved'])) {
-                                        $retrievedCount++;
-                                    }
-                                }
-                                foreach (array_slice($card['revisions'], 1) as $past) {
-                                    foreach ($past['offices'] as $office) {
-                                        if (($office['status'] ?? '') === 'still_out') {
-                                            $pendingReturn++;
-                                        }
-                                    }
-                                }
-                                $subType = trim((string) ($revision['sub_type_name'] ?? ''));
+                                $rev = $card['lead'];
+                                $total = (int) ($rev['total_offices'] ?? 0);
+                                $distCnt = (int) ($rev['distributed_count'] ?? 0);
+                                $distPct = (int) ($rev['distributed_pct'] ?? 0);
+                                $recvCnt = (int) ($rev['received_count'] ?? 0);
+                                $recvPct = (int) ($rev['received_pct'] ?? 0);
+                                $overRecv = (int) ($rev['overdue_receipt_count'] ?? 0);
+                                $win = $rev['dist_window'] ?? ['label' => '', 'tone' => 'muted', 'overdue' => false];
+                                $isDone = ! empty($card['is_completed']);
+                                $oldTotal = (int) ($card['old_copy_total'] ?? 0);
+                                $oldRet = (int) ($card['old_copy_retrieved'] ?? 0);
+                                $oldPend = (int) ($card['old_copy_pending'] ?? 0);
                             @endphp
-                            <tr class="drt-doc">
-                                <td class="drt-clip">{{ $revision['doc_no'] }}</td>
-                                <td class="drt-title">{{ $revision['doc_title'] !== '' ? $revision['doc_title'] : 'Untitled' }}</td>
-                                @if($showSubtype)
-                                    <td class="drt-clip">{{ $subType !== '' ? $subType : '—' }}</td>
-                                @endif
-                                <td>Rev {{ (int) $revision['revise_no'] }}</td>
-                                <td>{{ $officeCount }}</td>
-                                <td>{{ $receivedCount }}</td>
-                                <td>{{ $retrievedCount }} retrieved @if($officeCount > $retrievedCount) · {{ $officeCount - $retrievedCount }} not yet @endif</td>
-                                <td>{{ $pendingReturn > 0 ? $pendingReturn.' pending return' : 'Clear' }}</td>
+                            <tr class="drt-doc {{ $isDone ? 'is-completed-row' : '' }}">
+                                <td class="drt-clip">
+                                    <strong>{{ $rev['doc_no'] }}</strong>
+                                </td>
+                                <td class="drt-title">
+                                    <div class="drt-title-wrap">
+                                        <span class="drt-title-text">{{ $rev['doc_title'] !== '' ? $rev['doc_title'] : 'Untitled' }}</span>
+                                        @if($isDone || $oldTotal > 0)
+                                            <div class="drt-title-meta">
+                                                @if($oldTotal > 0 && $oldPend > 0)
+                                                    <span class="drt-pill is-warn">{{ $oldRet }}/{{ $oldTotal }} old copies retrieved · {{ $oldPend }} pending</span>
+                                                @elseif($oldTotal > 0)
+                                                    <span class="drt-pill is-ok">{{ $oldRet }}/{{ $oldTotal }} old copies retrieved</span>
+                                                @endif
+                                                @if($isDone)
+                                                    <span class="drt-pill is-ok">Completed</span>
+                                                @endif
+                                            </div>
+                                        @endif
+                                    </div>
+                                </td>
+                                <td><span class="drt-rev-chip">Rev {{ (int) $rev['revise_no'] }}</span></td>
                                 <td>
-                                    <button type="button" class="drt-offices-btn" wire:click="showRevision({{ (int) $revision['request_id'] }})">Offices</button>
+                                    @php
+                                        $distTone = \App\Helpers\DistributionRetrievalMonitorHelper::progressTone($distPct);
+                                        $recvTone = \App\Helpers\DistributionRetrievalMonitorHelper::progressTone($recvPct);
+                                    @endphp
+                                    <div class="drt-prog-cell">
+                                        <div class="drt-prog-top">
+                                            <span class="drt-prog-frac">{{ $distCnt }}/{{ $total }}</span>
+                                            <span class="drt-prog-pct">{{ $distPct }}%</span>
+                                        </div>
+                                        <div class="drt-prog-bar {{ $distPct === 0 ? 'is-empty' : '' }}">
+                                            <span class="is-{{ $distTone }}" style="width: {{ $distPct === 0 ? 100 : $distPct }}%"></span>
+                                        </div>
+                                        <span class="drt-pill is-{{ $win['tone'] ?? 'muted' }}">{{ $win['label'] ?? '' }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="drt-prog-cell">
+                                        <div class="drt-prog-top">
+                                            <span class="drt-prog-frac">{{ $recvCnt }}/{{ $total }}</span>
+                                            <span class="drt-prog-pct">{{ $recvPct }}%</span>
+                                        </div>
+                                        <div class="drt-prog-bar {{ $recvPct === 0 ? 'is-empty' : '' }}">
+                                            <span class="is-{{ $recvTone }}" style="width: {{ $recvPct === 0 ? 100 : $recvPct }}%"></span>
+                                        </div>
+                                        @if($recvCnt >= $total && $total > 0)
+                                            <span class="drt-pill is-ok">All received</span>
+                                        @elseif($distCnt > $recvCnt)
+                                            <span class="drt-pill is-info">{{ $distCnt - $recvCnt }} waiting receipt</span>
+                                        @else
+                                            <span class="drt-pill is-muted">Waiting handover</span>
+                                        @endif
+                                    </div>
+                                </td>
+                                <td class="drt-act-cell">
+                                    <button type="button" class="drt-offices-btn is-primary" wire:click="showRevision({{ (int) $rev['request_id'] }})">
+                                        View Details
+                                    </button>
                                 </td>
                             </tr>
                         @endforeach
@@ -456,113 +619,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </section>
     @empty
         <section class="rpt-results drt-empty">
-            <p>No distributed documents match this view.</p>
+            <p>
+                @if($status === 'all' && trim($q) === '')
+                    All distributed documents have been received by their offices and all old copies retrieved.
+                @else
+                    No documents match this filter.
+                @endif
+            </p>
         </section>
     @endforelse
 
-    @if($open && $openCard)
-        @teleport('body')
-        <div class="drt-modal" wire:keydown.escape.window="closeRevision" role="dialog" aria-modal="true" aria-labelledby="drtModalTitle">
-            <button type="button" class="drt-modal-backdrop" wire:click="closeRevision" aria-label="Close offices"></button>
-            <div class="drt-modal-dialog">
-                <header class="drt-modal-hdr">
-                    <div>
-                        <h2 id="drtModalTitle">{{ $open['doc_no'] }}</h2>
-                        <p>{{ $open['doc_title'] !== '' ? $open['doc_title'] : 'Untitled' }}</p>
-                    </div>
-                    <button type="button" wire:click="closeRevision">Close</button>
-                </header>
-                @if(count($openCard['revisions']) > 1)
-                    <div class="drt-copy-list" role="list">
-                        @foreach($openCard['revisions'] as $index => $choice)
-                            <button type="button" role="listitem" class="{{ (int) $open['request_id'] === (int) $choice['request_id'] ? 'is-current' : '' }}" wire:click="showRevision({{ (int) $choice['request_id'] }})">
-                                <strong>{{ $choice['doc_title'] !== '' ? $choice['doc_title'] : 'Untitled' }}</strong>
-                                <span>{{ $this->revisionChoiceLabel($choice, $index === 0, (string) $openCard['lead']['doc_no']) }}</span>
-                            </button>
-                        @endforeach
-                    </div>
-                @endif
-                @php
-                    $pendingInOpen = 0;
-                    foreach ($open['offices'] as $office) {
-                        if (($office['status'] ?? '') === 'still_out') {
-                            $pendingInOpen++;
-                        }
-                    }
-                @endphp
-                @if($pendingInOpen > 0)
-                    <p class="drt-modal-note">A newer copy was distributed before this one was returned. {{ $pendingInOpen }} {{ $pendingInOpen === 1 ? 'office still has' : 'offices still have' }} it. That return stays pending until Admin DCS retrieves it.</p>
-                @endif
-                <div class="drt-modal-table">
-                    <table class="rpt-table drt-office-board">
-                        <colgroup>
-                            <col class="drt-col-office">
-                            <col class="drt-col-copies">
-                            <col class="drt-col-received">
-                            <col class="drt-col-retrieved">
-                            <col class="drt-col-previous">
-                        </colgroup>
-                        <thead>
-                            <tr>
-                                <th>Office</th>
-                                <th>Copies</th>
-                                <th>Received</th>
-                                <th>Retrieved</th>
-                                <th>Previous copy</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @forelse($open['offices'] as $office)
-                                <tr>
-                                    <td>
-                                        {{ $office['office_name'] }}
-                                        @if($office['office_code'] !== '')
-                                            <span class="rpt-na">{{ $office['office_code'] }}</span>
-                                        @endif
-                                    </td>
-                                    <td>{{ (int) ($office['copies'] ?? 1) }}</td>
-                                    <td>
-                                        @if(! empty($office['received']))
-                                            Received
-                                            @if($office['received_at'] !== '')
-                                                <span class="rpt-na">{{ $office['received_at'] }}</span>
-                                            @endif
-                                        @else
-                                            <span class="rpt-na">Waiting</span>
-                                        @endif
-                                    </td>
-                                    <td>
-                                        @if(! empty($office['retrieved']))
-                                            Retrieved
-                                            @if(($office['retrieved_on'] ?? '') !== '')
-                                                <span class="rpt-na">{{ $office['retrieved_on'] }}</span>
-                                            @endif
-                                        @elseif(($office['status'] ?? '') === 'still_out')
-                                            Pending return
-                                        @else
-                                            <span class="rpt-na">Not yet retrieved</span>
-                                        @endif
-                                    </td>
-                                    <td>
-                                        @if(($office['old_copy'] ?? 'none') === 'pending')
-                                            Pending return
-                                        @elseif(($office['old_copy'] ?? 'none') === 'retrieved')
-                                            Returned
-                                        @else
-                                            <span class="rpt-na">None</span>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="5">No offices for this copy.</td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-        @endteleport
-    @endif
+    {{-- Unified Rev N Distribution & Retrieval Modal --}}
+    @include('pages.dcs.monitoring._drt-modal', [
+        'openCard' => $openCard,
+        'actionDate' => $actionDate,
+    ])
 </div>

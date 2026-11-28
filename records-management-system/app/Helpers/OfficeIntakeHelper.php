@@ -9861,7 +9861,6 @@ class OfficeIntakeHelper
                 return $query;
             }
             self::applyOfficeDistributionScope($query, $officeId);
-            self::applyExcludeOwnOfficeIntake($query, $officeId);
         } elseif ($scope === 'source') {
             if (! $hasSource) {
                 $query->whereRaw('1 = 0');
@@ -9879,7 +9878,6 @@ class OfficeIntakeHelper
                 }
                 $outer->where(function ($q) use ($officeId) {
                     self::applyOfficeDistributionScope($q, $officeId);
-                    self::applyExcludeOwnOfficeIntake($q, $officeId);
                     $q->where(function ($types) {
                         foreach (self::documentGroupKeysForScope('distribution') as $key) {
                             $types->orWhere(function ($t) use ($key) {
@@ -10915,6 +10913,9 @@ class OfficeIntakeHelper
                 'can_receive' => $requestId > 0 && $receipt !== null && $receivedAt === null,
                 'received_at' => $receivedAt,
                 'received_by_name' => (string) ($receipt['received_by_name'] ?? ''),
+                'distributed_date' => $receipt['distributed_date'] ?? null,
+                'receipt_deadline' => $receipt['receipt_deadline'] ?? null,
+                'receipt_overdue' => ! empty($receipt['receipt_overdue']),
             ];
         }
 
@@ -10933,15 +10934,24 @@ class OfficeIntakeHelper
             return [];
         }
 
+        $selectCols = [
+            'dist.request_id',
+            'dist.doc_distribution_date_actual',
+            'doff.office_received_at',
+            'doff.office_received_by',
+        ];
+        if (Schema::hasColumn('dcs_distribution_offices', 'distribution_date')) {
+            $selectCols[] = 'doff.distribution_date';
+        }
+        if (Schema::hasColumn('dcs_distribution_offices', 'distributed_at')) {
+            $selectCols[] = 'doff.distributed_at';
+        }
+
         $rows = DB::table('dcs_document_distribution as dist')
             ->join('dcs_distribution_offices as doff', 'doff.distribution_id', '=', 'dist.id')
             ->whereIn('dist.request_id', $requestIds)
             ->where('doff.office_id', $officeId)
-            ->get([
-                'dist.request_id',
-                'doff.office_received_at',
-                'doff.office_received_by',
-            ]);
+            ->get($selectCols);
 
         $names = [];
         $receiverIds = $rows
@@ -10966,11 +10976,30 @@ class OfficeIntakeHelper
         foreach ($rows as $row) {
             $requestId = (int) $row->request_id;
             $rid = (int) ($row->office_received_by ?? 0);
+            $isReceived = ! empty($row->office_received_at);
+            $rawHandover = (property_exists($row, 'distribution_date') && ! empty($row->distribution_date))
+                ? $row->distribution_date
+                : ((property_exists($row, 'distributed_at') && ! empty($row->distributed_at))
+                    ? $row->distributed_at
+                    : ($row->doc_distribution_date_actual ?? null));
+            $handoverIso = null;
+            if (! empty($rawHandover)) {
+                try {
+                    $handoverIso = \Carbon\Carbon::parse($rawHandover)->format('Y-m-d');
+                } catch (\Throwable) {
+                    $handoverIso = null;
+                }
+            }
+            $deadline = DistributionRetrievalMonitorHelper::receiptDeadlineMeta($handoverIso, $isReceived);
+
             $out[$requestId] = [
                 'received_at' => $row->office_received_at
                     ? \Carbon\Carbon::parse($row->office_received_at)->format('M d, Y g:i A')
                     : null,
                 'received_by_name' => $rid > 0 ? trim((string) ($names[$rid] ?? '')) : '',
+                'distributed_date' => $handoverIso ? RegisterQueryHelper::formatSmartDate($handoverIso) : null,
+                'receipt_deadline' => $deadline,
+                'receipt_overdue' => ! empty($deadline['overdue']),
             ];
         }
 

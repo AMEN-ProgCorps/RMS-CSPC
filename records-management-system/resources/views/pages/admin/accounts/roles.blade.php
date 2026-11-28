@@ -3674,8 +3674,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             </div>
         @endif
     </div>
-
-    
+</div>
 @endif
 
 {{-- Super Admin Verification Modal --}}

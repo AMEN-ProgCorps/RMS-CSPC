@@ -19,6 +19,7 @@ new class extends Component {
     public array $recentScans = [];
     public array $actionOptions = [];
     public string $resubmitTarget = 'start';
+    public bool $showRevisionResubmitModal = false;
 
     // Advanced Scanner Modes & Available Directory
     public bool $isMaximized = false;
@@ -58,6 +59,7 @@ new class extends Component {
         $this->forwardHubOffices = [];
         $this->forwardHubTempSelected = [];
         $this->showForwardHubModal = false;
+        $this->showRevisionResubmitModal = false;
         $this->isEditingControlNumber = false;
         $this->editingControlNumberValue = '';
         $this->dispatch('focus-scanner-input');
@@ -592,6 +594,7 @@ new class extends Component {
         $this->forwardHubOffices = [];
         $this->forwardHubTempSelected = [];
         $this->showForwardHubModal = false;
+        $this->showRevisionResubmitModal = false;
         $this->isEditingControlNumber = false;
         $this->editingControlNumberValue = '';
         $this->dispatch('stop-camera-scanner');
@@ -1077,7 +1080,19 @@ new class extends Component {
      *
      * @return void
      */
-    public function processScanAction(): void
+    public function closeRevisionResubmitModal(): void
+    {
+        $this->showRevisionResubmitModal = false;
+    }
+
+    public function confirmRevisionResubmit(string $target = 'start'): void
+    {
+        $this->resubmitTarget = in_array($target, ['start', 'requestor'], true) ? $target : 'start';
+        $this->showRevisionResubmitModal = false;
+        $this->processScanAction(true);
+    }
+
+    public function processScanAction(bool $confirmedRevision = false): void
     {
         $this->clearMessages();
 
@@ -1114,6 +1129,17 @@ new class extends Component {
         $receiveTransId = (string) $this->activeTransaction['id'];
         if (!$isReceived && \App\Services\DtsReceiveGuardService::alreadyReceived($receiveTransId, $userOfficeCode)) {
             $this->errorMessage = "Transaction '{$this->activeTransaction['control_number']}' has already been received at your office.";
+            return;
+        }
+
+        if (
+            $isReceived
+            && !$confirmedRevision
+            && strtolower($this->activeTransaction['status'] ?? '') === 'revision'
+            && $this->actionNeeded !== 'To be Forwarded to'
+            && !in_array($this->actionNeeded, ['For Revision', 'Returned for Revision'], true)
+        ) {
+            $this->showRevisionResubmitModal = true;
             return;
         }
 
@@ -2483,33 +2509,6 @@ new class extends Component {
                                 <!-- Action Form Controls (If not completed) -->
                                 <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; flex-direction: column; gap: 10px;">
                                     @if($activeTransaction['is_received_here'])
-                                        @if(strtolower($activeTransaction['status']) === 'revision')
-                                            <div style="padding: 10px 12px; background: #eff6ff; border: 1.5px solid #3b82f6; border-radius: 8px; font-size: 11.5px;">
-                                                <div style="font-weight: 700; color: #1e40af; margin-bottom: 4px; display: flex; align-items: center; gap: 5px;">
-                                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-                                                    <span>Resubmission Route for Revised Document</span>
-                                                </div>
-                                                <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px;">
-                                                    <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; cursor: pointer; padding: 5px 8px; border-radius: 6px; background: #ffffff; border: 1px solid #cbd5e1;">
-                                                        <input type="radio" wire:model="resubmitTarget" value="start" style="margin-top: 2px; accent-color: #2563eb;">
-                                                        <div>
-                                                            <strong style="color: #0f172a;">Option A: Restart Approval Chain</strong>
-                                                            <div style="font-size: 10.5px; color: #64748b;">Resubmit sequentially to the next office in the approval chain.</div>
-                                                        </div>
-                                                    </label>
-                                                    @if(!empty($activeTransaction['revision_requested_by_sequence']) && $activeTransaction['revision_requested_by_sequence'] > 1)
-                                                        <label style="display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; cursor: pointer; padding: 5px 8px; border-radius: 6px; background: #ffffff; border: 1px solid #cbd5e1;">
-                                                            <input type="radio" wire:model="resubmitTarget" value="requestor" style="margin-top: 2px; accent-color: #2563eb;">
-                                                            <div>
-                                                                <strong style="color: #2563eb;">Option B: Fast-Track to Revision Requestor</strong>
-                                                                <div style="font-size: 10.5px; color: #64748b;">Bypass prior steps and send directly back to {{ $activeTransaction['revision_requested_by_office'] ?? 'Revision Requestor' }}.</div>
-                                                            </div>
-                                                        </label>
-                                                    @endif
-                                                </div>
-                                            </div>
-                                        @endif
-
                                         @php
                                             $isLastStep = empty($activeTransaction['next_office_code']) || ($activeTransaction['next_office'] ?? '') === 'End of Flow' || str_contains($activeTransaction['next_office'] ?? '', 'End of Flow');
                                         @endphp
@@ -2841,6 +2840,18 @@ new class extends Component {
                 wireClear="clearForwardHubOffices"
                 wireApply="applyForwardHubModal"
                 wireSearch="forwardHubSearch"
+            />
+            <!-- Revision Resubmission Path Selection Inner Popout -->
+            <x-dts.revision-resubmit-modal
+                :show="$showRevisionResubmitModal"
+                :contained="true"
+                mode="popout"
+                :target="$resubmitTarget"
+                :requestorSequence="$activeTransaction['revision_requested_by_sequence'] ?? null"
+                :requestorOffice="$activeTransaction['revision_requested_by_office'] ?? null"
+                :controlNumber="$activeTransaction['control_number'] ?? ''"
+                wireClose="closeRevisionResubmitModal"
+                wireConfirm="confirmRevisionResubmit"
             />
         </div>
     @endif

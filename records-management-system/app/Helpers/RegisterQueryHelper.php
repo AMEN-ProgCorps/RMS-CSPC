@@ -10222,11 +10222,15 @@ class RegisterQueryHelper
             ? DB::table('dcs_document_retrieval')->whereIn('request_id', $ids)->orderBy('id')->get()->keyBy('request_id')
             : collect();
         $retIds = $rets->pluck('id')->all();
+        $retOfficeSelect = ['rof.retrieval_id', 'rof.office_id', 'rof.copies', 'o.office_name'];
+        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_status')) {
+            $retOfficeSelect[] = 'rof.retrieval_status';
+        }
         $retOffices = $retIds
             ? DB::table('dcs_retrieval_offices as rof')
                 ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'rof.office_id')
                 ->whereIn('rof.retrieval_id', $retIds)
-                ->get(['rof.retrieval_id', 'rof.office_id', 'rof.copies', 'o.office_name'])
+                ->get($retOfficeSelect)
                 ->groupBy('retrieval_id')
                 ->map(fn ($rows) => $rows->map(function ($row) {
                     $row->office = (object) ['office_name' => $row->office_name];

@@ -133,6 +133,8 @@ Column expand/collapse is driven by [data-dcs-db-root][data-open-*] CSS (not per
 <td class="col-group-retrieval db-offices-cell" wire:key="ret-offices-{{ $r['request_id'] ?? 0 }}">
     @include('pages.dcs.database._offices-clamp', [
         'officesText' => $r['ret_offices'] ?? '',
+        'officesItems' => $r['ret_office_names'] ?? [],
         'clampKey' => 'r' . ($r['request_id'] ?? 0),
+        'unreceivedOffices' => $r['ret_unretrieved_offices'] ?? [],
     ])
 </td>

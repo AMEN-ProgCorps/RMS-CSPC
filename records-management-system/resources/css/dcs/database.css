@@ -325,16 +325,22 @@ tr.db-row-collapsed {
 .db-empty h3 { font-size: 15px; font-weight: 600; color: var(--db-text-sec); margin-bottom: 4px; }
 .db-empty p { font-size: 13px; max-width: 400px; text-align: center; line-height: 1.5; }
 
-/* ── HEADERS (vertical sticky only — scroll horizontally with the table) ── */
+/* ── HEADERS (single GPU-composited sticky thead for smooth horizontal & vertical scroll) ── */
+.db-table-scroll {
+    contain: layout style;
+    overscroll-behavior-x: contain;
+}
+
 .db-table thead {
+    position: sticky;
+    top: 0;
     z-index: 30;
+    will-change: transform;
 }
 
 .db-head-primary th,
 .db-head-secondary th,
 .db-head-tertiary th {
-    position: sticky;
-    left: auto;
     padding: 8px 10px;
     text-align: center;
     font-size: 10px;
@@ -355,39 +361,22 @@ tr.db-row-collapsed {
 }
 
 .db-head-primary th {
-    top: 0;
-    z-index: 30;
     background: #f1f5f9;
 }
 /* Rowspan headers (STATUS, PDF FILE, …): keep a solid divider — no mid-row seam. */
 .db-head-primary th[rowspan] {
-    z-index: 32;
     box-shadow: inset -1px 0 0 var(--db-border);
     border-right-color: transparent;
 }
 .db-head-secondary th {
-    top: var(--header-row1-h, 36px);
-    z-index: 29;
     background: #f8fafc;
 }
 .db-head-tertiary th {
-    top: var(--header-row2-top, 68px);
-    z-index: 28;
     background: #fdfdfe;
 }
 
-/* Single outer frame around the whole sticky header block (not per column) */
 .db-thead-frame {
-    position: sticky;
-    top: 0;
-    z-index: 41;
-    height: var(--header-total-h, 0px);
-    width: var(--header-total-w, 100%);
-    margin-bottom: calc(-1 * var(--header-total-h, 0px));
-    box-sizing: border-box;
-    border: 1px solid #00000000;
-    pointer-events: none;
-    background: transparent;
+    display: none !important;
 }
 
 /* Width hints for the first four columns (not horizontally sticky) */
@@ -469,7 +458,7 @@ td.col-group-retrieval {
 .col-group-summary[data-group="retrieval"] {
     background: #f8fafc !important;
     background-clip: padding-box;
-    color: var(--db-text-sec) !important;
+    color: var(--db-text) !important;
 }
 
 .col-group-summary[data-group="approval"]:hover,
@@ -494,7 +483,7 @@ td.col-group-retrieval {
 .col-group-summary[data-group="distribution"] {
     background: #ffffff !important;
     background-clip: padding-box;
-    color: var(--db-text-sec) !important;
+    color: var(--db-text) !important;
 }
 
 .col-group-summary[data-group="deadline"]:hover,
@@ -2304,7 +2293,7 @@ mark.db-office-hit {
 [data-theme="dark"] .db-crpt-group-head span { color: #93c5fd; }
 
 /* ── Prevent unclamped row-height flash before Alpine clamp sync ── */
-.db-offices-clamp:not(.is-expanded) .db-offices-clamp-view {
+.db-offices-clamp:not(.is-expanded):not(.is-measured) .db-offices-clamp-view {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;

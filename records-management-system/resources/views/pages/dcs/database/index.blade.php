@@ -1379,10 +1379,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $retOffices = null;
+        $retOfficeNames = [];
+        $retUnretrievedOffices = [];
         if ($ret && $ret->offices) {
-            $retOffices = $ret->offices
-                ->map(fn ($o) => $o->office?->office_name)
-                ->filter()->implode(', ') ?: null;
+            $retOfficeNames = $ret->offices
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
+                ->filter()
+                ->values()
+                ->all();
+            $retUnretrievedOffices = $ret->offices
+                ->filter(fn ($o) => strtolower(trim((string) ($o->retrieval_status ?? 'pending'))) !== 'retrieved')
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
+                ->filter()
+                ->values()
+                ->all();
+            $retOffices = $retOfficeNames !== [] ? implode(', ', $retOfficeNames) : null;
         }
 
         $distOffices = null;
@@ -1525,6 +1536,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 : null,
             'dist_scan' => ($dist && $dist->scanned_distribution) ? RegisterQueryHelper::scanUrl($dist->scanned_distribution, false) : null,
             'ret_offices' => $retOffices,
+            'ret_office_names' => $retOfficeNames,
+            'ret_unretrieved_offices' => $retUnretrievedOffices,
         ];
     }
 
@@ -2047,10 +2060,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             window.__dcsDbStickyHooksBound = true;
             const ping = () => window.dispatchEvent(new CustomEvent('dcs-db-resync-sticky'));
             if (window.Livewire && typeof Livewire.hook === 'function') {
-                Livewire.hook('commit', ({ succeed }) => {
+                Livewire.hook('commit', ({ component, succeed }) => {
+                    const el = component && component.el;
+                    if (!el || (!el.hasAttribute('data-dcs-db-root') && !el.querySelector('[data-dcs-db-root]'))) {
+                        return;
+                    }
                     succeed(() => ping());
                 });
-                Livewire.hook('morph.updated', () => ping());
             }
         }
 
@@ -2305,42 +2321,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         });
     },
     syncStickyHeaders() {
-        const scroll = this.dbRoot()?.querySelector?.('.db-table-scroll');
-        if (!scroll) return;
-        const table = scroll.querySelector('.db-table');
-        const thead = scroll.querySelector('thead');
-        if (!table || !thead) return;
-
-        // Livewire morph can leave duplicate JS-injected frames.
-        const frames = scroll.querySelectorAll('.db-thead-frame');
-        frames.forEach((el, i) => { if (i > 0) el.remove(); });
-
-        const row1 = thead.querySelector('.db-head-primary');
-        const row2 = thead.querySelector('.db-head-secondary');
-        const row3 = thead.querySelector('.db-head-tertiary');
-
-        // Use offsetTop bands — getBoundingClientRect on rowspan rows reports the full span height.
-        const y1 = row1 ? row1.offsetTop : 0;
-        const y2 = row2 ? row2.offsetTop : y1;
-        const y3 = row3 ? row3.offsetTop : y2;
-        const totalH = Math.max(1, Math.ceil(thead.offsetHeight || 0));
-        let h1 = Math.ceil(y2 - y1);
-        let h2 = Math.ceil(y3 - y2);
-        if (h1 < 1) h1 = Math.ceil(this.headerBandHeight(row1) || 36);
-        if (h2 < 1) h2 = Math.ceil(this.headerBandHeight(row2) || 32);
-
-        scroll.style.setProperty('--header-row1-h', h1 + 'px');
-        scroll.style.setProperty('--header-row2-top', (h1 + h2) + 'px');
-        scroll.style.setProperty('--header-total-h', totalH + 'px');
-        scroll.style.setProperty('--header-total-w', Math.ceil(table.scrollWidth || scroll.clientWidth) + 'px');
-
-        let frame = scroll.querySelector('.db-thead-frame');
-        if (!frame) {
-            frame = document.createElement('div');
-            frame.className = 'db-thead-frame';
-            frame.setAttribute('aria-hidden', 'true');
-            scroll.insertBefore(frame, scroll.firstChild);
-        }
+        // Sticky header is now handled purely by CSS `thead { position: sticky; top: 0; }`.
     },
     headerBandHeight(tr) {
         if (!tr) return 0;
@@ -3517,10 +3498,14 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
         highlightOffice: String(highlightOffice || '').trim(),
         unreceivedSet,
         expanded: false,
+        measured: false,
         visibleCount: 0,
         visibleHtml: '',
         showToggle: false,
         _ro: null,
+        _raf: 0,
+        _lastWidth: -1,
+        _lh: 0,
         escapeHtml(value) {
             return String(value ?? '')
                 .replace(/&/g, '&amp;')
@@ -3559,21 +3544,36 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
             if (this.hasHighlight()) {
                 this.expanded = true;
             }
+            // Fast path: very short office lists cannot wrap past 2 lines — skip ResizeObserver & reflow.
+            const fullLen = this.offices.join(', ').length;
+            if (fullLen <= 42 && !this.expanded) {
+                this.measured = true;
+                return;
+            }
             this.$nextTick(() => {
                 this.sync();
-                if (typeof ResizeObserver !== 'undefined') {
-                    this._ro = new ResizeObserver(() => {
-                        if (!this.expanded) this.sync();
+                if (typeof ResizeObserver !== 'undefined' && this.$refs.view) {
+                    this._ro = new ResizeObserver((entries) => {
+                        if (this.expanded) return;
+                        const w = Math.round(entries[0]?.contentRect?.width || 0);
+                        if (w < 8 || w === this._lastWidth) return;
+                        if (this._raf) cancelAnimationFrame(this._raf);
+                        this._raf = requestAnimationFrame(() => {
+                            this._raf = 0;
+                            this.sync();
+                        });
                     });
-                    if (this.$refs.view) this._ro.observe(this.$refs.view);
+                    this._ro.observe(this.$refs.view);
                 }
             });
         },
         lineHeightPx() {
+            if (this._lh > 0) return this._lh;
             const view = this.$refs.view;
             if (!view) return 18;
             const lh = parseFloat(getComputedStyle(view).lineHeight);
-            return Number.isFinite(lh) && lh > 0 ? lh : 18;
+            this._lh = Number.isFinite(lh) && lh > 0 ? lh : 18;
+            return this._lh;
         },
         fitsTwoLines(text) {
             const measure = this.$refs.measure;
@@ -3581,7 +3581,9 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
             if (!measure || !view) return true;
             const width = view.clientWidth || view.offsetWidth;
             if (width < 8) return true;
-            measure.style.width = width + 'px';
+            this._lastWidth = Math.round(width);
+            measure.style.width = Math.max(8, width - 8) + 'px';
+            measure.style.fontWeight = (this.unreceivedSet && this.unreceivedSet.size > 0) ? '600' : '';
             measure.textContent = text;
             const maxH = (this.lineHeightPx() * 2) + 2;
             return measure.scrollHeight <= maxH;
@@ -3601,6 +3603,12 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
                 this.visibleHtml = '';
                 this.visibleCount = 0;
                 this.showToggle = false;
+                this.measured = true;
+                return;
+            }
+
+            const view = this.$refs.view;
+            if (!view || (view.clientWidth || view.offsetWidth) < 8) {
                 return;
             }
 
@@ -3609,8 +3617,8 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
             if (this.expanded) {
                 this.visibleCount = total;
                 this.visibleHtml = this.renderHtml(this.offices);
-                // Only keep See less when something was actually truncated.
                 this.showToggle = !this.fitsTwoLines(full);
+                this.measured = true;
                 return;
             }
 
@@ -3618,6 +3626,7 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
                 this.visibleCount = total;
                 this.visibleHtml = this.renderHtml(this.offices);
                 this.showToggle = false;
+                this.measured = true;
                 return;
             }
 
@@ -3675,6 +3684,7 @@ window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) 
             this.visibleCount = best;
             this.visibleHtml = this.renderHtml(this.offices.slice(0, best));
             this.showToggle = true;
+            this.measured = true;
         },
         toggle() {
             this.expanded = !this.expanded;
@@ -3695,24 +3705,39 @@ window.dcsTextClamp = function (text) {
         visibleText: '',
         showToggle: false,
         _ro: null,
+        _raf: 0,
+        _lastWidth: -1,
+        _lh: 0,
         init() {
             this.visibleText = this.fullText;
             this.showToggle = false;
+            if (this.fullText.length <= 48) {
+                return;
+            }
             this.$nextTick(() => {
                 this.sync();
-                if (typeof ResizeObserver !== 'undefined') {
-                    this._ro = new ResizeObserver(() => {
-                        if (!this.expanded) this.sync();
+                if (typeof ResizeObserver !== 'undefined' && this.$refs.view) {
+                    this._ro = new ResizeObserver((entries) => {
+                        if (this.expanded) return;
+                        const w = Math.round(entries[0]?.contentRect?.width || 0);
+                        if (w < 8 || w === this._lastWidth) return;
+                        if (this._raf) cancelAnimationFrame(this._raf);
+                        this._raf = requestAnimationFrame(() => {
+                            this._raf = 0;
+                            this.sync();
+                        });
                     });
-                    if (this.$refs.view) this._ro.observe(this.$refs.view);
+                    this._ro.observe(this.$refs.view);
                 }
             });
         },
         lineHeightPx() {
+            if (this._lh > 0) return this._lh;
             const view = this.$refs.view;
             if (!view) return 18;
             const lh = parseFloat(getComputedStyle(view).lineHeight);
-            return Number.isFinite(lh) && lh > 0 ? lh : 18;
+            this._lh = Number.isFinite(lh) && lh > 0 ? lh : 18;
+            return this._lh;
         },
         fitsTwoLines(value) {
             const measure = this.$refs.measure;
@@ -3720,6 +3745,7 @@ window.dcsTextClamp = function (text) {
             if (!measure || !view) return true;
             const width = view.clientWidth || view.offsetWidth;
             if (width < 8) return true;
+            this._lastWidth = Math.round(width);
             measure.style.width = width + 'px';
             measure.textContent = value;
             const maxH = (this.lineHeightPx() * 2) + 2;

@@ -5607,17 +5607,7 @@ function setStatus(root, text, type = 'loading', progress = null) {
     if (kind === 'loading') {
         el.innerHTML = '<span class="drr-compare-spinner" aria-hidden="true"></span>'
             + `<span class="drr-compare-status-text">${escapeAttr(text)}</span>`
-            + progressHtml
-            + '<button type="button" class="drr-compare-stop-btn" data-drr-stop-compare="1" title="Stop comparison">'
-            + '<i class="fa-solid fa-stop" aria-hidden="true"></i><span>Stop</span></button>';
-        if (!el.__drrStopBound) {
-            el.__drrStopBound = true;
-            el.addEventListener('click', (e) => {
-                if (!e.target.closest('[data-drr-stop-compare="1"]')) return;
-                e.preventDefault();
-                cancelPdfCompare(root, { silent: false });
-            });
-        }
+            + progressHtml;
     } else if (kind === 'error') {
         el.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>'
             + `<span class="drr-compare-status-text">${escapeAttr(text)}</span>`;

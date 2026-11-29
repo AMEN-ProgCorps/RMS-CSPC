@@ -13,6 +13,7 @@ Read-only view of your saved DRF (CSPC-F-DCC-06).
 
 ## Body
 - Form fields: Full read-only DRF fields, distribution chips, and signatories.
+- Batch DRF list: Shown with a `Batch · N DRFs` badge when submitted in Batch mode, listing each course's individual title, originator, and description. Print form prints all DRFs in the batch once unlocked.
 - Recurring from registered document: Card shown when the DRF was created as a recurring request.
 
 > [!TIP]

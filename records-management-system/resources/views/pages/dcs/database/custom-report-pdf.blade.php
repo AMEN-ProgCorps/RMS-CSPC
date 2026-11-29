@@ -1,3 +1,8 @@
+{{--
+  DCS PDF VIEW: Custom Database Report export
+  FILE: resources/views/pages/dcs/database/custom-report-pdf.blade.php
+  DEBUG: ReportHelper / Database custom report export
+--}}
 <!DOCTYPE html>
 <html lang="en">
 <head>

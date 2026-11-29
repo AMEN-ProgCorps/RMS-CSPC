@@ -7,6 +7,7 @@
 (function () {
     'use strict';
 
+    /** Escape HTML special characters for safe string interpolation. */
     function escapeHtml(s) {
         return String(s ?? '')
             .replace(/&/g, '&amp;')
@@ -15,10 +16,12 @@
             .replace(/"/g, '&quot;');
     }
 
+    /** Strip angle brackets from user-entered text before form submission. */
     function stripTags(s) {
         return String(s ?? '').replace(/[<>]/g, '');
     }
 
+    /** Normalize whitespace and strip tags from editable text inputs/textareas before submitting DRF/DCN forms. */
     function sanitizeFormFields(form) {
         if (!form) return;
         form.querySelectorAll('input, textarea').forEach(function (el) {
@@ -37,6 +40,7 @@
     // ── Source Unit (same behavior as Register createSourceUnitWidget) ──
     window.__sourceWidgets = window.__sourceWidgets || {};
 
+    /** Format an office's short chip label using either office_code or office_name. */
     function officeChipLabel(o, labelFormat) {
         const code = String(o.office_code || '').trim();
         if (labelFormat === 'code') {
@@ -45,6 +49,7 @@
         return String(o.office_name || '').trim();
     }
 
+    /** Build the escaped HTML label shown for an office inside the search dropdown. */
     function officeDropdownLabel(o, labelFormat) {
         const code = String(o.office_code || '').trim();
         const name = String(o.office_name || '').trim();
@@ -55,6 +60,7 @@
         return escapeHtml(name) + extra;
     }
 
+    /** Filter and rank offices by exact code, prefix code, prefix name, then alphabetical (capped at 40). */
     function filterOffices(list, q) {
         q = String(q || '').trim().toLowerCase();
         if (!q) return list.slice(0, 40);
@@ -82,6 +88,7 @@
         return matched.slice(0, 40);
     }
 
+    /** Render a removable office chip with code/name badge for inline-chip widgets. */
     function officeChipHtml(item, opts, offices) {
         const office = offices.find((o) => Number(o.office_id) === Number(item.id));
         const name = office ? String(office.office_name || '').trim() : '';
@@ -135,16 +142,22 @@
         );
     }
 
+    /**
+     * Instantiate a multi-select office picker widget (searchable dropdown, chips, hidden form inputs)
+     * and register its public API on `window.__sourceWidgets[opts.key]`.
+     */
     function createOfficeSourceWidget(opts) {
         const offices = Array.isArray(window.__ofiOffices) ? window.__ofiOffices : [];
         let selected = [];
         let panelOpen = false;
         let scrollResizeHandler = null;
 
+        /** Check whether an office ID is already in the selection list. */
         function isSelected(id) {
             return selected.some((i) => String(i.id) === String(id));
         }
 
+        /** Sync the comma-separated text input with current selections (for non-inline-chip mode). */
         function syncInputText(options) {
             const quiet = !!(options && options.quiet);
             const inputEl = document.getElementById(opts.inputId);
@@ -162,6 +175,7 @@
             } catch (_) { /* ignore */ }
         }
 
+        /** Render HTML markup for all currently selected office chips. */
         function renderChipList() {
             return selected
                 .map(function (item) {
@@ -184,6 +198,7 @@
                 .join('');
         }
 
+        /** Update all badge counters and panel headers displaying the selected office count. */
         function updateSelectedCount() {
             const n = selected.length;
             document.querySelectorAll('[data-ofi-selected-count="' + opts.key + '"]').forEach((countEl) => {
@@ -207,6 +222,7 @@
             }
         }
 
+        /** Rebuild hidden `<input>` elements (plus distribute CSV backup) inside the form for submission. */
         function writeHiddenInputs() {
             const form = document.getElementById('ofiDrfForm') || document.getElementById('ofiDcnForm');
             const widget = document.getElementById(opts.widgetId);
@@ -245,6 +261,7 @@
             }
         }
 
+        /** Re-render chips, hidden inputs, and counters; notifies `onSelectionChange` unless `quiet` is set. */
         function render(options) {
             const quiet = !!(options && options.quiet);
             writeHiddenInputs();
@@ -269,6 +286,7 @@
             }
         }
 
+        /** Extract the active search token from the input (full text or substring after the last comma). */
         function getCurrentQuery(input) {
             if (opts.inlineChips) {
                 return input.value.trim();
@@ -278,6 +296,7 @@
             return (lastComma === -1 ? raw : raw.slice(lastComma + 1)).trim();
         }
 
+        /** Return the results dropdown element, hoisting it to `document.body` for fixed positioning when using inline chips. */
         function ensureResultsDropdown() {
             const dropdown = document.getElementById(opts.resultsId);
             if (!dropdown || !opts.inlineChips) {
@@ -290,6 +309,7 @@
             return dropdown;
         }
 
+        /** Position the floating search dropdown directly beneath the input element. */
         function positionResultsDropdown(input, dropdown) {
             if (!opts.inlineChips || !input || !dropdown) {
                 return;
@@ -303,6 +323,7 @@
             dropdown.style.zIndex = '9999';
         }
 
+        /** Keep the floating search dropdown aligned with the input on window scroll or resize. */
         function bindResultsScroll(input) {
             if (!opts.inlineChips) {
                 return;
@@ -321,6 +342,7 @@
             window.addEventListener('resize', scrollResizeHandler);
         }
 
+        /** Filter unselected offices matching the current query and render the dropdown list. */
         function handleSearch(input) {
             const dropdown = ensureResultsDropdown() || document.getElementById(opts.resultsId);
             if (!dropdown) return;
@@ -359,6 +381,7 @@
             }
         }
 
+        /** Add an office by ID if it exists and is not already selected. */
         function addOffice(itemId) {
             const item = offices.find((o) => Number(o.office_id ?? o.id) === Number(itemId));
             if (!item || isSelected(itemId)) return;
@@ -370,6 +393,7 @@
             render();
         }
 
+        /** Select an office from the dropdown, clear inline query, hide results, and optionally keep focus. */
         function pick(itemId, pickOpts) {
             const quiet = !!(pickOpts && pickOpts.quiet);
             addOffice(itemId);
@@ -450,12 +474,14 @@
             return selected.map((s) => s.id);
         }
 
+        /** Remove a selected item by type and ID and re-render the widget. */
         function removeItem(type, id) {
             selected = selected.filter((i) => !(i.type === type && String(i.id) === String(id)));
             render();
             syncInputText();
         }
 
+        /** Anchor the floating selected-offices panel directly below the widget container. */
         function positionPanel(panelEl, anchorEl) {
             const rect = anchorEl.getBoundingClientRect();
             panelEl.style.position = 'fixed';
@@ -465,6 +491,7 @@
             panelEl.style.zIndex = 9500;
         }
 
+        /** Toggle visibility of the selected-offices popover panel. */
         function togglePanel(e) {
             if (e) e.stopPropagation();
             document.getElementById(opts.resultsId).style.display = 'none';
@@ -485,6 +512,7 @@
             }
         }
 
+        /** Close the selected-offices popover panel and detach its scroll/resize listeners. */
         function closePanel() {
             panelOpen = false;
             const chipsEl = opts.chipsId ? document.getElementById(opts.chipsId) : null;
@@ -523,6 +551,7 @@
             );
             if (exact) pick(exact.office_id);
         });
+        /** Place the caret at the end of the comma-separated input when focused. */
         function jumpCaretToEnd() {
             if (opts.inlineChips) return;
             // Only move the caret when the user is actually in this field — otherwise
@@ -614,6 +643,7 @@
         return api;
     }
 
+    /** Initialize all configured office source/distribution widgets and their quick-select cluster chips. */
     function initSourceWidgets() {
         const configs = Array.isArray(window.__ofiSourceConfigs) ? window.__ofiSourceConfigs : [];
         configs.forEach((cfg) => createOfficeSourceWidget(cfg));
@@ -680,6 +710,7 @@
     const revSearchCache = {};
     const revSearchTimers = {};
 
+    /** Build the `<td>` HTML template for a new DCN "Documents for Revision" table row. */
     function revisionRowCellsHTML() {
         return (
             '<td>' +
@@ -700,6 +731,7 @@
         );
     }
 
+    /** Return (or create on `document.body`) the fixed autocomplete dropdown for a revision search field. */
     function getOrCreateRevSearchDropdown(key) {
         let dd = document.getElementById('ofiRevSearch_' + key);
         if (!dd) {
@@ -711,6 +743,7 @@
         return dd;
     }
 
+    /** Position a fixed revision search dropdown directly below its target input. */
     function positionFixedDropdown(dd, input) {
         const r = input.getBoundingClientRect();
         dd.style.position = 'fixed';
@@ -720,22 +753,26 @@
         dd.style.zIndex = '9999';
     }
 
+    /** Hide a revision search dropdown by key. */
     function closeRevSearchDropdown(key) {
         const dd = document.getElementById('ofiRevSearch_' + key);
         if (dd) dd.style.display = 'none';
     }
 
+    /** Remove a revision search dropdown element from the DOM. */
     function removeRevSearchDropdown(key) {
         const dd = document.getElementById('ofiRevSearch_' + key);
         if (dd) dd.remove();
     }
 
+    /** Clean up both title and doc-no search dropdowns belonging to a removed table row. */
     function removeRevisionRowDropdowns(tr) {
         if (!tr.dataset.uid) return;
         removeRevSearchDropdown(tr.dataset.uid + '_title');
         removeRevSearchDropdown(tr.dataset.uid + '_no');
     }
 
+    /** Mark a revision table row as linked to a masterlist document and lock its metadata inputs. */
     function lockRevisionRowFields(row) {
         row.dataset.linked = 'true';
         const linked = row.querySelector('input[name="revisionLinked[]"]');
@@ -748,6 +785,7 @@
         });
     }
 
+    /** Render either a PDF view button or a dash placeholder in the row's scanned-copy cell. */
     function lockRevisionScannedCopyCell(row, scannedCopyUrl) {
         const cell = row.querySelector('.reg-rev-scan-cell, .ofi-rev-scan');
         if (!cell) return;
@@ -762,6 +800,7 @@
         }
     }
 
+    /** Fill a revision row's inputs from a masterlist document record and lock its fields. */
     function populateRevisionRowFromDoc(row, doc) {
         if (!row || !doc) return;
         const titleInput = row.querySelector('input[name="documentTitle[]"]');
@@ -793,6 +832,7 @@
         lockRevisionScannedCopyCell(row, doc.scanned_copy_url);
     }
 
+    /** Remove previously expanded history rows for `docNo` before repopulating from fresh revision data. */
     function clearLinkedRowsForDocument(tbody, docNo, exceptRow) {
         if (!tbody || !docNo) return;
         [...tbody.querySelectorAll('tr')].forEach((tr) => {
@@ -805,6 +845,7 @@
         });
     }
 
+    /** Prevent deletion of auto-populated historical revision rows by removing their delete button. */
     function lockRevisionHistoryRow(tr) {
         if (!tr) return;
         tr.dataset.historyLocked = 'true';
@@ -812,6 +853,7 @@
         if (btn) btn.remove();
     }
 
+    /** Populate the anchor row with the picked document and insert locked child rows for its revision history. */
     async function fillRevisionTableWithDocumentHistory(anchorRow, docs, options) {
         const tbody = document.getElementById('revisionTableBody');
         if (!tbody || !anchorRow || !docs.length) return;
@@ -870,6 +912,7 @@
         });
     };
 
+    /** Debounce `/dcs/api/documents/search` queries for DCN revision inputs, filtering out already-selected document numbers. */
     function handleRevisionSearchInput(input, key, field) {
         if (input.readOnly) return;
         clearTimeout(revSearchTimers[key]);
@@ -927,6 +970,7 @@
         }, 300);
     }
 
+    /** Attach input/focus search listeners once to a revision document number or title field. */
     function bindRevisionSearchInput(input, uid, field) {
         if (!input || input.dataset.searchBound) return;
         input.dataset.searchBound = 'true';
@@ -938,6 +982,7 @@
         });
     }
 
+    /** Assign a unique row ID and bind search autocomplete on both documentNo and documentTitle inputs. */
     function bindRevisionRowSearch(tr) {
         if (!tr.dataset.uid) tr.dataset.uid = String(++revisionRowUidCounter);
         const uid = tr.dataset.uid;
@@ -971,6 +1016,7 @@
         tr.remove();
     };
 
+    /** Bind autocomplete search on the initial row of the DCN revision table. */
     function initRevisionTable() {
         const tbody = document.getElementById('revisionTableBody');
         if (!tbody) return;
@@ -978,6 +1024,7 @@
         if (first) bindRevisionRowSearch(first);
     }
 
+    /** Populate and lock single-document DCN fields when a masterlist document is picked. */
     function populateDcnDocumentFields(doc) {
         if (!doc) return;
         const noInput = document.getElementById('dcnDocumentNo');
@@ -994,6 +1041,7 @@
         if (mlId) mlId.value = doc.masterlist_id || '';
     }
 
+    /** Bind autocomplete search on the standalone `#dcnDocumentNo` input if present. */
     function initDcnDocumentFields() {
         const noInput = document.getElementById('dcnDocumentNo');
         if (!noInput) return;

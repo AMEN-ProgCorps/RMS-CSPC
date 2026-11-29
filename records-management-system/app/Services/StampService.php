@@ -60,6 +60,9 @@ class StampService
     // CUSTOM STAMPS REGISTRY (persistent files + JSON manifest)
     // ──────────────────────────────────────────
 
+    /**
+     * Return (and ensure) the private directory storing uploaded custom stamp image files.
+     */
     private function customStampsDir(): string
     {
         $dir = storage_path('app/private/stamps/custom');
@@ -70,6 +73,9 @@ class StampService
         return $dir;
     }
 
+    /**
+     * Return the path to the legacy JSON manifest file for custom stamps (fallback when DB table is absent).
+     */
     private function customStampsManifestPath(): string
     {
         return $this->customStampsDir() . DIRECTORY_SEPARATOR . 'manifest.json';
@@ -225,6 +231,9 @@ class StampService
         return $items;
     }
 
+    /**
+     * JSON endpoint returning all built-in and custom stamps for the Stamping UI selector.
+     */
     public function listCustomStamps()
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('stamping');
@@ -235,6 +244,9 @@ class StampService
         ]);
     }
 
+    /**
+     * Validate and import a custom stamp image (PNG/JPG/WebP), converting WebP to PNG and computing aspect-preserving default mm dimensions.
+     */
     public function uploadCustomStamp(Request $request)
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('stamping');
@@ -356,6 +368,9 @@ class StampService
         ]);
     }
 
+    /**
+     * Remove a custom stamp from the registry and private storage without altering already-stamped PDFs.
+     */
     public function deleteCustomStamp(string $id)
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('stamping');
@@ -393,6 +408,9 @@ class StampService
         ]);
     }
 
+    /**
+     * Stream a custom stamp image file by ID for preview in the Stamping UI.
+     */
     public function serveCustomStampImage(string $id)
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('stamping');
@@ -476,6 +494,9 @@ class StampService
         return $cfg;
     }
 
+    /**
+     * Resolve a human-readable display label for a built-in, historical, or custom stamp ID.
+     */
     public function stampLabelFor(string $stampType): string
     {
         if (isset(self::STAMPS[$stampType]['label'])) {

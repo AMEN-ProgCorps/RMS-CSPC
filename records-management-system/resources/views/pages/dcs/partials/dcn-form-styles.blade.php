@@ -1,6 +1,7 @@
 {{--
-  Shared CSPC-F-DCC-01 Document Change Notice visual styles.
-  Used by the layout renderer (office_dcn theme) so canvas edits match the official look.
+  DCS PARTIAL: Shared CSPC-F-DCC-01 Document Change Notice visual styles
+  FILE: resources/views/pages/dcs/partials/dcn-form-styles.blade.php
+  DEBUG: Used by the layout renderer (office_dcn theme) so canvas edits match the official look.
 --}}
 <style>
     .dcn-theme {

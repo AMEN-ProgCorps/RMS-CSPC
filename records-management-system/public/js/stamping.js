@@ -1,3 +1,14 @@
+/**
+ * DCS ASSET: PDF Stamping modal controller
+ * FILE: public/js/stamping.js
+ * DEBUG: StampService (apply/download/restore/autoPlace/custom stamps); pages/dcs/stamping/index.blade.php
+ *
+ * Manages:
+ *  - PDF.js multi-page lazy rendering into #pageStack
+ *  - Per-page auto-placement detection (/dcs/stamp/auto-place) & preset corner/center placement
+ *  - Independent per-page drag-and-drop & live corner/slider resizing (40%–250%)
+ *  - Custom stamp image upload/delete registry & apply/download/restore actions
+ */
 document.addEventListener('DOMContentLoaded', function () {
 
     // ═══════════════════════════════════════════
@@ -77,6 +88,7 @@ document.addEventListener('DOMContentLoaded', function () {
             is_custom: false,
         }];
 
+    /** Look up a stamp definition by ID from `stampCatalog`, falling back to the first built-in stamp. */
     function getStampDef(id) {
         if (!id) return stampCatalog[0] || null;
         return stampCatalog.find(function (s) { return s.id === id; }) || stampCatalog[0] || null;
@@ -122,7 +134,6 @@ document.addEventListener('DOMContentLoaded', function () {
     let placementRequestId = 0;
     let dragState = null;
     let resizeState = null;
-    let importPreviewObjectUrl = null;
     let renderToken = 0;
     let pageObserver = null;
     let pageRenderQueue = [];
@@ -167,6 +178,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return prefix + ' (' + scanBaseName() + ')';
     }
 
+    /** Sanitize a string for use as a downloaded PDF filename. */
     function sanitizeDownloadName(name) {
         return String(name || 'REFERENCE (document)')
             .replace(/[\\/:*?"<>|]+/g, '-')
@@ -202,6 +214,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Pre-select the default Reference stamp pill when opening an unstamped file. */
     function selectDefaultStampType() {
         if (state.selectedFile && state.selectedFile.stamped) return;
         const pill = document.querySelector('.st-type-pill[data-type="reference"]')
@@ -311,6 +324,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Reset stamp configuration controls (type pills, auto-place, size slider, manual position) to defaults. */
     function resetConfigUI() {
         document.querySelectorAll('.st-type-pill').forEach(p => p.classList.remove('selected'));
         if (autoPlace) autoPlace.checked = true;
@@ -357,6 +371,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return base + (base.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(bust);
     }
 
+    /** Disconnect the page observer, flush render queues, and empty `#pageStack`. */
     function clearPageStack() {
         stopPageObserver();
         pageRenderQueue = [];
@@ -364,6 +379,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (pageStack) pageStack.innerHTML = '';
     }
 
+    /** Disconnect and release the IntersectionObserver watching lazy PDF page stages. */
     function stopPageObserver() {
         if (pageObserver) {
             pageObserver.disconnect();
@@ -371,19 +387,23 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Return all `.st-page-stage` DOM elements currently in the preview stack. */
     function allPageStages() {
         return pageStack ? Array.from(pageStack.querySelectorAll('.st-page-stage')) : [];
     }
 
+    /** Return all `.st-stamp-overlay` DOM elements across every rendered page stage. */
     function allOverlays() {
         return pageStack ? Array.from(pageStack.querySelectorAll('.st-stamp-overlay')) : [];
     }
 
+    /** Return the page-1 stamp overlay element (or null if none exist). */
     function primaryOverlay() {
         var overlays = allOverlays();
         return overlays.length ? overlays[0] : null;
     }
 
+    /** Hide every stamp overlay and clear active dragging state. */
     function hideAllOverlays() {
         allOverlays().forEach(function (ov) {
             ov.style.display = 'none';
@@ -395,26 +415,31 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Clone a fresh `.st-stamp-overlay` node from `#stampOverlayTpl`. */
     function cloneStampOverlay() {
         if (!stampOverlayTpl || !stampOverlayTpl.content) return null;
         return stampOverlayTpl.content.firstElementChild.cloneNode(true);
     }
 
+    /** Re-paint stamp overlay coordinates and visual content across all rendered pages. */
     function syncStampOnStages() {
         if (!state.stampType) return;
         paintAllPageOverlays();
         renderOverlayContent();
     }
 
+    /** Compute the PDF.js CSS scale factor so a page fits inside `#previewScroll`. */
     function previewFitScale(pageWidthPts) {
         const scrollW = (previewScroll && previewScroll.clientWidth) ? previewScroll.clientWidth - 32 : 700;
         return Math.max(0.45, Math.min(PREVIEW_MAX_SCALE, scrollW / Math.max(1, pageWidthPts)));
     }
 
+    /** Cap canvas device-pixel-ratio at `PREVIEW_MAX_DPR` to keep rendering sharp without excessive memory. */
     function previewOutputScale() {
         return Math.min(window.devicePixelRatio || 1, PREVIEW_MAX_DPR);
     }
 
+    /** Load the selected PDF via PDF.js, create page stages, and start lazy rendering + auto-placement. */
     function loadPreview(cacheBust) {
         if (!state.selectedFile) return;
 
@@ -478,6 +503,7 @@ document.addEventListener('DOMContentLoaded', function () {
             });
     }
 
+    /** Hide the PDF.js canvas stack and show the fallback "Open PDF in new tab" card when preview fails. */
     function showFallbackPreview(url) {
         if (previewScroll) previewScroll.style.display = 'none';
         if (previewFallback) previewFallback.style.display = 'flex';
@@ -518,6 +544,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Create a sized placeholder stage element (canvas + cloned stamp overlay) for a single PDF page. */
     function createPageStage(pageNo, total, cssW, cssH) {
         const stage = document.createElement('div');
         stage.className = 'st-page-stage is-pending';
@@ -549,6 +576,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return stage;
     }
 
+    /** Observe page stages in `#previewScroll` and enqueue visible/nearby pages for PDF.js rendering. */
     function startPageObserver(token) {
         stopPageObserver();
         if (!previewScroll || !window.IntersectionObserver) {
@@ -579,6 +607,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Queue a PDF page for rendering (skipping already-queued/ready pages); urgent jobs jump to the front. */
     function enqueuePageRender(pageNo, token, urgent) {
         const stage = pageStack && pageStack.querySelector('.st-page-stage[data-page="' + pageNo + '"]');
         if (!stage) return Promise.resolve();
@@ -599,6 +628,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return stage._renderPromise;
     }
 
+    /** Drain `pageRenderQueue` up to `PAGE_RENDER_CONCURRENCY` concurrent PDF.js renders. */
     function pumpPageRenderQueue() {
         while (pageRenderActive < PAGE_RENDER_CONCURRENCY && pageRenderQueue.length) {
             const job = pageRenderQueue.shift();
@@ -625,6 +655,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Resolve the deferred render promise attached to a page stage once rendering finishes or aborts. */
     function finishStageRender(stage) {
         if (!stage) return;
         if (typeof stage._resolveRender === 'function') {
@@ -633,6 +664,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Render a single PDF.js page into its canvas stage, then trigger overlay sync and auto-placement. */
     function renderPageIntoStage(pageNo, stage, token) {
         if (!state.pdfDoc || !stage) return Promise.resolve();
         if (token != null && token !== renderToken) return Promise.resolve();
@@ -687,6 +719,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Update the `#pageIndicator` badge with the current PDF page count. */
     function updatePageNav() {
         if (!pageIndicator) return;
         var count = Math.max(1, state.pageCount || 1);
@@ -707,6 +740,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return 16;
     }
 
+    /** Compute the stamp's height as a percentage of the page height in millimeters. */
     function stampHeightPct() {
         if (state.pageHeightMm && state.stampHeightMm) {
             return (state.stampHeightMm / state.pageHeightMm) * 100;
@@ -725,6 +759,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return stage;
     }
 
+    /** Convert a named preset position (top-left, center, bottom-right, etc.) to percentage `{x, y}` coordinates. */
     function presetPercents(pos) {
         const w = stampWidthPct();
         const h = stampHeightPct();
@@ -747,6 +782,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return presetPercents('middle-right');
     }
 
+    /** Clamp and store percentage placement `{x, y, mode}` for a specific page number. */
     function setPagePlacement(pageNo, xPct, yPct, mode) {
         const w = stampWidthPct();
         const h = stampHeightPct();
@@ -767,6 +803,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return state.pagePlacements[key];
     }
 
+    /** Apply the same `{xPct, yPct, mode}` placement across all target pages (all pages or page 1 only). */
     function seedPlacementsForAllPages(xPct, yPct, mode) {
         const total = Math.max(1, state.pageCount || 1);
         const targetPages = state.allPages ? total : 1;
@@ -782,6 +819,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Apply CSS `left`, `top`, and `width` percentages to a single page's stamp overlay element. */
     function paintOverlayAt(ov, pageNo, placement) {
         if (!ov || !placement) return;
         const w = stampWidthPct();
@@ -816,6 +854,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Position and toggle visibility of stamp overlays across every page stage according to `state.pagePlacements`. */
     function paintAllPageOverlays() {
         const overlays = allOverlays();
         if (!overlays.length) return;
@@ -871,6 +910,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (mode === 'custom' && positionLabel) positionLabel.textContent = 'Custom (per page)';
     }
 
+    /** Place the stamp at a preset corner/center across all target pages and repaint overlays. */
     function placePresetOnPage(pos) {
         const p = presetPercents(pos);
         // Preset resets all page placements to the same corner.
@@ -878,6 +918,7 @@ document.addEventListener('DOMContentLoaded', function () {
         placeOnPage(p.x, p.y, p.w, pos);
     }
 
+    /** Update page and stamp physical dimensions (mm) from the server's auto-placement response. */
     function applyAutoPlacementMetrics(data) {
         if (!data) return;
         if (Math.abs((state.stampScale || 1) - 1) < 0.001) {
@@ -910,6 +951,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (positionLabel) positionLabel.textContent = 'Auto (per page)';
     }
 
+    /** Invalidate in-flight auto-placement requests and clear the pending page queue. */
     function resetAutoPlaceQueue() {
         autoPlaceSession++;
         autoPlaceQueue = [];
@@ -918,12 +960,7 @@ document.addEventListener('DOMContentLoaded', function () {
         autoPlaceDone = {};
     }
 
-    function hasCustomPagePlacement() {
-        return Object.keys(state.pagePlacements).some(function (key) {
-            return state.pagePlacements[key] && state.pagePlacements[key].mode === 'custom';
-        });
-    }
-
+    /** Toggle the "Finding empty area…" spinner badge on a specific page's overlay. */
     function setPageDetecting(pageNo, detecting) {
         const stage = pageStack && pageStack.querySelector('.st-page-stage[data-page="' + pageNo + '"]');
         const ov = stage && stage.querySelector('.st-stamp-overlay');
@@ -934,6 +971,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (detecting && auto) auto.style.display = 'none';
     }
 
+    /** Enqueue a page for server-side empty-area auto-placement detection unless already placed or overridden. */
     function queueAutoPlaceForPage(pageNo) {
         if (!state.selectedFile || !state.stampType || state.position !== 'auto') return;
         if (!state.allPages && pageNo !== 1) return;
@@ -948,6 +986,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pumpAutoPlaceQueue();
     }
 
+    /** Enqueue auto-placement for all pages that have already finished rendering in PDF.js. */
     function queueAutoPlaceForRenderedPages() {
         allPageStages().forEach(function (stage) {
             if (stage.dataset.renderState !== 'ready') return;
@@ -955,6 +994,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Drain `autoPlaceQueue` up to `AUTO_PLACE_CONCURRENCY` concurrent `/dcs/stamp/auto-place` requests. */
     function pumpAutoPlaceQueue() {
         while (autoPlaceActive < AUTO_PLACE_CONCURRENCY && autoPlaceQueue.length) {
             const pageNo = autoPlaceQueue.shift();
@@ -975,6 +1015,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Call `/dcs/stamp/auto-place` for one page and apply the returned empty-area coordinates to its overlay. */
     function requestAutoPlaceForPage(pageNo) {
         const session = autoPlaceSession;
         setPageDetecting(pageNo, true);
@@ -1042,6 +1083,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Sync `state.placementPending` based on whether page 1 is still awaiting auto-placement. */
     function refreshAutoPlacePending() {
         if (state.position !== 'auto') {
             setPlacementPending(false);
@@ -1053,13 +1095,15 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Clamp a numeric percentage into `[0, 100]`. */
     function clampPct(v) {
         return Math.max(0, Math.min(100, v));
     }
 
+    /** Measure an overlay's current CSS position relative to its parent `.st-page-stage` as `{x, y}` percentages. */
     function measureOverlayPercents(overlay) {
-        const stage = overlay && overlay.closest('.st-page-stage');
-        if (!overlay || !stage || overlay.style.display === 'none') return null;
+        const stage = overlay.closest('.st-page-stage');
+        if (!stage || overlay.style.display === 'none') return null;
         const pageEl = pageContentEl(stage);
         const boxEl = overlay.querySelector('.st-stamp-box') || overlay;
         const pageRect = pageEl.getBoundingClientRect();
@@ -1109,18 +1153,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return rows;
     }
 
-    /** Legacy single-point capture (page 1 / active). */
-    function captureStampPagePercents() {
-        const rows = captureAllPagePositions();
-        if (!rows.length) return null;
-        const first = rows[0];
-        return {
-            x_pct: first.x_pct,
-            y_pct: first.y_pct,
-            width_pct: state.widthPct || stampWidthPct(),
-        };
-    }
-
+    /** Start pointer-drag repositioning for a single page's stamp overlay. */
     function beginStampDrag(overlay, clientX, clientY) {
         if (!overlay || overlay.style.display === 'none') return;
         const stage = overlay.closest('.st-page-stage');
@@ -1144,6 +1177,7 @@ document.addEventListener('DOMContentLoaded', function () {
         overlay.classList.add('is-dragging');
     }
 
+    /** Update the dragged overlay's coordinates within its page bounds and mark that page as custom-placed. */
     function moveStampDrag(clientX, clientY) {
         if (!dragState) return;
 
@@ -1179,6 +1213,7 @@ document.addEventListener('DOMContentLoaded', function () {
         dragState = null;
     }
 
+    /** Sync the Stamp Size range slider and millimeter readout with `state.stampScale`. */
     function syncStampSizeUI() {
         var pct = Math.round((state.stampScale || 1) * 100);
         if (stampSizeSlider) {
@@ -1192,6 +1227,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Apply a new stamp scale factor (0.4–2.5), recalculate mm dimensions, and repaint all overlays. */
     function applyStampScale(scale) {
         var baseW = Math.max(1, state.stampBaseWidthMm || 36);
         var baseH = Math.max(1, state.stampBaseHeightMm || 13);
@@ -1217,6 +1253,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Start corner-handle drag resizing on a stamp overlay. */
     function beginStampResize(handle, clientX, clientY) {
         var overlay = handle && handle.closest('.st-stamp-overlay');
         if (!overlay || overlay.style.display === 'none') return;
@@ -1238,6 +1275,7 @@ document.addEventListener('DOMContentLoaded', function () {
         overlay.classList.add('is-resizing');
     }
 
+    /** Convert horizontal pointer delta during corner resize into a new stamp scale factor. */
     function moveStampResize(clientX) {
         if (!resizeState) return;
         var dx = clientX - resizeState.startX;
@@ -1246,6 +1284,7 @@ document.addEventListener('DOMContentLoaded', function () {
         applyStampScale(resizeState.startScale * ratio);
     }
 
+    /** Finish corner-handle resizing and clear active resize state. */
     function endStampResize() {
         if (!resizeState) return;
         if (resizeState.overlay) resizeState.overlay.classList.remove('is-resizing');
@@ -1303,6 +1342,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Toggle `state.placementPending` and refresh action button readiness. */
     function setPlacementPending(pending) {
         state.placementPending = !!pending;
         // Only page 1 drives the Apply lock; other pages detect in the background.
@@ -1310,6 +1350,7 @@ document.addEventListener('DOMContentLoaded', function () {
         checkReady();
     }
 
+    /** Debounce auto-placement detection for page 1 and all rendered pages. */
     function fetchStampPlacement() {
         if (!state.selectedFile || !state.stampType || state.position !== 'auto') return;
 
@@ -1379,6 +1420,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Activate a stamp type by ID, update its base mm dimensions, refresh overlays, and re-run auto-placement if enabled. */
     function selectStampById(stampId) {
         var def = getStampDef(stampId);
         if (!def) return;
@@ -1416,15 +1458,12 @@ document.addEventListener('DOMContentLoaded', function () {
         checkReady();
     }
 
+    /** Clear the custom-stamp upload form inputs and hide its image preview. */
     function resetImportStampForm() {
         if (importStampLabel) importStampLabel.value = '';
         if (importStampFile) importStampFile.value = '';
         if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'none';
-        if (importStampPreviewImg) importStampPreviewImg.src = '';
-        if (importPreviewObjectUrl) {
-            URL.revokeObjectURL(importPreviewObjectUrl);
-            importPreviewObjectUrl = null;
-        }
+        if (importStampPreviewImg) importStampPreviewImg.removeAttribute('src');
     }
 
     if (toggleImportStampBtn && importStampBox) {
@@ -1448,19 +1487,39 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     if (importStampFile) {
+        var ALLOWED_STAMP_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
         importStampFile.addEventListener('change', function () {
             var file = this.files && this.files[0];
-            if (importPreviewObjectUrl) {
-                URL.revokeObjectURL(importPreviewObjectUrl);
-                importPreviewObjectUrl = null;
-            }
             if (!file) {
                 if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'none';
+                if (importStampPreviewImg) importStampPreviewImg.removeAttribute('src');
                 return;
             }
-            importPreviewObjectUrl = URL.createObjectURL(file);
-            if (importStampPreviewImg) importStampPreviewImg.src = importPreviewObjectUrl;
-            if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'flex';
+            if (ALLOWED_STAMP_MIMES.indexOf(String(file.type || '').toLowerCase()) === -1) {
+                this.value = '';
+                if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'none';
+                if (importStampPreviewImg) importStampPreviewImg.removeAttribute('src');
+                showToast('Please select a PNG, JPG, or WebP image.', 'error');
+                return;
+            }
+            if (typeof window.createImageBitmap === 'function') {
+                window.createImageBitmap(file).then(function (bitmap) {
+                    var canvas = document.createElement('canvas');
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                    var ctx = canvas.getContext('2d');
+                    if (ctx) {
+                        ctx.drawImage(bitmap, 0, 0);
+                        if (importStampPreviewImg) importStampPreviewImg.src = canvas.toDataURL('image/png');
+                        if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'flex';
+                    }
+                    if (typeof bitmap.close === 'function') bitmap.close();
+                }).catch(function () {
+                    if (importStampPreviewWrap) importStampPreviewWrap.style.display = 'none';
+                    if (importStampPreviewImg) importStampPreviewImg.removeAttribute('src');
+                    showToast('Could not preview that image. Please choose a valid PNG, JPG, or WebP file.', 'error');
+                });
+            }
             if (importStampLabel && !importStampLabel.value.trim()) {
                 var guessed = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
                 importStampLabel.value = guessed.slice(0, 60);
@@ -1549,6 +1608,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Open the confirmation dialog for deleting a custom imported stamp. */
     function openDeleteCustomStampModal(delId) {
         var delDef = getStampDef(delId);
         pendingDeleteCustomStampId = delId;
@@ -1560,6 +1620,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Close the custom-stamp delete confirmation dialog unless a delete request is in progress. */
     function closeDeleteCustomStampModal() {
         if (deleteCustomStampConfirm && deleteCustomStampConfirm.classList.contains('is-loading')) return;
         pendingDeleteCustomStampId = null;
@@ -1689,6 +1750,7 @@ document.addEventListener('DOMContentLoaded', function () {
         reference: { title: 'REFERENCE', color: '#b03030', sub: '', image: true },
     };
 
+    /** Refresh all page overlays based on the active stamp type and placement mode (auto vs. manual preset). */
     function updateOverlay() {
         if (!state.stampType) {
             hideAllOverlays();
@@ -1710,6 +1772,7 @@ document.addEventListener('DOMContentLoaded', function () {
         placePresetOnPage(state.position);
     }
 
+    /** Populate every overlay's artwork image/title and "All pages" vs. "Page 1" badge for the selected stamp. */
     function renderOverlayContent() {
         if (!state.stampType) return;
 
@@ -1760,6 +1823,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    /** Return true when a stamp is selected, page-1 placement is resolved, and the preview is ready to apply. */
     function previewPlacementReady() {
         if (!state.stampType) return false;
         if (state.placementPending) return false;
@@ -1771,6 +1835,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return true;
     }
 
+    /** Enable/disable and toggle visibility of Apply, Download Copy, and Remove Stamp buttons based on file & placement state. */
     function syncStampActions() {
         var stamped = !!(state.selectedFile && state.selectedFile.stamped);
         if (applyBtn) {
@@ -1800,10 +1865,12 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    /** Shorthand alias that re-evaluates Apply/Download/Remove button states. */
     function checkReady() {
         syncStampActions();
     }
 
+    /** Close the stamping modal, cancel active PDF renders and auto-placement queues, and release PDF.js state. */
     function hideStampModal() {
         stampModal.style.display = 'none';
         state.pdfDoc = null;
@@ -2125,6 +2192,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
+    /** Display a DCS toast notification via `window.dcsShowToast`. */
     function showToast(message, type) {
         if (window.dcsShowToast) {
             window.dcsShowToast(message, type || 'success');

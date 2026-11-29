@@ -39,6 +39,11 @@ class DcsPrintTemplateHelper
         return self::get($key);
     }
 
+    /**
+     * Return all supported print template keys from defaultSeeds().
+     *
+     * @return list<string>
+     */
     public static function templateKeys(): array
     {
         return array_keys(self::defaultSeeds());
@@ -102,6 +107,9 @@ class DcsPrintTemplateHelper
         return $row;
     }
 
+    /**
+     * Resolve the published print template for a given report subtype key (defaults to masterlist_internal_docs).
+     */
     public static function forReportSub(?string $sub): object
     {
         $map = [
@@ -117,6 +125,9 @@ class DcsPrintTemplateHelper
         return self::get($map[$sub ?? ''] ?? 'masterlist_internal_docs');
     }
 
+    /**
+     * Extract header/footer institution identity variables and logo URL from a template object for Blade rendering.
+     */
     public static function identityVars(object $tpl): array
     {
         return [
@@ -133,6 +144,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Resolve the template logo as a public storage URL, base64 data URI, or default CSPC logo fallback.
+     */
     public static function logoUrl(object $tpl): string
     {
         $path = trim((string) ($tpl->logo_path ?? ''));
@@ -419,6 +433,9 @@ class DcsPrintTemplateHelper
         return is_array($seed) ? array_values($seed) : [];
     }
 
+    /**
+     * Decode and normalize a template's layout_json into a flat list of positioned canvas blocks.
+     */
     public static function layoutBlocks(object $tpl): array
     {
         $layout = $tpl->layout_json ?? null;
@@ -457,6 +474,9 @@ class DcsPrintTemplateHelper
         return array_values($normalized);
     }
 
+    /**
+     * Normalize a canvas block section name to 'header', 'body', or 'footer' (inferring from Y coordinate if omitted).
+     */
     public static function normalizeSection(mixed $section, float $y = 0.0): string
     {
         $section = strtolower(trim((string) $section));
@@ -810,6 +830,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Resolve a template's page size, orientation, and inch dimensions (falling back to default seed specs).
+     */
     public static function pageSpec(object $tpl): array
     {
         $page = $tpl->page_json ?? null;
@@ -830,6 +853,9 @@ class DcsPrintTemplateHelper
         return $resolved;
     }
 
+    /**
+     * Resolve a field binding key against a data dictionary, joining array values with commas.
+     */
     public static function resolveBind(array $values, ?string $bind): string
     {
         $bind = trim((string) $bind);
@@ -963,6 +989,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Parse and format a date value for print layout bindings, returning the raw trimmed string if unparseable.
+     */
     private static function formatLayoutDate(mixed $value, string $format = 'F d, Y'): string
     {
         if ($value === null || $value === '') {
@@ -1465,6 +1494,9 @@ class DcsPrintTemplateHelper
             ->all();
     }
 
+    /**
+     * Fetch a saved template revision by ID with its JSON columns decoded, or null if not found.
+     */
     public static function findRevision(int $id): ?object
     {
         if ($id < 1 || ! Schema::hasTable(self::REVISIONS_TABLE)) {
@@ -1879,6 +1911,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Decode JSON columns on a raw dcs_print_form_templates DB row in place.
+     */
     private static function normalizeRow(object $row): object
     {
         foreach (['layout_json', 'columns_json', 'page_json', 'live_json', 'live_json_previous'] as $jsonCol) {
@@ -2135,6 +2170,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Lazy-load all print template rows into the per-request in-memory cache.
+     */
     private static function warmCache(): void
     {
         if (self::$cache !== null) {
@@ -2152,6 +2190,9 @@ class DcsPrintTemplateHelper
         }
     }
 
+    /**
+     * Shallow-clone a cached template object so callers cannot mutate the shared cache entry.
+     */
     private static function cloneTpl(object $row): object
     {
         return clone $row;
@@ -2225,6 +2266,9 @@ class DcsPrintTemplateHelper
         ];
     }
 
+    /**
+     * Safely decode a JSON string or pass through an existing array; returns null on empty/invalid JSON.
+     */
     private static function decodeJsonField(mixed $value): mixed
     {
         if (is_array($value)) {
@@ -2238,6 +2282,9 @@ class DcsPrintTemplateHelper
         return json_last_error() === JSON_ERROR_NONE ? $decoded : null;
     }
 
+    /**
+     * Encode a value to canonical unescaped JSON for snapshot comparison and persistence.
+     */
     private static function canonicalJson(mixed $value): string
     {
         return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';

@@ -1,3 +1,8 @@
+{{--
+  DCS PAGE: Office Intake batch DRF print preview
+  FILE: resources/views/pages/dcs/office/drf-batch-preview.blade.php
+  DEBUG: OfficeIntakeHelper::previewBatchDrf; DcsPrintTemplateHelper
+--}}
 <!DOCTYPE html>
 <html lang="en">
 <head>

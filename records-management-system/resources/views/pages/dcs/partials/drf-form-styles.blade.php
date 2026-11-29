@@ -1,6 +1,7 @@
 {{--
-  Shared CSPC-F-DCC-06 Document Request Form visual styles.
-  Used by drf-print and the layout renderer (office_drf theme).
+  DCS PARTIAL: Shared CSPC-F-DCC-06 Document Request Form visual styles
+  FILE: resources/views/pages/dcs/partials/drf-form-styles.blade.php
+  DEBUG: Used by drf-print and the layout renderer (office_drf theme).
 --}}
 <style>
     .drf-theme {

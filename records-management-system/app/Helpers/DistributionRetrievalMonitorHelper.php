@@ -1465,6 +1465,9 @@ class DistributionRetrievalMonitorHelper
     // SECTION: STATUS, CLOSING, FILTERING, SUMMARY
     // =====================================================================
 
+    /**
+     * Compute the canonical per-office distribution/retrieval status key from lifecycle flags.
+     */
     private static function officeStatus(
         bool $distributed,
         bool $received,
@@ -1492,6 +1495,9 @@ class DistributionRetrievalMonitorHelper
         return $received ? 'received' : 'awaiting';
     }
 
+    /**
+     * Map an internal office status key to a short badge label for tables/cards.
+     */
     public static function statusShort(string $status): string
     {
         return match ($status) {
@@ -1505,6 +1511,9 @@ class DistributionRetrievalMonitorHelper
         };
     }
 
+    /**
+     * Map an internal office status key to a descriptive tooltip/status sentence.
+     */
     public static function statusLabel(string $status): string
     {
         return match ($status) {
@@ -1637,6 +1646,12 @@ class DistributionRetrievalMonitorHelper
         return $summary;
     }
 
+    /**
+     * Resolve full display names keyed by account ID for office_received_by, distributed_by, and retrieved_by columns.
+     *
+     * @param  array<int, object>  $rows
+     * @return array<int, string>
+     */
     private static function accountDisplayNames(array $rows): array
     {
         $ids = [];
@@ -1661,6 +1676,9 @@ class DistributionRetrievalMonitorHelper
         return $names;
     }
 
+    /**
+     * Return the document type name from a joined row, falling back to req_type_name or 'Unclassified'.
+     */
     private static function typeName(object $row): string
     {
         $name = trim((string) ($row->doc_type_name ?? ''));
@@ -1671,6 +1689,9 @@ class DistributionRetrievalMonitorHelper
         return $name !== '' ? $name : 'Unclassified';
     }
 
+    /**
+     * Interpret mixed DB boolean/flag values (bool, 't'/'f', '1'/'0', 'yes'/'no') as a strict boolean.
+     */
     private static function isEnabled(mixed $value): bool
     {
         if (is_bool($value)) {
@@ -1680,6 +1701,9 @@ class DistributionRetrievalMonitorHelper
         return ! in_array(strtolower(trim((string) $value)), ['', '0', 'f', 'false', 'no'], true);
     }
 
+    /**
+     * Normalize a date-like value to Y-m-d for lexicographic sorting; returns empty string if invalid.
+     */
     private static function sortDate(mixed $value): string
     {
         $value = trim((string) $value);
@@ -1693,6 +1717,9 @@ class DistributionRetrievalMonitorHelper
         }
     }
 
+    /**
+     * Format a date-like value using RegisterQueryHelper::formatSmartDate(), returning '' on invalid input.
+     */
     private static function formatDate(mixed $value): string
     {
         $value = trim((string) $value);
@@ -1706,6 +1733,9 @@ class DistributionRetrievalMonitorHelper
         }
     }
 
+    /**
+     * Format a timestamp in Asia/Manila timezone ('M d, Y g:i A'), returning '' on invalid input.
+     */
     private static function formatDateTime(mixed $value): string
     {
         $value = trim((string) $value);

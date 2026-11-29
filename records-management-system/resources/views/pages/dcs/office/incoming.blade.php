@@ -98,7 +98,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $pending = OfficeIntakeHelper::officeIncomingAttentionTotal();
 
         $this->dispatch('office-incoming-count', count: $pending);
-        $this->dispatch('dcs-toast', message: $result['message'], type: $result['ok'] ? 'success' : 'error');
+        if (empty($result['ok'])) {
+            $this->dispatch('dcs-toast', message: $result['message'], type: 'error');
+        }
     }
 
     /**
@@ -163,15 +165,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
-        @if(session('success'))
-            <div class="ofi-alert ok">{{ session('success') }}</div>
-        @endif
-        @if(session('error'))
-            <div class="ofi-alert err">{{ session('error') }}</div>
-        @endif
-        @if(session('info'))
-            <div class="ofi-alert">{{ session('info') }}</div>
-        @endif
         @if(collect($rows->items())->contains(fn ($row) => !empty($row['appraisal_url']) || !empty($row['awaiting_appraisal'])))
             <div class="ofi-alert">Received documents stay on Incoming until Appraisal is finished for your office.</div>
         @endif
@@ -208,8 +201,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'placeholder' => 'Search by document no. or title…',
         ])
 
-        <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">
-            <div class="dcs-loading-overlay" wire:loading.flex wire:target="selectType,search,markReceived,previousPage,nextPage,gotoPage">
+        <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading" wire:target="selectType,search,previousPage,nextPage,gotoPage">
+            <div class="dcs-loading-overlay" wire:loading.flex wire:target="selectType,search,previousPage,nextPage,gotoPage">
                 <div class="dcs-loading-spinner" aria-hidden="true"></div>
                 <h4>Loading incoming…</h4>
                 <p>Fetching documents awaiting receipt.</p>
@@ -264,12 +257,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 wire:loading.attr="disabled"
                                                 wire:target="markReceived({{ (int) $row['request_id'] }})"
                                             >
-                                                <span wire:loading.remove wire:target="markReceived({{ (int) $row['request_id'] }})">
-                                                    Mark as received
-                                                </span>
-                                                <span wire:loading wire:target="markReceived({{ (int) $row['request_id'] }})">
-                                                    Receiving…
-                                                </span>
+                                                Mark as received
                                             </button>
                                         @else
                                             —

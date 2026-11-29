@@ -1,0 +1,122 @@
+{{--
+  DCS WIDGET: Admin dashboard Distribution & Retrieval (isolated Volt component)
+  FILE: resources/views/pages/dcs/partials/admin-dashboard/distribution-retrieval-widget.blade.php
+--}}
+<?php
+
+use App\Helpers\DistributionRetrievalMonitorHelper;
+use App\Helpers\RegisterQueryHelper;
+use Livewire\Volt\Component;
+
+new class extends Component {
+    public ?int $openId = null;
+
+    public string $actionDate = '';
+
+    public function showRevision(int $requestId): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $this->openId = $requestId > 0 ? $requestId : null;
+        if ($this->actionDate === '') {
+            $this->actionDate = now('Asia/Manila')->format('Y-m-d');
+        }
+    }
+
+    public function closeRevision(): void
+    {
+        $this->openId = null;
+    }
+
+    /** @param  list<int>  $officeIds */
+    public function markDistributedBatch(int $requestId, array $officeIds, ?string $date = null): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $dateToUse = trim((string) ($date ?: $this->actionDate));
+        $res = DistributionRetrievalMonitorHelper::markOfficesDistributed(
+            $requestId,
+            $officeIds,
+            $dateToUse !== '' ? $dateToUse : null,
+            (int) (auth()->id() ?? 0)
+        );
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
+    /**
+     * @param  list<int>  $oldRequestIds
+     * @param  list<int>  $officeIds
+     */
+    public function markRetrievedBatch(int $leadRequestId, array $oldRequestIds, array $officeIds, ?string $date = null): void
+    {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        $dateToUse = trim((string) ($date ?: $this->actionDate));
+        $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
+            $leadRequestId,
+            $oldRequestIds,
+            $officeIds,
+            true,
+            $dateToUse !== '' ? $dateToUse : null,
+            (int) (auth()->id() ?? 0)
+        );
+        if (empty($res['ok'])) {
+            $this->dispatch('dcs-toast', message: $res['message'], type: 'error');
+        }
+    }
+
+    public function with(): array
+    {
+        // Single monitor pass for both the 6-card dashboard grid and the open modal.
+        $mon = DistributionRetrievalMonitorHelper::monitor('', 'all', false);
+        $dashDistRet = DistributionRetrievalMonitorHelper::dashboardSnapshot(6, $mon);
+
+        $openDrtCard = null;
+        if ($this->openId) {
+            $findCard = static function (array $families, int $targetId): ?array {
+                foreach ($families as $fam) {
+                    if (empty($fam['revisions'])) {
+                        continue;
+                    }
+                    $lead = $fam['revisions'][0];
+                    if ((int) ($lead['request_id'] ?? 0) === $targetId) {
+                        return [
+                            'lead' => $lead,
+                            'revisions' => $fam['revisions'],
+                            'is_completed' => ! empty($fam['is_completed']),
+                            'old_copy_total' => (int) ($fam['old_copy_total'] ?? 0),
+                            'old_copy_retrieved' => (int) ($fam['old_copy_retrieved'] ?? 0),
+                            'old_copy_pending' => (int) ($fam['old_copy_pending'] ?? 0),
+                        ];
+                    }
+                }
+
+                return null;
+            };
+
+            $openDrtCard = $findCard($mon['families'] ?? [], (int) $this->openId);
+            // Only query completed docs if the open doc just became 100% completed
+            if ($openDrtCard === null) {
+                $monAll = DistributionRetrievalMonitorHelper::monitor('', 'all', true);
+                $openDrtCard = $findCard($monAll['families'] ?? [], (int) $this->openId);
+            }
+            if ($openDrtCard === null) {
+                $this->openId = null;
+            }
+        }
+
+        return [
+            'dashDistRet' => $dashDistRet,
+            'openDrtCard' => $openDrtCard,
+        ];
+    }
+}; ?>
+
+<div @if(empty($openDrtCard)) wire:poll.4s.visible @endif>
+    @include('pages.dcs.partials.admin-dashboard.distribution-retrieval', [
+        'dashDistRet' => $dashDistRet,
+    ])
+    @include('pages.dcs.monitoring._drt-modal', [
+        'openCard' => $openDrtCard,
+        'actionDate' => $actionDate,
+    ])
+</div>

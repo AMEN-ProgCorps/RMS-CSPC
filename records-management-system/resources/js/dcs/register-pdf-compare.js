@@ -7,6 +7,11 @@
 import { runPdfCompare, buildCompareCacheKey } from './pdf-compare.js';
 import { hashFile, hashString } from './pdf-compare-cache.js';
 
+/**
+ * Strip transient query parameters (preserving `path`) to produce a stable URL string for cache hashing.
+ * @param {string} url
+ * @returns {string}
+ */
 function stableUrlForHash(url) {
     try {
         const u = new URL(url, window.location.origin);
@@ -20,6 +25,13 @@ function stableUrlForHash(url) {
     }
 }
 
+/**
+ * Trigger side-by-side PDF comparison inside the Document Registration modal,
+ * hashing the previous PDF path and the newly uploaded file bytes for cache reuse.
+ * @param {string} leftUrl
+ * @param {string} rightUrl
+ * @param {{ rightFile?: File|null, cacheKey?: string }} [options]
+ */
 window.runRegisterPdfCompare = async function runRegisterPdfCompare(leftUrl, rightUrl, options = {}) {
     const root = document.getElementById('registerPdfCompare');
     if (!root) {

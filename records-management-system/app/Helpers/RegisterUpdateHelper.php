@@ -723,10 +723,12 @@ class RegisterUpdateHelper
                     ->values();
                 $courseTypeUpdate = trim((string) $request->input('course_type', ''));
                 $sharedSyllabiUpdate = \App\Helpers\CourseTypeRules::isSharedType($courseTypeUpdate);
+                $hasProgramIds = collect((array) $request->input('program_ids', []))
+                    ->contains(fn ($pid) => (int) $pid > 0);
                 $replaceSyllabi = $request->filled('college_id')
                     && $request->filled('semester_id')
                     && $request->filled('course_type')
-                    && ($sharedSyllabiUpdate || $request->filled('program_id'))
+                    && ($sharedSyllabiUpdate || $request->filled('program_id') || $hasProgramIds)
                     && $incomingCourseNames->isNotEmpty();
                 if ($replaceSyllabi) {
                     $keepPaths = DB::table('dcs_syllabi as s')
@@ -1380,13 +1382,14 @@ class RegisterUpdateHelper
         );
     }
 
-    /**
-     * Permanently deletes a draft registration.
-     */
     // =====================================================================
     // SECTION: DRAFT CLEANUP — permanent draft delete + collapse duplicates
     // =====================================================================
-    
+
+    /**
+     * Permanently deletes a draft registration and purges its linked files/rows.
+     * Refuses registered documents and office-intake-linked drafts.
+     */
     public static function destroyDraftPermanently(int $id, bool $redirect = true): ?RedirectResponse
     {
         $docRequest = RegisterQueryHelper::findDocumentRequest($id);
@@ -1558,15 +1561,15 @@ class RegisterUpdateHelper
         }
     }
 
+    // =====================================================================
+    // SECTION: PERMANENT DESTROY & PURGE — hard delete + expired bin purge
+    // =====================================================================
+
     /**
      * Permanently deletes a recycled registration and its related files/rows.
      *
      * DEBUG: permanent delete blocked → canPermanentlyDeleteDcsDocuments.
      */
-    // =====================================================================
-    // SECTION: PERMANENT DESTROY & PURGE — hard delete + expired bin purge
-    // =====================================================================
-    
     public static function permanentDestroy(int $id, bool $redirect = true): ?RedirectResponse
     {
         if ($redirect) {

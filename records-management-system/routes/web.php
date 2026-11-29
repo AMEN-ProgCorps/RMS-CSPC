@@ -757,12 +757,30 @@ Route::middleware(['auth'])
             $filename = basename($filename);
             $localPath = "backups/{$filename}";
             $googlePath = "backup/{$filename}";
+            $contentType = str_ends_with(strtolower($filename), '.zip')
+                ? 'application/zip'
+                : 'application/json';
 
             if (\Illuminate\Support\Facades\Storage::disk('local')->exists($localPath)) {
                 return \Illuminate\Support\Facades\Storage::disk('local')->download($localPath, $filename, [
-                    'Content-Type' => 'application/json',
+                    'Content-Type' => $contentType,
                 ]);
             }
+
+            try {
+                if (config('filesystems.disks.s3.bucket') && \Illuminate\Support\Facades\Storage::disk('s3')->exists($localPath)) {
+                    $stream = \Illuminate\Support\Facades\Storage::disk('s3')->readStream($localPath);
+                    return response()->stream(function () use ($stream) {
+                        fpassthru($stream);
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
+                    }, 200, [
+                        'Content-Type' => $contentType,
+                        'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+                    ]);
+                }
+            } catch (\Throwable) {}
 
             if (\Illuminate\Support\Facades\Storage::disk('google')->exists($googlePath)) {
                 $stream = \Illuminate\Support\Facades\Storage::disk('google')->readStream($googlePath);
@@ -772,7 +790,7 @@ Route::middleware(['auth'])
                         fclose($stream);
                     }
                 }, 200, [
-                    'Content-Type' => 'application/json',
+                    'Content-Type' => $contentType,
                     'Content-Disposition' => 'attachment; filename="' . $filename . '"',
                 ]);
             }
@@ -1235,37 +1253,113 @@ Route::middleware(['auth'])
                 $printLockMessage = 'Print unlocks after RFIU confirms this form and notifies you to print and sign.';
                 $blocks = \App\Helpers\DcsPrintTemplateHelper::layoutBlocks($tpl);
                 $distributeOffices = OfficeIntakeHelper::drfDistributeOffices($drf);
+                $batchItems = OfficeIntakeHelper::drfBatchItems($id);
 
-                if ($blocks === []) {
-                    $printFormCode = $identity['letterNumber'] !== '' ? $identity['letterNumber'] : 'CSPC-F-DCC-06';
-                    $printFormTitle = $identity['formTitle'] !== '' ? $identity['formTitle'] : 'Document Request Form';
-                    $printRepublic = $identity['republic'];
-                    $printInstitution = $identity['institutionName'];
-                    $printAddress = $identity['institutionAddress'];
-                    $printFooterLeft = $identity['footerLeft'] !== '' ? $identity['footerLeft'] : 'Effectivity Date:';
-                    $printFooterCenter = $identity['footerCenter'] !== '' ? $identity['footerCenter'] : 'Rev.';
-                    $printFooterEffectivity = $identity['footerEffectivity'] !== '' ? $identity['footerEffectivity'] : 'January 2018';
-                    $printFooterRev = $identity['footerRev'] !== '' ? $identity['footerRev'] : '0';
+                $renderSingle = function (object $targetDrf, bool $embedFlag, bool $previewFlag, bool $halfFlag) use (
+                    $blocks, $tpl, $identity, $logoSrc, $sourceOffices, $distributeOffices,
+                    $viewerMode, $allowPrint, $printLockMessage
+                ) {
+                    if ($blocks === []) {
+                        $printFormCode = $identity['letterNumber'] !== '' ? $identity['letterNumber'] : 'CSPC-F-DCC-06';
+                        $printFormTitle = $identity['formTitle'] !== '' ? $identity['formTitle'] : 'Document Request Form';
+                        $printRepublic = $identity['republic'];
+                        $printInstitution = $identity['institutionName'];
+                        $printAddress = $identity['institutionAddress'];
+                        $printFooterLeft = $identity['footerLeft'] !== '' ? $identity['footerLeft'] : 'Effectivity Date:';
+                        $printFooterCenter = $identity['footerCenter'] !== '' ? $identity['footerCenter'] : 'Rev.';
+                        $printFooterEffectivity = $identity['footerEffectivity'] !== '' ? $identity['footerEffectivity'] : 'January 2018';
+                        $printFooterRev = $identity['footerRev'] !== '' ? $identity['footerRev'] : '0';
 
-                    return response()->view('pages.dcs.office.drf-print', compact(
-                        'drf', 'logoSrc', 'sourceOffices', 'viewerMode', 'allowPrint', 'printLockMessage',
-                        'printFormCode', 'printFormTitle', 'printRepublic', 'printInstitution', 'printAddress',
-                        'printFooterLeft', 'printFooterCenter', 'printFooterEffectivity', 'printFooterRev'
-                    ));
+                        return view('pages.dcs.office.drf-print', [
+                            'drf' => $targetDrf,
+                            'logoSrc' => $logoSrc,
+                            'sourceOffices' => $sourceOffices,
+                            'viewerMode' => $viewerMode,
+                            'allowPrint' => $allowPrint,
+                            'printLockMessage' => $printLockMessage,
+                            'hideToolbar' => $viewerMode || $embedFlag,
+                            'embed' => $embedFlag,
+                            'halfSheet' => $halfFlag,
+                            'printFormCode' => $printFormCode,
+                            'printFormTitle' => $printFormTitle,
+                            'printRepublic' => $printRepublic,
+                            'printInstitution' => $printInstitution,
+                            'printAddress' => $printAddress,
+                            'printFooterLeft' => $printFooterLeft,
+                            'printFooterCenter' => $printFooterCenter,
+                            'printFooterEffectivity' => $printFooterEffectivity,
+                            'printFooterRev' => $printFooterRev,
+                        ])->render();
+                    }
+
+                    return view('pages.dcs.reports.print-layout-renderer', [
+                        'tpl' => $tpl,
+                        'values' => \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($targetDrf, $distributeOffices, $sourceOffices),
+                        'distributeOffices' => $distributeOffices,
+                        'logoSrcOverride' => $logoSrc,
+                        'preview' => $previewFlag,
+                        'halfSheet' => $halfFlag,
+                        'hideToolbar' => $viewerMode || $embedFlag,
+                        'embed' => $embedFlag,
+                        'viewerMode' => $viewerMode,
+                        'allowPrint' => $allowPrint,
+                        'printLockMessage' => $printLockMessage,
+                    ])->render();
+                };
+
+                if (count($batchItems) > 1) {
+                    if ($blocks !== []) {
+                        $batchItemsValues = [];
+                        foreach ($batchItems as $bItem) {
+                            $itemDrf = clone $drf;
+                            $itemDrf->doc_title = (string) ($bItem['drfTitle'] ?? $drf->doc_title ?? '');
+                            $itemDrf->originator_name = (string) ($bItem['originatorName'] ?? $drf->originator_name ?? '');
+                            $itemDrf->description_reason = (string) ($bItem['descriptionReason'] ?? $drf->description_reason ?? '');
+                            $batchItemsValues[] = \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($itemDrf, $distributeOffices, $sourceOffices);
+                        }
+                        $markPrintedUrl = ($id > 0 && $allowPrint && ! $viewerMode)
+                            ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $id], false)
+                            : '';
+
+                        return response()->view('pages.dcs.reports.print-layout-renderer', [
+                            'tpl' => $tpl,
+                            'values' => $batchItemsValues[0],
+                            'batchItemsValues' => $batchItemsValues,
+                            'distributeOffices' => $distributeOffices,
+                            'logoSrcOverride' => $logoSrc,
+                            'preview' => true,
+                            'halfSheet' => true,
+                            'hideToolbar' => $viewerMode,
+                            'embed' => false,
+                            'viewerMode' => $viewerMode,
+                            'allowPrint' => $allowPrint && ! $viewerMode,
+                            'printLockMessage' => $printLockMessage,
+                            'markPrintedUrl' => $markPrintedUrl,
+                        ]);
+                    }
+
+                    $previews = [];
+                    foreach ($batchItems as $bItem) {
+                        $itemDrf = clone $drf;
+                        $itemDrf->doc_title = (string) ($bItem['drfTitle'] ?? $drf->doc_title ?? '');
+                        $itemDrf->originator_name = (string) ($bItem['originatorName'] ?? $drf->originator_name ?? '');
+                        $itemDrf->description_reason = (string) ($bItem['descriptionReason'] ?? $drf->description_reason ?? '');
+                        $previews[] = [
+                            'title' => $itemDrf->doc_title,
+                            'html' => $renderSingle($itemDrf, true, true, true),
+                        ];
+                    }
+
+                    return response()->view('pages.dcs.office.drf-batch-preview', [
+                        'previews' => $previews,
+                        'viewerMode' => $viewerMode,
+                        'allowPrint' => $allowPrint && ! $viewerMode,
+                        'drfId' => $id,
+                        'printLockMessage' => $printLockMessage,
+                    ]);
                 }
 
-                return response()->view('pages.dcs.reports.print-layout-renderer', [
-                    'tpl' => $tpl,
-                    'values' => \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($drf, $distributeOffices, $sourceOffices),
-                    'distributeOffices' => $distributeOffices,
-                    'logoSrcOverride' => $logoSrc,
-                    'preview' => false,
-                    'hideToolbar' => false,
-                    'embed' => false,
-                    'viewerMode' => $viewerMode,
-                    'allowPrint' => $allowPrint,
-                    'printLockMessage' => $printLockMessage,
-                ]);
+                return response($renderSingle($drf, false, true, false));
             })->name('office.drf.print');
             Route::match(['put', 'patch', 'post'], '/office/drf/{id}', function (Request $request, int $id) {
                 return OfficeIntakeHelper::updateDrf($request, $id);
@@ -1309,8 +1403,12 @@ Route::middleware(['auth'])
                 // Official CSPC-F-DCC-01 blade + live canvas overrides (labels, moves, freeform tables).
                 $layoutOverrides = \App\Helpers\DcsPrintTemplateHelper::dcnLiveLayoutOverrides();
 
+                $hideToolbar = $viewerMode;
+                $embed = false;
+
                 return response()->view('pages.dcs.office.dcn-print', compact(
                     'dcn', 'logoSrc', 'revisions', 'sourceOffices', 'viewerMode', 'allowPrint', 'printLockMessage',
+                    'hideToolbar', 'embed',
                     'printFormCode', 'printFormTitle', 'printRepublic', 'printInstitution', 'printAddress',
                     'printFooterLeft', 'printFooterCenter', 'printFooterEffectivity', 'printFooterRev',
                     'layoutOverrides'
@@ -1329,45 +1427,45 @@ Route::middleware(['auth'])
             Route::get('/api/offices', fn () => response()->json(
                 collect(RegisterQueryHelper::jsCatalog()['offices'] ?? [])->values()
             ));
-            Route::get('/api/office-intake/{type}/{id}', function (string $type, int $id) {
-                OfficeIntakeHelper::assertCanAccessIntake();
-                $payload = OfficeIntakeHelper::modalPayload($type, $id);
-                abort_unless($payload, 404);
-
-                return response()->json($payload);
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.show');
-
-            Route::post('/api/office-intake/{type}/{id}/received', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::markReceived($type, $id));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.received');
-
-            Route::delete('/api/office-intake/{type}/{id}/received', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::clearReceived($type, $id));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.received.clear');
-
-            Route::post('/api/office-intake/{type}/{id}/begin-register', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::beginRegister($type, $id));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.begin-register');
-
-            Route::post('/api/office-intake/{type}/{id}/unlock-edit', function (string $type, int $id, Request $request) {
-                $reason = (string) $request->input('reason', '');
-
-                return response()->json(OfficeIntakeHelper::unlockForEdit($type, $id, $reason));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.unlock-edit');
-
-            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.notify-print-ready');
-
             Route::get('/api/office-intake/{type}/print-ready', function (string $type, Request $request) {
                 $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids', ''))));
 
                 return response()->json(OfficeIntakeHelper::officeIntakePrintReadyIds($type, $ids));
             })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.print-ready');
 
+            Route::get('/api/office-intake/{type}/{id}', function (string $type, int $id) {
+                OfficeIntakeHelper::assertCanAccessIntake();
+                $payload = OfficeIntakeHelper::modalPayload($type, $id);
+                abort_unless($payload, 404);
+
+                return response()->json($payload);
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.show');
+
+            Route::post('/api/office-intake/{type}/{id}/received', function (string $type, int $id) {
+                return response()->json(OfficeIntakeHelper::markReceived($type, $id));
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.received');
+
+            Route::delete('/api/office-intake/{type}/{id}/received', function (string $type, int $id) {
+                return response()->json(OfficeIntakeHelper::clearReceived($type, $id));
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.received.clear');
+
+            Route::post('/api/office-intake/{type}/{id}/begin-register', function (string $type, int $id) {
+                return response()->json(OfficeIntakeHelper::beginRegister($type, $id));
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.begin-register');
+
+            Route::post('/api/office-intake/{type}/{id}/unlock-edit', function (string $type, int $id, Request $request) {
+                $reason = (string) $request->input('reason', '');
+
+                return response()->json(OfficeIntakeHelper::unlockForEdit($type, $id, $reason));
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.unlock-edit');
+
+            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id) {
+                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.notify-print-ready');
+
             Route::post('/api/office-intake/{type}/{id}/printed', function (string $type, int $id) {
                 return response()->json(OfficeIntakeHelper::markOfficeIntakePrinted($type, $id));
-            })->whereIn('type', ['drf', 'dcn'])->name('api.office-intake.printed');
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.printed');
 
             Route::get('/api/office-intake/attention', function (\Illuminate\Http\Request $request) {
                 if ($request->boolean('fresh')) {
@@ -1496,6 +1594,10 @@ Route::middleware(['auth'])
 
                 Route::middleware(['dcs.module:stamping'])->group(function () {
                     Volt::route('/stamping', 'pages.dcs.stamping.index')->name('stamping.index');
+                    Route::get('/stamp/custom', fn () => app(StampService::class)->listCustomStamps())->name('stamp.custom.index');
+                    Route::post('/stamp/custom', fn (Request $request) => app(StampService::class)->uploadCustomStamp($request))->name('stamp.custom.store');
+                    Route::delete('/stamp/custom/{id}', fn (string $id) => app(StampService::class)->deleteCustomStamp($id))->name('stamp.custom.destroy');
+                    Route::get('/stamp/custom/{id}/image', fn (string $id) => app(StampService::class)->serveCustomStampImage($id))->name('stamp.custom.image');
                     Route::post('/stamp/apply', fn (Request $request) => app(StampService::class)->apply($request))->name('stamp.apply');
                     Route::post('/stamp/remove', fn (Request $request) => app(StampService::class)->remove($request))->name('stamp.remove');
                     Route::post('/stamp/download', fn (Request $request) => app(StampService::class)->download($request))->name('stamp.download');

@@ -855,50 +855,38 @@ class RegisterPersistHelper
             return [];
         }
 
-        $known = [];
+        // Lookup canonical casing for existing single-person faculty rows (ignoring any legacy comma rows).
+        $knownByLower = [];
         if (Schema::hasTable('dcs_faculties')) {
             $q = DB::table('dcs_faculties');
             if (class_exists(SettingsRecycleHelper::class)) {
                 SettingsRecycleHelper::applyNotDeleted($q, 'dcs_faculties');
             }
-            $known = $q->pluck('faculty_name')->filter()->map(fn ($n) => trim((string) $n))->values()->all();
-            usort($known, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
-        }
-
-        foreach ($known as $name) {
-            if (strcasecmp($name, $raw) === 0) {
-                return [$name];
-            }
-        }
-
-        $parts = preg_split('/\s*,\s*/', $raw) ?: [];
-        $matched = [];
-        $buffer = '';
-        foreach ($parts as $part) {
-            $candidate = $buffer === '' ? $part : ($buffer.', '.$part);
-            $hit = null;
-            foreach ($known as $name) {
-                if (strcasecmp($name, trim($candidate)) === 0) {
-                    $hit = $name;
-                    break;
+            foreach ($q->pluck('faculty_name') as $n) {
+                $trimmed = trim((string) $n);
+                if ($trimmed !== '' && ! str_contains($trimmed, ',')) {
+                    $knownByLower[mb_strtolower($trimmed)] = $trimmed;
                 }
             }
-            if ($hit !== null) {
-                $matched[] = $hit;
-                $buffer = '';
-            } else {
-                $buffer = $candidate;
+        }
+
+        $parts = preg_split('/\s*,\s*/u', $raw) ?: [];
+        $result = [];
+        $seen = [];
+        foreach ($parts as $part) {
+            $part = trim((string) $part);
+            if ($part === '') {
+                continue;
             }
+            $key = mb_strtolower($part);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $result[] = $knownByLower[$key] ?? $part;
         }
 
-        if ($matched === []) {
-            return [$raw];
-        }
-        if (trim($buffer) !== '') {
-            $matched[] = trim($buffer);
-        }
-
-        return array_values(array_filter($matched, fn ($n) => $n !== ''));
+        return $result;
     }
 
     /**
@@ -2680,7 +2668,7 @@ class RegisterPersistHelper
     public static function normalizeSyllabiYearLevel(mixed $year): ?string
     {
         $year = trim((string) $year);
-        if ($year === '' || ! in_array($year, SyllabiMonitoringHelper::YEAR_LEVELS, true)) {
+        if ($year === '' || ! in_array($year, CourseTypeRules::allYearLevels(), true)) {
             return null;
         }
 
@@ -2929,23 +2917,21 @@ class RegisterPersistHelper
         }
 
         $collegeId = (int) $request->input('college_id', 0);
-        $programId = (int) $request->input('program_id', 0);
         $semesterId = (int) $request->input('semester_id', 0);
         $schoolYearId = (int) $request->input('school_year_id', 0);
         $courseType = trim((string) $request->input('course_type', ''));
         $subTypeId = $request->input('sub_type_id') ? (int) $request->input('sub_type_id') : null;
-        $sharedType = CourseTypeRules::isSharedType($courseType);
 
         if ($collegeId < 1 || $semesterId < 1 || $schoolYearId < 1 || $courseType === '') {
             return null;
         }
-        if (! $sharedType && $programId < 1) {
+        if (self::syllabiProgramIdsFromRequest($request) === []) {
             return null;
         }
 
         $duplicate = self::findSyllabiContextDuplicate(
             $collegeId,
-            $sharedType ? 0 : $programId,
+            0,
             $semesterId,
             $schoolYearId,
             $courseType,
@@ -2961,11 +2947,12 @@ class RegisterPersistHelper
             : 'Syllabi';
         $sy = DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year');
         $sem = DB::table('dcs_semesters')->where('id', $semesterId)->value('semester_name');
+        $college = (string) (DB::table('dcs_colleges')->where('id', $collegeId)->value('college_name') ?? 'this college');
 
         return self::draftErrorResponse(
             $request,
-            "{$label} for {$courseType}, {$sem}, S/Y {$sy} is already registered. "
-            . 'Only one registration is allowed per semester and school year for this course type.'
+            "{$label} is already registered for {$college}, {$courseType}, {$sem}, S/Y {$sy}. "
+            . 'Open the existing registration to add more programs or courses.'
         );
     }
 
@@ -2987,7 +2974,6 @@ class RegisterPersistHelper
             ->map(fn ($name) => trim((string) $name))
             ->filter();
         $courseTypeEarly = trim((string) $request->input('course_type', ''));
-        $sharedType = CourseTypeRules::isSharedType($courseTypeEarly);
         $missingContext = [];
         foreach ([
             'college_id' => 'College',
@@ -2999,7 +2985,7 @@ class RegisterPersistHelper
                 $missingContext[] = $label;
             }
         }
-        if (! $sharedType && trim((string) $request->input('program_id', '')) === '') {
+        if (self::syllabiProgramIdsFromRequest($request) === []) {
             $missingContext[] = 'Program';
         }
         if ($missingContext !== []) {
@@ -3012,9 +2998,7 @@ class RegisterPersistHelper
         if (! self::settingsHasSyllabiCourses($request)) {
             return back()->withInput()->with(
                 'error',
-                $sharedType
-                    ? 'There are no institutional course names in Settings for this semester and course type. Add them in Settings before registering.'
-                    : 'There are no course names in Settings for this program, semester, and course type. Add them in Settings before registering.'
+                'There are no course names in Settings for the selected program(s), semester, and course type. Add them in Settings before registering.'
             );
         }
 
@@ -3061,7 +3045,7 @@ class RegisterPersistHelper
             if (! self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $rowYear)) {
                 return back()->withInput()->with(
                     'error',
-                    "\"{$courseLabel}\" is not a course name in Settings for this program, semester, and course type."
+                    "\"{$courseLabel}\" is not a course name in Settings for the selected program(s), semester, and course type."
                 );
             }
 
@@ -3106,10 +3090,11 @@ class RegisterPersistHelper
         }
 
         $courseTypeForRules = trim((string) $request->input('course_type', ''));
-        $sharedForRules = CourseTypeRules::isSharedType($courseTypeForRules);
         $request->validate([
             'college_id' => 'required|integer|exists:dcs_colleges,id',
-            'program_id' => $sharedForRules ? 'nullable|integer' : 'required|integer|exists:dcs_programs,id',
+            'program_id' => 'nullable|integer|exists:dcs_programs,id',
+            'program_ids' => 'nullable|array',
+            'program_ids.*' => 'integer|exists:dcs_programs,id',
             'semester_id' => 'required|integer|exists:dcs_semesters,id',
             'school_year_id' => 'required|integer|exists:dcs_school_years,id',
             'course_type' => 'required|string|max:50|in:GE Courses,PE Courses,NSTP,Major',
@@ -3125,7 +3110,7 @@ class RegisterPersistHelper
 
         $duplicate = self::findSyllabiContextDuplicate(
             (int) $request->input('college_id'),
-            $sharedForRules ? 0 : (int) $request->input('program_id'),
+            0,
             (int) $request->input('semester_id'),
             (int) $request->input('school_year_id'),
             $courseTypeForRules,
@@ -3140,11 +3125,12 @@ class RegisterPersistHelper
             $sy = DB::table('dcs_school_years')->where('id', (int) $request->input('school_year_id'))->value('school_year');
             $sem = DB::table('dcs_semesters')->where('id', (int) $request->input('semester_id'))->value('semester_name');
             $courseType = trim((string) $request->input('course_type'));
+            $college = (string) (DB::table('dcs_colleges')->where('id', (int) $request->input('college_id'))->value('college_name') ?? 'this college');
 
             return back()->withInput()->with(
                 'error',
-                "{$label} for {$courseType}, {$sem}, S/Y {$sy} is already registered. "
-                . 'Only one registration is allowed per semester and school year for this course type.'
+                "{$label} is already registered for {$college}, {$courseType}, {$sem}, S/Y {$sy}. "
+                . 'Open the existing registration to add more programs or courses.'
             );
         }
 
@@ -3152,9 +3138,28 @@ class RegisterPersistHelper
     }
 
     /**
+     * @return list<int>
+     */
+    private static function syllabiProgramIdsFromRequest(Request $request): array
+    {
+        $ids = collect((array) $request->input('program_ids', []))
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+        if ($ids === [] && (int) $request->input('program_id', 0) > 0) {
+            $ids = [(int) $request->input('program_id')];
+        }
+
+        return $ids;
+    }
+
+    /**
      * Syllabi / TOS-like registrations are once per college + semester
-     * + school year + course type (+ document sub-type). Major also keys by program.
-     * Shared GE/PE/NSTP ignore program (stored null). Year levels live on course rows.
+     * + school year + course type (+ document sub-type).
+     * Programs are not part of the pack key — multiple programs append into the same pack.
+     * Year levels live on course rows. $programId is kept for call-site compatibility only.
      *
      * DEBUG: duplicate blocked or slipped through → check here.
      */
@@ -3167,11 +3172,7 @@ class RegisterPersistHelper
         ?int $subTypeId = null,
         ?int $exceptRequestId = null
     ): ?object {
-        $shared = CourseTypeRules::isSharedType($courseType);
         if ($collegeId < 1 || $semesterId < 1 || $schoolYearId < 1) {
-            return null;
-        }
-        if (! $shared && $programId < 1) {
             return null;
         }
         if ($courseType === '') {
@@ -3181,16 +3182,14 @@ class RegisterPersistHelper
             return null;
         }
 
+        // Pack uniqueness ignores program so later programs append into the same registration.
+        unset($programId);
+
         $query = DB::table('dcs_syllabi as s')
             ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
             ->where('s.college_id', $collegeId)
             ->where('s.semester_id', $semesterId)
             ->where('s.school_year_id', $schoolYearId);
-        if ($shared) {
-            $query->whereNull('s.program_id');
-        } else {
-            $query->where('s.program_id', $programId);
-        }
 
         if ($subTypeId) {
             $query->where('dr.sub_type_id', $subTypeId);
@@ -3479,19 +3478,15 @@ class RegisterPersistHelper
         }
 
         $courseType = trim((string) $request->input('course_type', ''));
-        $shared = CourseTypeRules::isSharedType($courseType);
-        if (! $shared && empty($request->program_id)) {
+        $programIds = self::syllabiProgramIdsFromRequest($request);
+        if ($programIds === []) {
             return false;
         }
 
         $query = DB::table('dcs_program_courses')
             ->where('semester_id', $request->semester_id)
-            ->whereRaw("TRIM(COALESCE(course_name, '')) <> ''");
-        if ($shared) {
-            $query->whereNull('program_id');
-        } else {
-            $query->where('program_id', $request->program_id);
-        }
+            ->whereRaw("TRIM(COALESCE(course_name, '')) <> ''")
+            ->whereIn('program_id', $programIds);
 
         if (Schema::hasColumn('dcs_program_courses', 'course_type') && $courseType !== '') {
             $query->where('course_type', $courseType);
@@ -3503,7 +3498,7 @@ class RegisterPersistHelper
     /**
      * Helper used for settings course for syllabi row.
      */
-    private static function settingsCourseForSyllabiRow(Request $request, string $courseName, ?string $yearLevel): ?object
+    private static function settingsCourseForSyllabiRow(Request $request, string $courseName, ?string $yearLevel, int $rowProgramId = 0): ?object
     {
         $courseName = trim($courseName);
         if ($courseName === '' || ! Schema::hasTable('dcs_program_courses') || empty($request->semester_id)) {
@@ -3511,19 +3506,27 @@ class RegisterPersistHelper
         }
 
         $courseType = trim((string) $request->input('course_type', ''));
-        $shared = CourseTypeRules::isSharedType($courseType);
-        if (! $shared && empty($request->program_id)) {
+        $schoolYearId = (int) $request->input('school_year_id', 0);
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $programIds = self::syllabiProgramIdsFromRequest($request);
+        if ($rowProgramId > 0) {
+            $programIds = [$rowProgramId];
+        }
+        if ($programIds === []) {
             return null;
         }
 
-        $build = function (?string $year, bool $withType) use ($request, $courseName, $shared, $courseType) {
+        $build = function (?string $year, bool $withType) use ($request, $courseName, $programIds, $courseType, $schoolYearId, $hasSchoolYear) {
             $query = DB::table('dcs_program_courses')
                 ->where('semester_id', $request->semester_id)
-                ->whereRaw('LOWER(TRIM(course_name)) = ?', [mb_strtolower($courseName)]);
-            if ($shared) {
-                $query->whereNull('program_id');
-            } else {
-                $query->where('program_id', $request->program_id);
+                ->whereRaw('LOWER(TRIM(course_name)) = ?', [mb_strtolower($courseName)])
+                ->whereIn('program_id', $programIds);
+
+            if ($hasSchoolYear) {
+                $query->whereNotNull('school_year_id');
+                if ($schoolYearId > 0) {
+                    $query->where('school_year_id', $schoolYearId);
+                }
             }
 
             if ($withType && Schema::hasColumn('dcs_program_courses', 'course_type') && $courseType !== '') {
@@ -3577,35 +3580,40 @@ class RegisterPersistHelper
         $now = now();
         $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
         $yearArr = $request->syllabiYearLevel ?? [];
+        $rowProgramIdArr = $request->input('syllabiRowProgramId', []);
 
         while ($i < $total) {
             $courseName = $courseNames[$i];
             $copies = max(1, (int) ($copiesArr[$i] ?? 1));
             $yearLevel = $hasYearLevel ? self::normalizeSyllabiYearLevel($yearArr[$i] ?? null) : null;
+            $rowProgramHint = (int) ($rowProgramIdArr[$i] ?? 0);
 
             if (empty($courseName)) {
                 $i += $copies;
                 continue;
             }
 
-            $courseTypeSave = trim((string) $request->input('course_type', ''));
-            $sharedSave = CourseTypeRules::isSharedType($courseTypeSave);
-            if (empty($request->semester_id) || (! $sharedSave && empty($request->program_id))) {
+            if (empty($request->semester_id) || self::syllabiProgramIdsFromRequest($request) === []) {
                 $i += $copies;
                 continue;
             }
 
-            $course = self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $yearLevel);
+            $course = self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $yearLevel, $rowProgramHint);
             if (! $course) {
                 $i += $copies;
                 continue;
             }
             $courseId = $course->id;
+            $rowProgramId = isset($course->program_id) ? (int) $course->program_id : null;
+            if ($rowProgramId < 1) {
+                $legacy = (int) $request->input('program_id', 0);
+                $rowProgramId = $legacy > 0 ? $legacy : null;
+            }
 
             $syllabiId = DB::table('dcs_syllabi')->insertGetId([
                 'request_id' => $requestId,
                 'college_id' => $request->college_id,
-                'program_id' => $sharedSave ? null : $request->program_id,
+                'program_id' => $rowProgramId,
                 'semester_id' => $request->semester_id,
                 'school_year_id' => $request->school_year_id,
                 'course_id' => $courseId,

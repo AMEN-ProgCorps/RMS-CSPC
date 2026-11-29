@@ -43,6 +43,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         ['code' => '', 'name' => ''],
     ];
     public string $semesterName = '';
+    public string $yearLevelName = '';
+    public string $yearLevelOriginal = '';
+    public ?int $yearLevelEditingId = null;
+    public string $yearLevelScope = 'all';
+    public string $yearLevelCollegeId = '';
+    public string $yearLevelProgramId = '';
     public string $schoolYear = '';
     /** When saving a school year, mark it as the sole active S/Y for office intake. */
     public bool $schoolYearIsActive = false;
@@ -52,31 +58,54 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $courseCode = '';
     public string $courseYearLevel = '';
     public string $courseType = '';
-    /** @var list<array{code: string, name: string}> */
+    /** School year for the program-course form (distinct from catalog `$schoolYear` text field). */
+    public string $courseSchoolYearId = '';
+    /** @var list<int|string> Multi-select on the Course Names table */
+    public array $selectedCourseIds = [];
+    /** @var list<array{type: string, year_level: string, code: string, name: string}> */
     public array $courseRows = [
-        ['code' => '', 'name' => ''],
+        ['type' => '', 'year_level' => '', 'code' => '', 'name' => ''],
     ];
     public string $bulkCollegeId = '';
     public string $bulkProgramId = '';
+    public bool $bulkSelectionMode = false;
+    public string $bulkFillSchoolYear = '';
     public string $bulkFillSemester = '';
     public string $bulkFillYear = '';
     public string $bulkFillType = '';
-    /** @var list<array{id: int, semester_id: string, semester_name: string, year_level: string, course_type: string, code: string, name: string}> */
+    /** @var list<array{id: int, semester_id: string, semester_name: string, year_level: string, course_type: string, school_year_id?: string, code: string, name: string}> */
     public array $bulkRows = [];
     public string $courseListCollegeId = '';
     public string $courseListProgramId = '';
+    public string $courseListSchoolYearId = '';
     public int $courseListEpoch = 0;
+    /** Target college when importing faculty CSV (empty = read college_name from CSV column 2). */
+    public string $importFacultyCollegeId = '';
+    /** @var list<int|string> Multi-select on the Faculty table */
+    public array $selectedFacultyIds = [];
+    /** @var list<array{id: int, name: string, college_ids: list<int>}> */
+    public array $bulkFacultyRows = [];
+    /** @var list<int|string> Quick-assign colleges in bulk faculty edit */
+    public array $bulkFacultyAssignColleges = [];
+    /** Program-change guard in Add Courses modal */
+    public string $confirmedProgramId = '';
+    public string $pendingProgramId = '';
+    public string $programChangeWarning = '';
     /** When set, Colleges section shows this college's programs (programs live under college). */
     public ?int $collegeDetailId = null;
     public $csvFile = null;
 
     public string $deleteTitle = '';
     public string $deleteMessage = '';
+    /** @var list<string> Course/item labels displayed inside the delete confirmation modal */
+    public array $deletePreviewItems = [];
 
     public string $sigFormKind = 'drf';
     public string $sigDocTypeKind = 'internal';
     public string $sigParentTypeId = '';
     public string $sigSubTypeId = '';
+    /** @var list<int|string> Multi-select sub-types when assigning signatories */
+    public array $sigSubTypeIds = [];
     /** College scope for Syllabi / TOS signatories (empty = All campuses default). */
     public string $sigCollegeId = '';
     public string $sigEffectiveFrom = '';
@@ -89,10 +118,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $sigApprovedByDesignation = '';
     /** Recent list filter: all | parent:{id} | kind */
     public string $sigHistoryTab = 'all';
+    /** When editing a saved signatory timeline in place (e.g. fixing typos or dates). */
+    public ?int $sigEditingId = null;
+    public string $sigEditingDateRange = '';
     /** @var list<array{name: string}> */
     public array $sigReviewers = [['name' => '']];
     /** @var list<array{position: string, name: string}> */
     public array $sigApprovals = [['position' => '', 'name' => '']];
+    public string $sigClusterCode = '';
+    public string $sigOfficeId = '';
 
     /**
      * Sets the active sig history tab.
@@ -122,7 +156,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function updatedSigFormKind(): void
     {
+        $this->sigEditingId = null;
+        $this->sigEditingDateRange = '';
         $this->sigHistoryTab = 'all';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
         $this->loadSignatoryTemplateFields();
     }
 
@@ -142,9 +180,68 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function updatedSigParentTypeId(): void
     {
         $this->sigSubTypeId = '';
+        $this->sigSubTypeIds = [];
         $this->sigCollegeId = '';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
         $this->syncSigDocTypeKindFromCatalog();
         $this->loadSignatoryTemplateFields();
+    }
+
+    /**
+     * Lifecycle hook executed after updating the sig cluster code.
+     */
+    public function updatedSigClusterCode(): void
+    {
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode) ?? '';
+        // Always reset office when cluster changes to prevent mismatched cluster/office pairs.
+        $this->sigOfficeId = '';
+    }
+
+    /**
+     * Lifecycle hook executed after updating the sig office id.
+     */
+    public function updatedSigOfficeId(): void
+    {
+        $oid = (int) $this->sigOfficeId;
+        if ($oid > 0) {
+            $officeCluster = OfficeIntakeHelper::resolveOfficeClusterCode($oid);
+            if ($officeCluster !== null && $this->sigClusterCode === '') {
+                $this->sigClusterCode = $officeCluster;
+            }
+        }
+    }
+
+    private function resolvedSigClusterCode(): ?string
+    {
+        return OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode);
+    }
+
+    private function resolvedSigOfficeId(): ?int
+    {
+        $id = (int) $this->sigOfficeId;
+
+        return $id > 0 ? $id : null;
+    }
+
+    /**
+     * Fast single-roundtrip scope sync triggered in the background by Alpine after
+     * client-side instant dropdown updates (Document Type → Sub-type → Cluster → Office).
+     *
+     * @param  list<string|int>  $subIds
+     */
+    public function syncSigScopeLive(string $parentId, array $subIds, string $clusterCode, string $officeId): void
+    {
+        $this->sigParentTypeId = trim($parentId);
+        $cleanSubs = array_values(array_unique(array_filter(
+            array_map(fn ($v) => (string) (int) $v, $subIds),
+            fn ($v) => (int) $v > 0
+        )));
+        $this->sigSubTypeIds = $cleanSubs;
+        $this->sigSubTypeId = count($cleanSubs) === 1 ? $cleanSubs[0] : '';
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($clusterCode) ?? '';
+        $this->sigOfficeId = (int) $officeId > 0 ? (string) (int) $officeId : '';
+        $this->syncSigDocTypeKindFromCatalog();
     }
 
     /**
@@ -153,11 +250,54 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function updatedSigSubTypeId(): void
     {
+        $this->sigSubTypeIds = $this->sigSubTypeId !== '' ? [(string) (int) $this->sigSubTypeId] : [];
         if (! $this->sigScopeNeedsCollege()) {
             $this->sigCollegeId = '';
         }
         $this->syncSigDocTypeKindFromCatalog();
         $this->loadSignatoryTemplateFields();
+    }
+
+    public function updatedSigSubTypeIds(): void
+    {
+        $clean = array_values(array_unique(array_filter(
+            array_map(fn ($v) => (string) (int) $v, $this->sigSubTypeIds),
+            fn ($v) => (int) $v > 0
+        )));
+        $this->sigSubTypeIds = $clean;
+        $this->sigSubTypeId = count($clean) === 1 ? $clean[0] : '';
+        if (! $this->sigScopeNeedsCollege()) {
+            $this->sigCollegeId = '';
+        }
+        $this->syncSigDocTypeKindFromCatalog();
+        if ($this->sigEditingId === null && count($clean) === 1) {
+            $this->loadSignatoryTemplateFields();
+        }
+    }
+
+    public function syncSigSubTypeSelection(array $ids): void
+    {
+        $this->sigSubTypeIds = $ids;
+        $this->updatedSigSubTypeIds();
+    }
+
+    public function toggleAllSigSubTypes(): void
+    {
+        if ($this->sigParentTypeId === '' || ! Schema::hasTable('dcs_doc_types')) {
+            return;
+        }
+        $q = DB::table('dcs_doc_types')->where('parent_id', (int) $this->sigParentTypeId);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($q, 'dcs_doc_types');
+        $allIds = $q->orderBy('doc_type_name')->pluck('id')->map(fn ($id) => (string) (int) $id)->all();
+        if ($allIds === []) {
+            $this->sigSubTypeIds = [];
+            $this->sigSubTypeId = '';
+            return;
+        }
+        $current = array_map('strval', $this->sigSubTypeIds);
+        $missing = array_diff($allIds, $current);
+        $this->sigSubTypeIds = $missing === [] ? [] : $allIds;
+        $this->updatedSigSubTypeIds();
     }
 
     /**
@@ -172,6 +312,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     /** Syllabi / TOS sub-types require a college (or All campuses) scope. */
     private function sigScopeNeedsCollege(): bool
     {
+        foreach ($this->sigSubTypeIds as $subRaw) {
+            $sub = (int) $subRaw;
+            if ($sub > 0 && OfficeIntakeHelper::isOfficeDrfSyllabiLike($sub)) {
+                return true;
+            }
+        }
         $sub = (int) $this->sigSubTypeId;
         if ($sub > 0) {
             return OfficeIntakeHelper::isOfficeDrfSyllabiLike($sub);
@@ -219,70 +365,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function loadSignatoryTemplateFields(): void
     {
-        if ($this->sigEffectiveFrom === '') {
-            $this->sigEffectiveFrom = now()->toDateString();
-        }
-
-        // Editor shows only this exact scope — not parent/kind inheritance
-        // (inheritance still applies in office intake when this scope is empty).
-        $docTypeId = $this->resolvedSigDocTypeId();
-        $collegeId = $this->resolvedSigCollegeId();
-        $payload = OfficeIntakeHelper::signatoryTemplate(
-            $this->sigFormKind,
-            $this->sigDocTypeKind,
-            $docTypeId,
-            null,
-            false,
-            false,
-            $collegeId
-        ) ?? [];
-        // Exact college scope: ignore All-campuses fallback while editing a specific college.
-        if ($collegeId && $collegeId > 0) {
-            $hitCollege = (int) data_get($payload, '_meta.college_id', 0);
-            if ($hitCollege !== $collegeId) {
-                $payload = [];
-            }
-        } elseif ($this->sigScopeNeedsCollege()) {
-            // All campuses editor: only show NULL-college rows.
-            $hitCollege = (int) data_get($payload, '_meta.college_id', 0);
-            if ($hitCollege > 0) {
-                $payload = [];
-            }
-        }
-
-        $meta = is_array($payload['_meta'] ?? null) ? $payload['_meta'] : [];
-        $this->sigEffectiveUntil = ! empty($meta['effective_until']) ? (string) $meta['effective_until'] : '';
-        if (! empty($meta['effective_from'])) {
-            $this->sigEffectiveFrom = (string) $meta['effective_from'];
-        }
-
-        $this->sigPreparedByName = (string) ($payload['prepared_by_name'] ?? '');
-        $this->sigPreparedByDesignation = (string) ($payload['prepared_by_designation'] ?? '');
-        $this->sigReviewedByName = (string) ($payload['reviewed_by_name'] ?? '');
-        $this->sigReviewedByDesignation = (string) ($payload['reviewed_by_designation'] ?? '');
-        $this->sigApprovedByName = (string) ($payload['approved_by_name'] ?? '');
-        $this->sigApprovedByDesignation = (string) ($payload['approved_by_designation'] ?? '');
-
-        $reviewers = [];
-        foreach ((array) ($payload['reviewers'] ?? []) as $row) {
-            $name = trim((string) (is_array($row) ? ($row['name'] ?? '') : $row));
-            if ($name !== '') {
-                $reviewers[] = ['name' => $name];
-            }
-        }
-        $this->sigReviewers = $reviewers !== [] ? $reviewers : [['name' => '']];
-
-        $approvals = [];
-        foreach ((array) ($payload['approvals'] ?? []) as $row) {
-            if (! is_array($row)) {
-                continue;
-            }
-            $approvals[] = [
-                'position' => trim((string) ($row['position'] ?? '')),
-                'name' => trim((string) ($row['name'] ?? '')),
-            ];
-        }
-        $this->sigApprovals = $approvals !== [] ? $approvals : [['position' => '', 'name' => '']];
+        // Start with clean, empty dates and signatory fields when selecting a scope.
+        // Existing active/historical sets are shown in Recent Signatories (click Edit to load one).
+        $this->sigEffectiveFrom = '';
+        $this->sigEffectiveUntil = '';
+        $this->sigPreparedByName = '';
+        $this->sigPreparedByDesignation = '';
+        $this->sigReviewedByName = '';
+        $this->sigReviewedByDesignation = '';
+        $this->sigApprovedByName = '';
+        $this->sigApprovedByDesignation = '';
+        $this->sigReviewers = [['name' => '']];
+        $this->sigApprovals = [['position' => '', 'name' => '']];
     }
 
     /**
@@ -335,8 +429,55 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function beginNewSignatoryAssignment(): void
     {
-        $this->sigEffectiveFrom = now()->toDateString();
+        $this->sigEditingId = null;
+        $this->sigEditingDateRange = '';
+        $this->sigEffectiveFrom = '';
         $this->sigEffectiveUntil = '';
+
+        // Preserve names if the user already typed new/edited signatories before clicking "Add new timeline".
+        $docTypeId = $this->resolvedSigDocTypeId();
+        $collegeId = $this->resolvedSigCollegeId();
+        $saved = $docTypeId
+            ? (OfficeIntakeHelper::signatoryTemplate(
+                $this->sigFormKind,
+                $this->sigDocTypeKind,
+                $docTypeId,
+                null,
+                false,
+                false,
+                $collegeId,
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
+            ) ?? [])
+            : [];
+
+        $hasUserTypedChanges = false;
+        if ($this->sigFormKind === 'drf') {
+            $curRev = trim($this->sigReviewedByName);
+            $curRevDesig = trim($this->sigReviewedByDesignation);
+            $curApp = trim($this->sigApprovedByName);
+            $curAppDesig = trim($this->sigApprovedByDesignation);
+            $hasAny = $curRev !== '' || $curRevDesig !== '' || $curApp !== '' || $curAppDesig !== '';
+            $matchesSaved = $curRev === trim((string) ($saved['reviewed_by_name'] ?? ''))
+                && $curRevDesig === trim((string) ($saved['reviewed_by_designation'] ?? ''))
+                && $curApp === trim((string) ($saved['approved_by_name'] ?? ''))
+                && $curAppDesig === trim((string) ($saved['approved_by_designation'] ?? ''));
+            $hasUserTypedChanges = $hasAny && ! $matchesSaved;
+        } else {
+            $curRev = collect($this->sigReviewers)->map(fn ($r) => trim((string) ($r['name'] ?? '')))->filter()->values()->all();
+            $curApp = collect($this->sigApprovals)->map(fn ($r) => [trim((string) ($r['position'] ?? '')), trim((string) ($r['name'] ?? ''))])->filter(fn ($r) => $r[0] !== '' || $r[1] !== '')->values()->all();
+            $savedRev = collect((array) ($saved['reviewers'] ?? []))->map(fn ($r) => trim((string) (is_array($r) ? ($r['name'] ?? '') : $r)))->filter()->values()->all();
+            $savedApp = collect((array) ($saved['approvals'] ?? []))->map(fn ($r) => [trim((string) ($r['position'] ?? '')), trim((string) ($r['name'] ?? ''))])->filter(fn ($r) => $r[0] !== '' || $r[1] !== '')->values()->all();
+            $hasAny = $curRev !== [] || $curApp !== [];
+            $hasUserTypedChanges = $hasAny && ($curRev !== $savedRev || $curApp !== $savedApp);
+        }
+
+        if ($hasUserTypedChanges) {
+            $this->flashToast('Kept your entered signatory names — pick From & Until dates for this new timeline.', 'info');
+
+            return;
+        }
+
         $this->sigPreparedByName = '';
         $this->sigPreparedByDesignation = '';
         $this->sigReviewedByName = '';
@@ -345,7 +486,99 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigApprovedByDesignation = '';
         $this->sigReviewers = [['name' => '']];
         $this->sigApprovals = [['position' => '', 'name' => '']];
-        $this->flashToast('Fields cleared for a new assignment. Save when ready — the current active set ends automatically.', 'info');
+        $this->flashToast('Fields cleared for a new timeline. Set From & Until dates and save when ready.', 'info');
+    }
+
+    /**
+     * Loads a saved signatory timeline into the editor so typos or dates can be updated in place.
+     *
+     * @param int $id
+     *
+     * @return void
+     */
+    public function editSignatoryTemplate(int $id): void
+    {
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+
+        $row = OfficeIntakeHelper::findSignatoryTemplateById($id);
+        if (! $row) {
+            $this->fail('Signatory timeline not found.');
+
+            return;
+        }
+
+        $formKind = strtolower((string) ($row->form_kind ?? 'drf'));
+        $this->sigFormKind = $formKind === 'dcn' ? 'dcn' : 'drf';
+
+        $docTypeId = (int) ($row->doc_type_id ?? 0);
+        if ($docTypeId > 0 && Schema::hasTable('dcs_doc_types')) {
+            $dt = DB::table('dcs_doc_types')->where('id', $docTypeId)->first(['id', 'parent_id']);
+            if ($dt && ! empty($dt->parent_id)) {
+                $this->sigParentTypeId = (string) $dt->parent_id;
+                $this->sigSubTypeId = (string) $dt->id;
+                $this->sigSubTypeIds = [(string) $dt->id];
+            } elseif ($dt) {
+                $this->sigParentTypeId = (string) $dt->id;
+                $this->sigSubTypeId = '';
+                $this->sigSubTypeIds = [];
+            }
+        }
+
+        $this->sigCollegeId = ! empty($row->college_id) ? (string) $row->college_id : '';
+        $this->syncSigDocTypeKindFromCatalog();
+
+        $fromRaw = data_get($row, 'effective_from');
+        $untilRaw = data_get($row, 'effective_until');
+        $this->sigEffectiveFrom = $fromRaw ? \Carbon\Carbon::parse((string) $fromRaw)->toDateString() : now()->toDateString();
+        $this->sigEffectiveUntil = $untilRaw ? \Carbon\Carbon::parse((string) $untilRaw)->toDateString() : '';
+
+        $payload = is_array($row->payload ?? null) ? $row->payload : [];
+        $this->sigPreparedByName = (string) ($payload['prepared_by_name'] ?? '');
+        $this->sigPreparedByDesignation = (string) ($payload['prepared_by_designation'] ?? '');
+        $this->sigReviewedByName = (string) ($payload['reviewed_by_name'] ?? '');
+        $this->sigReviewedByDesignation = (string) ($payload['reviewed_by_designation'] ?? '');
+        $this->sigApprovedByName = (string) ($payload['approved_by_name'] ?? '');
+        $this->sigApprovedByDesignation = (string) ($payload['approved_by_designation'] ?? '');
+
+        $reviewers = [];
+        foreach ((array) ($payload['reviewers'] ?? []) as $rev) {
+            $name = trim((string) (is_array($rev) ? ($rev['name'] ?? '') : $rev));
+            if ($name !== '') {
+                $reviewers[] = ['name' => $name];
+            }
+        }
+        $this->sigReviewers = $reviewers !== [] ? $reviewers : [['name' => '']];
+
+        $approvals = [];
+        foreach ((array) ($payload['approvals'] ?? []) as $apr) {
+            if (! is_array($apr)) {
+                continue;
+            }
+            $approvals[] = [
+                'position' => trim((string) ($apr['position'] ?? '')),
+                'name' => trim((string) ($apr['name'] ?? '')),
+            ];
+        }
+        $this->sigApprovals = $approvals !== [] ? $approvals : [['position' => '', 'name' => '']];
+
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode((string) ($row->cluster_code ?? '')) ?? '';
+        $this->sigOfficeId = ! empty($row->office_id) ? (string) ((int) $row->office_id) : '';
+        $this->sigEditingId = $id;
+        $this->sigEditingDateRange = OfficeIntakeHelper::formatSignatoryDateRange($fromRaw, $untilRaw);
+    }
+
+    /**
+     * Exits in-place signatory timeline edit mode and reloads the active scope fields.
+     *
+     * @return void
+     */
+    public function cancelSignatoryEdit(): void
+    {
+        $this->sigEditingId = null;
+        $this->sigEditingDateRange = '';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
+        $this->loadSignatoryTemplateFields();
     }
 
     /**
@@ -355,6 +588,60 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function confirmReplaceSignatoryAssignment(): void
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        if (trim($this->sigClusterCode) === '') {
+            $this->fail('Select a cluster for this signatory timeline.');
+
+            return;
+        }
+        if (trim($this->sigEffectiveFrom) === '') {
+            $this->fail('Select a From date for this signatory timeline.');
+
+            return;
+        }
+        try {
+            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
+            );
+        } catch (\InvalidArgumentException $e) {
+            $this->fail($e->getMessage());
+
+            return;
+        }
+        $docTypeId = $this->resolvedSigDocTypeId();
+        if ($docTypeId) {
+            $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                $this->sigFormKind,
+                $docTypeId,
+                trim($this->sigEffectiveFrom),
+                null,
+                $this->resolvedSigCollegeId(),
+                null,
+                true,
+                $scopePair['cluster_code'],
+                $scopePair['office_id']
+            );
+            if ($conflict !== null) {
+                $this->fail($conflict);
+
+                return;
+            }
+        }
+        if ($this->sigFormKind === 'drf') {
+            if (trim($this->sigReviewedByName) === '' && trim($this->sigApprovedByName) === '') {
+                $this->fail('Enter at least one signatory name (Reviewed by or Approved by) before saving.');
+
+                return;
+            }
+        } else {
+            $hasRev = collect($this->sigReviewers)->contains(fn ($r) => trim((string) ($r['name'] ?? '')) !== '');
+            $hasApr = collect($this->sigApprovals)->contains(fn ($r) => trim((string) ($r['position'] ?? '')) !== '' || trim((string) ($r['name'] ?? '')) !== '');
+            if (! $hasRev && ! $hasApr) {
+                $this->fail('Enter at least one reviewer or approver before saving.');
+
+                return;
+            }
+        }
         $this->resetValidation();
         $this->editingId = null;
         $this->parentId = null;
@@ -374,13 +661,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         if ($this->sigFormKind === 'drf') {
             $payload = [
-                'prepared_by_name' => trim($this->sigPreparedByName),
-                'prepared_by_designation' => trim($this->sigPreparedByDesignation),
+                'prepared_by_name' => '',
+                'prepared_by_designation' => '',
                 'reviewed_by_name' => trim($this->sigReviewedByName),
                 'reviewed_by_designation' => trim($this->sigReviewedByDesignation),
                 'approved_by_name' => trim($this->sigApprovedByName),
                 'approved_by_designation' => trim($this->sigApprovedByDesignation),
             ];
+            if ($payload['reviewed_by_name'] === '' && $payload['approved_by_name'] === '') {
+                $this->fail('Enter at least one signatory name (Reviewed by or Approved by) before saving.');
+
+                return;
+            }
         } else {
             $payload = [
                 'reviewers' => collect($this->sigReviewers)
@@ -397,6 +689,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     ->values()
                     ->all(),
             ];
+            if ($payload['reviewers'] === [] && $payload['approvals'] === []) {
+                $this->fail('Enter at least one reviewer or approver before saving.');
+
+                return;
+            }
         }
 
         try {
@@ -406,25 +703,128 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                 return;
             }
-            if ($this->sigScopeNeedsCollege() && (int) $this->sigCollegeId < 1) {
-                $this->fail('Select a college for Syllabi / TOS signatories.');
+            $from = trim($this->sigEffectiveFrom);
+            if ($from === '') {
+                $this->fail('Select a From date for this signatory timeline.');
 
                 return;
             }
-            $this->syncSigDocTypeKindFromCatalog();
-            $from = trim($this->sigEffectiveFrom) !== '' ? trim($this->sigEffectiveFrom) : now()->toDateString();
-            $until = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
-            OfficeIntakeHelper::saveSignatoryTemplate(
-                $this->sigFormKind,
-                $this->sigDocTypeKind,
-                $payload,
-                auth()->id(),
-                $docTypeId,
-                $from,
-                $until,
-                $this->resolvedSigCollegeId()
+            if (trim($this->sigClusterCode) === '') {
+                $this->fail('Select a cluster for this signatory timeline.');
+
+                return;
+            }
+            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
             );
-            $this->flashToast('Signatory assignment saved for this scope and date window.', 'success');
+            $clusterCode = $scopePair['cluster_code'];
+            $officeId = $scopePair['office_id'];
+
+            $this->syncSigDocTypeKindFromCatalog();
+            $until = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
+            if ($this->sigEditingId !== null) {
+                OfficeIntakeHelper::updateSignatoryTemplate(
+                    $this->sigEditingId,
+                    $this->sigFormKind,
+                    $this->sigDocTypeKind,
+                    $payload,
+                    auth()->id(),
+                    $docTypeId,
+                    $from,
+                    $until,
+                    $this->resolvedSigCollegeId(),
+                    $clusterCode,
+                    $officeId
+                );
+                $this->sigEditingId = null;
+                $this->sigEditingDateRange = '';
+                $this->flashToast('Signatory timeline updated.', 'success');
+                $this->dispatch('sig-clean');
+                $this->loadSignatoryTemplateFields();
+
+                return;
+            }
+
+            // Check if the chosen parent document type has sub-types; if so, save for every selected sub-type.
+            $parentIdInt = (int) $this->sigParentTypeId;
+            $hasSubs = $parentIdInt > 0 && Schema::hasTable('dcs_doc_types') && DB::table('dcs_doc_types')
+                ->where('parent_id', $parentIdInt)
+                ->when(Schema::hasColumn('dcs_doc_types', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                ->exists();
+
+            if ($hasSubs) {
+                $targetSubIds = array_values(array_unique(array_filter(
+                    array_map('intval', $this->sigSubTypeIds),
+                    fn ($id) => $id > 0
+                )));
+                if ($targetSubIds === []) {
+                    $this->fail('Select at least one sub-type.');
+
+                    return;
+                }
+                // Pre-check all selected sub-types for timeline conflicts before saving any.
+                foreach ($targetSubIds as $subId) {
+                    $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                        ? ((int) $this->sigCollegeId ?: null)
+                        : null;
+                    $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                        $this->sigFormKind,
+                        $subId,
+                        $from,
+                        $until,
+                        $subCollegeId,
+                        null,
+                        $until === null,
+                        $clusterCode,
+                        $officeId
+                    );
+                    if ($conflict !== null) {
+                        $this->fail($conflict);
+
+                        return;
+                    }
+                }
+                foreach ($targetSubIds as $subId) {
+                    $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                        ? ((int) $this->sigCollegeId ?: null)
+                        : null;
+                    OfficeIntakeHelper::saveSignatoryTemplate(
+                        $this->sigFormKind,
+                        $this->sigDocTypeKind,
+                        $payload,
+                        auth()->id(),
+                        $subId,
+                        $from,
+                        $until,
+                        $subCollegeId,
+                        $clusterCode,
+                        $officeId
+                    );
+                }
+                $savedCount = count($targetSubIds);
+                $this->flashToast(
+                    $savedCount === 1
+                        ? 'Signatory assignment saved for this scope and date window.'
+                        : "Signatory assignment saved for {$savedCount} sub-types.",
+                    'success'
+                );
+            } else {
+                OfficeIntakeHelper::saveSignatoryTemplate(
+                    $this->sigFormKind,
+                    $this->sigDocTypeKind,
+                    $payload,
+                    auth()->id(),
+                    $docTypeId,
+                    $from,
+                    $until,
+                    $this->resolvedSigCollegeId(),
+                    $clusterCode,
+                    $officeId
+                );
+                $this->flashToast('Signatory assignment saved for this scope and date window.', 'success');
+            }
+            $this->dispatch('sig-clean');
             $this->loadSignatoryTemplateFields();
             if ($this->modalKind === 'signatory:replace') {
                 $this->closeModal();
@@ -461,15 +861,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->reset([
             'docTypeName', 'originatorName',
             'facultyName', 'facultyCollegeIds', 'collegeId', 'collegeName', 'officeId', 'programName', 'programCode',
-            'semesterName', 'schoolYear', 'schoolYearIsActive', 'programId', 'semesterId', 'courseName', 'courseCode', 'courseYearLevel', 'courseType',
-            'bulkCollegeId', 'bulkProgramId', 'bulkFillSemester', 'bulkFillYear', 'bulkFillType',
+            'semesterName', 'yearLevelName', 'yearLevelOriginal', 'yearLevelEditingId', 'yearLevelScope', 'yearLevelCollegeId', 'yearLevelProgramId', 'schoolYear', 'schoolYearIsActive', 'programId', 'semesterId', 'courseName', 'courseCode', 'courseYearLevel', 'courseType', 'courseSchoolYearId',
+            'bulkCollegeId', 'bulkProgramId', 'bulkFillSchoolYear', 'bulkFillSemester', 'bulkFillYear', 'bulkFillType',
             'deleteTitle', 'deleteMessage',
         ]);
+        $this->deletePreviewItems = [];
+        $this->bulkSelectionMode = false;
         $this->facultyCollegeIds = [];
         $this->schoolYearIsActive = false;
         $this->collegeProgramRows = [['code' => '', 'name' => '']];
         $this->docTypeSubRows = [['name' => '']];
-        $this->courseRows = [['code' => '', 'name' => '']];
+        $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
         $this->bulkRows = [];
         $this->csvFile = null;
         $this->resetValidation();
@@ -757,11 +1159,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openProgramCourse(?int $id = null): void
     {
+        if ($id !== null) {
+            $selected = array_values(array_unique(array_filter(array_map('intval', $this->selectedCourseIds))));
+            if (count($selected) > 1 && in_array($id, $selected, true)) {
+                $this->openSelectedCoursesBulk();
+
+                return;
+            }
+        }
+
         $this->resetFormFor('programCourse', $id);
-        $this->courseRows = [['code' => '', 'name' => '']];
+        $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
         $this->courseName = '';
         $this->courseCode = '';
         $this->programId = '';
+        $this->courseSchoolYearId = '';
+        $this->courseType = '';
+        $this->courseYearLevel = '';
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
         if ($id) {
             $rowQ = DB::table('dcs_program_courses')->where('id', $id);
             \App\Helpers\SettingsRecycleHelper::applyNotDeleted($rowQ, 'dcs_program_courses');
@@ -773,24 +1188,114 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $this->courseType = $row->course_type ?? '';
             $this->courseName = $row->course_name;
             $this->courseCode = $row->course_code ?? '';
-        } elseif ($this->courseListProgramId !== '') {
-            // Prefill from the Course Names list filter when present (Major only).
-            $this->programId = (string) $this->courseListProgramId;
-            $this->courseType = 'Major';
+            if ($hasSchoolYear && ! empty($row->school_year_id)) {
+                $this->courseSchoolYearId = (string) $row->school_year_id;
+            }
+        } else {
+            if ($this->courseListProgramId !== '') {
+                // Prefill program from the Course Names list filter; leave type open.
+                $this->programId = (string) $this->courseListProgramId;
+            }
+            if ($hasSchoolYear && Schema::hasTable('dcs_school_years') && Schema::hasColumn('dcs_school_years', 'is_active')) {
+                $activeQ = DB::table('dcs_school_years')->where('is_active', true);
+                \App\Helpers\SettingsRecycleHelper::applyNotDeleted($activeQ, 'dcs_school_years');
+                $activeId = $activeQ->value('id');
+                if ($activeId) {
+                    $this->courseSchoolYearId = (string) $activeId;
+                }
+            }
         }
+        $this->confirmedProgramId = $this->programId;
+        $this->pendingProgramId = '';
+        $this->programChangeWarning = '';
+    }
+
+    public function updatedProgramId(?string $value): void
+    {
+        if ($this->modalKind !== 'programCourse' || $this->editingId) {
+            return;
+        }
+        $next = trim((string) $value);
+        $hasInput = count($this->courseRows) > 1;
+        if (! $hasInput) {
+            foreach ($this->courseRows as $row) {
+                if (
+                    trim((string) ($row['code'] ?? '')) !== ''
+                    || trim((string) ($row['name'] ?? '')) !== ''
+                    || trim((string) ($row['type'] ?? '')) !== ''
+                    || trim((string) ($row['year_level'] ?? '')) !== ''
+                ) {
+                    $hasInput = true;
+                    break;
+                }
+            }
+        }
+
+        if ($this->confirmedProgramId !== '' && $this->confirmedProgramId !== $next && $hasInput) {
+            $this->pendingProgramId = $next;
+            $this->programId = $this->confirmedProgramId;
+            $this->programChangeWarning = 'Changing the College / Program will clear all courses you entered below.';
+
+            return;
+        }
+
+        $this->confirmedProgramId = $next;
+        $this->pendingProgramId = '';
+        $this->programChangeWarning = '';
+        $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
+    }
+
+    public function confirmProgramChange(): void
+    {
+        if ($this->pendingProgramId !== '') {
+            $this->programId = $this->pendingProgramId;
+            $this->confirmedProgramId = $this->pendingProgramId;
+        }
+        $this->pendingProgramId = '';
+        $this->programChangeWarning = '';
+        $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
+    }
+
+    public function cancelProgramChange(): void
+    {
+        $this->pendingProgramId = '';
+        $this->programChangeWarning = '';
     }
 
     public function updatedCourseType(?string $value): void
     {
-        if ($this->modalKind !== 'programCourse') {
+        if ($this->modalKind !== 'programCourse' || ! $this->editingId) {
             return;
         }
-        if (\App\Helpers\CourseTypeRules::isSharedType($value)) {
-            $this->programId = '';
-            $allowed = \App\Helpers\CourseTypeRules::allowedYearLevels($value);
-            if ($this->courseYearLevel !== '' && ! in_array($this->courseYearLevel, $allowed, true)) {
-                $this->courseYearLevel = '';
-            }
+        $progId = $this->programId !== '' ? (int) $this->programId : null;
+        $allowed = \App\Helpers\CourseTypeRules::allowedYearLevelsForScope($value, null, $progId);
+        if ($this->courseYearLevel !== '' && ! in_array($this->courseYearLevel, $allowed, true)) {
+            $this->courseYearLevel = '';
+        }
+    }
+
+    /**
+     * When a bulk-add row's course type changes, clear an invalid year level.
+     */
+    public function updatedCourseRows(mixed $value, ?string $key = null): void
+    {
+        if ($this->modalKind !== 'programCourse' || $this->editingId) {
+            return;
+        }
+        $key = (string) $key;
+        if ($key === '' || ! str_ends_with($key, '.type')) {
+            return;
+        }
+        $index = (int) explode('.', $key)[0];
+        if (! isset($this->courseRows[$index])) {
+            return;
+        }
+        $type = trim((string) ($this->courseRows[$index]['type'] ?? ''));
+        $year = trim((string) ($this->courseRows[$index]['year_level'] ?? ''));
+        $progId = $this->programId !== '' ? (int) $this->programId : null;
+        $allowed = \App\Helpers\CourseTypeRules::allowedYearLevelsForScope($type !== '' ? $type : null, null, $progId);
+        if ($year !== '' && ! in_array($year, $allowed, true)) {
+            $this->courseRows[$index]['year_level'] = '';
         }
     }
 
@@ -805,6 +1310,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->courseListCollegeId = $collegeId === 'all' ? '' : $collegeId;
         $this->courseListProgramId = '';
+        $this->clearCourseSelection();
     }
 
     /**
@@ -817,6 +1323,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function setCourseListProgram(string $programId = ''): void
     {
         $this->courseListProgramId = $programId === 'all' ? '' : $programId;
+        $this->clearCourseSelection();
+    }
+
+    public function setCourseListSchoolYear(string $schoolYearId = ''): void
+    {
+        $this->courseListSchoolYearId = $schoolYearId === 'all' ? '' : $schoolYearId;
+        $this->clearCourseSelection();
     }
 
     /**
@@ -830,8 +1343,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function openProgramCoursesBulk(?string $collegeId = null, ?string $programId = null): void
     {
         $this->resetFormFor('programCoursesBulk', null);
+        $this->bulkSelectionMode = false;
         $this->bulkCollegeId = $collegeId && $collegeId !== 'all' ? (string) $collegeId : '';
         $this->bulkProgramId = $programId && $programId !== 'all' ? (string) $programId : '';
+        $this->bulkFillSchoolYear = '';
         $this->bulkFillSemester = '';
         $this->bulkFillYear = '';
         $this->bulkFillType = '';
@@ -855,7 +1370,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return;
         }
         $this->bulkProgramId = '';
-        $this->bulkRows = [];
+        if (! $this->bulkSelectionMode) {
+            $this->bulkRows = [];
+        }
         $this->resetValidation();
     }
 
@@ -871,7 +1388,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if ($this->modalKind !== 'programCoursesBulk') {
             return;
         }
-        $this->loadBulkProgramCourses();
+        if (! $this->bulkSelectionMode) {
+            $this->loadBulkProgramCourses();
+        }
     }
 
     /**
@@ -904,14 +1423,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if ($this->modalKind !== 'programCoursesBulk' || $this->bulkRows === []) {
             return;
         }
+        $schoolYear = trim($this->bulkFillSchoolYear);
         $semester = trim($this->bulkFillSemester);
         $year = trim($this->bulkFillYear);
         $type = trim($this->bulkFillType);
-        if ($semester === '' && $year === '' && $type === '') {
-            $this->fail('Pick a semester, year level, and/or course type to apply.');
+        if ($schoolYear === '' && $semester === '' && $year === '' && $type === '') {
+            $this->fail('Pick a school year, semester, year level, and/or course type to apply.');
             return;
         }
         foreach ($this->bulkRows as $i => $row) {
+            if ($schoolYear !== '' && (! $blanksOnly || trim((string) ($row['school_year_id'] ?? '')) === '')) {
+                $this->bulkRows[$i]['school_year_id'] = $schoolYear;
+                $this->resetErrorBag("bulkRows.{$i}.school_year_id");
+            }
             if ($semester !== '' && (! $blanksOnly || trim((string) ($row['semester_id'] ?? '')) === '')) {
                 $this->bulkRows[$i]['semester_id'] = $semester;
                 $this->resetErrorBag("bulkRows.{$i}.semester_id");
@@ -934,7 +1458,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function addCourseRow(): void
     {
-        $this->courseRows[] = ['code' => '', 'name' => ''];
+        $this->courseRows[] = ['type' => '', 'year_level' => '', 'code' => '', 'name' => ''];
         $this->dispatch('settings-focus-last-course-row');
     }
 
@@ -948,7 +1472,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function removeCourseRow(int $index): void
     {
         if (count($this->courseRows) <= 1) {
-            $this->courseRows = [['code' => '', 'name' => '']];
+            $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
             return;
         }
         unset($this->courseRows[$index]);
@@ -970,10 +1494,193 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      * Displays the import faculties dialog or panel.
      * @return void
      */
-    public function openImportFaculties(): void
+    public function openImportFaculties(?string $collegeId = null): void
     {
         $this->csvFile = null;
+        $this->importFacultyCollegeId = ($collegeId !== null && $collegeId !== '' && $collegeId !== 'all')
+            ? (string) (int) $collegeId
+            : '';
         $this->resetFormFor('importFaculties', null);
+    }
+
+    public function toggleFacultySelection(int $id): void
+    {
+        $selected = array_values(array_unique(array_filter(array_map('intval', $this->selectedFacultyIds))));
+        if (in_array($id, $selected, true)) {
+            $this->selectedFacultyIds = array_values(array_diff($selected, [$id]));
+        } else {
+            $selected[] = $id;
+            $this->selectedFacultyIds = $selected;
+        }
+    }
+
+    public function toggleSelectAllFaculties(array $visibleIds): void
+    {
+        $visible = array_values(array_unique(array_filter(array_map('intval', $visibleIds), fn ($id) => $id > 0)));
+        if ($visible === []) {
+            $this->selectedFacultyIds = [];
+            return;
+        }
+        $selected = array_values(array_unique(array_filter(array_map('intval', $this->selectedFacultyIds))));
+        $missing = array_diff($visible, $selected);
+        $this->selectedFacultyIds = $missing === []
+            ? array_values(array_diff($selected, $visible))
+            : array_values(array_unique(array_merge($selected, $visible)));
+    }
+
+    public function openSelectedFacultiesBulk(?array $ids = null): void
+    {
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        if (is_array($ids)) {
+            $this->selectedFacultyIds = $ids;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selectedFacultyIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $this->fail('Select at least one faculty record first.');
+            return;
+        }
+        $q = DB::table('dcs_faculties')->whereIn('id', $ids)->orderBy('faculty_name');
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($q, 'dcs_faculties');
+        $rows = $q->get(['id', 'faculty_name']);
+        if ($rows->isEmpty()) {
+            $this->selectedFacultyIds = [];
+            $this->fail('Selected faculty records were not found.');
+            return;
+        }
+        $colMap = \App\Helpers\FacultyCollegeHelper::collegeIdsByFaculty($rows->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $this->bulkFacultyRows = $rows->map(fn ($r) => [
+            'id' => (int) $r->id,
+            'name' => trim((string) $r->faculty_name),
+            'college_ids' => array_map('strval', $colMap[(int) $r->id] ?? []),
+        ])->values()->all();
+        $this->bulkFacultyAssignColleges = [];
+        $this->resetFormFor('facultiesBulk', null);
+    }
+
+    public function applyBulkFacultyColleges(string $mode = 'add'): void
+    {
+        $targetIds = array_values(array_unique(array_filter(array_map('strval', $this->bulkFacultyAssignColleges), fn ($v) => $v !== '')));
+        if ($targetIds === []) {
+            return;
+        }
+        foreach ($this->bulkFacultyRows as $idx => $row) {
+            $current = array_map('strval', $row['college_ids'] ?? []);
+            $this->bulkFacultyRows[$idx]['college_ids'] = $mode === 'replace'
+                ? $targetIds
+                : array_values(array_unique(array_merge($current, $targetIds)));
+        }
+    }
+
+    private function saveFacultiesBulk(): void
+    {
+        if ($this->bulkFacultyRows === []) {
+            $this->fail('No faculty rows to save.');
+            return;
+        }
+
+        $rules = [
+            'bulkFacultyRows' => 'required|array|min:1',
+            'bulkFacultyRows.*.id' => 'required|integer',
+            'bulkFacultyRows.*.name' => 'required|string|max:255',
+            'bulkFacultyRows.*.college_ids' => 'required|array|min:1',
+            'bulkFacultyRows.*.college_ids.*' => 'integer|exists:dcs_colleges,id',
+        ];
+        $this->validate($rules, [
+            'bulkFacultyRows.*.name.required' => 'Faculty name is required.',
+            'bulkFacultyRows.*.college_ids.required' => 'Select at least one college.',
+            'bulkFacultyRows.*.college_ids.min' => 'Select at least one college.',
+        ]);
+
+        $seenNames = [];
+        foreach ($this->bulkFacultyRows as $idx => $row) {
+            $name = trim((string) ($row['name'] ?? ''));
+            $lower = mb_strtolower($name);
+            if (isset($seenNames[$lower])) {
+                $this->addError("bulkFacultyRows.{$idx}.name", 'Duplicate name in selection.');
+                return;
+            }
+            $seenNames[$lower] = true;
+
+            $existsQ = DB::table('dcs_faculties')
+                ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [$lower])
+                ->where('id', '!=', (int) $row['id']);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
+            if ($existsQ->exists()) {
+                $this->addError("bulkFacultyRows.{$idx}.name", 'Another faculty with this name already exists.');
+                return;
+            }
+        }
+
+        $now = now();
+        DB::transaction(function () use ($now) {
+            foreach ($this->bulkFacultyRows as $row) {
+                $id = (int) $row['id'];
+                $name = trim((string) $row['name']);
+                $cids = array_values(array_unique(array_map('intval', $row['college_ids'] ?? [])));
+                DB::table('dcs_faculties')->where('id', $id)->update([
+                    'faculty_name' => $name,
+                    'updated_at' => $now,
+                ]);
+                \App\Helpers\FacultyCollegeHelper::sync($id, $cids);
+            }
+        });
+
+        $count = count($this->bulkFacultyRows);
+        $this->selectedFacultyIds = [];
+        $this->bulkFacultyRows = [];
+        $this->dispatch('dcs-faculties-cleared');
+        $this->done("Updated {$count} faculty " . ($count === 1 ? 'record' : 'records') . '.');
+    }
+
+    public function confirmDestroySelectedFaculties(?array $ids = null): void
+    {
+        if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
+            $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
+            return;
+        }
+        if (is_array($ids)) {
+            $this->selectedFacultyIds = $ids;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selectedFacultyIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $this->fail('Select at least one faculty record first.');
+            return;
+        }
+        $q = DB::table('dcs_faculties')->whereIn('id', $ids)->orderBy('faculty_name');
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($q, 'dcs_faculties');
+        $names = $q->pluck('faculty_name')->map(fn ($n) => trim((string) $n))->filter()->values()->all();
+        if ($names === []) {
+            $this->selectedFacultyIds = [];
+            $this->fail('Selected faculty records were not found.');
+            return;
+        }
+
+        $this->resetFormFor('facultiesSelected:delete', null);
+        $this->deleteTitle = 'Delete Selected Faculty (' . count($names) . ')';
+        $this->deleteMessage = 'Move the selected faculty records to the Admin Console Recycle Bin?';
+        $this->deletePreviewItems = $names;
+    }
+
+    private function destroySelectedFaculties(): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->selectedFacultyIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $this->closeModal();
+            return;
+        }
+        $deleted = 0;
+        foreach ($ids as $id) {
+            if (\App\Helpers\SettingsRecycleHelper::supports('dcs_faculties')) {
+                \App\Helpers\SettingsRecycleHelper::softDelete('dcs_faculties', $id);
+                $deleted++;
+            } else {
+                DB::table('dcs_faculties')->where('id', $id)->delete();
+                $deleted++;
+            }
+        }
+        $this->selectedFacultyIds = [];
+        $this->dispatch('dcs-faculties-cleared');
+        $this->done("Deleted {$deleted} faculty " . ($deleted === 1 ? 'record' : 'records') . '.');
     }
 
     /**
@@ -1008,9 +1715,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return;
         }
 
+        if ($kind === 'programCourse') {
+            $selectedStr = array_values(array_unique(array_map('strval', $this->selectedCourseIds)));
+            if (count($selectedStr) > 1 && in_array((string) $id, $selectedStr, true)) {
+                $this->confirmDestroySelectedProgramCourses();
+
+                return;
+            }
+        }
+
         $this->resetFormFor('delete', $id);
         $this->deleteTitle = $title;
         $this->deleteMessage = $message;
+        $this->deletePreviewItems = [];
+        $this->bulkSelectionMode = false;
+        if ($kind === 'programCourse' && $id > 0 && Schema::hasTable('dcs_program_courses')) {
+            $cols = ['course_name'];
+            if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
+                $cols[] = 'course_code';
+            }
+            $row = DB::table('dcs_program_courses')->where('id', $id)->first($cols);
+            if ($row) {
+                $code = trim((string) ($row->course_code ?? ''));
+                $name = trim((string) ($row->course_name ?? ''));
+                $this->deletePreviewItems = [$code !== '' ? "{$code} — {$name}" : $name];
+            }
+        }
         $this->modalKind = $kind . ':delete';
     }
 
@@ -1025,14 +1755,157 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'docType' => $this->saveDocType(),
             'originator' => $this->saveOriginator(),
             'faculty' => $this->saveFaculty(),
+            'facultiesBulk' => $this->saveFacultiesBulk(),
             'college' => $this->saveCollege(),
             'program' => $this->saveProgram(),
             'semester' => $this->saveSemester(),
+            'yearLevel' => $this->saveYearLevel(),
             'schoolYear' => $this->saveSchoolYear(),
             'programCourse' => $this->saveProgramCourse(),
             'programCoursesBulk' => $this->saveProgramCoursesBulk(),
             default => null,
         };
+    }
+
+    /**
+     * Opens the Add / Edit Year Level modal.
+     *
+     * @param ?string $existing
+     *
+     * @return void
+     */
+    public function openYearLevel(?string $existing = null, ?int $id = null): void
+    {
+        $this->resetFormFor('yearLevel', $existing !== null || $id !== null ? ($id ?: 1) : null);
+        $this->yearLevelEditingId = $id;
+        $this->yearLevelOriginal = $existing !== null ? trim($existing) : '';
+        $this->yearLevelName = $this->yearLevelOriginal;
+        $this->yearLevelScope = 'all';
+        $this->yearLevelCollegeId = '';
+        $this->yearLevelProgramId = '';
+
+        if ($id !== null || $this->yearLevelOriginal !== '') {
+            $records = \App\Helpers\CourseTypeRules::yearLevelRecords();
+            $match = null;
+            foreach ($records as $rec) {
+                if ($id !== null && $rec['id'] === $id) {
+                    $match = $rec;
+                    break;
+                }
+                if ($id === null && $rec['name'] === $this->yearLevelOriginal) {
+                    $match = $rec;
+                    break;
+                }
+            }
+            if ($match !== null) {
+                $this->yearLevelEditingId = $match['id'];
+                $this->yearLevelName = $match['name'];
+                $this->yearLevelOriginal = $match['name'];
+                $this->yearLevelScope = $match['scope_type'];
+                $this->yearLevelCollegeId = $match['college_id'] ? (string) $match['college_id'] : '';
+                $this->yearLevelProgramId = $match['program_id'] ? (string) $match['program_id'] : '';
+            }
+        }
+    }
+
+    public function updatedYearLevelScope(): void
+    {
+        if ($this->yearLevelScope === 'all') {
+            $this->yearLevelCollegeId = '';
+            $this->yearLevelProgramId = '';
+        } elseif ($this->yearLevelScope === 'college') {
+            $this->yearLevelProgramId = '';
+        }
+    }
+
+    private function saveYearLevel(): void
+    {
+        $rules = [
+            'yearLevelName' => 'required|string|max:50',
+            'yearLevelScope' => 'required|in:all,college,program',
+        ];
+        if ($this->yearLevelScope === 'college') {
+            $rules['yearLevelCollegeId'] = 'required|integer|exists:dcs_colleges,id';
+        } elseif ($this->yearLevelScope === 'program') {
+            $rules['yearLevelProgramId'] = 'required|integer|exists:dcs_programs,id';
+        }
+        $this->validate($rules);
+
+        $name = trim($this->yearLevelName);
+        $orig = trim($this->yearLevelOriginal);
+        $collegeId = $this->yearLevelScope === 'college'
+            ? (int) $this->yearLevelCollegeId
+            : ($this->yearLevelScope === 'program' && $this->yearLevelCollegeId !== '' ? (int) $this->yearLevelCollegeId : null);
+        $programId = $this->yearLevelScope === 'program' ? (int) $this->yearLevelProgramId : null;
+        if ($programId !== null && $collegeId === null) {
+            $collegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0) ?: null;
+        }
+
+        $records = \App\Helpers\CourseTypeRules::yearLevelRecords();
+        foreach ($records as $rec) {
+            $sameId = $this->yearLevelEditingId !== null && $rec['id'] === $this->yearLevelEditingId;
+            if ($sameId) {
+                continue;
+            }
+            if (
+                mb_strtolower($rec['name']) === mb_strtolower($name)
+                && (int) ($rec['college_id'] ?? 0) === (int) ($collegeId ?? 0)
+                && (int) ($rec['program_id'] ?? 0) === (int) ($programId ?? 0)
+            ) {
+                $this->addError('yearLevelName', 'This year level already exists for the selected assignment.');
+
+                return;
+            }
+        }
+
+        \App\Helpers\CourseTypeRules::saveYearLevelRecord(
+            $this->yearLevelEditingId,
+            $name,
+            $collegeId,
+            $programId
+        );
+
+        if ($orig !== '' && $orig !== $name && Schema::hasColumn('dcs_program_courses', 'year_level')) {
+            $updQ = DB::table('dcs_program_courses')->where('year_level', $orig);
+            if ($programId !== null) {
+                $updQ->where('program_id', $programId);
+            } elseif ($collegeId !== null) {
+                $progIds = DB::table('dcs_programs')->where('college_id', $collegeId)->pluck('id')->all();
+                if ($progIds !== []) {
+                    $updQ->whereIn('program_id', $progIds);
+                }
+            }
+            $updQ->update(['year_level' => $name]);
+        }
+
+        $this->done($this->yearLevelEditingId !== null ? 'Year level updated.' : 'Year level added.');
+    }
+
+    public function confirmDeleteYearLevel(string $label, ?int $id = null): void
+    {
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        $this->resetValidation();
+        $this->editingId = $id ?: 1;
+        $this->yearLevelEditingId = $id;
+        $this->parentId = null;
+        $this->yearLevelOriginal = trim($label);
+        $this->deleteTitle = 'Remove Year Level';
+        $this->deleteMessage = 'Remove "' . $this->yearLevelOriginal . '" from the year level options? Existing courses with this label keep their data.';
+        $this->modalKind = 'yearLevel:delete';
+        $this->dispatch('settings-open-modal');
+    }
+
+    private function destroyYearLevel(): void
+    {
+        $records = \App\Helpers\CourseTypeRules::yearLevelRecords();
+        if (count($records) <= 1) {
+            $this->closeModal();
+            $this->fail('At least one year level must remain.');
+
+            return;
+        }
+        \App\Helpers\CourseTypeRules::deleteYearLevelRecord($this->yearLevelEditingId, $this->yearLevelOriginal);
+        $this->done('Year level removed.');
     }
 
     /**
@@ -1056,11 +1929,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'docType' => $this->destroyDocType($id),
             'originator' => $this->destroyOriginator($id),
             'faculty' => $this->destroyFaculty($id),
+            'facultiesSelected' => $this->destroySelectedFaculties(),
             'college' => $this->destroyCollege($id),
             'program' => $this->destroyProgram($id),
             'semester' => $this->destroySemester($id),
+            'yearLevel' => $this->destroyYearLevel(),
             'schoolYear' => $this->destroySchoolYear($id),
             'programCourse' => $this->destroyProgramCourse($id),
+            'programCoursesSelected' => $this->destroySelectedProgramCourses(),
             default => null,
         };
     }
@@ -1286,9 +2162,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     private function importFacultiesFromCsv(): void
     {
-        $this->validate([
+        $rules = [
             'csvFile' => 'required|file|mimes:csv,txt|max:2048',
-        ], [
+        ];
+        if ($this->importFacultyCollegeId !== '') {
+            $rules['importFacultyCollegeId'] = 'integer|exists:dcs_colleges,id';
+        }
+        $this->validate($rules, [
             'csvFile.required' => 'Please choose a CSV file.',
             'csvFile.mimes' => 'Upload a .csv file.',
         ]);
@@ -1299,32 +2179,46 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return;
         }
 
+        $fixedCollegeId = $this->importFacultyCollegeId !== '' ? (int) $this->importFacultyCollegeId : null;
+
         $collegeMap = [];
-        $collegesQ = DB::table('dcs_colleges')->select('id', 'college_name');
-        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($collegesQ, 'dcs_colleges');
-        foreach ($collegesQ->get() as $college) {
-            $collegeMap[mb_strtolower(trim($college->college_name))] = (int) $college->id;
+        if ($fixedCollegeId === null) {
+            $collegesQ = DB::table('dcs_colleges')->select('id', 'college_name', 'college_code');
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($collegesQ, 'dcs_colleges');
+            foreach ($collegesQ->get() as $college) {
+                $collegeMap[mb_strtolower(trim($college->college_name))] = (int) $college->id;
+                $code = trim((string) ($college->college_code ?? ''));
+                if ($code !== '') {
+                    $collegeMap[mb_strtolower($code)] = (int) $college->id;
+                }
+            }
         }
 
         $added = 0;
         $skipped = 0;
         foreach ($rows as $cols) {
-            $name = trim((string) ($cols[0] ?? ''));
-            $collegeName = trim((string) ($cols[1] ?? ''));
-            if ($name === '' || $this->isCsvHeaderValue($name, ['faculty', 'faculty_name', 'name'])) {
-                continue;
-            }
-            if (mb_strlen($name) > 255) {
-                $skipped++;
+            $rawName = trim((string) ($cols[0] ?? ''));
+            if ($rawName === '' || $this->isCsvHeaderValue($rawName, ['faculty', 'faculty_name', 'name', 'full name', 'fullname'])) {
                 continue;
             }
 
-            if ($collegeName === '' || $this->isCsvHeaderValue($collegeName, ['college', 'college_name'])) {
-                $skipped++;
-                continue;
+            if ($fixedCollegeId !== null) {
+                $collegeId = $fixedCollegeId;
+            } else {
+                $collegeName = trim((string) ($cols[1] ?? ''));
+                if ($collegeName === '' || $this->isCsvHeaderValue($collegeName, ['college', 'college_name'])) {
+                    $skipped++;
+                    continue;
+                }
+                $collegeId = $collegeMap[mb_strtolower($collegeName)] ?? null;
+                if ($collegeId === null) {
+                    $skipped++;
+                    continue;
+                }
             }
-            $collegeId = $collegeMap[mb_strtolower($collegeName)] ?? null;
-            if ($collegeId === null) {
+
+            $name = $rawName;
+            if (mb_strlen($name) > 255) {
                 $skipped++;
                 continue;
             }
@@ -1606,19 +2500,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ],
         ]);
 
-        $hasActive = Schema::hasColumn('dcs_school_years', 'is_active');
         $payload = ['school_year' => $this->schoolYear];
 
         if ($this->editingId) {
             DB::table('dcs_school_years')->where('id', $this->editingId)->update($payload);
-            $id = (int) $this->editingId;
         } else {
-            $id = (int) DB::table('dcs_school_years')->insertGetId($payload);
-        }
-
-        if ($hasActive && $this->schoolYearIsActive && $id > 0) {
-            DB::table('dcs_school_years')->update(['is_active' => false]);
-            DB::table('dcs_school_years')->where('id', $id)->update(['is_active' => true]);
+            DB::table('dcs_school_years')->insert($payload);
         }
 
         $this->done($this->editingId ? 'School year updated.' : 'School year added.');
@@ -1654,19 +2541,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     private function saveSingleProgramCourse(bool $hasCourseCode, bool $hasYearLevel, bool $hasCourseType): void
     {
         $courseType = $hasCourseType ? trim($this->courseType) : null;
-        $shared = $hasCourseType && \App\Helpers\CourseTypeRules::isSharedType($courseType);
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
 
         $rules = [
+            'programId' => 'required|integer|exists:dcs_programs,id',
             'semesterId' => 'required|integer|exists:dcs_semesters,id',
             'courseName' => 'required|string|max:255',
         ];
-        if ($shared) {
-            $rules['programId'] = 'nullable';
-        } else {
-            $rules['programId'] = 'required|integer|exists:dcs_programs,id';
+        if ($hasSchoolYear) {
+            $rules['courseSchoolYearId'] = 'required|integer|exists:dcs_school_years,id';
         }
         if ($hasYearLevel) {
-            $allowedYears = implode(',', \App\Helpers\CourseTypeRules::allowedYearLevels($courseType));
+            $progIdInt = $this->programId !== '' ? (int) $this->programId : null;
+            $allowedYears = implode(',', \App\Helpers\CourseTypeRules::allowedYearLevelsForScope($courseType, null, $progIdInt));
             $rules['courseYearLevel'] = 'required|string|max:50|in:'.$allowedYears;
         }
         if ($hasCourseType) {
@@ -1698,36 +2585,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $yearLevel = $hasYearLevel ? $this->courseYearLevel : null;
-        $programId = $shared ? null : (int) $this->programId;
+        $programId = (int) $this->programId;
         $semesterId = (int) $this->semesterId;
+        $schoolYearId = $hasSchoolYear ? (int) $this->courseSchoolYearId : null;
         $courseName = trim($this->courseName);
         $courseCode = $hasCourseCode ? trim($this->courseCode) : null;
 
-        // GE/PE/NSTP may still have legacy per-program copies — fold them into this row
-        // so a no-op edit of an existing course does not trip the uniqueness check.
-        if ($shared) {
-            $this->absorbSharedCourseDuplicates(
-                $editingId,
-                (string) $courseType,
-                $semesterId,
-                $yearLevel,
-                $hasYearLevel,
-                $courseCode,
-                $courseName
-            );
-        }
-
-        if ($this->programCourseNameTaken($programId, $semesterId, $courseName, $yearLevel, $hasYearLevel, $courseType, $hasCourseType, $editingId, $shared)) {
-            $this->fail($shared
-                ? 'This course is already listed in the institutional catalog for this semester, year level, and course type.'
-                : 'This course is already listed for the selected program, semester, year level, and course type.');
+        if ($this->programCourseNameTaken($programId, $semesterId, $courseName, $yearLevel, $hasYearLevel, $courseType, $hasCourseType, $editingId, false, $schoolYearId, $hasSchoolYear)) {
+            $this->fail('This course is already listed for the selected program, school year, semester, year level, and course type.');
             return;
         }
 
-        if ($hasCourseCode && $this->programCourseCodeTaken($programId, $semesterId, (string) $courseCode, $yearLevel, $hasYearLevel, $courseType, $hasCourseType, $editingId, $shared)) {
-            $this->fail($shared
-                ? 'This course code is already used in the institutional catalog for this semester, year level, and course type.'
-                : 'This course code is already used for the selected program, semester, year level, and course type.');
+        if ($hasCourseCode && $this->programCourseCodeTaken($programId, $semesterId, (string) $courseCode, $yearLevel, $hasYearLevel, $courseType, $hasCourseType, $editingId, false, $schoolYearId, $hasSchoolYear)) {
+            $this->fail('This course code is already used for the selected program, school year, semester, year level, and course type.');
             return;
         }
 
@@ -1746,37 +2616,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if ($hasCourseCode) {
             $payload['course_code'] = $courseCode;
         }
+        if ($hasSchoolYear) {
+            $payload['school_year_id'] = $schoolYearId;
+        }
 
         try {
             DB::table('dcs_program_courses')->where('id', $editingId)->update($payload);
         } catch (\Throwable $e) {
             report($e);
-            // One more pass: a recycle-bin / legacy twin may still hold the unique key.
-            if ($shared) {
-                try {
-                    $this->absorbSharedCourseDuplicates(
-                        $editingId,
-                        (string) $courseType,
-                        $semesterId,
-                        $yearLevel,
-                        $hasYearLevel,
-                        $courseCode,
-                        $courseName
-                    );
-                    DB::table('dcs_program_courses')->where('id', $editingId)->update($payload);
-                } catch (\Throwable $retry) {
-                    report($retry);
-                    $this->fail(
-                        'Could not change year level / semester — another GE/PE/NSTP row (or Recycle Bin item) still uses this code or name for that year and semester. Remove the other copy, then try again.'
-                    );
+            $this->fail('Could not update course. Check for a duplicate name/code (including items in the Admin Console Recycle Bin).');
 
-                    return;
-                }
-            } else {
-                $this->fail('Could not update course. Check for a duplicate name/code (including items in the Admin Console Recycle Bin).');
-
-                return;
-            }
+            return;
         }
 
         // Force a clean table remount so year-group morphing does not blank the list.
@@ -1795,53 +2645,73 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     private function saveBulkProgramCourses(bool $hasCourseCode, bool $hasYearLevel, bool $hasCourseType): void
     {
-        $courseType = $hasCourseType ? trim($this->courseType) : null;
-        $shared = $hasCourseType && \App\Helpers\CourseTypeRules::isSharedType($courseType);
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
 
         $rules = [
+            'programId' => 'required|integer|exists:dcs_programs,id',
             'semesterId' => 'required|integer|exists:dcs_semesters,id',
             'courseRows' => 'required|array|min:1',
             'courseRows.*.name' => 'nullable|string|max:255',
             'courseRows.*.code' => 'nullable|string|max:50',
+            'courseRows.*.type' => 'nullable|string|max:50',
+            'courseRows.*.year_level' => 'nullable|string|max:50',
         ];
-        if ($shared) {
-            $rules['programId'] = 'nullable';
-        } else {
-            $rules['programId'] = 'required|integer|exists:dcs_programs,id';
-        }
-        if ($hasYearLevel) {
-            $allowedYears = implode(',', \App\Helpers\CourseTypeRules::allowedYearLevels($courseType));
-            $rules['courseYearLevel'] = 'required|string|max:50|in:'.$allowedYears;
-        }
-        if ($hasCourseType) {
-            $rules['courseType'] = 'required|string|max:50|in:GE Courses,PE Courses,NSTP,Major';
+        if ($hasSchoolYear) {
+            $rules['courseSchoolYearId'] = 'required|integer|exists:dcs_school_years,id';
         }
         $this->validate($rules);
 
-        if (! $this->assertCourseTypeCaps($courseType, $hasYearLevel ? $this->courseYearLevel : null, (int) $this->semesterId)) {
-            return;
-        }
-
-        $yearLevel = $hasYearLevel ? $this->courseYearLevel : null;
-        $programId = $shared ? null : (int) $this->programId;
+        $programId = (int) $this->programId;
         $semesterId = (int) $this->semesterId;
+        $schoolYearId = $hasSchoolYear ? (int) $this->courseSchoolYearId : null;
 
         $entries = [];
         foreach ($this->courseRows as $i => $row) {
             $name = trim((string) ($row['name'] ?? ''));
             $code = trim((string) ($row['code'] ?? ''));
-            if ($name === '' && $code === '') {
+            $type = trim((string) ($row['type'] ?? ''));
+            $year = trim((string) ($row['year_level'] ?? ''));
+            if ($name === '' && $code === '' && $type === '' && $year === '') {
                 continue;
+            }
+            if ($hasCourseType && $type === '') {
+                $this->addError("courseRows.{$i}.type", 'Course type is required.');
+            } elseif ($hasCourseType && ! in_array($type, \App\Helpers\CourseTypeRules::ALL_TYPES, true)) {
+                $this->addError("courseRows.{$i}.type", 'Select a valid course type.');
+            }
+            if ($hasYearLevel && $year === '') {
+                $this->addError("courseRows.{$i}.year_level", 'Year level is required.');
             }
             if ($name === '') {
                 $this->addError("courseRows.{$i}.name", 'Course name is required.');
-                continue;
             }
             if ($hasCourseCode && $code === '') {
                 $this->addError("courseRows.{$i}.code", 'Course code is required.');
+            }
+            if ($this->getErrorBag()->has("courseRows.{$i}.type")
+                || $this->getErrorBag()->has("courseRows.{$i}.year_level")
+                || $this->getErrorBag()->has("courseRows.{$i}.name")
+                || $this->getErrorBag()->has("courseRows.{$i}.code")) {
                 continue;
             }
-            $entries[] = ['index' => $i, 'name' => $name, 'code' => $code];
+            if ($hasCourseType && $hasYearLevel && $type !== '' && $year !== '') {
+                if (! \App\Helpers\CourseTypeRules::isYearLevelAllowed($type, $year)) {
+                    $this->addError("courseRows.{$i}.year_level", 'Year level is not allowed for '.$type.'.');
+                    continue;
+                }
+                $semName = (string) (DB::table('dcs_semesters')->where('id', $semesterId)->value('semester_name') ?? '');
+                if ($semName !== '' && ! \App\Helpers\CourseTypeRules::isYearSemesterAllowed($type, $year, $semName)) {
+                    $this->addError("courseRows.{$i}.year_level", $type.' cannot use '.$year.' / '.$semName.'.');
+                    continue;
+                }
+            }
+            $entries[] = [
+                'index' => $i,
+                'name' => $name,
+                'code' => $code,
+                'type' => $hasCourseType ? $type : null,
+                'year_level' => $hasYearLevel ? $year : null,
+            ];
         }
 
         if ($this->getErrorBag()->isNotEmpty()) {
@@ -1856,17 +2726,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $seenNames = [];
         $seenCodes = [];
         foreach ($entries as $entry) {
-            $nameKey = mb_strtolower($entry['name']);
+            $scope = mb_strtolower(($entry['type'] ?? '').'|'.($entry['year_level'] ?? ''));
+            $nameKey = $scope.'|'.mb_strtolower($entry['name']);
             if (isset($seenNames[$nameKey])) {
-                $this->addError("courseRows.{$entry['index']}.name", 'Duplicate course name in this list.');
+                $this->addError("courseRows.{$entry['index']}.name", 'Duplicate course name for this type and year level in this list.');
                 continue;
             }
             $seenNames[$nameKey] = true;
 
             if ($hasCourseCode) {
-                $codeKey = mb_strtolower($entry['code']);
+                $codeKey = $scope.'|'.mb_strtolower($entry['code']);
                 if (isset($seenCodes[$codeKey])) {
-                    $this->addError("courseRows.{$entry['index']}.code", 'Duplicate course code in this list.');
+                    $this->addError("courseRows.{$entry['index']}.code", 'Duplicate course code for this type and year level in this list.');
                     continue;
                 }
                 $seenCodes[$codeKey] = true;
@@ -1878,20 +2749,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         foreach ($entries as $entry) {
-            if ($this->programCourseNameTaken($programId, $semesterId, $entry['name'], $yearLevel, $hasYearLevel, $courseType, $hasCourseType, null, $shared)) {
+            $rowType = $entry['type'];
+            $rowYear = $entry['year_level'];
+            if ($this->programCourseNameTaken($programId, $semesterId, $entry['name'], $rowYear, $hasYearLevel, $rowType, $hasCourseType, null, false, $schoolYearId, $hasSchoolYear)) {
                 $this->addError(
                     "courseRows.{$entry['index']}.name",
-                    $shared
-                        ? 'Already listed in the institutional catalog for this semester, year level, and course type.'
-                        : 'Already listed for this program, semester, year level, and course type.'
+                    'Already listed for this program, school year, semester, year level, and course type.'
                 );
             }
-            if ($hasCourseCode && $this->programCourseCodeTaken($programId, $semesterId, $entry['code'], $yearLevel, $hasYearLevel, $courseType, $hasCourseType, null, $shared)) {
+            if ($hasCourseCode && $this->programCourseCodeTaken($programId, $semesterId, $entry['code'], $rowYear, $hasYearLevel, $rowType, $hasCourseType, null, false, $schoolYearId, $hasSchoolYear)) {
                 $this->addError(
                     "courseRows.{$entry['index']}.code",
-                    $shared
-                        ? 'Code already used in the institutional catalog for this semester, year level, and course type.'
-                        : 'Code already used for this program, semester, year level, and course type.'
+                    'Code already used for this program, school year, semester, year level, and course type.'
                 );
             }
         }
@@ -1910,19 +2779,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'updated_at' => $now,
             ];
             if ($hasYearLevel) {
-                $payload['year_level'] = $yearLevel;
+                $payload['year_level'] = $entry['year_level'];
             }
             if ($hasCourseType) {
-                $payload['course_type'] = $courseType;
+                $payload['course_type'] = $entry['type'];
             }
             if ($hasCourseCode) {
                 $payload['course_code'] = $entry['code'];
+            }
+            if ($hasSchoolYear) {
+                $payload['school_year_id'] = $schoolYearId;
             }
             DB::table('dcs_program_courses')->insert($payload);
         }
 
         $count = count($entries);
-        $this->courseRows = [['code' => '', 'name' => '']];
+        $this->courseRows = [['type' => '', 'year_level' => '', 'code' => '', 'name' => '']];
         $this->resetValidation();
         \App\Helpers\RegisterPersistHelper::logAdminChange(
             'DCS settings: ' . ($count === 1 ? 'Course added.' : "{$count} courses added.")
@@ -1981,6 +2853,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
         $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
         $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
         $cols = ['pc.id', 'pc.semester_id', 'pc.course_name', 's.semester_name'];
         if ($hasYearLevel) {
             $cols[] = 'pc.year_level';
@@ -1990,6 +2863,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
         if ($hasCourseCode) {
             $cols[] = 'pc.course_code';
+        }
+        if ($hasSchoolYear) {
+            $cols[] = 'pc.school_year_id';
         }
 
         $query = DB::table('dcs_program_courses as pc')
@@ -2005,18 +2881,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 WHEN '5th Year' THEN 5
                 ELSE 99 END");
         }
+        if ($hasCourseCode) {
+            $query->orderByRaw("CASE WHEN pc.course_code IS NULL OR pc.course_code = '' THEN 1 ELSE 0 END")
+                ->orderBy('pc.course_code');
+        }
         $query->orderBy('pc.course_name');
         \App\Helpers\SettingsRecycleHelper::applyNotDeleted($query, 'dcs_program_courses', 'pc');
 
-        $this->bulkRows = $query->get($cols)->map(fn ($row) => [
-            'id' => (int) $row->id,
-            'semester_id' => (string) $row->semester_id,
-            'semester_name' => (string) ($row->semester_name ?? '—'),
-            'year_level' => (string) ($row->year_level ?? ''),
-            'course_type' => (string) ($row->course_type ?? ''),
-            'code' => (string) ($row->course_code ?? ''),
-            'name' => (string) ($row->course_name ?? ''),
-        ])->values()->all();
+        $this->bulkRows = $query->get($cols)->map(function ($row) use ($hasSchoolYear) {
+            $mapped = [
+                'id' => (int) $row->id,
+                'semester_id' => (string) $row->semester_id,
+                'semester_name' => (string) ($row->semester_name ?? '—'),
+                'year_level' => (string) ($row->year_level ?? ''),
+                'course_type' => (string) ($row->course_type ?? ''),
+                'code' => (string) ($row->course_code ?? ''),
+                'name' => (string) ($row->course_name ?? ''),
+            ];
+            if ($hasSchoolYear) {
+                $mapped['school_year_id'] = $row->school_year_id !== null ? (string) $row->school_year_id : '';
+            }
+
+            return $mapped;
+        })->values()->all();
     }
 
     /**
@@ -2028,20 +2915,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
         $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
         $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
-        $years = \App\Helpers\SyllabiMonitoringHelper::YEAR_LEVELS;
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $years = \App\Helpers\CourseTypeRules::allYearLevels();
         $types = \App\Helpers\SyllabiMonitoringHelper::COURSE_TYPES;
 
         // Keep a dense 0..n index list so Livewire nested models stay stable.
         $this->bulkRows = collect($this->bulkRows)
             ->filter(fn ($row) => is_array($row) && (int) ($row['id'] ?? 0) > 0)
             ->values()
-            ->map(function (array $row) {
+            ->map(function (array $row) use ($hasSchoolYear) {
                 $row['id'] = (int) ($row['id'] ?? 0);
                 $row['semester_id'] = (string) ($row['semester_id'] ?? '');
                 $row['year_level'] = trim((string) ($row['year_level'] ?? ''));
                 $row['course_type'] = trim((string) ($row['course_type'] ?? ''));
                 $row['code'] = trim((string) ($row['code'] ?? ''));
                 $row['name'] = trim((string) ($row['name'] ?? ''));
+                if ($hasSchoolYear) {
+                    $row['school_year_id'] = (string) ($row['school_year_id'] ?? '');
+                }
 
                 return $row;
             })
@@ -2053,20 +2944,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return;
         }
 
+        $rules = [
+            'bulkCollegeId' => 'required|integer|exists:dcs_colleges,id',
+            'bulkProgramId' => 'required|integer|exists:dcs_programs,id',
+            'bulkRows' => 'required|array|min:1',
+            'bulkRows.*.id' => 'required|integer',
+            'bulkRows.*.semester_id' => 'required|integer|exists:dcs_semesters,id',
+            'bulkRows.*.name' => 'required|string|max:255',
+            'bulkRows.*.code' => $hasCourseCode ? 'required|string|max:50' : 'nullable|string|max:50',
+            'bulkRows.*.year_level' => $hasYearLevel ? 'required|string|in:' . implode(',', $years) : 'nullable|string',
+            'bulkRows.*.course_type' => $hasCourseType ? 'required|string|in:' . implode(',', $types) : 'nullable|string',
+        ];
+        if ($hasSchoolYear) {
+            $rules['bulkRows.*.school_year_id'] = 'required|integer|exists:dcs_school_years,id';
+        }
+
         try {
-            $this->validate([
-                'bulkCollegeId' => 'required|integer|exists:dcs_colleges,id',
-                'bulkProgramId' => 'required|integer|exists:dcs_programs,id',
-                'bulkRows' => 'required|array|min:1',
-                'bulkRows.*.id' => 'required|integer',
-                'bulkRows.*.semester_id' => 'required|integer|exists:dcs_semesters,id',
-                'bulkRows.*.name' => 'required|string|max:255',
-                'bulkRows.*.code' => $hasCourseCode ? 'required|string|max:50' : 'nullable|string|max:50',
-                'bulkRows.*.year_level' => $hasYearLevel ? 'required|string|in:' . implode(',', $years) : 'nullable|string',
-                'bulkRows.*.course_type' => $hasCourseType ? 'required|string|in:' . implode(',', $types) : 'nullable|string',
-            ]);
+            $this->validate($rules);
         } catch (\Illuminate\Validation\ValidationException $e) {
-            $this->fail('Could not save — fill Year Level, Course Type, Code, and Name on every row.');
+            $this->fail('Could not save — fill School Year, Year Level, Course Type, Code, and Name on every row.');
             throw $e;
         }
 
@@ -2081,17 +2977,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $ids = collect($this->bulkRows)->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $ownedQuery = DB::table('dcs_program_courses')
-            ->where('program_id', $programId)
-            ->whereIn('id', $ids);
+        $ownedQuery = DB::table('dcs_program_courses')->whereIn('id', $ids);
+        if (! $this->bulkSelectionMode) {
+            $ownedQuery->where('program_id', $programId);
+        }
         \App\Helpers\SettingsRecycleHelper::applyNotDeleted($ownedQuery, 'dcs_program_courses');
         $owned = $ownedQuery
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
         if (count($owned) !== count(array_unique($ids))) {
-            $this->fail('One or more courses are not part of this program. Reload and try again.');
-            $this->loadBulkProgramCourses();
+            $this->fail('One or more courses are no longer available. Reload and try again.');
+            if (! $this->bulkSelectionMode) {
+                $this->loadBulkProgramCourses();
+            }
 
             return;
         }
@@ -2102,9 +3001,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $nameKey = mb_strtolower(trim((string) ($row['name'] ?? '')))
                 . '|' . (string) ($row['semester_id'] ?? '')
                 . '|' . (string) ($row['year_level'] ?? '')
-                . '|' . (string) ($row['course_type'] ?? '');
+                . '|' . (string) ($row['course_type'] ?? '')
+                . '|' . (string) ($row['school_year_id'] ?? '');
             if (isset($seenNames[$nameKey])) {
-                $this->addError("bulkRows.{$i}.name", 'Duplicate course name for this semester, year, and type.');
+                $this->addError("bulkRows.{$i}.name", 'Duplicate course name for this school year, semester, year, and type.');
             }
             $seenNames[$nameKey] = true;
 
@@ -2112,17 +3012,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 $codeKey = mb_strtolower(trim((string) ($row['code'] ?? '')))
                     . '|' . (string) ($row['semester_id'] ?? '')
                     . '|' . (string) ($row['year_level'] ?? '')
-                    . '|' . (string) ($row['course_type'] ?? '');
+                    . '|' . (string) ($row['course_type'] ?? '')
+                    . '|' . (string) ($row['school_year_id'] ?? '');
                 if (isset($seenCodes[$codeKey])) {
-                    $this->addError("bulkRows.{$i}.code", 'Duplicate course code for this semester, year, and type.');
+                    $this->addError("bulkRows.{$i}.code", 'Duplicate course code for this school year, semester, year, and type.');
                 }
                 $seenCodes[$codeKey] = true;
             }
 
             $rowType = $hasCourseType ? trim((string) ($row['course_type'] ?? '')) : null;
-            $rowShared = $hasCourseType && \App\Helpers\CourseTypeRules::isSharedType($rowType);
+            $rowSchoolYearId = $hasSchoolYear ? (int) ($row['school_year_id'] ?? 0) : null;
             if ($this->programCourseNameTaken(
-                $rowShared ? null : $programId,
+                $programId,
                 (int) $row['semester_id'],
                 trim((string) $row['name']),
                 $hasYearLevel ? ($row['year_level'] ?: null) : null,
@@ -2130,14 +3031,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 $rowType,
                 $hasCourseType,
                 (int) $row['id'],
-                $rowShared
+                false,
+                $rowSchoolYearId,
+                $hasSchoolYear
             )) {
-                $this->addError("bulkRows.{$i}.name", $rowShared
-                    ? 'Already used in the institutional catalog for this semester, year, and type.'
-                    : 'Already used by another course in this program.');
+                $this->addError("bulkRows.{$i}.name", 'Already used by another course in this program for the same school year, semester, year level, and type.');
             }
             if ($hasCourseCode && $this->programCourseCodeTaken(
-                $rowShared ? null : $programId,
+                $programId,
                 (int) $row['semester_id'],
                 trim((string) $row['code']),
                 $hasYearLevel ? ($row['year_level'] ?: null) : null,
@@ -2145,11 +3046,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 $rowType,
                 $hasCourseType,
                 (int) $row['id'],
-                $rowShared
+                false,
+                $rowSchoolYearId,
+                $hasSchoolYear
             )) {
-                $this->addError("bulkRows.{$i}.code", $rowShared
-                    ? 'Already used in the institutional catalog for this semester, year, and type.'
-                    : 'Already used by another course in this program.');
+                $this->addError("bulkRows.{$i}.code", 'Already used by another course in this program for the same school year, semester, year level, and type.');
             }
         }
 
@@ -2160,9 +3061,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $now = now();
-        DB::transaction(function () use ($hasCourseCode, $hasYearLevel, $hasCourseType, $now) {
+        DB::transaction(function () use ($programId, $hasCourseCode, $hasYearLevel, $hasCourseType, $hasSchoolYear, $now) {
             foreach ($this->bulkRows as $row) {
                 $payload = [
+                    'program_id' => $programId,
                     'semester_id' => (int) $row['semester_id'],
                     'course_name' => trim((string) $row['name']),
                     'updated_at' => $now,
@@ -2176,11 +3078,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 if ($hasCourseCode) {
                     $payload['course_code'] = trim((string) $row['code']);
                 }
+                if ($hasSchoolYear) {
+                    $payload['school_year_id'] = (int) $row['school_year_id'];
+                }
                 DB::table('dcs_program_courses')->where('id', (int) $row['id'])->update($payload);
             }
         });
 
         $count = count($this->bulkRows);
+        if ($this->bulkSelectionMode) {
+            $this->clearCourseSelection();
+        }
+        $this->bulkSelectionMode = false;
         $this->bumpCourseList();
         $this->done($count === 1 ? 'Course updated.' : "{$count} courses updated.");
     }
@@ -2230,7 +3139,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         ?string $courseType = null,
         bool $hasCourseType = false,
         ?int $exceptId = null,
-        bool $sharedCatalog = false
+        bool $sharedCatalog = false,
+        ?int $schoolYearId = null,
+        bool $hasSchoolYear = false
     ): bool {
         $q = DB::table('dcs_program_courses')
             ->where('semester_id', $semesterId)
@@ -2245,8 +3156,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     ? $query->where(fn ($inner) => $inner->whereNull('course_type')->orWhere('course_type', ''))
                     : $query->where('course_type', $courseType);
             })
+            ->when($hasSchoolYear, function ($query) use ($schoolYearId) {
+                return $schoolYearId === null || $schoolYearId < 1
+                    ? $query->whereNull('school_year_id')
+                    : $query->where('school_year_id', $schoolYearId);
+            })
             ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId));
-        // Institutional GE/PE/NSTP: one name across the whole catalog (any program_id).
+        // sharedCatalog path retained for compatibility; callers pass false.
         if (! $sharedCatalog) {
             $q->when(
                 $programId === null || $programId < 1,
@@ -2282,7 +3198,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         ?string $courseType = null,
         bool $hasCourseType = false,
         ?int $exceptId = null,
-        bool $sharedCatalog = false
+        bool $sharedCatalog = false,
+        ?int $schoolYearId = null,
+        bool $hasSchoolYear = false
     ): bool {
         $q = DB::table('dcs_program_courses')
             ->where('semester_id', $semesterId)
@@ -2297,8 +3215,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     ? $query->where(fn ($inner) => $inner->whereNull('course_type')->orWhere('course_type', ''))
                     : $query->where('course_type', $courseType);
             })
+            ->when($hasSchoolYear, function ($query) use ($schoolYearId) {
+                return $schoolYearId === null || $schoolYearId < 1
+                    ? $query->whereNull('school_year_id')
+                    : $query->where('school_year_id', $schoolYearId);
+            })
             ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId));
-        // Institutional GE/PE/NSTP: one code across the whole catalog (any program_id).
+        // sharedCatalog path retained for compatibility; callers pass false.
         if (! $sharedCatalog) {
             $q->when(
                 $programId === null || $programId < 1,
@@ -2582,6 +3505,253 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->done('Course deleted.');
     }
 
+    public function clearCourseSelection(): void
+    {
+        $this->selectedCourseIds = [];
+    }
+
+    public function toggleSelectAllCourses(): void
+    {
+        $ids = $this->filteredProgramCourseIds();
+        if ($ids === []) {
+            $this->selectedCourseIds = [];
+
+            return;
+        }
+        $selected = array_values(array_unique(array_map('intval', $this->selectedCourseIds)));
+        $missing = array_diff($ids, $selected);
+        $this->selectedCourseIds = $missing === []
+            ? []
+            : array_values(array_unique(array_merge($selected, $ids)));
+    }
+
+    public function openSelectedCoursesBulk(): void
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $this->selectedCourseIds),
+            fn ($id) => $id > 0
+        )));
+        if ($ids === []) {
+            $this->fail('Select at least one course to edit.');
+
+            return;
+        }
+
+        $rowsQ = DB::table('dcs_program_courses')->whereIn('id', $ids);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($rowsQ, 'dcs_program_courses');
+        $rows = $rowsQ->get(['id', 'program_id']);
+        if ($rows->count() !== count($ids)) {
+            $this->fail('One or more selected courses are no longer available. Refresh and try again.');
+            $this->clearCourseSelection();
+
+            return;
+        }
+
+        $programIds = $rows->pluck('program_id')->map(fn ($id) => $id !== null ? (int) $id : null)->unique()->values();
+        $nonNullProgramIds = $programIds->filter(fn ($id) => $id !== null && $id > 0)->values();
+        if ($nonNullProgramIds->count() > 1) {
+            $this->fail('Select courses from one program only (or unassigned courses).');
+
+            return;
+        }
+
+        $programId = $nonNullProgramIds->count() === 1 ? (int) $nonNullProgramIds->first() : null;
+        $this->resetFormFor('programCoursesBulk', null);
+        $this->bulkSelectionMode = true;
+        $this->bulkCollegeId = '';
+        $this->bulkProgramId = $programId ? (string) $programId : '';
+        $this->bulkFillSchoolYear = '';
+        $this->bulkFillSemester = '';
+        $this->bulkFillYear = '';
+        $this->bulkFillType = '';
+        if ($programId) {
+            $this->ensureBulkCollegeFromProgram();
+        }
+        $this->loadBulkProgramCoursesByIds($ids);
+    }
+
+    public function confirmDestroySelectedProgramCourses(): void
+    {
+        if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
+            $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
+
+            return;
+        }
+
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $this->selectedCourseIds),
+            fn ($id) => $id > 0
+        )));
+        if ($ids === []) {
+            $this->fail('Select at least one course to delete.');
+
+            return;
+        }
+
+        $count = count($ids);
+        $this->resetFormFor('delete', null);
+        $this->deleteTitle = $count === 1 ? 'Delete selected course' : "Delete {$count} selected courses";
+        $this->deleteMessage = $count === 1
+            ? 'This course will be moved to the Admin Console Recycle Bin. Courses referenced by syllabi will be skipped.'
+            : 'Selected courses will be moved to the Admin Console Recycle Bin. Courses referenced by syllabi will be skipped.';
+        $cols = ['id', 'course_name'];
+        if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
+            $cols[] = 'course_code';
+        }
+        $this->deletePreviewItems = DB::table('dcs_program_courses')
+            ->whereIn('id', $ids)
+            ->orderBy('course_name')
+            ->get($cols)
+            ->map(function ($row) {
+                $code = trim((string) ($row->course_code ?? ''));
+                $name = trim((string) ($row->course_name ?? ''));
+
+                return $code !== '' ? "{$code} — {$name}" : $name;
+            })
+            ->filter()
+            ->values()
+            ->all();
+        $this->modalKind = 'programCoursesSelected:delete';
+    }
+
+    private function destroySelectedProgramCourses(): void
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $this->selectedCourseIds),
+            fn ($id) => $id > 0
+        )));
+        if ($ids === []) {
+            $this->closeModal();
+            $this->fail('No courses selected.');
+
+            return;
+        }
+
+        $deleted = 0;
+        $skipped = 0;
+        $supportsSoft = \App\Helpers\SettingsRecycleHelper::supports('dcs_program_courses');
+        foreach ($ids as $id) {
+            if (DB::table('dcs_syllabi')->where('course_id', $id)->exists()) {
+                $skipped++;
+                continue;
+            }
+            if ($supportsSoft) {
+                \App\Helpers\SettingsRecycleHelper::softDelete('programCourse', $id);
+            } else {
+                DB::table('dcs_program_courses')->where('id', $id)->delete();
+            }
+            $deleted++;
+        }
+
+        $this->clearCourseSelection();
+        $this->bumpCourseList();
+
+        if ($deleted === 0) {
+            $this->closeModal();
+            $this->fail($skipped > 0
+                ? 'None of the selected courses could be deleted — they are referenced by syllabi.'
+                : 'No courses were deleted.');
+
+            return;
+        }
+
+        $msg = $supportsSoft
+            ? ($deleted === 1 ? 'Course moved to the Admin Console Recycle Bin.' : "{$deleted} courses moved to the Admin Console Recycle Bin.")
+            : ($deleted === 1 ? 'Course deleted.' : "{$deleted} courses deleted.");
+        if ($skipped > 0) {
+            $msg .= " {$skipped} skipped (referenced by syllabi).";
+        }
+        $this->done($msg);
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function filteredProgramCourseIds(): array
+    {
+        $query = DB::table('dcs_program_courses as pc')
+            ->leftJoin('dcs_programs as p', 'p.id', '=', 'pc.program_id')
+            ->leftJoin('dcs_colleges as c', 'c.id', '=', 'p.college_id');
+        if ($this->courseListCollegeId !== '') {
+            $query->where('c.id', (int) $this->courseListCollegeId);
+        }
+        if ($this->courseListProgramId !== '') {
+            $query->where('pc.program_id', (int) $this->courseListProgramId);
+        }
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($query, 'dcs_program_courses', 'pc');
+
+        return $query->pluck('pc.id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->values()->all();
+    }
+
+    /**
+     * @param  list<int>  $ids
+     */
+    private function loadBulkProgramCoursesByIds(array $ids): void
+    {
+        $this->resetValidation();
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $this->bulkRows = [];
+
+            return;
+        }
+
+        $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
+        $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
+        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $cols = ['pc.id', 'pc.semester_id', 'pc.course_name', 's.semester_name'];
+        if ($hasYearLevel) {
+            $cols[] = 'pc.year_level';
+        }
+        if ($hasCourseType) {
+            $cols[] = 'pc.course_type';
+        }
+        if ($hasCourseCode) {
+            $cols[] = 'pc.course_code';
+        }
+        if ($hasSchoolYear) {
+            $cols[] = 'pc.school_year_id';
+        }
+
+        $query = DB::table('dcs_program_courses as pc')
+            ->leftJoin('dcs_semesters as s', 's.id', '=', 'pc.semester_id')
+            ->whereIn('pc.id', $ids)
+            ->orderBy('pc.semester_id');
+        if ($hasYearLevel) {
+            $query->orderByRaw("CASE pc.year_level
+                WHEN '1st Year' THEN 1
+                WHEN '2nd Year' THEN 2
+                WHEN '3rd Year' THEN 3
+                WHEN '4th Year' THEN 4
+                WHEN '5th Year' THEN 5
+                ELSE 99 END");
+        }
+        if ($hasCourseCode) {
+            $query->orderByRaw("CASE WHEN pc.course_code IS NULL OR pc.course_code = '' THEN 1 ELSE 0 END")
+                ->orderBy('pc.course_code');
+        }
+        $query->orderBy('pc.course_name');
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($query, 'dcs_program_courses', 'pc');
+
+        $this->bulkRows = $query->get($cols)->map(function ($row) use ($hasSchoolYear) {
+            $mapped = [
+                'id' => (int) $row->id,
+                'semester_id' => (string) $row->semester_id,
+                'semester_name' => (string) ($row->semester_name ?? '—'),
+                'year_level' => (string) ($row->year_level ?? ''),
+                'course_type' => (string) ($row->course_type ?? ''),
+                'code' => (string) ($row->course_code ?? ''),
+                'name' => (string) ($row->course_name ?? ''),
+            ];
+            if ($hasSchoolYear) {
+                $mapped['school_year_id'] = $row->school_year_id !== null ? (string) $row->school_year_id : '';
+            }
+
+            return $mapped;
+        })->values()->all();
+    }
+
     /**
      * Resets form for and clears active selections.
      *
@@ -2606,6 +3776,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     private function bumpCourseList(): void
     {
         $this->courseListEpoch++;
+        $this->selectedCourseIds = [];
     }
 
     /**
@@ -2653,19 +3824,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     private function catalog(): array
     {
-        // Opening/editing a modal should not reload courses + signatory history.
-        // Exception: course add/edit keeps the modal open and bumps courseListEpoch,
-        // which remounts the wire:ignore table — still load courses so that remount
-        // is not rendered empty ("No courses yet").
+        // Opening/editing a modal should not reload faculties/originators/signatories.
+        // Courses always load so the Course Names table stays populated without wire:ignore
+        // (needed for Livewire checkbox selection).
         $modalLite = $this->modalKind !== '';
-        $needsFaculties = ! $modalLite || in_array($this->modalKind, ['faculty', 'importFaculties'], true);
+        $needsFaculties = ! $modalLite || in_array($this->modalKind, ['faculty', 'facultiesBulk', 'faculty:delete', 'facultiesSelected:delete', 'importFaculties'], true);
         $needsOriginators = ! $modalLite || in_array($this->modalKind, ['originator', 'importOriginators'], true);
-        $needsSignatories = ! $modalLite;
-        $needsCourses = ! $modalLite || in_array($this->modalKind, [
-            'programCourse',
-            'programCoursesBulk',
-            'programCourse:delete',
-        ], true);
+        $needsSignatories = ! $modalLite || str_starts_with($this->modalKind, 'signatory:');
+        $needsCourses = true;
 
         $docTypeParentsQ = DB::table('dcs_doc_types')->whereNull('parent_id')->orderBy('doc_type_name');
         \App\Helpers\SettingsRecycleHelper::applyNotDeleted($docTypeParentsQ, 'dcs_doc_types');
@@ -2718,6 +3884,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
             $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
             $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+            $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
             $courseCols = ['pc.id', 'pc.program_id', 'pc.semester_id', 'pc.course_name', 'p.program_name', 'c.id as college_id', 'c.college_name', 'c.college_code', 's.semester_name'];
             if ($hasYearLevel) {
                 $courseCols[] = 'pc.year_level';
@@ -2728,23 +3895,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             if ($hasCourseCode) {
                 $courseCols[] = 'pc.course_code';
             }
+            if ($hasSchoolYear) {
+                $courseCols[] = 'pc.school_year_id';
+                $courseCols[] = 'sy.school_year';
+            }
 
             $programCoursesQ = DB::table('dcs_program_courses as pc')
                 ->leftJoin('dcs_programs as p', 'p.id', '=', 'pc.program_id')
                 ->leftJoin('dcs_colleges as c', 'c.id', '=', 'p.college_id')
                 ->leftJoin('dcs_semesters as s', 's.id', '=', 'pc.semester_id');
-            // Institutional GE/PE/NSTP (program_id null) stay visible alongside Major filters.
+            if ($hasSchoolYear) {
+                $programCoursesQ->leftJoin('dcs_school_years as sy', 'sy.id', '=', 'pc.school_year_id');
+            }
             if ($this->courseListCollegeId !== '') {
-                $wantCollege = (int) $this->courseListCollegeId;
-                $programCoursesQ->where(function ($q) use ($wantCollege) {
-                    $q->whereNull('pc.program_id')->orWhere('c.id', $wantCollege);
-                });
+                $programCoursesQ->where('c.id', (int) $this->courseListCollegeId);
             }
             if ($this->courseListProgramId !== '') {
-                $wantProgram = (int) $this->courseListProgramId;
-                $programCoursesQ->where(function ($q) use ($wantProgram) {
-                    $q->whereNull('pc.program_id')->orWhere('pc.program_id', $wantProgram);
-                });
+                $programCoursesQ->where('pc.program_id', (int) $this->courseListProgramId);
+            }
+            if ($hasSchoolYear && $this->courseListSchoolYearId !== '') {
+                $programCoursesQ->where('pc.school_year_id', (int) $this->courseListSchoolYearId);
             }
             if ($hasYearLevel) {
                 $programCoursesQ->orderByRaw("CASE pc.year_level
@@ -2758,6 +3928,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $programCoursesQ->orderBy('c.college_name')->orderBy('p.program_name')->orderBy('pc.semester_id');
             if ($hasCourseType) {
                 $programCoursesQ->orderBy('pc.course_type');
+            }
+            if ($hasCourseCode) {
+                $programCoursesQ->orderByRaw("CASE WHEN pc.course_code IS NULL OR pc.course_code = '' THEN 1 ELSE 0 END")
+                    ->orderBy('pc.course_code');
             }
             $programCoursesQ->orderBy('pc.course_name');
             \App\Helpers\SettingsRecycleHelper::applyNotDeleted($programCoursesQ, 'dcs_program_courses', 'pc');
@@ -2811,24 +3985,103 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $signatoryAssignmentGroups = [];
         $sigHasActiveAssignment = false;
         $sigInheritanceHint = '';
+        $sigTimelineConflict = null;
+        $sigClusterOptions = collect();
+        $sigOfficeOptions = collect();
+        $sigAllOfficeOptions = collect();
         if ($needsSignatories) {
+            $liveCluster = $this->resolvedSigClusterCode();
+            $liveOffice = $this->resolvedSigOfficeId();
+            $sigClusterOptions = OfficeIntakeHelper::signatoryClusterOptions();
+            $sigAllOfficeOptions = OfficeIntakeHelper::signatoryOfficeOptions(null);
+            $sigOfficeOptions = $liveCluster !== null
+                ? $sigAllOfficeOptions->filter(fn ($o) => OfficeIntakeHelper::normalizeClusterCode((string) ($o->cluster ?? '')) === $liveCluster)->values()
+                : $sigAllOfficeOptions;
             $sigHistoryTabs = OfficeIntakeHelper::signatoryHistoryDocTypeTabs($this->sigFormKind, $docTypeParents);
             $signatoryAssignmentGroups = OfficeIntakeHelper::groupedSignatoryAssignments(
                 $this->sigFormKind,
-                $this->sigHistoryTab !== '' ? $this->sigHistoryTab : 'all'
+                'all'
             );
             $sigHasActiveAssignment = OfficeIntakeHelper::hasActiveSignatoryAssignment(
                 $this->sigFormKind,
                 $this->sigDocTypeKind,
                 $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId()
+                $this->resolvedSigCollegeId(),
+                $liveCluster,
+                $liveOffice
             );
             $sigInheritanceHint = OfficeIntakeHelper::signatoryInheritanceHint(
                 $this->sigFormKind,
                 $this->sigDocTypeKind,
                 $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId()
+                $this->resolvedSigCollegeId(),
+                $liveCluster,
+                $liveOffice
             );
+
+            // Live timeline conflict check once the user selects a From date.
+            $liveFrom = trim($this->sigEffectiveFrom);
+            $liveUntil = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
+            $allowReplace = $this->sigEditingId === null && $liveUntil === null;
+            $parentIdInt = (int) $this->sigParentTypeId;
+            $parentSubs = ($parentIdInt > 0 && isset($docTypeSubs[(string) $parentIdInt]))
+                ? $docTypeSubs[(string) $parentIdInt]
+                : collect();
+
+            if ($liveFrom !== '') {
+                if ($this->sigEditingId !== null) {
+                    $editDocTypeId = $this->resolvedSigDocTypeId();
+                    if ($editDocTypeId) {
+                        $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                            $this->sigFormKind,
+                            $editDocTypeId,
+                            $liveFrom,
+                            $liveUntil,
+                            $this->resolvedSigCollegeId(),
+                            $this->sigEditingId,
+                            false,
+                            $liveCluster,
+                            $liveOffice
+                        );
+                    }
+                } elseif ($parentSubs->isNotEmpty()) {
+                    $liveSubIds = array_values(array_unique(array_filter(
+                        array_map('intval', $this->sigSubTypeIds),
+                        fn ($id) => $id > 0
+                    )));
+                    foreach ($liveSubIds as $subId) {
+                        $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                            ? ((int) $this->sigCollegeId ?: null)
+                            : null;
+                        $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                            $this->sigFormKind,
+                            $subId,
+                            $liveFrom,
+                            $liveUntil,
+                            $subCollegeId,
+                            null,
+                            $allowReplace,
+                            $liveCluster,
+                            $liveOffice
+                        );
+                        if ($sigTimelineConflict !== null) {
+                            break;
+                        }
+                    }
+                } elseif ($parentIdInt > 0) {
+                    $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                        $this->sigFormKind,
+                        $parentIdInt,
+                        $liveFrom,
+                        $liveUntil,
+                        $this->resolvedSigCollegeId(),
+                        null,
+                        $allowReplace,
+                        $liveCluster,
+                        $liveOffice
+                    );
+                }
+            }
         }
 
         return [
@@ -2843,6 +4096,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'programs' => $programs,
             'programsByCollege' => $programs->groupBy(fn ($row) => (string) $row->college_id),
             'semesters' => $semestersQ->get(['id', 'semester_name']),
+            'yearLevels' => \App\Helpers\CourseTypeRules::allYearLevels(),
             'schoolYears' => $schoolYearsQ->get(
                 Schema::hasColumn('dcs_school_years', 'is_active')
                     ? ['id', 'school_year', 'is_active']
@@ -2868,6 +4122,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'sigCollegeOptions' => $colleges,
             'sigHasActiveAssignment' => $sigHasActiveAssignment,
             'sigInheritanceHint' => $sigInheritanceHint,
+            'sigTimelineConflict' => $sigTimelineConflict,
+            'sigClusterOptions' => $sigClusterOptions,
+            'sigOfficeOptions' => $sigOfficeOptions,
+            'sigAllOfficeOptions' => $sigAllOfficeOptions,
         ];
     }
 
@@ -2955,17 +4213,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 }; ?>
 
 <div
+    id="dcsSettingsRoot"
     x-data="{
         tab: new URLSearchParams(window.location.search).get('tab') || sessionStorage.getItem('settingsActiveTab') || 'doctypes',
         syllabiSection: new URLSearchParams(window.location.search).get('section') || sessionStorage.getItem('settingsSyllabiSection') || 'colleges',
         isModalOpen: false,
         isModalLoading: false,
+        sigLeaveModalOpen: false,
+        sigLeaveTarget: null,
+        sigLeaveBypass: false,
+        sigDirty: false,
+        isEditingSignatory() {
+            if (this.tab !== 'signatories') return false;
+            if (Number($wire.sigEditingId || 0) > 0) return true;
+            return Boolean(this.sigDirty && String($wire.sigParentTypeId || '').trim() !== '');
+        },
         init() {
             const legacySyllabi = {
                 faculties: 'faculties',
                 colleges: 'colleges',
                 programs: 'colleges', // Programs now live under Colleges
                 semesters: 'semesters',
+                yearlevels: 'yearlevels',
                 schoolyears: 'schoolyears',
                 coursenames: 'coursenames',
             };
@@ -2979,12 +4248,64 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             if (!allowedSections.includes(this.syllabiSection)) this.syllabiSection = 'colleges';
             sessionStorage.setItem('settingsActiveTab', this.tab);
             sessionStorage.setItem('settingsSyllabiSection', this.syllabiSection);
+            document.documentElement.removeAttribute('data-dcs-settings-boot-tab');
+            document.documentElement.removeAttribute('data-dcs-settings-boot-section');
             if (this.tab === 'signatories') $wire.loadSignatoryTemplateFields();
+
+            window.addEventListener('sig-clean', () => {
+                this.sigDirty = false;
+            });
+
+            window.addEventListener('beforeunload', (e) => {
+                if (!this.sigLeaveBypass && this.isEditingSignatory()) {
+                    e.preventDefault();
+                    e.returnValue = '';
+                }
+            });
+
+            document.addEventListener('click', (e) => {
+                if (this.sigLeaveBypass || !this.isEditingSignatory()) return;
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                if (!link) return;
+                const rawHref = (link.getAttribute('href') || '').trim();
+                if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || link.hasAttribute('download') || link.target === '_blank') return;
+                e.preventDefault();
+                e.stopPropagation();
+                this.sigLeaveTarget = { kind: 'url', value: link.href };
+                this.sigLeaveModalOpen = true;
+            }, true);
         },
         setTab(name) {
+            if (name !== this.tab && this.isEditingSignatory()) {
+                this.sigLeaveTarget = { kind: 'tab', value: name };
+                this.sigLeaveModalOpen = true;
+                return;
+            }
             this.tab = name;
             sessionStorage.setItem('settingsActiveTab', name);
             if (name === 'signatories') $wire.loadSignatoryTemplateFields();
+        },
+        cancelSignatoryLeave() {
+            this.sigLeaveModalOpen = false;
+            this.sigLeaveTarget = null;
+        },
+        async confirmDiscardSignatoryLeave() {
+            const target = this.sigLeaveTarget;
+            this.sigLeaveModalOpen = false;
+            this.sigLeaveTarget = null;
+            if (!target) return;
+            if (target.kind === 'tab') {
+                this.sigDirty = false;
+                await $wire.cancelSignatoryEdit();
+                this.tab = target.value;
+                sessionStorage.setItem('settingsActiveTab', target.value);
+                if (target.value === 'signatories') $wire.loadSignatoryTemplateFields();
+            } else if (target.kind === 'url') {
+                this.sigDirty = false;
+                this.sigLeaveBypass = true;
+                window.location.href = target.value;
+            }
         },
         setSyllabiSection(name) {
             this.syllabiSection = name === 'programs' ? 'colleges' : name;
@@ -3031,7 +4352,40 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         rows[rows.length - 2]?.focus();
     })"
     x-on:keydown.escape.window="isModalOpen && dismiss()"
+    x-on:keydown.backspace.window="
+        if (isModalOpen) return;
+        const el = document.activeElement;
+        if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return;
+        if (tab === 'syllabi' && syllabiSection === 'coursenames' && ($wire.selectedCourseIds || []).length > 0) {
+            $event.preventDefault();
+            $wire.confirmDestroySelectedProgramCourses();
+        }
+    "
+    x-on:keydown.delete.window="
+        if (isModalOpen) return;
+        const el = document.activeElement;
+        if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return;
+        if (tab === 'syllabi' && syllabiSection === 'coursenames' && ($wire.selectedCourseIds || []).length > 0) {
+            $event.preventDefault();
+            $wire.confirmDestroySelectedProgramCourses();
+        }
+    "
 >
+<script>
+(function () {
+    const legacy = { faculties: 'faculties', colleges: 'colleges', programs: 'colleges', semesters: 'semesters', yearlevels: 'yearlevels', schoolyears: 'schoolyears', coursenames: 'coursenames' };
+    const allowed = ['doctypes', 'signatories', 'originators', 'syllabi'];
+    const allowedSec = ['faculties', 'colleges', 'semesters', 'yearlevels', 'schoolyears', 'coursenames'];
+    const qs = new URLSearchParams(window.location.search);
+    let t = qs.get('tab') || sessionStorage.getItem('settingsActiveTab') || 'doctypes';
+    let s = qs.get('section') || sessionStorage.getItem('settingsSyllabiSection') || 'colleges';
+    if (legacy[t]) { s = legacy[t]; t = 'syllabi'; }
+    if (!allowed.includes(t)) t = 'doctypes';
+    if (!allowedSec.includes(s)) s = 'colleges';
+    document.documentElement.setAttribute('data-dcs-settings-boot-tab', t);
+    document.documentElement.setAttribute('data-dcs-settings-boot-section', s);
+})();
+</script>
 <main class="settings-main">
     <div class="settings-header">
         <div class="settings-header-left">
@@ -3053,7 +4407,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @endforeach
     </div>
 
-    <section class="tab-panel" wire:key="settings-tab-doctypes" x-show="tab === 'doctypes'" x-cloak>
+    <section class="tab-panel" data-tab-panel="doctypes" wire:key="settings-tab-doctypes" x-show="tab === 'doctypes'">
         <div class="panel-toolbar">
             <span class="panel-subtitle">Top-level types and their sub-types</span>
             <button type="button" class="btn-primary" wire:click="openDocType()"><i class="fa-solid fa-plus"></i> Add Document Type</button>
@@ -3093,7 +4447,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    <section class="tab-panel sig-panel" wire:key="settings-tab-signatories" x-show="tab === 'signatories'" x-cloak>
+    <section class="tab-panel sig-panel" data-tab-panel="signatories" wire:key="settings-tab-signatories" x-show="tab === 'signatories'">
         <div class="panel-toolbar">
             <div>
                 <h2 class="sig-panel-title">Signatory assignments</h2>
@@ -3105,9 +4459,145 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @else
             @php
                 $today = now()->toDateString();
+                $sigSubsByParentMap = [];
+                foreach (($docTypeSubs ?? collect()) as $pidKey => $subCollection) {
+                    $sigSubsByParentMap[(string) $pidKey] = $subCollection->map(fn ($s) => [
+                        'id' => (string) $s->id,
+                        'name' => (string) $s->doc_type_name,
+                    ])->values()->all();
+                }
+                $sigClustersList = ($sigClusterOptions ?? collect())->map(function ($cl) {
+                    $code = strtoupper(trim((string) ($cl->cluster_code ?? '')));
+                    $name = trim((string) ($cl->cluster_name ?? ''));
+                    $head = trim((string) ($cl->cluster_head ?? ''));
+                    $label = $name . ($head !== '' && strcasecmp($head, $name) !== 0 ? ' (' . $head . ')' : '');
+                    return ['code' => $code, 'name' => $name, 'label' => $label];
+                })->values()->all();
+                $sigAllOfficesList = ($sigAllOfficeOptions ?? collect())->map(fn ($o) => [
+                    'id' => (string) $o->id,
+                    'name' => (string) $o->office_name,
+                    'cluster' => OfficeIntakeHelper::normalizeClusterCode((string) ($o->cluster ?? '')) ?? '',
+                ])->values()->all();
             @endphp
             <div class="sig-layout">
-                <div class="sig-editor">
+                <div
+                    class="sig-editor"
+                    wire:key="sig-editor-{{ $sigFormKind }}-{{ $sigEditingId ?? 'new' }}"
+                    x-data="{
+                        editing: @js($sigEditingId !== null),
+                        parentId: @js((string) $sigParentTypeId),
+                        subIds: @js(array_values(array_map('strval', $sigSubTypeIds))),
+                        subIdSingle: @js((string) $sigSubTypeId),
+                        clusterCode: @js((string) $sigClusterCode),
+                        officeId: @js((string) $sigOfficeId),
+                        subsByParent: @js($sigSubsByParentMap),
+                        clusters: @js($sigClustersList),
+                        allOffices: @js($sigAllOfficesList),
+                        subOpen: false,
+                        currentSubs() {
+                            return this.subsByParent[this.parentId] || [];
+                        },
+                        hasSubs() {
+                            return this.currentSubs().length > 0;
+                        },
+                        scopeReady() {
+                            if (!this.parentId) return false;
+                            if (!this.hasSubs()) return true;
+                            return this.editing ? this.subIdSingle !== '' : this.subIds.length > 0;
+                        },
+                        filteredOffices() {
+                            if (!this.clusterCode) return [];
+                            return this.allOffices.filter(o => !o.cluster || o.cluster === this.clusterCode);
+                        },
+                        allSubsPicked() {
+                            const subs = this.currentSubs();
+                            return subs.length > 0 && subs.every(s => this.subIds.includes(s.id));
+                        },
+                        subTriggerLabel() {
+                            const n = this.subIds.length;
+                            if (n === 0) return 'Select sub-types…';
+                            if (n === 1) {
+                                const hit = this.currentSubs().find(s => s.id === this.subIds[0]);
+                                return hit ? hit.name : '1 sub-type selected';
+                            }
+                            if (this.allSubsPicked()) return 'All sub-types (' + n + ')';
+                            return n + ' sub-types selected';
+                        },
+                        onParentChange(val) {
+                            this.parentId = String(val || '');
+                            this.subIds = [];
+                            this.subIdSingle = '';
+                            this.clusterCode = '';
+                            this.officeId = '';
+                            this.subOpen = false;
+                            $wire.set('sigParentTypeId', this.parentId, false);
+                            $wire.set('sigSubTypeIds', [], false);
+                            $wire.set('sigSubTypeId', '', false);
+                            $wire.set('sigClusterCode', '', false);
+                            $wire.set('sigOfficeId', '', false);
+                        },
+                        toggleSub(id) {
+                            id = String(id);
+                            if (this.subIds.includes(id)) {
+                                this.subIds = this.subIds.filter(x => x !== id);
+                            } else {
+                                this.subIds = [...this.subIds, id];
+                            }
+                            this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
+                            if (!this.scopeReady()) {
+                                this.clusterCode = '';
+                                this.officeId = '';
+                            }
+                            $wire.set('sigSubTypeIds', this.subIds, false);
+                            $wire.set('sigSubTypeId', this.subIdSingle, false);
+                            if (this.clusterCode) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            }
+                        },
+                        toggleAllSubs() {
+                            const subs = this.currentSubs();
+                            this.subIds = this.allSubsPicked() ? [] : subs.map(s => s.id);
+                            this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
+                            if (!this.scopeReady()) {
+                                this.clusterCode = '';
+                                this.officeId = '';
+                            }
+                            $wire.set('sigSubTypeIds', this.subIds, false);
+                            $wire.set('sigSubTypeId', this.subIdSingle, false);
+                            if (this.clusterCode) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            }
+                        },
+                        onClusterChange(val) {
+                            this.clusterCode = String(val || '');
+                            this.officeId = '';
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, '');
+                        },
+                        onOfficeChange(val) {
+                            this.officeId = String(val || '');
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, this.officeId);
+                        },
+                        scopeHint() {
+                            if (!this.scopeReady()) {
+                                return 'Select a document type' + (this.hasSubs() ? ' and sub-type' : '') + ' above to see which offices will use these signatories.';
+                            }
+                            if (!this.clusterCode) {
+                                return 'Select a cluster above — all offices under that cluster will share these signatories (or pick a specific office override).';
+                            }
+                            const cl = this.clusters.find(c => c.code === this.clusterCode);
+                            const clName = cl ? cl.name : this.clusterCode;
+                            const clPhrase = /cluster/i.test(clName) ? clName : (clName + ' cluster');
+                            if (this.officeId) {
+                                const off = this.allOffices.find(o => o.id === this.officeId);
+                                const offName = off ? off.name : 'the selected office';
+                                return 'These signatories apply only to ' + offName + ' (overrides the ' + clPhrase + ' default for this timeline).';
+                            }
+                            return 'These signatories are for the ' + clPhrase + ' — all offices under ' + clName + ' will see and use these signatories.';
+                        }
+                    }"
+                >
                     <div class="sig-section">
                         <div class="sig-section-head">
                             <span class="sig-section-num">1</span>
@@ -3126,57 +4616,108 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">Document type <span class="st-optional">catalog</span></label>
-                                <select class="st-input" wire:model.live="sigParentTypeId">
-                                    <option value="" disabled {{ $sigParentTypeId === '' ? 'selected' : '' }}>Select document type…</option>
+                                <select class="st-input" x-model="parentId" @change="onParentChange($event.target.value)">
+                                    <option value="" disabled>Select document type…</option>
                                     @foreach($sigParentOptions as $type)
                                         <option value="{{ $type->id }}">{{ $type->doc_type_name }}</option>
                                     @endforeach
                                 </select>
                             </div>
                             <div class="st-field sig-field">
-                                <label class="st-label">Sub-type @if(($sigSubOptions ?? collect())->count())<span class="st-optional">optional</span>@else<span class="st-optional">none</span>@endif</label>
-                                <select class="st-input" wire:model.live="sigSubTypeId" @disabled($sigParentTypeId === '' || ($sigSubOptions ?? collect())->count() < 1)>
-                                    <option value="">{{ ($sigSubOptions ?? collect())->count() ? 'Whole type' : 'Whole type (no sub-types)' }}</option>
-                                    @foreach($sigSubOptions as $sub)
-                                        <option value="{{ $sub->id }}">{{ $sub->doc_type_name }}</option>
-                                    @endforeach
-                                </select>
-                                @if($sigParentTypeId !== '' && ($sigSubOptions ?? collect())->count() < 1)
-                                    <span class="sig-field-note">No sub-types — save against this whole type.</span>
-                                @elseif(($sigSubOptions ?? collect())->count() && $sigSubTypeId === '')
-                                    <span class="sig-field-note">Office intake can pick a sub-type — assign here when you can, or leave Whole type for the rest.</span>
+                                @if($sigEditingId !== null)
+                                    <label class="st-label">Sub-type <span class="st-optional" x-text="hasSubs() ? 'editing' : 'none'"></span></label>
+                                    <select
+                                        class="st-input"
+                                        x-model="subIdSingle"
+                                        @change="$wire.set('sigSubTypeId', subIdSingle, false); $wire.set('sigSubTypeIds', subIdSingle ? [subIdSingle] : [], false);"
+                                        :disabled="!parentId || !hasSubs()"
+                                    >
+                                        <option value="" x-text="hasSubs() ? 'Select sub-type…' : 'No sub-types'"></option>
+                                        <template x-for="sub in currentSubs()" :key="sub.id">
+                                            <option :value="sub.id" x-text="sub.name"></option>
+                                        </template>
+                                    </select>
+                                @else
+                                    <label class="st-label">Sub-type <span class="st-optional" x-text="hasSubs() ? 'multi-select' : 'none'"></span></label>
+                                    <div
+                                        class="sig-sub-dd"
+                                        x-show="hasSubs()"
+                                        x-cloak
+                                        @click.outside="subOpen = false"
+                                        @keydown.escape.window="subOpen = false"
+                                    >
+                                        <button
+                                            type="button"
+                                            class="st-input sig-sub-dd-trigger"
+                                            :class="{ 'is-open': subOpen, 'is-placeholder': subIds.length === 0 }"
+                                            @click="subOpen = !subOpen"
+                                            aria-haspopup="listbox"
+                                            :aria-expanded="subOpen ? 'true' : 'false'"
+                                        >
+                                            <span class="sig-sub-dd-label" x-text="subTriggerLabel()"></span>
+                                            <i class="fa-solid fa-chevron-down sig-sub-dd-caret" aria-hidden="true"></i>
+                                        </button>
+                                        <div class="sig-sub-dd-menu" x-show="subOpen" x-cloak role="listbox" aria-multiselectable="true">
+                                            <div class="sig-sub-dd-top">
+                                                <span><span x-text="subIds.length"></span> of <span x-text="currentSubs().length"></span> selected</span>
+                                                <button type="button" class="sig-sub-toggle-all" @click="toggleAllSubs()" x-text="allSubsPicked() ? 'Clear all' : 'Select all'"></button>
+                                            </div>
+                                            <div class="sig-sub-dd-list">
+                                                <template x-for="sub in currentSubs()" :key="sub.id">
+                                                    <label class="sig-sub-dd-item">
+                                                        <input type="checkbox" :checked="subIds.includes(sub.id)" @change="toggleSub(sub.id)">
+                                                        <span x-text="sub.name"></span>
+                                                    </label>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div x-show="!hasSubs()">
+                                        <select class="st-input" disabled>
+                                            <option value="">No sub-types</option>
+                                        </select>
+                                        <span class="sig-field-note" x-show="parentId !== ''">No sub-types — save against this document type.</span>
+                                    </div>
                                 @endif
                             </div>
-                            @if($sigNeedsCollege ?? false)
-                                <div class="st-field sig-field">
-                                    <label class="st-label">College <span class="st-optional">required</span></label>
-                                    <select class="st-input" wire:model.live="sigCollegeId">
-                                        <option value="" disabled {{ $sigCollegeId === '' ? 'selected' : '' }}>Select college…</option>
-                                        @foreach(($sigCollegeOptions ?? collect()) as $college)
-                                            <option value="{{ $college->id }}">{{ $college->college_name }}</option>
-                                        @endforeach
-                                    </select>
-                                    <span class="sig-field-note">Syllabi and TOS/Rubrics signatories are per college (e.g. Buhi Campus vs CCS).</span>
-                                </div>
-                            @endif
+                            <div class="st-field sig-field">
+                                <label class="st-label">Cluster <span class="st-optional">required</span></label>
+                                <select class="st-input" x-model="clusterCode" @change="onClusterChange($event.target.value)" :disabled="!scopeReady()">
+                                    <option value="" disabled x-text="scopeReady() ? 'Select cluster…' : 'Select document type / sub-type first'"></option>
+                                    <template x-for="cl in clusters" :key="cl.code">
+                                        <option :value="cl.code" x-text="cl.label"></option>
+                                    </template>
+                                </select>
+                                <span class="sig-field-note" x-text="scopeReady() ? 'All offices under the selected cluster will share these signatories unless overridden by a specific office.' : ('Select a document type' + (hasSubs() ? ' and sub-type' : '') + ' before choosing a cluster.')"></span>
+                            </div>
+                            <div class="st-field sig-field">
+                                <label class="st-label">Office <span class="st-optional">optional</span></label>
+                                <select class="st-input" x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !clusterCode">
+                                    <option value="" x-text="!scopeReady() ? 'Select document type / sub-type first' : (!clusterCode ? 'Select a cluster first' : 'All offices in this cluster')"></option>
+                                    <template x-for="off in filteredOffices()" :key="off.id">
+                                        <option :value="off.id" x-text="off.name"></option>
+                                    </template>
+                                </select>
+                                <span class="sig-field-note">Optional: pick a specific office only if it uses a different reviewer than the rest of its cluster.</span>
+                            </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">From</label>
-                                <input class="st-input" type="date" wire:model="sigEffectiveFrom">
+                                <input class="st-input" type="date" wire:model.live="sigEffectiveFrom">
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">Until <span class="st-optional">blank = open</span></label>
-                                <input class="st-input" type="date" wire:model="sigEffectiveUntil">
-                                <span class="sig-field-note">Leave blank; save again anytime to replace the active set for this type.</span>
+                                <input class="st-input" type="date" wire:model.live="sigEffectiveUntil">
+                                <span class="sig-field-note">Set From &amp; Until to add a historical or scheduled timeline (e.g. Nov 2025) without replacing the current active set.</span>
                             </div>
                         </div>
                     </div>
 
-                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigParentTypeId }}-{{ $sigSubTypeId }}-{{ $sigCollegeId }}">
+                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigParentTypeId }}-{{ $sigSubTypeId }}-{{ $sigCollegeId }}-{{ $sigClusterCode }}-{{ $sigOfficeId }}" @input="sigDirty = true">
                         <div class="sig-section-head">
                             <span class="sig-section-num">2</span>
                             <div>
                                 <h3 class="sig-section-title">Signatories</h3>
-                                <p class="sig-section-hint">{{ $sigFormKind === 'drf' ? 'Prepared, reviewed, and approved by' : 'Reviewers and approvals for DCN' }}</p>
+                                <p class="sig-section-hint" x-text="scopeHint()"></p>
                             </div>
                         </div>
 
@@ -3186,11 +4727,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span>Role</span>
                                     <span>Name</span>
                                     <span>Designation</span>
-                                </div>
-                                <div class="sig-people-row">
-                                    <span class="sig-role">Prepared by</span>
-                                    <input class="st-input" type="text" wire:model="sigPreparedByName" placeholder="Full name" maxlength="255" aria-label="Prepared by name">
-                                    <input class="st-input" type="text" wire:model="sigPreparedByDesignation" placeholder="Position / title" maxlength="255" aria-label="Prepared by designation">
                                 </div>
                                 <div class="sig-people-row">
                                     <span class="sig-role">Reviewed by</span>
@@ -3254,65 +4790,135 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <div class="sig-actions">
                         @if($sigParentTypeId === '')
                             <p class="sig-actions-hint">Select a Document type from the catalog to assign signatories.</p>
-                        @elseif(($sigNeedsCollege ?? false) && $sigCollegeId === '')
-                            <p class="sig-actions-hint">Select a college to assign Syllabi / TOS signatories for that campus.</p>
-                        @elseif($sigHasActiveAssignment ?? false)
-                            <div class="sig-replace-banner" role="status">
-                                <strong>Active assignment exists for this exact scope</strong>
-                                <span>Office intake still uses that active set (even if the fields below look empty after <em>Start new assignment</em>). Save a replacement to end it, or check Recent for this document type.</span>
+                        @elseif($sigClusterCode === '' && $sigEditingId === null)
+                            <p class="sig-actions-hint">Select a Cluster above to assign signatories for that cluster (or a specific office inside it).</p>
+                        @elseif($sigEditingId !== null)
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
+                                @endif
+                                <div class="sig-replace-banner sig-edit-banner" role="status">
+                                    <strong>Editing signatory timeline ({{ $sigEditingDateRange }})</strong>
+                                    <span>Fix any typos in names, designations, or effective dates above, then click <em>Update timeline</em>.</span>
+                                </div>
                             </div>
                             <div class="sig-actions-row">
-                                <button type="button" class="btn-secondary" wire:click="beginNewSignatoryAssignment">
-                                    <i class="fa-solid fa-plus"></i> Start new assignment
+                                <button type="button" class="btn-secondary" wire:click="cancelSignatoryEdit">
+                                    Cancel edit
                                 </button>
-                                <button type="button" class="btn-primary" wire:click="confirmReplaceSignatoryAssignment" wire:loading.attr="disabled" wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate">
-                                    <span wire:loading.remove wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Replace active &amp; save</span>
-                                    <span wire:loading wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate">Saving…</span>
+                                <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled" wire:target="saveSignatoryTemplate">
+                                    <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-check"></i> Update timeline</span>
+                                    <span wire:loading wire:target="saveSignatoryTemplate">Updating…</span>
                                 </button>
                             </div>
-                        @else
-                            @if(! empty($sigInheritanceHint))
-                                <div class="sig-replace-banner sig-inherit-banner" role="status">
-                                    <strong>Inherited in office intake</strong>
-                                    <span>{{ $sigInheritanceHint }}</span>
+                        @elseif($sigHasActiveAssignment ?? false)
+                            @php
+                                $isBoundedTimeline = trim((string) $sigEffectiveUntil) !== '';
+                            @endphp
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
+                                @endif
+                                <div class="sig-replace-banner" role="status">
+                                    <strong>Active assignment exists for this exact scope</strong>
+                                    @if($isBoundedTimeline)
+                                        <span>You set an <strong>Until</strong> date — clicking <em>Save timeline</em> will add this date-range signatory set alongside the current active set (for matching DRF dates).</span>
+                                    @else
+                                        <span>Click <em>Add new timeline</em> to add a separate date range (From &amp; Until), or save with Until blank to replace the current active set.</span>
+                                    @endif
                                 </div>
-                            @else
-                                <p class="sig-actions-hint">No active assignment for this scope yet. Fill the names and save.</p>
-                            @endif
-                            <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled">
-                                <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Save assignment</span>
-                                <span wire:loading wire:target="saveSignatoryTemplate">Saving…</span>
-                            </button>
+                            </div>
+                            <div class="sig-actions-row">
+                                <button type="button" class="btn-secondary sig-btn-new-timeline" wire:click="beginNewSignatoryAssignment">
+                                    <i class="fa-solid fa-plus"></i> Add new timeline
+                                </button>
+                                @if($isBoundedTimeline)
+                                    <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled" wire:target="saveSignatoryTemplate">
+                                        <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Save timeline</span>
+                                        <span wire:loading wire:target="saveSignatoryTemplate">Saving…</span>
+                                    </button>
+                                @else
+                                    <button type="button" class="btn-primary" wire:click="confirmReplaceSignatoryAssignment" wire:loading.attr="disabled" wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate">
+                                        <span wire:loading.remove wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Replace active &amp; save</span>
+                                        <span wire:loading wire:target="confirmReplaceSignatoryAssignment, saveSignatoryTemplate">Saving…</span>
+                                    </button>
+                                @endif
+                            </div>
+                        @else
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
+                                @endif
+                                @if(! empty($sigInheritanceHint))
+                                    <div class="sig-replace-banner sig-inherit-banner" role="status">
+                                        <strong>Inherited in office intake</strong>
+                                        <span>{{ $sigInheritanceHint }}</span>
+                                    </div>
+                                @elseif(empty($sigTimelineConflict))
+                                    <p class="sig-actions-hint">No active assignment for this scope yet. Pick a From date, fill the names, and save.</p>
+                                @endif
+                            </div>
+                            <div class="sig-actions-row">
+                                <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled">
+                                    <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Save assignment</span>
+                                    <span wire:loading wire:target="saveSignatoryTemplate">Saving…</span>
+                                </button>
+                            </div>
                         @endif
                     </div>
                 </div>
 
-                <aside class="sig-history" aria-label="Recent signatories">
+                <aside
+                    class="sig-history"
+                    aria-label="Recent signatories"
+                    wire:key="sig-history-{{ $sigFormKind }}"
+                    x-data="{
+                        histTab: @js($sigHistoryTab !== '' ? $sigHistoryTab : 'all'),
+                        tabs: @js($sigHistoryTabs ?? []),
+                        activeTabObj() {
+                            return this.tabs.find(t => t.key === this.histTab) || this.tabs[0] || { key: 'all', label: 'All', count: 0 };
+                        },
+                        selectHistTab(key) {
+                            this.histTab = key;
+                            $wire.set('sigHistoryTab', key, false);
+                        }
+                    }"
+                >
                     <div class="sig-history-head">
                         <h3 class="sig-section-title">Recent signatories</h3>
-                        @php
-                            $activeHistTab = collect($sigHistoryTabs ?? [])->firstWhere('key', $sigHistoryTab)
-                                ?? collect($sigHistoryTabs ?? [])->first();
-                        @endphp
-                        <span class="sig-history-count">{{ (int) ($activeHistTab['count'] ?? 0) }}</span>
+                        <span class="sig-history-count" x-text="activeTabObj().count"></span>
                     </div>
                     <div class="sig-history-tabs" role="tablist" aria-label="Document types">
                         @foreach(($sigHistoryTabs ?? []) as $tab)
                             <button
                                 type="button"
                                 role="tab"
-                                class="sig-history-tab {{ $sigHistoryTab === $tab['key'] ? 'is-active' : '' }}"
-                                aria-selected="{{ $sigHistoryTab === $tab['key'] ? 'true' : 'false' }}"
-                                wire:click="setSigHistoryTab('{{ $tab['key'] }}')"
+                                class="sig-history-tab"
+                                :class="{ 'is-active': histTab === @js($tab['key']) }"
+                                :aria-selected="(histTab === @js($tab['key'])).toString()"
+                                @click="selectHistTab(@js($tab['key']))"
                             >
                                 {{ $tab['label'] }} <span>{{ (int) $tab['count'] }}</span>
                             </button>
                         @endforeach
                     </div>
-                    <p class="sig-history-sub">Showing {{ strtoupper($sigFormKind) }} · {{ $activeHistTab['label'] ?? 'All' }}. Active sets are expanded; ended sets stay compact — click to expand.</p>
+                    <p class="sig-history-sub">Showing {{ strtoupper($sigFormKind) }} · <span x-text="activeTabObj().label"></span>. Click <strong>Edit</strong> on any signatory period to fix typos or update dates.</p>
                     <div class="sig-history-list">
                         @forelse($signatoryAssignmentGroups as $parentGroup)
-                            <div class="sig-history-parent" wire:key="sig-p-{{ $parentGroup['key'] }}">
+                            <div
+                                class="sig-history-parent"
+                                wire:key="sig-p-{{ $parentGroup['key'] }}"
+                                x-show="histTab === 'all' || histTab === @js($parentGroup['key'])"
+                            >
                                 <div class="sig-history-group-parent">
                                     {{ $parentGroup['label'] }}
                                 </div>
@@ -3341,6 +4947,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 $status = OfficeIntakeHelper::signatoryAssignmentStatus($row, $today);
                                                 $active = $status === 'active';
                                                 $scheduled = $status === 'scheduled';
+                                                $isBeingEdited = $sigEditingId !== null && (int) $sigEditingId === (int) $row->id;
                                                 $kindLabel = ucfirst((string) ($row->doc_type_kind ?? '—'));
                                                 $payloadRaw = data_get($row, 'payload');
                                                 $payload = is_array($payloadRaw)
@@ -3366,7 +4973,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                     }
                                                 } else {
                                                     $detailRows = [
-                                                        ['role' => 'Prepared by', 'name' => trim((string) ($payload['prepared_by_name'] ?? '')), 'designation' => trim((string) ($payload['prepared_by_designation'] ?? ''))],
                                                         ['role' => 'Reviewed by', 'name' => trim((string) ($payload['reviewed_by_name'] ?? '')), 'designation' => trim((string) ($payload['reviewed_by_designation'] ?? ''))],
                                                         ['role' => 'Approved by', 'name' => trim((string) ($payload['approved_by_name'] ?? '')), 'designation' => trim((string) ($payload['approved_by_designation'] ?? ''))],
                                                     ];
@@ -3389,22 +4995,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 $formLabel = strtoupper((string) ($row->form_kind ?? $sigFormKind));
                                             @endphp
                                             @if($active || $scheduled)
-                                                <article class="sig-history-item {{ $active ? 'is-active' : 'is-scheduled' }}" wire:key="sig-hist-{{ $row->id }}">
+                                                <article class="sig-history-item {{ $active ? 'is-active' : 'is-scheduled' }} {{ $isBeingEdited ? 'is-editing' : '' }}" wire:key="sig-hist-{{ $row->id }}">
                                                     <div class="sig-history-top">
                                                         <div class="sig-history-title-wrap">
-                                                            <span class="sig-history-k">Effective</span>
                                                             <strong class="sig-history-type">{{ $dateRange }}</strong>
+                                                            <span class="sig-history-meta-inline">{{ $formLabel }} · {{ $kindLabel }}</span>
                                                         </div>
-                                                        @if($active)
-                                                            <span class="sig-pill is-active">Active</span>
-                                                        @else
-                                                            <span class="sig-pill is-scheduled">Scheduled</span>
-                                                        @endif
-                                                    </div>
-                                                    <div class="sig-history-meta">
-                                                        <span>{{ $formLabel }}</span>
-                                                        <span aria-hidden="true">·</span>
-                                                        <span>{{ $kindLabel }} documents</span>
+                                                        <div class="sig-history-top-actions">
+                                                            @if($active)
+                                                                <span class="sig-pill is-active">Active</span>
+                                                            @else
+                                                                <span class="sig-pill is-scheduled">Scheduled</span>
+                                                            @endif
+                                                            <button
+                                                                type="button"
+                                                                class="sig-history-edit-btn {{ $isBeingEdited ? 'is-active' : '' }}"
+                                                                wire:click="editSignatoryTemplate({{ $row->id }})"
+                                                                title="Edit signatories or dates for this period"
+                                                            >
+                                                                <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                                                                <span>{{ $isBeingEdited ? 'Editing' : 'Edit' }}</span>
+                                                            </button>
+                                                        </div>
                                                     </div>
                                                     <ul class="sig-history-detail">
                                                         @forelse($detailRows as $d)
@@ -3416,24 +5028,60 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                                 @endif
                                                             </li>
                                                         @empty
-                                                            <li><span class="sig-history-detail-name">{{ $peoplePreview }}</span></li>
+                                                            <li class="sig-history-empty-row">No signatories assigned</li>
                                                         @endforelse
                                                     </ul>
                                                 </article>
                                             @else
-                                                <details class="sig-history-item is-ended is-compact" wire:key="sig-hist-{{ $row->id }}">
-                                                    <summary class="sig-history-summary">
-                                                        <span class="sig-history-summary-main">
-                                                            <span class="sig-pill is-ended">Ended</span>
-                                                            <span class="sig-history-summary-dates">{{ $dateRange }}</span>
-                                                        </span>
-                                                        <span class="sig-history-summary-people">{{ $peoplePreview }}</span>
-                                                    </summary>
-                                                    <div class="sig-history-compact-body">
+                                                <article
+                                                    class="sig-history-item is-timeline is-compact {{ $isBeingEdited ? 'is-editing' : '' }}"
+                                                    wire:key="sig-hist-{{ $row->id }}"
+                                                    x-data="{ open: @js($isBeingEdited) }"
+                                                    :class="{ 'is-open': open }"
+                                                >
+                                                    <div class="sig-history-summary">
+                                                        <div class="sig-history-summary-top">
+                                                            <button
+                                                                type="button"
+                                                                class="sig-history-summary-toggle"
+                                                                @click="open = !open"
+                                                                :aria-expanded="open.toString()"
+                                                            >
+                                                                <span class="sig-history-summary-main">
+                                                                    <span class="sig-pill is-timeline"><i class="fa-regular fa-clock" aria-hidden="true"></i> Signatories of period</span>
+                                                                    <span class="sig-history-summary-dates">{{ $dateRange }}</span>
+                                                                </span>
+                                                            </button>
+                                                            <span class="sig-history-summary-actions">
+                                                                <button
+                                                                    type="button"
+                                                                    class="sig-history-edit-btn {{ $isBeingEdited ? 'is-active' : '' }}"
+                                                                    wire:click="editSignatoryTemplate({{ $row->id }})"
+                                                                    title="Edit signatories or dates for this period"
+                                                                >
+                                                                    <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                                                                    <span>{{ $isBeingEdited ? 'Editing' : 'Edit' }}</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    class="sig-history-chevron-btn"
+                                                                    @click="open = !open"
+                                                                    :aria-expanded="open.toString()"
+                                                                    aria-label="Toggle signatory details"
+                                                                >
+                                                                    <i class="fa-solid fa-chevron-down sig-history-chevron" :style="open ? 'transform:rotate(180deg)' : ''" aria-hidden="true"></i>
+                                                                </button>
+                                                            </span>
+                                                        </div>
+                                                        <span class="sig-history-summary-people" @click="open = !open">{{ $peoplePreview }}</span>
+                                                    </div>
+                                                    <div class="sig-history-compact-body" x-show="open" @if(!$isBeingEdited) style="display:none;" @endif>
                                                         <div class="sig-history-meta">
                                                             <span>{{ $formLabel }}</span>
                                                             <span aria-hidden="true">·</span>
                                                             <span>{{ $kindLabel }} documents</span>
+                                                            <span aria-hidden="true">·</span>
+                                                            <span>Auto-applied for DRF dates in this range</span>
                                                         </div>
                                                         <ul class="sig-history-detail">
                                                             @forelse($detailRows as $d)
@@ -3449,7 +5097,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                             @endforelse
                                                         </ul>
                                                     </div>
-                                                </details>
+                                                </article>
                                             @endif
                                         @endforeach
                                     </div>
@@ -3467,7 +5115,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @endif
     </section>
 
-    <section class="tab-panel" wire:key="settings-tab-originators" x-show="tab === 'originators'" x-cloak>
+    <section class="tab-panel" data-tab-panel="originators" wire:key="settings-tab-originators" x-show="tab === 'originators'">
         <div class="panel-toolbar">
             <span class="panel-subtitle">Manage document originators (authors/creators)</span>
             <div class="panel-actions">
@@ -3499,7 +5147,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    <section class="tab-panel" wire:key="settings-tab-syllabi" x-show="tab === 'syllabi'" x-cloak>
+    <section class="tab-panel" data-tab-panel="syllabi" wire:key="settings-tab-syllabi" x-show="tab === 'syllabi'">
         <div class="panel-toolbar">
             <div>
                 <h2 class="sig-panel-title">Syllabi catalog</h2>
@@ -3510,6 +5158,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @foreach ([
                 'colleges' => ['fa-graduation-cap', 'Colleges'],
                 'semesters' => ['fa-calendar-week', 'Semesters'],
+                'yearlevels' => ['fa-layer-group', 'Year Levels'],
                 'schoolyears' => ['fa-calendar-days', 'School Years'],
                 'coursenames' => ['fa-list-check', 'Course Names'],
                 'faculties' => ['fa-chalkboard-user', 'Faculty'],
@@ -3527,35 +5176,114 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @endforeach
         </div>
 
-        <div class="syllabi-section" wire:key="settings-syllabi-faculties" x-show="syllabiSection === 'faculties'" x-cloak>
-        <div x-data="{ collegeFilter: 'all' }">
-        <div class="panel-toolbar">
-            <span class="panel-subtitle">One faculty record can belong to several colleges (part-timers)</span>
-            <div class="panel-actions">
-                <button type="button" class="btn-secondary" wire:click="openImportFaculties()"><i class="fa-solid fa-file-csv"></i> Import CSV</button>
-                <button type="button" class="btn-primary" wire:click="openFaculty()"><i class="fa-solid fa-plus"></i> Add Faculty</button>
+        <div class="syllabi-section" data-syllabi-section="faculties" wire:key="settings-syllabi-faculties" x-show="syllabiSection === 'faculties'">
+        @php
+            $facultyCountsByCollege = [];
+            $facultyIdsByCollege = ['all' => []];
+            foreach ($faculties as $facItem) {
+                $fidInt = (int) $facItem->id;
+                $facultyIdsByCollege['all'][] = $fidInt;
+                foreach (($facItem->college_ids ?? []) as $cid) {
+                    $k = (string) $cid;
+                    $facultyCountsByCollege[$k] = ($facultyCountsByCollege[$k] ?? 0) + 1;
+                    $facultyIdsByCollege[$k][] = $fidInt;
+                }
+            }
+            $facultyCollegeNames = [];
+            foreach ($colleges as $colItem) {
+                $facultyCollegeNames[(string) $colItem->id] = trim((string) ($colItem->college_name ?? '')) ?: trim((string) ($colItem->college_code ?? ''));
+            }
+        @endphp
+        <div x-data="{
+            collegeFilter: 'all',
+            selectedIds: [],
+            counts: @js($facultyCountsByCollege),
+            idsByCollege: @js($facultyIdsByCollege),
+            collegeNames: @js($facultyCollegeNames),
+            visibleFacultyIds() {
+                return this.idsByCollege[this.collegeFilter] || [];
+            },
+            isSelected(id) {
+                return this.selectedIds.includes(Number(id));
+            },
+            toggleRow(id) {
+                id = Number(id);
+                if (this.selectedIds.includes(id)) {
+                    this.selectedIds = this.selectedIds.filter(x => x !== id);
+                } else {
+                    this.selectedIds = [...this.selectedIds, id];
+                }
+            },
+            allVisibleSelected() {
+                const vis = this.visibleFacultyIds();
+                if (vis.length === 0) return false;
+                return vis.every(id => this.selectedIds.includes(Number(id)));
+            },
+            toggleAllVisible() {
+                const vis = this.visibleFacultyIds().map(Number);
+                if (vis.length === 0) return;
+                if (this.allVisibleSelected()) {
+                    this.selectedIds = this.selectedIds.filter(id => !vis.includes(id));
+                } else {
+                    const merged = new Set([...this.selectedIds, ...vis]);
+                    this.selectedIds = Array.from(merged);
+                }
+            }
+        }" @dcs-faculties-cleared.window="selectedIds = []">
+        <p class="panel-subtitle st-section-intro">One faculty record can belong to several colleges (part-timers)</p>
+        <div class="st-sticky-controls">
+            <div class="st-sticky-controls-row">
+                @if($colleges->isNotEmpty())
+                    <div class="st-college-filters" role="group" aria-label="Filter faculties by college">
+                        <button type="button" class="st-college-chip" :class="{ 'is-active': collegeFilter === 'all' }" @click="collegeFilter = 'all'">All</button>
+                        @foreach($colleges as $college)
+                            @php
+                                $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
+                            @endphp
+                            <button
+                                type="button"
+                                class="st-college-chip"
+                                title="{{ $college->college_name }}"
+                                :class="{ 'is-active': collegeFilter === '{{ $college->id }}' }"
+                                @click="collegeFilter = '{{ $college->id }}'"
+                            >{{ $chipLabel }}</button>
+                        @endforeach
+                    </div>
+                @else
+                    <span></span>
+                @endif
+                <div class="panel-actions">
+                    <template x-if="selectedIds.length > 0">
+                        <button type="button" class="btn-secondary" @click="$wire.openSelectedFacultiesBulk(selectedIds)"><i class="fa-solid fa-pen-to-square"></i> Edit selected (<span x-text="selectedIds.length"></span>)</button>
+                    </template>
+                    @if(!empty($canSoftDelete))
+                    <template x-if="selectedIds.length > 0">
+                        <button type="button" class="btn-secondary" @click="$wire.confirmDestroySelectedFaculties(selectedIds)"><i class="fa-solid fa-trash"></i> Delete selected</button>
+                    </template>
+                    @endif
+                    <button type="button" class="btn-secondary" @click="$wire.openImportFaculties(collegeFilter)"><i class="fa-solid fa-file-csv"></i> Import CSV</button>
+                    <button type="button" class="btn-primary" wire:click="openFaculty()"><i class="fa-solid fa-plus"></i> Add Faculty</button>
+                </div>
             </div>
         </div>
-        @if($colleges->isNotEmpty())
-            <div class="st-college-filters" role="group" aria-label="Filter faculties by college">
-                <button type="button" class="st-college-chip" :class="{ 'is-active': collegeFilter === 'all' }" @click="collegeFilter = 'all'">All</button>
-                @foreach($colleges as $college)
-                    @php
-                        $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
-                    @endphp
-                    <button
-                        type="button"
-                        class="st-college-chip"
-                        title="{{ $college->college_name }}"
-                        :class="{ 'is-active': collegeFilter === '{{ $college->id }}' }"
-                        @click="collegeFilter = '{{ $college->id }}'"
-                    >{{ $chipLabel }}</button>
-                @endforeach
-            </div>
-        @endif
         <div class="table-wrap">
             <table class="settings-table">
-                <thead><tr><th>Colleges</th><th>Faculty Name</th><th style="width:140px;">Actions</th></tr></thead>
+                <thead>
+                    <tr>
+                        <th style="width:40px;">
+                            <input
+                                type="checkbox"
+                                title="Select all"
+                                :checked="allVisibleSelected()"
+                                :disabled="visibleFacultyIds().length === 0"
+                                @change="toggleAllVisible()"
+                            >
+                        </th>
+                        <th>Colleges</th>
+                        <th>Faculty Name</th>
+                        <th style="width:140px;">Actions</th>
+                    </tr>
+                </thead>
                 <tbody>
                     @forelse($faculties as $fac)
                         @php
@@ -3564,8 +5292,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <tr
                             wire:key="fc-{{ $fac->id }}"
                             data-id="{{ $fac->id }}"
+                            class="st-course-data"
+                            :class="{ 'is-selected': isSelected({{ (int) $fac->id }}) }"
                             x-show="collegeFilter === 'all' || {{ json_encode(array_values($facCollegeKeys)) }}.includes(collegeFilter)"
+                            @click="if (!$event.target.closest('button, a, input, label, select')) toggleRow({{ (int) $fac->id }})"
                         >
+                            <td>
+                                <input type="checkbox" :checked="isSelected({{ (int) $fac->id }})" @change="toggleRow({{ (int) $fac->id }})">
+                            </td>
                             <td data-label="Colleges">{{ $fac->college_label }}</td>
                             <td data-label="Faculty">{{ $fac->faculty_name }}</td>
                             <td>
@@ -3578,8 +5312,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="3" class="empty-cell">No faculties yet.</td></tr>
+                        <tr>
+                            <td colspan="4" class="empty-cell">
+                                <i class="fa-solid fa-user-slash" aria-hidden="true" style="margin-right:6px;opacity:0.65;"></i>
+                                No faculty records yet. Click <strong>Add Faculty</strong> or <strong>Import CSV</strong> to add one.
+                            </td>
+                        </tr>
                     @endforelse
+                    @if($faculties->isNotEmpty())
+                        <tr x-show="collegeFilter !== 'all' && !(counts[collegeFilter] > 0)" x-cloak>
+                            <td colspan="4" class="empty-cell">
+                                <i class="fa-solid fa-user-slash" aria-hidden="true" style="margin-right:6px;opacity:0.65;"></i>
+                                No faculty assigned to <strong x-text="collegeNames[collegeFilter] || 'this college'"></strong> yet.
+                            </td>
+                        </tr>
+                    @endif
                 </tbody>
             </table>
         </div>
@@ -3588,6 +5335,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         <div
             class="syllabi-section"
+            data-syllabi-section="colleges"
             wire:key="settings-syllabi-colleges-{{ $collegeDetailId ?? 0 }}"
             x-show="syllabiSection === 'colleges'"
             x-data="{
@@ -3704,7 +5452,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
-        <div class="syllabi-section" wire:key="settings-syllabi-semesters" x-show="syllabiSection === 'semesters'" x-cloak>
+        <div class="syllabi-section" data-syllabi-section="semesters" wire:key="settings-syllabi-semesters" x-show="syllabiSection === 'semesters'">
         <div class="panel-toolbar">
             <span class="panel-subtitle">Academic semesters</span>
             <button type="button" class="btn-primary" wire:click="openSemester()"><i class="fa-solid fa-plus"></i> Add Semester</button>
@@ -3733,38 +5481,58 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
         </div>
 
-        <div class="syllabi-section" wire:key="settings-syllabi-schoolyears" x-show="syllabiSection === 'schoolyears'" x-cloak>
+        <div class="syllabi-section" data-syllabi-section="yearlevels" wire:key="settings-syllabi-yearlevels" x-show="syllabiSection === 'yearlevels'">
         <div class="panel-toolbar">
-            <span class="panel-subtitle">Academic school years — only the <strong>Active</strong> year is offered on office Syllabi/TOS DRF requests</span>
+            <span class="panel-subtitle">Year levels available when adding courses and registering Syllabi / TOS (global, by college, or by program)</span>
+            <button type="button" class="btn-primary" wire:click="openYearLevel()"><i class="fa-solid fa-plus"></i> Add Year Level</button>
+        </div>
+        @php
+            $yearLevelRecords = \App\Helpers\CourseTypeRules::yearLevelRecords();
+        @endphp
+        <div class="table-wrap">
+            <table class="settings-table">
+                <thead><tr><th>Year Level</th><th>Assigned To</th><th style="width:140px;">Actions</th></tr></thead>
+                <tbody>
+                    @forelse($yearLevelRecords as $ylRec)
+                        <tr wire:key="yl-{{ $ylRec['id'] ?? md5($ylRec['name']) }}">
+                            <td data-label="Year Level"><strong>{{ $ylRec['name'] }}</strong></td>
+                            <td data-label="Assigned To">
+                                <span class="st-badge {{ $ylRec['scope_type'] === 'program' ? 'st-badge-program' : ($ylRec['scope_type'] === 'college' ? 'st-badge-college' : 'st-badge-all') }}">
+                                    <i class="fa-solid {{ $ylRec['scope_type'] === 'program' ? 'fa-graduation-cap' : ($ylRec['scope_type'] === 'college' ? 'fa-building-columns' : 'fa-globe') }}" aria-hidden="true"></i>
+                                    {{ $ylRec['scope_label'] }}
+                                </span>
+                            </td>
+                            <td>
+                                <div class="row-actions">
+                                    <button type="button" class="icon-btn" title="Edit" wire:click="openYearLevel(@js($ylRec['name']), {{ $ylRec['id'] !== null ? (int) $ylRec['id'] : 'null' }})"><i class="fa-solid fa-pen"></i></button>
+                                    @if(!empty($canSoftDelete) && count($yearLevelRecords) > 1)
+                                    <button type="button" class="icon-btn icon-btn-danger" title="Remove" wire:click="confirmDeleteYearLevel(@js($ylRec['name']), {{ $ylRec['id'] !== null ? (int) $ylRec['id'] : 'null' }})"><i class="fa-solid fa-trash"></i></button>
+                                    @endif
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="3" class="empty-cell">No year levels yet.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        </div>
+
+        <div class="syllabi-section" data-syllabi-section="schoolyears" wire:key="settings-syllabi-schoolyears" x-show="syllabiSection === 'schoolyears'">
+        <div class="panel-toolbar">
+            <span class="panel-subtitle">Academic school years</span>
             <button type="button" class="btn-primary" wire:click="openSchoolYear()"><i class="fa-solid fa-plus"></i> Add School Year</button>
         </div>
         <div class="table-wrap">
             <table class="settings-table">
-                <thead><tr><th>School Year</th><th style="width:110px;">Status</th><th style="width:160px;">Actions</th></tr></thead>
+                <thead><tr><th>School Year</th><th style="width:120px;">Actions</th></tr></thead>
                 <tbody>
                     @forelse($schoolYears as $sy)
-                        @php $syActive = ! empty($sy->is_active); @endphp
                         <tr wire:key="sy-{{ $sy->id }}" data-id="{{ $sy->id }}">
                             <td data-label="School Year">{{ $sy->school_year }}</td>
-                            <td data-label="Status">
-                                @if($syActive)
-                                    <span class="st-status-pill is-on">Active</span>
-                                @else
-                                    <span class="st-status-pill">Inactive</span>
-                                @endif
-                            </td>
                             <td>
                                 <div class="row-actions">
-                                    <button
-                                        type="button"
-                                        class="st-sy-switch{{ $syActive ? ' is-on' : '' }}"
-                                        role="switch"
-                                        aria-checked="{{ $syActive ? 'true' : 'false' }}"
-                                        title="{{ $syActive ? 'Active school year' : 'Set as active school year' }}"
-                                        @if($syActive) disabled @else wire:click="activateSchoolYear({{ $sy->id }})" @endif
-                                    >
-                                        <span class="st-sy-switch-thumb" aria-hidden="true"></span>
-                                    </button>
                                     <button type="button" class="icon-btn" title="Edit" wire:click="openSchoolYear({{ $sy->id }})"><i class="fa-solid fa-pen"></i></button>
                                     @if(!empty($canSoftDelete))
                                     <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('schoolYear', {{ $sy->id }}, 'Delete School Year', 'This school year will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
@@ -3773,42 +5541,52 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="3" class="empty-cell">No school years yet.</td></tr>
+                        <tr><td colspan="2" class="empty-cell">No school years yet.</td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
         </div>
 
-        <div class="syllabi-section" wire:key="settings-syllabi-coursenames" x-show="syllabiSection === 'coursenames'" x-cloak>
+        <div class="syllabi-section" data-syllabi-section="coursenames" wire:key="settings-syllabi-coursenames" x-show="syllabiSection === 'coursenames'">
         <div>
-        <div class="panel-toolbar">
-            <span class="panel-subtitle">GE / PE / NSTP are one institutional list (no program). Major stays per program. Used to auto-fill Syllabi/TOS-Rubrics registration.</span>
-            <div class="panel-actions">
-                <button
-                    type="button"
-                    class="btn-secondary"
-                    wire:click="openProgramCoursesBulk('{{ $courseListCollegeId }}', '{{ $courseListProgramId }}')"
-                ><i class="fa-solid fa-table-list"></i> Edit by program</button>
-                <button type="button" class="btn-primary" wire:click="openProgramCourse()"><i class="fa-solid fa-plus"></i> Add Course</button>
-            </div>
-        </div>
-        @if($colleges->isNotEmpty())
-            <div class="st-college-filters" role="group" aria-label="Filter courses by college">
-                <button type="button" class="st-college-chip {{ $courseListCollegeId === '' ? 'is-active' : '' }}" wire:click="setCourseListCollege('')">All</button>
-                @foreach($colleges as $college)
-                    @php
-                        $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
-                    @endphp
+        <p class="panel-subtitle st-section-intro">GE, PE, NSTP, and Major are per program, school year, and semester. Add all types together for one program/semester, then use them to auto-fill Syllabi/TOS registration.</p>
+        <div class="st-sticky-controls">
+            <div class="st-sticky-controls-row">
+                @if($colleges->isNotEmpty())
+                    <div class="st-college-filters" role="group" aria-label="Filter courses by college">
+                        <button type="button" class="st-college-chip {{ $courseListCollegeId === '' ? 'is-active' : '' }}" wire:click="setCourseListCollege('')">All</button>
+                        @foreach($colleges as $college)
+                            @php
+                                $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
+                            @endphp
+                            <button
+                                type="button"
+                                class="st-college-chip {{ (string) $courseListCollegeId === (string) $college->id ? 'is-active' : '' }}"
+                                title="{{ $college->college_name }}"
+                                wire:click="setCourseListCollege('{{ $college->id }}')"
+                            >{{ $chipLabel }}</button>
+                        @endforeach
+                    </div>
+                @else
+                    <span></span>
+                @endif
+                <div class="panel-actions">
+                    @if(count($selectedCourseIds) > 0)
+                        <button type="button" class="btn-secondary" wire:click="openSelectedCoursesBulk"><i class="fa-solid fa-pen-to-square"></i> Edit selected</button>
+                        @if(!empty($canSoftDelete))
+                        <button type="button" class="btn-secondary" wire:click="confirmDestroySelectedProgramCourses"><i class="fa-solid fa-trash"></i> Delete selected</button>
+                        @endif
+                    @endif
                     <button
                         type="button"
-                        class="st-college-chip {{ (string) $courseListCollegeId === (string) $college->id ? 'is-active' : '' }}"
-                        title="{{ $college->college_name }}"
-                        wire:click="setCourseListCollege('{{ $college->id }}')"
-                    >{{ $chipLabel }}</button>
-                @endforeach
+                        class="btn-secondary"
+                        wire:click="openProgramCoursesBulk('{{ $courseListCollegeId }}', '{{ $courseListProgramId }}')"
+                    ><i class="fa-solid fa-table-list"></i> Edit by program</button>
+                    <button type="button" class="btn-primary" wire:click="openProgramCourse()"><i class="fa-solid fa-plus"></i> Add Course</button>
+                </div>
             </div>
-            @if($courseListCollegeId !== '')
+            @if($colleges->isNotEmpty() && $courseListCollegeId !== '')
                 <div class="st-college-filters" role="group" aria-label="Filter courses by program">
                     <button type="button" class="st-college-chip {{ $courseListProgramId === '' ? 'is-active' : '' }}" wire:click="setCourseListProgram('')">All programs</button>
                     @foreach($programs as $prog)
@@ -3823,18 +5601,58 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endforeach
                 </div>
             @endif
-        @endif
+            @if($schoolYears->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
+                <div class="st-college-filters st-sy-filters" role="group" aria-label="Filter courses by school year">
+                    <button type="button" class="st-college-chip {{ $courseListSchoolYearId === '' ? 'is-active' : '' }}" wire:click="setCourseListSchoolYear('')">All school years</button>
+                    @foreach($schoolYears as $syChip)
+                        <button
+                            type="button"
+                            class="st-college-chip {{ (string) $courseListSchoolYearId === (string) $syChip->id ? 'is-active' : '' }}"
+                            wire:click="setCourseListSchoolYear('{{ $syChip->id }}')"
+                        ><i class="fa-regular fa-calendar" aria-hidden="true" style="margin-right:4px;font-size:0.72rem;opacity:0.8;"></i>{{ $syChip->school_year }}</button>
+                    @endforeach
+                </div>
+            @endif
+        </div>
         {{-- Epoch remounts the table after save so year-group row morphing cannot blank the list.
-             wire:ignore keeps the heavy courses DOM stable while other modals open (lite catalog). --}}
-        <div class="table-wrap" wire:key="course-names-{{ $courseListEpoch }}-{{ $courseListCollegeId }}-{{ $courseListProgramId }}" wire:ignore>
+             No wire:ignore so Livewire can bind row checkboxes for multi-select. --}}
+        @php
+            $showSchoolYearCol = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id')
+                && $programCourses->contains(fn ($c) => ! empty($c->school_year_id));
+            $courseTableColspan = 7 + ($showSchoolYearCol ? 1 : 0);
+            $visibleCourseIds = $programCourses->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $selectedInts = array_map('intval', $selectedCourseIds);
+            $allVisibleSelected = $visibleCourseIds !== []
+                && count(array_diff($visibleCourseIds, $selectedInts)) === 0;
+        @endphp
+        <div class="table-wrap" wire:key="course-names-{{ $courseListEpoch }}-{{ $courseListCollegeId }}-{{ $courseListProgramId }}-{{ $courseListSchoolYearId }}">
             <table class="settings-table">
-                <thead><tr><th>College</th><th>Program</th><th>Year Level</th><th>Course Code</th><th>Course Name</th><th style="width:140px;">Actions</th></tr></thead>
+                <thead>
+                    <tr>
+                        <th style="width:40px;">
+                            <input
+                                type="checkbox"
+                                title="Select all"
+                                wire:click.prevent="toggleSelectAllCourses"
+                                @checked($allVisibleSelected)
+                                @disabled($programCourses->isEmpty())
+                            >
+                        </th>
+                        <th>College</th>
+                        <th>Program</th>
+                        @if($showSchoolYearCol)<th>School Year</th>@endif
+                        <th>Year Level</th>
+                        <th>Course Code</th>
+                        <th>Course Name</th>
+                        <th style="width:140px;">Actions</th>
+                    </tr>
+                </thead>
                 <tbody>
                     @if($programCourses->isEmpty())
-                        <tr wire:key="course-names-empty"><td colspan="6" class="empty-cell">No courses yet.</td></tr>
+                        <tr wire:key="course-names-empty"><td colspan="{{ $courseTableColspan }}" class="empty-cell">No courses yet.</td></tr>
                     @else
                     @php
-                        $knownYears = \App\Helpers\SyllabiMonitoringHelper::YEAR_LEVELS;
+                        $knownYears = \App\Helpers\CourseTypeRules::allYearLevels();
                         $knownTypes = \App\Helpers\SyllabiMonitoringHelper::COURSE_TYPES;
                         $typeOrder = array_flip($knownTypes);
                         $coursesByYear = [];
@@ -3860,7 +5678,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             $yearKeySlug = $yearKey !== '' ? \Illuminate\Support\Str::slug($yearKey) : 'none';
                         @endphp
                         <tr class="st-year-header" wire:key="year-header-{{ $yearKeySlug }}">
-                            <td colspan="6">
+                            <td colspan="{{ $courseTableColspan }}">
                                 <span>Year Level · {{ $yearLabel }}</span>
                                 <span class="st-year-count">{{ $yearCount }} {{ $yearCount === 1 ? 'course' : 'courses' }}</span>
                             </td>
@@ -3876,7 +5694,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 $semKeySlug = $semKey !== '' ? \Illuminate\Support\Str::slug($semKey) : 'none';
                             @endphp
                             <tr class="st-sem-header" wire:key="sem-header-{{ $yearKeySlug }}-{{ $semKeySlug }}">
-                                <td colspan="6">
+                                <td colspan="{{ $courseTableColspan }}">
                                     <span>Semester · {{ $semLabel }}</span>
                                     <span class="st-year-count">{{ $semCount }} {{ $semCount === 1 ? 'course' : 'courses' }}</span>
                                 </td>
@@ -3893,23 +5711,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         '' => 'No course type',
                                         default => $typeKey,
                                     };
+                                    $typeCourses = $typeCourses->sortBy([
+                                        fn ($c) => trim((string) ($c->course_code ?? '')) === '' ? 1 : 0,
+                                        fn ($c) => (string) ($c->course_code ?? ''),
+                                        fn ($c) => (string) ($c->course_name ?? ''),
+                                    ])->values();
                                     $typeCount = $typeCourses->count();
                                     $typeKeySlug = $typeKey !== '' ? \Illuminate\Support\Str::slug($typeKey) : 'none';
                                 @endphp
                                 <tr class="st-type-header" wire:key="type-header-{{ $yearKeySlug }}-{{ $semKeySlug }}-{{ $typeKeySlug }}">
-                                    <td colspan="6">
+                                    <td colspan="{{ $courseTableColspan }}">
                                         <span>{{ $typeLabel }}</span>
                                         <span class="st-year-count">{{ $typeCount }} {{ $typeCount === 1 ? 'course' : 'courses' }}</span>
                                     </td>
                                 </tr>
                                 @foreach($typeCourses as $course)
-                                    @php
-                                        $isInstitutional = $course->program_id === null
-                                            && \App\Helpers\CourseTypeRules::isSharedType($course->course_type ?? null);
-                                    @endphp
-                                    <tr wire:key="pc-{{ $course->id }}" class="st-course-data" data-id="{{ $course->id }}">
-                                        <td data-label="College">{{ $isInstitutional ? 'All colleges' : ($course->college_name ?? '—') }}</td>
-                                        <td data-label="Program">{{ $isInstitutional ? 'Institutional' : ($course->program_name ?? '—') }}</td>
+                                    <tr
+                                        wire:key="pc-{{ $course->id }}"
+                                        class="st-course-data {{ in_array((int) $course->id, $selectedInts, true) ? 'is-selected' : '' }}"
+                                        data-id="{{ $course->id }}"
+                                        @click="if (!$event.target.closest('button, a, input, select, textarea, label')) { const cb = $el.querySelector('input[type=checkbox]'); if (cb) cb.click(); }"
+                                    >
+                                        <td data-label="Select">
+                                            <input type="checkbox" value="{{ $course->id }}" wire:model.live="selectedCourseIds">
+                                        </td>
+                                        <td data-label="College">{{ $course->college_name ?? '—' }}</td>
+                                        <td data-label="Program">{{ $course->program_name ?? '—' }}</td>
+                                        @if($showSchoolYearCol)
+                                            <td data-label="School Year">{{ $course->school_year ?? '—' }}</td>
+                                        @endif
                                         <td data-label="Year Level">{{ $course->year_level ?? '—' }}</td>
                                         <td data-label="Code">{{ $course->course_code ?: '—' }}</td>
                                         <td data-label="Course Name">{{ $course->course_name }}</td>
@@ -3965,7 +5795,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     x-on:click.self="dismiss()"
     style="display: none;"
 >
-    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}" id="settingsModalBox" x-on:click.stop>
+    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk', 'facultiesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}" id="settingsModalBox" x-on:click.stop>
         @if(str_ends_with($modalKind, ':delete'))
             <div class="st-modal delete-modal">
                 <div class="st-modal-top">
@@ -3974,6 +5804,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
                 <div class="delete-title">{{ $deleteTitle }}</div>
                 <div class="delete-message">{{ $deleteMessage }}</div>
+                @if(! empty($deletePreviewItems))
+                    <div class="delete-preview-wrap">
+                        <div class="delete-preview-label">
+                            @php $isFacDel = str_starts_with($modalKind, 'faculties'); @endphp
+                            {{ count($deletePreviewItems) === 1 ? ($isFacDel ? 'Faculty to delete' : 'Course to delete') : (($isFacDel ? 'Faculty to delete' : 'Courses to delete') . ' (' . count($deletePreviewItems) . ')') }}
+                        </div>
+                        <ul class="delete-preview-list">
+                            @foreach($deletePreviewItems as $previewItem)
+                                <li>{{ $previewItem }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
                 <div class="st-actions-row">
                     <button type="button" class="st-btn st-btn-ghost" x-on:click="dismiss()">Cancel</button>
                     <button type="button" class="st-btn st-btn-danger" wire:click="destroy" wire:loading.attr="disabled">
@@ -3998,7 +5841,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             </div>
         @else
-            <form class="st-modal{{ $modalKind === 'faculty' ? ' st-modal--faculty' : '' }}" wire:submit.prevent="{{ str_starts_with($modalKind, 'import') ? 'runCsvImport' : 'save' }}">
+            <form class="st-modal{{ $modalKind === 'faculty' ? ' st-modal--faculty' : ($modalKind === 'facultiesBulk' ? ' st-modal--wide' : '') }}" wire:submit.prevent="{{ str_starts_with($modalKind, 'import') ? 'runCsvImport' : 'save' }}">
                 <div class="st-modal-top">
                     <div class="st-modal-heading">
                         <div class="st-modal-icon"><i class="fa-solid {{ $modalKind === 'faculty' ? 'fa-chalkboard-user' : (str_starts_with($modalKind, 'import') ? 'fa-file-csv' : 'fa-pen-to-square') }}"></i></div>
@@ -4006,11 +5849,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @if($modalKind === 'docType') {{ $editingId ? 'Edit Document Type' : ($parentId ? 'Add Sub-type' : 'Add Document Type') }}
                             @elseif($modalKind === 'originator') {{ $editingId ? 'Edit Originator' : 'Add Originator' }}
                             @elseif($modalKind === 'faculty') {{ $editingId ? 'Edit Faculty' : 'Add Faculty' }}
+                            @elseif($modalKind === 'facultiesBulk') Edit Selected Faculty ({{ count($bulkFacultyRows) }})
                             @elseif($modalKind === 'importOriginators') Import Originators (CSV)
                             @elseif($modalKind === 'importFaculties') Import Faculties (CSV)
                             @elseif($modalKind === 'college') {{ $editingId ? 'Edit College' : 'Add College' }}
                             @elseif($modalKind === 'program') {{ $editingId ? 'Edit Program' : 'Add Program' }}
                             @elseif($modalKind === 'semester') {{ $editingId ? 'Edit Semester' : 'Add Semester' }}
+                            @elseif($modalKind === 'yearLevel') {{ $yearLevelOriginal !== '' ? 'Edit Year Level' : 'Add Year Level' }}
                             @elseif($modalKind === 'schoolYear') {{ $editingId ? 'Edit School Year' : 'Add School Year' }}
                             @elseif($modalKind === 'programCourse') {{ $editingId ? 'Edit Course' : 'Add Courses' }}
                             @elseif($modalKind === 'programCoursesBulk') Edit courses by program
@@ -4021,11 +5866,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
 
                 @if($modalKind === 'importOriginators' || $modalKind === 'importFaculties')
+                    @if($modalKind === 'importFaculties')
+                        <div class="st-field">
+                            <label class="st-label">Target College</label>
+                            <select class="st-input @error('importFacultyCollegeId') error @enderror" wire:model.live="importFacultyCollegeId">
+                                <option value="">Use college column in CSV (faculty_name, college_name)</option>
+                                @foreach($colleges as $col)
+                                    <option value="{{ $col->id }}">{{ $col->college_code ? $col->college_code . ' — ' : '' }}{{ $col->college_name }}</option>
+                                @endforeach
+                            </select>
+                            @error('importFacultyCollegeId') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
+                    @endif
                     <p class="csv-help">
                         @if($modalKind === 'importOriginators')
                             One originator name per line. Optional header: <code>originator_name</code>
+                        @elseif($importFacultyCollegeId !== '')
+                            One faculty name per line (no college column needed). Optional header: <code>faculty_name</code>
                         @else
-                            Columns: <code>faculty_name,college_name</code>. College must match an existing college. Repeat the same faculty name on multiple rows to link them to several colleges. Optional header row is fine.
+                            Pick a target college above for a names-only CSV, or upload 2 columns: <code>faculty_name,college_name</code>. Optional header row is fine.
                         @endif
                     </p>
                     <div class="st-field">
@@ -4033,6 +5892,56 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <input type="file" class="st-input @error('csvFile') error @enderror" wire:model="csvFile" accept=".csv,text/csv">
                         @error('csvFile') <div class="field-error csv-error">{{ $message }}</div> @enderror
                         <div wire:loading wire:target="csvFile" class="st-faculty-hint">Uploading…</div>
+                    </div>
+                @elseif($modalKind === 'facultiesBulk')
+                    <p class="st-faculty-hint" style="margin-top:0;">Edit faculty names and college assignments for all selected records in one save.</p>
+                    @if($colleges->isNotEmpty())
+                        <div class="st-bulk-fac-quick">
+                            <span class="st-label" style="margin:0;">Quick-assign colleges to all selected:</span>
+                            <div class="st-bulk-fac-chips">
+                                @foreach($colleges as $col)
+                                    <label class="st-bulk-fac-chip">
+                                        <input type="checkbox" value="{{ $col->id }}" wire:model="bulkFacultyAssignColleges">
+                                        <span>{{ $col->college_code ?: $col->college_name }}</span>
+                                    </label>
+                                @endforeach
+                            </div>
+                            <div class="st-bulk-fac-quick-btns">
+                                <button type="button" class="st-btn st-btn-ghost" wire:click="applyBulkFacultyColleges('add')">Add to all</button>
+                                <button type="button" class="st-btn st-btn-ghost" wire:click="applyBulkFacultyColleges('replace')">Replace all</button>
+                            </div>
+                        </div>
+                    @endif
+                    <div class="st-bulk-table-wrap">
+                        <table class="st-bulk-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:40%;">Faculty Name</th>
+                                    <th>Colleges</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($bulkFacultyRows as $idx => $fRow)
+                                    <tr wire:key="bulk-fac-{{ $fRow['id'] }}-{{ $idx }}">
+                                        <td>
+                                            <input type="text" class="st-input @error('bulkFacultyRows.'.$idx.'.name') error @enderror" wire:model="bulkFacultyRows.{{ $idx }}.name">
+                                            @error('bulkFacultyRows.'.$idx.'.name') <div class="field-error">{{ $message }}</div> @enderror
+                                        </td>
+                                        <td>
+                                            <div class="st-bulk-fac-chips">
+                                                @foreach($colleges as $col)
+                                                    <label class="st-bulk-fac-chip">
+                                                        <input type="checkbox" value="{{ $col->id }}" wire:model="bulkFacultyRows.{{ $idx }}.college_ids">
+                                                        <span>{{ $col->college_code ?: $col->college_name }}</span>
+                                                    </label>
+                                                @endforeach
+                                            </div>
+                                            @error('bulkFacultyRows.'.$idx.'.college_ids') <div class="field-error">{{ $message }}</div> @enderror
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
                     </div>
                 @elseif($modalKind === 'docType')
                     <div class="st-field">
@@ -4235,7 +6144,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <div class="st-input st-input-readonly">{{ $programCollegeName }}</div>
                         @else
                             <select class="st-input @error('collegeId') error @enderror" wire:model="collegeId">
-                                <option value="">Select college</option>
+                                <option value="" disabled @selected($collegeId === '')>Select college</option>
                                 @foreach($colleges as $college)
                                     <option value="{{ $college->id }}">{{ $college->college_name }}</option>
                                 @endforeach
@@ -4259,26 +6168,66 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <input type="text" class="st-input @error('semesterName') error @enderror" wire:model="semesterName">
                         @error('semesterName') <div class="field-error">{{ $message }}</div> @enderror
                     </div>
+                @elseif($modalKind === 'yearLevel')
+                    <div class="st-field">
+                        <label class="st-label">Year Level</label>
+                        <input type="text" class="st-input @error('yearLevelName') error @enderror" wire:model="yearLevelName" placeholder="e.g. 5th Year">
+                        @error('yearLevelName') <div class="field-error">{{ $message }}</div> @enderror
+                    </div>
+                    <div class="st-field">
+                        <label class="st-label">Assign To</label>
+                        <select class="st-input" wire:model.live="yearLevelScope">
+                            <option value="all">Default (All Colleges)</option>
+                            <option value="college">By College</option>
+                            <option value="program">By Program</option>
+                        </select>
+                    </div>
+                    @if($yearLevelScope === 'college' || $yearLevelScope === 'program')
+                        <div class="st-field">
+                            <label class="st-label">College</label>
+                            <select class="st-input @error('yearLevelCollegeId') error @enderror" wire:model.live="yearLevelCollegeId">
+                                <option value="">Select college{{ $yearLevelScope === 'program' ? ' (optional filter)' : '' }}</option>
+                                @foreach($colleges as $col)
+                                    <option value="{{ $col->id }}">{{ $col->college_code ? $col->college_code . ' — ' : '' }}{{ $col->college_name }}</option>
+                                @endforeach
+                            </select>
+                            @error('yearLevelCollegeId') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
+                    @endif
+                    @if($yearLevelScope === 'program')
+                        <div class="st-field">
+                            <label class="st-label">Program</label>
+                            <select class="st-input @error('yearLevelProgramId') error @enderror" wire:model="yearLevelProgramId">
+                                <option value="">Select program</option>
+                                @foreach($programs as $prog)
+                                    @if($yearLevelCollegeId === '' || (string) $prog->college_id === (string) $yearLevelCollegeId)
+                                        <option value="{{ $prog->id }}">{{ $prog->program_code ? $prog->program_code . ' — ' : '' }}{{ $prog->program_name }}</option>
+                                    @endif
+                                @endforeach
+                            </select>
+                            @error('yearLevelProgramId') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
+                    @endif
                 @elseif($modalKind === 'schoolYear')
                     <div class="st-field">
                         <label class="st-label">School Year</label>
                         <input type="text" class="st-input @error('schoolYear') error @enderror" wire:model="schoolYear" placeholder="e.g. 2025-2026">
                         @error('schoolYear') <div class="field-error">{{ $message }}</div> @enderror
                     </div>
-                    @if(\Illuminate\Support\Facades\Schema::hasColumn('dcs_school_years', 'is_active'))
-                    <div class="st-field" style="margin-top:12px;">
-                        <label class="st-check">
-                            <input type="checkbox" wire:model="schoolYearIsActive">
-                            <span>Set as the active school year (office intake will only offer this year)</span>
-                        </label>
-                    </div>
-                    @endif
                 @elseif($modalKind === 'programCourse')
                     @php
                         $programOptions = $programs;
                         $semesterOptions = $semesters;
-                        $isSharedCourseType = \App\Helpers\CourseTypeRules::isSharedType($courseType);
-                        $yearLevelOptions = \App\Helpers\CourseTypeRules::allowedYearLevels($courseType !== '' ? $courseType : 'Major');
+                        $selectedProgId = $programId !== '' ? (int) $programId : null;
+                        $selectedColId = $selectedProgId
+                            ? ((int) ($programs->firstWhere('id', $selectedProgId)?->college_id ?? 0) ?: null)
+                            : null;
+                        $yearLevelOptions = \App\Helpers\CourseTypeRules::allowedYearLevelsForScope(
+                            $courseType !== '' ? $courseType : 'Major',
+                            $selectedColId,
+                            $selectedProgId
+                        );
+                        $hasCourseSchoolYear = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id');
                         // Keep the current program/semester selectable even if it was soft-filtered out of the catalog.
                         if ($editingId && $programId !== '' && ! $programOptions->contains(fn ($p) => (string) $p->id === (string) $programId)) {
                             $orphanProgram = \Illuminate\Support\Facades\DB::table('dcs_programs as p')
@@ -4299,24 +6248,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         }
                     @endphp
                     <div class="st-field">
-                        <label class="st-label">Course Type</label>
-                        <select class="st-input @error('courseType') error @enderror" wire:model.live="courseType">
-                            <option value="">Select course type</option>
-                            <option value="GE Courses">GE Courses (institutional)</option>
-                            <option value="PE Courses">PE Courses (institutional)</option>
-                            <option value="NSTP">NSTP (institutional)</option>
-                            <option value="Major">Major (per program)</option>
-                        </select>
-                        @error('courseType') <div class="field-error">{{ $message }}</div> @enderror
-                        @if($isSharedCourseType)
-                            <p class="st-faculty-hint" style="margin-top:6px;">Shared across all colleges/programs — enter once.</p>
-                        @endif
-                    </div>
-                    @if(! $isSharedCourseType)
-                    <div class="st-field">
                         <label class="st-label">College / Program</label>
                         <select class="st-input @error('programId') error @enderror" wire:model.live="programId">
-                            <option value="">Select college / program</option>
+                            <option value="" disabled @selected($programId === '')>Select college / program</option>
                             @foreach($colleges as $college)
                                 @php
                                     $collegePrograms = $programOptions
@@ -4346,22 +6280,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @endif
                         </select>
                         @error('programId') <div class="field-error">{{ $message }}</div> @enderror
+                        @if($programChangeWarning !== '')
+                            <div class="st-program-warn" role="alert">
+                                <div class="st-program-warn-msg">
+                                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                    <span>{{ $programChangeWarning }}</span>
+                                </div>
+                                <div class="st-program-warn-actions">
+                                    <button type="button" class="st-btn st-btn-danger" wire:click="confirmProgramChange">Switch &amp; clear courses</button>
+                                    <button type="button" class="st-btn st-btn-ghost" wire:click="cancelProgramChange">Cancel</button>
+                                </div>
+                            </div>
+                        @endif
+                    </div>
+                    @if($hasCourseSchoolYear)
+                    <div class="st-field">
+                        <label class="st-label">School Year</label>
+                        <select class="st-input @error('courseSchoolYearId') error @enderror" wire:model="courseSchoolYearId">
+                            <option value="" disabled @selected($courseSchoolYearId === '')>Select school year</option>
+                            @foreach($schoolYears as $sy)
+                                <option value="{{ $sy->id }}">{{ $sy->school_year }}</option>
+                            @endforeach
+                        </select>
+                        @error('courseSchoolYearId') <div class="field-error">{{ $message }}</div> @enderror
                     </div>
                     @endif
                     <div class="st-field">
-                        <label class="st-label">Year Level</label>
-                        <select class="st-input @error('courseYearLevel') error @enderror" wire:model="courseYearLevel">
-                            <option value="">Select year level</option>
-                            @foreach($yearLevelOptions as $yearOpt)
-                                <option value="{{ $yearOpt }}">{{ $yearOpt }}</option>
-                            @endforeach
-                        </select>
-                        @error('courseYearLevel') <div class="field-error">{{ $message }}</div> @enderror
-                    </div>
-                    <div class="st-field">
                         <label class="st-label">Semester</label>
                         <select class="st-input @error('semesterId') error @enderror" wire:model="semesterId">
-                            <option value="">Select semester</option>
+                            <option value="" disabled @selected($semesterId === '')>Select semester</option>
                             @foreach($semesterOptions as $sem)
                                 <option value="{{ $sem->id }}">{{ $sem->semester_name }}</option>
                             @endforeach
@@ -4370,6 +6317,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
 
                     @if($editingId)
+                        <div class="st-field">
+                            <label class="st-label">Course Type</label>
+                            <select class="st-input @error('courseType') error @enderror" wire:model.live="courseType">
+                                <option value="" disabled @selected($courseType === '')>Select course type</option>
+                                <option value="GE Courses">GE Courses</option>
+                                <option value="PE Courses">PE Courses</option>
+                                <option value="NSTP">NSTP</option>
+                                <option value="Major">Major</option>
+                            </select>
+                            @error('courseType') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
+                        <div class="st-field">
+                            <label class="st-label">Year Level</label>
+                            <select class="st-input @error('courseYearLevel') error @enderror" wire:model="courseYearLevel">
+                                <option value="" disabled @selected($courseYearLevel === '')>Select year level</option>
+                                @foreach($yearLevelOptions as $yearOpt)
+                                    <option value="{{ $yearOpt }}">{{ $yearOpt }}</option>
+                                @endforeach
+                            </select>
+                            @error('courseYearLevel') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
                         <div class="st-field">
                             <label class="st-label">Course Code</label>
                             <input type="text" class="st-input @error('courseCode') error @enderror" wire:model="courseCode" placeholder="e.g. CS 101">
@@ -4383,22 +6351,58 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @else
                         <div class="st-field">
                             <label class="st-label">Courses</label>
-                            <p class="st-faculty-hint" style="margin-top:0;">Set type{{ $isSharedCourseType ? '' : ', college/program' }}, year level, and semester once, then add as many courses as you need.</p>
-                            <div class="st-course-rows">
-                                <div class="st-course-row st-course-row-head">
+                            <p class="st-faculty-hint" style="margin-top:0;">Pick college/program{{ $hasCourseSchoolYear ? ', school year' : '' }}, and semester once. Mix GE, PE, NSTP, and Major in the same list — set type and year level on each row.</p>
+                            <div class="st-course-rows st-course-rows--mixed">
+                                <div class="st-course-row st-course-row--mixed st-course-row-head">
+                                    <span>Type</span>
+                                    <span>Year</span>
                                     <span>Code</span>
                                     <span>Course name</span>
                                     <span></span>
                                 </div>
                                 @foreach($courseRows as $i => $row)
-                                    <div class="st-course-row" wire:key="course-row-{{ $i }}">
+                                    @php
+                                        $rowType = trim((string) ($row['type'] ?? ''));
+                                        $rowYearOptions = \App\Helpers\CourseTypeRules::allowedYearLevelsForScope(
+                                            $rowType !== '' ? $rowType : null,
+                                            $selectedColId,
+                                            $selectedProgId
+                                        );
+                                    @endphp
+                                    <div class="st-course-row st-course-row--mixed" wire:key="course-row-{{ $i }}">
+                                        <div>
+                                            <select
+                                                class="st-input @error('courseRows.'.$i.'.type') error @enderror"
+                                                wire:model.live="courseRows.{{ $i }}.type"
+                                                @if($i === 0) data-course-first-input @endif
+                                            >
+                                                <option value="" disabled @selected($rowType === '')>Type</option>
+                                                <option value="GE Courses">GE</option>
+                                                <option value="PE Courses">PE</option>
+                                                <option value="NSTP">NSTP</option>
+                                                <option value="Major">Major</option>
+                                            </select>
+                                            @error('courseRows.'.$i.'.type') <div class="field-error">{{ $message }}</div> @enderror
+                                        </div>
+                                        <div>
+                                            <select
+                                                class="st-input @error('courseRows.'.$i.'.year_level') error @enderror"
+                                                wire:model="courseRows.{{ $i }}.year_level"
+                                                @disabled($rowType === '')
+                                            >
+                                                <option value="" disabled @selected(trim((string) ($row['year_level'] ?? '')) === '')>Year</option>
+                                                @foreach($rowYearOptions as $yearOpt)
+                                                    <option value="{{ $yearOpt }}">{{ $yearOpt }}</option>
+                                                @endforeach
+                                            </select>
+                                            @error('courseRows.'.$i.'.year_level') <div class="field-error">{{ $message }}</div> @enderror
+                                        </div>
                                         <div>
                                             <input
                                                 type="text"
                                                 class="st-input @error('courseRows.'.$i.'.code') error @enderror"
                                                 wire:model="courseRows.{{ $i }}.code"
                                                 placeholder="e.g. CS 101"
-                                                @if($i === 0) data-course-first-input @endif
                                             >
                                             @error('courseRows.'.$i.'.code') <div class="field-error">{{ $message }}</div> @enderror
                                         </div>
@@ -4430,14 +6434,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @error('courseRows') <div class="field-error">{{ $message }}</div> @enderror
                         </div>
                     @endif
-                    <p class="st-faculty-hint">Faculty is selected when registering Syllabi or TOS/Rubrics for a college.</p>
+                    <p class="st-faculty-hint">Add GE, PE, NSTP, and Major for this program and semester in one save. Faculty is chosen during Syllabi / TOS registration.</p>
                 @elseif($modalKind === 'programCoursesBulk')
-                    <p class="st-faculty-hint" style="margin-top:0;">Pick a college and program, then set year level and course type for every course in one save. Use fill blanks if most rows are still empty.</p>
+                    @php
+                        $bulkHasSchoolYear = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id');
+                    @endphp
+                    <p class="st-faculty-hint" style="margin-top:0;">Pick a college and program, then set school year, semester, year level, and course type for every course in one save. Use fill blanks if most rows are still empty.</p>
                     <div class="st-bulk-filters">
                         <div class="st-field">
                             <label class="st-label">College</label>
                             <select class="st-input @error('bulkCollegeId') error @enderror" wire:model.live="bulkCollegeId">
-                                <option value="">Select college</option>
+                                <option value="" disabled @selected($bulkCollegeId === '')>Select college</option>
                                 @foreach($colleges as $college)
                                     <option value="{{ $college->id }}">{{ $college->college_name }}</option>
                                 @endforeach
@@ -4447,7 +6454,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="st-field">
                             <label class="st-label">Program</label>
                             <select class="st-input @error('bulkProgramId') error @enderror" wire:model.live="bulkProgramId" @disabled($bulkCollegeId === '')>
-                                <option value="">Select program</option>
+                                <option value="" disabled @selected($bulkProgramId === '')>Select program</option>
                                 @foreach($programs as $prog)
                                     @if((string) $prog->college_id === (string) $bulkCollegeId)
                                         <option value="{{ $prog->id }}">{{ $prog->program_name }}{{ $prog->program_code ? ' (' . $prog->program_code . ')' : '' }}</option>
@@ -4458,23 +6465,34 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
                     @if($bulkRows !== [])
+                        @php
+                            $bulkColInt = $bulkCollegeId !== '' ? (int) $bulkCollegeId : null;
+                            $bulkProgInt = $bulkProgramId !== '' ? (int) $bulkProgramId : null;
+                            $bulkScopedYears = \App\Helpers\CourseTypeRules::allowedYearLevelsForScope(null, $bulkColInt, $bulkProgInt);
+                        @endphp
                         <div class="st-bulk-apply">
+                            @if($bulkHasSchoolYear)
+                                <select class="st-input" wire:model="bulkFillSchoolYear">
+                                    <option value="" disabled @selected($bulkFillSchoolYear === '')>School year…</option>
+                                    @foreach($schoolYears as $sy)
+                                        <option value="{{ $sy->id }}">{{ $sy->school_year }}</option>
+                                    @endforeach
+                                </select>
+                            @endif
                             <select class="st-input" wire:model="bulkFillSemester">
-                                <option value="">Semester…</option>
+                                <option value="" disabled @selected($bulkFillSemester === '')>Semester…</option>
                                 @foreach($semesters as $sem)
                                     <option value="{{ $sem->id }}">{{ $sem->semester_name }}</option>
                                 @endforeach
                             </select>
                             <select class="st-input" wire:model="bulkFillYear">
-                                <option value="">Year level…</option>
-                                <option value="1st Year">1st Year</option>
-                                <option value="2nd Year">2nd Year</option>
-                                <option value="3rd Year">3rd Year</option>
-                                <option value="4th Year">4th Year</option>
-                                <option value="5th Year">5th Year</option>
+                                <option value="" disabled @selected($bulkFillYear === '')>Year level…</option>
+                                @foreach($bulkScopedYears as $yl)
+                                    <option value="{{ $yl }}">{{ $yl }}</option>
+                                @endforeach
                             </select>
                             <select class="st-input" wire:model="bulkFillType">
-                                <option value="">Course type…</option>
+                                <option value="" disabled @selected($bulkFillType === '')>Course type…</option>
                                 <option value="GE Courses">GE Courses</option>
                                 <option value="PE Courses">PE Courses</option>
                                 <option value="NSTP">NSTP</option>
@@ -4487,12 +6505,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @if($errors->has('bulkRows') || $errors->has('bulkCollegeId') || $errors->has('bulkProgramId') || collect($errors->getMessages())->keys()->contains(fn ($k) => str_starts_with((string) $k, 'bulkRows.')))
                                 <div class="ofi-alert err" style="margin:0 0 12px;">
                                     Could not save. Fix the highlighted fields below
-                                    (year level, course type, code, and name are required on every row).
+                                    (school year, year level, course type, code, and name are required on every row).
                                 </div>
                             @endif
                             <table class="st-bulk-table">
                                 <thead>
                                     <tr>
+                                        @if($bulkHasSchoolYear)<th>School Year</th>@endif
                                         <th>Semester</th>
                                         <th>Year Level</th>
                                         <th>Course Type</th>
@@ -4503,10 +6522,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <tbody>
                                     @foreach($bulkRows as $i => $row)
                                         <tr wire:key="bulk-course-{{ $row['id'] }}-{{ $i }}">
+                                            @if($bulkHasSchoolYear)
+                                            <td data-label="School Year">
+                                                <select class="st-input @error('bulkRows.'.$i.'.school_year_id') error @enderror" wire:model.live="bulkRows.{{ $i }}.school_year_id">
+                                                    <option value="" disabled @selected(trim((string) ($row['school_year_id'] ?? '')) === '')>School year</option>
+                                                    @foreach($schoolYears as $sy)
+                                                        <option value="{{ $sy->id }}">{{ $sy->school_year }}</option>
+                                                    @endforeach
+                                                </select>
+                                                @error('bulkRows.'.$i.'.school_year_id') <div class="field-error">{{ $message }}</div> @enderror
+                                            </td>
+                                            @endif
                                             <td data-label="Semester">
                                                 <input type="hidden" wire:model="bulkRows.{{ $i }}.id">
                                                 <select class="st-input @error('bulkRows.'.$i.'.semester_id') error @enderror" wire:model.live="bulkRows.{{ $i }}.semester_id">
-                                                    <option value="">Semester</option>
+                                                    <option value="" disabled @selected(trim((string) ($row['semester_id'] ?? '')) === '')>Semester</option>
                                                     @foreach($semesters as $sem)
                                                         <option value="{{ $sem->id }}">{{ $sem->semester_name }}</option>
                                                     @endforeach
@@ -4515,18 +6545,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             </td>
                                             <td data-label="Year Level">
                                                 <select class="st-input @error('bulkRows.'.$i.'.year_level') error @enderror" wire:model.live="bulkRows.{{ $i }}.year_level">
-                                                    <option value="">Year</option>
-                                                    <option value="1st Year">1st Year</option>
-                                                    <option value="2nd Year">2nd Year</option>
-                                                    <option value="3rd Year">3rd Year</option>
-                                                    <option value="4th Year">4th Year</option>
-                                                    <option value="5th Year">5th Year</option>
+                                                    <option value="" disabled @selected(trim((string) ($row['year_level'] ?? '')) === '')>Year</option>
+                                                    @foreach($bulkScopedYears as $yl)
+                                                        <option value="{{ $yl }}">{{ $yl }}</option>
+                                                    @endforeach
                                                 </select>
                                                 @error('bulkRows.'.$i.'.year_level') <div class="field-error">{{ $message }}</div> @enderror
                                             </td>
                                             <td data-label="Course Type">
                                                 <select class="st-input @error('bulkRows.'.$i.'.course_type') error @enderror" wire:model.live="bulkRows.{{ $i }}.course_type">
-                                                    <option value="">Type</option>
+                                                    <option value="" disabled @selected(trim((string) ($row['course_type'] ?? '')) === '')>Type</option>
                                                     <option value="GE Courses">GE Courses</option>
                                                     <option value="PE Courses">PE Courses</option>
                                                     <option value="NSTP">NSTP</option>
@@ -4548,7 +6576,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </table>
                         </div>
                     @elseif($bulkProgramId !== '')
-                        <p class="st-faculty-hint">No courses for this program yet. Use Add Course first.</p>
+                        <p class="st-faculty-hint">No courses for this program yet. Use Add Courses to enter GE, PE, NSTP, and Major for a semester.</p>
                     @endif
                     @error('bulkRows') <div class="field-error">{{ $message }}</div> @enderror
                 @endif
@@ -4561,7 +6589,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             Import
                         @elseif($modalKind === 'programCourse' && ! $editingId)
                             Save courses
-                        @elseif($modalKind === 'programCoursesBulk')
+                        @elseif($modalKind === 'programCoursesBulk' || $modalKind === 'facultiesBulk')
                             Save all
                         @else
                             Save
@@ -4573,6 +6601,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     </div>
 </div>
 @endif
+
+<template x-teleport="body">
+<div
+    class="overlay"
+    x-show="sigLeaveModalOpen"
+    x-cloak
+    x-on:click.self="cancelSignatoryLeave()"
+    style="z-index: 20050;"
+>
+    <div class="modal" x-on:click.stop>
+        <div class="st-modal delete-modal">
+            <div class="st-modal-top">
+                <div class="st-modal-icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                <button type="button" class="st-modal-close" x-on:click="cancelSignatoryLeave()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="delete-title">Unsaved Signatory Changes</div>
+            <div class="delete-message">
+                You are currently editing a signatory timeline. If you leave this page without clicking <strong>Update timeline</strong>, your changes will be lost.
+            </div>
+            <div class="st-actions-row">
+                <button type="button" class="st-btn st-btn-ghost" x-on:click="cancelSignatoryLeave()">Stay &amp; Keep Editing</button>
+                <button type="button" class="st-btn st-btn-danger" x-on:click="confirmDiscardSignatoryLeave()">
+                    <i class="fa-solid fa-arrow-right-from-bracket"></i> Discard &amp; Leave
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+</template>
 
 </div>
 

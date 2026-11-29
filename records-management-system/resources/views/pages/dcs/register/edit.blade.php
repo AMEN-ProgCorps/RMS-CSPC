@@ -209,6 +209,12 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
 
                     <div class="reg-grid-3 reg-grid-syllabi-context">
                         <div class="reg-field">
+                            <label>College</label>
+                            <select id="syllabiCollege">
+                                <option value="" selected disabled>Select college</option>
+                            </select>
+                        </div>
+                        <div class="reg-field">
                             <label>Course Type</label>
                             <select id="syllabiCourseType">
                                 <option value="" selected disabled>Select course type</option>
@@ -218,17 +224,27 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                                 <option value="Major">Major</option>
                             </select>
                         </div>
-                        <div class="reg-field" id="syllabiCollegeProgramComboWrap" hidden>
-                            <label id="syllabiCollegeProgramComboLabel">College / Program</label>
-                            <select id="syllabiCollegeProgramCombo" disabled>
-                                <option value="" selected disabled>Select college / program</option>
-                            </select>
-                            <select id="syllabiCollege" hidden aria-hidden="true" tabindex="-1">
-                                <option value="" selected disabled>Select college</option>
-                            </select>
+                        <div class="reg-field reg-field--programs">
+                            <label>College / Program</label>
+                            <div class="reg-cp-picker" id="syllabiCollegeProgramPicker">
+                                <button type="button" class="reg-cp-trigger" id="syllabiCpTrigger" aria-haspopup="listbox" aria-expanded="false">
+                                    <span id="syllabiCpTriggerLabel">Select college / program</span>
+                                    <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                                </button>
+                                <div class="reg-cp-panel" id="syllabiCpPanel" hidden>
+                                    <div class="reg-cp-colleges" id="syllabiCpColleges" role="list"></div>
+                                    <div class="reg-cp-programs" id="syllabiCpPrograms" role="group" aria-label="Programs">
+                                        <div class="reg-cp-programs-empty">Hover or click a college</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="reg-cp-selected" id="syllabiCpSelected" hidden></div>
+                            <div id="syllabiProgramIdsHiddens"></div>
                             <select id="syllabiProgram" hidden aria-hidden="true" tabindex="-1">
                                 <option value="" selected disabled>Select program</option>
                             </select>
+                            <div id="syllabiProgramPicker" hidden aria-hidden="true"></div>
+                            <select id="syllabiCollegeProgramMulti" hidden aria-hidden="true" multiple tabindex="-1"></select>
                         </div>
                         <div class="reg-field">
                             <label>Semester</label>
@@ -238,7 +254,7 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                         </div>
                         <div class="reg-field reg-field--year-level">
                             <label>Year Level</label>
-                            <div id="syllabiYearLevelPicker" class="reg-syllabi-years is-empty" role="group" aria-label="Year levels to include">Select course type, college/program, and semester</div>
+                            <div id="syllabiYearLevelPicker" class="reg-syllabi-years is-empty" role="group" aria-label="Year levels to include">Select college, course type, program(s), and semester</div>
                             <div id="syllabiYearLevelHiddens"></div>
                         </div>
                         <div class="reg-field">
@@ -268,9 +284,9 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                         <input type="text" id="syllabiDocTitle" name="syllabiDocTitle" placeholder="Enter Document Title" value="{{ $masterlist->doc_title ?? '' }}">
                     </div>
 
-                    <div class="reg-wizard-steps" id="syllabiStepIndicator">
-                        <div class="reg-wizard-step" :class="{ 'is-active': syllabiStep === 1, 'is-done': syllabiStep > 1 }" data-step="1"><span>1</span> Course Info</div>
-                        <div class="reg-wizard-step" :class="{ 'is-active': syllabiStep === 2 }" data-step="2"><span>2</span> DRF</div>
+                    <div class="reg-wizard-steps" id="syllabiStepIndicator" role="tablist" aria-label="Syllabi sections">
+                        <button type="button" role="tab" class="reg-wizard-step" :class="{ 'is-active': syllabiStep === 1 }" :aria-selected="syllabiStep === 1 ? 'true' : 'false'" data-step="1" @click="setSyllabiStep(1)"><span>1</span> Course Info</button>
+                        <button type="button" role="tab" class="reg-wizard-step" :class="{ 'is-active': syllabiStep === 2 }" :aria-selected="syllabiStep === 2 ? 'true' : 'false'" data-step="2" @click="setSyllabiStep(2)"><span>2</span> DRF</button>
                     </div>
 
                     <div class="reg-field">
@@ -280,7 +296,6 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                                     <tr>
                                         <th class="col-pinned">Course Name</th>
                                         <th class="col-pinned col-code">Course Code</th>
-                                        <th class="col-pinned col-year">Year Level</th>
                                         <th class="col-step1 col-avail" id="syllabiAvailabilityHeader">Syllabi Availability</th>
                                         <th class="col-step1 col-copies">Copies</th>
                                         <th class="col-shared">Faculty</th>
@@ -310,14 +325,8 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                         </div>
                     </div>
 
-                    <div class="reg-wizard-nav">
-                        <button type="button" class="reg-btn reg-btn-cancel" id="syllabiBackBtn" x-show="syllabiStep === 2" @click="setSyllabiStep(1)">
-                            <i class="fa-solid fa-arrow-left"></i> Back
-                        </button>
-                        <button type="button" class="reg-btn reg-btn-save" id="syllabiNextBtn" x-show="syllabiStep === 1" @click="setSyllabiStep(2)">
-                            Next <i class="fa-solid fa-arrow-right"></i>
-                        </button>
-                        <span id="syllabiStep2Hint" class="reg-wizard-hint" x-show="syllabiStep === 2">
+                    <div class="reg-wizard-nav" x-show="syllabiStep === 2">
+                        <span id="syllabiStep2Hint" class="reg-wizard-hint">
                             Scroll down and click <strong>Update Document</strong> to submit.
                         </span>
                     </div>
@@ -6457,19 +6466,42 @@ function resetSyllabiSection() {
     const semSel = document.getElementById('syllabiSemester');
     const courseTypeSel = document.getElementById('syllabiCourseType');
     const sySel = document.getElementById('syllabiSchoolYear');
+    const cpTrigger = document.getElementById('syllabiCpTrigger');
+    const locked = typeof syllabiContextFieldsLocked === 'function' && syllabiContextFieldsLocked();
+
+    // College is first in the cascade — enable unless this edit is context-locked.
+    if (collegeSel) {
+        collegeSel.selectedIndex = 0;
+        collegeSel.disabled = !!locked;
+        if (!locked) {
+            collegeSel.removeAttribute('disabled');
+            collegeSel.classList.remove('reg-field-locked');
+        }
+    }
     if (courseTypeSel) {
         courseTypeSel.selectedIndex = 0;
-        courseTypeSel.disabled = false;
-        courseTypeSel.removeAttribute('disabled');
+        courseTypeSel.disabled = true;
         courseTypeSel.classList.remove('reg-field-locked');
     }
     if (comboSel) { comboSel.selectedIndex = 0; comboSel.value = ''; }
-    if (collegeSel) { collegeSel.selectedIndex = 0; collegeSel.disabled = true; }
     if (programSel) { programSel.innerHTML = '<option value="" selected disabled>Select program</option>'; programSel.disabled = true; }
     if (semSel) { semSel.selectedIndex = 0; semSel.disabled = true; }
     if (sySel) { sySel.selectedIndex = 0; sySel.disabled = true; }
+    if (cpTrigger) {
+        // Locked edits stay disabled; otherwise wait for College + Course Type.
+        cpTrigger.disabled = true;
+        const labelEl = document.getElementById('syllabiCpTriggerLabel');
+        if (labelEl) labelEl.textContent = 'Select college first';
+    }
+    if (typeof refreshSyllabiProgramPicker === 'function') {
+        refreshSyllabiProgramPicker('', []);
+    }
+    if (typeof setSyllabiCpOpen === 'function') {
+        setSyllabiCpOpen(false);
+    }
     if (typeof applySyllabiCourseTypeLayout === 'function') applySyllabiCourseTypeLayout('');
     if (typeof refreshSyllabiYearLevelDisplay === 'function') refreshSyllabiYearLevelDisplay([]);
+    if (typeof syncSyllabiContextCascade === 'function') syncSyllabiContextCascade();
 
     // Keep hidden mirrors in sync on edit (visible selects may be locked).
     ['syllabiCollegeHidden', 'syllabiProgramHidden', 'syllabiSemesterHidden', 'syllabiCourseTypeHidden', 'syllabiSchoolYearHidden'].forEach(id => {
@@ -6811,7 +6843,7 @@ async function loadSyllabiContextDropdowns() {
     }
 }
 
-const SYLLABI_YEAR_LEVELS = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year'];
+const SYLLABI_YEAR_LEVELS = @json(\App\Helpers\CourseTypeRules::allYearLevels());
 
 /**
  * Years level sort index.
@@ -6836,37 +6868,579 @@ function syllabiYearLevelOptionsHtml(selected) {
     const levels = [...new Set(fromCatalog.filter((y) => capped.includes(y)))]
         .sort((a, b) => yearLevelSortIndex(a) - yearLevelSortIndex(b));
     const opts = levels.length ? levels : capped;
-    return '<option value="">Year</option>' + opts.map((y) =>
+    return '<option value="" disabled' + (sel === '' ? ' selected' : '') + '>Year</option>' + opts.map((y) =>
         `<option value="${y}"${y === sel ? ' selected' : ''}>${y}</option>`
     ).join('');
 }
 
 function allowedYearLevelsForCourseType(type) {
-    if (type === 'GE Courses') return ['1st Year', '2nd Year', '3rd Year'];
-    if (type === 'PE Courses') return ['1st Year', '2nd Year'];
-    if (type === 'NSTP') return ['1st Year'];
+    if (type === 'PE Courses') return SYLLABI_YEAR_LEVELS.filter((y) => ['1st Year', '2nd Year'].includes(y));
+    if (type === 'NSTP') return SYLLABI_YEAR_LEVELS.filter((y) => y === '1st Year');
     return [...SYLLABI_YEAR_LEVELS];
 }
 
 function isInstitutionalSyllabiCourseType(type) {
-    return ['GE Courses', 'PE Courses', 'NSTP'].includes(String(type || ''));
+    return false;
+}
+
+/** @type {Map<string, {program_id: string, program_name: string, program_code: string, college_id: string, college_name: string}>} */
+window.__syllabiSelectedPrograms = window.__syllabiSelectedPrograms || new Map();
+window.__syllabiCpActiveCollegeId = window.__syllabiCpActiveCollegeId || '';
+
+function getSelectedSyllabiProgramIds() {
+    return [...(window.__syllabiSelectedPrograms || new Map()).keys()];
+}
+
+function syncSyllabiProgramIdsHiddens() {
+    const host = document.getElementById('syllabiProgramIdsHiddens');
+    if (!host) return;
+    host.innerHTML = getSelectedSyllabiProgramIds().map((id) =>
+        `<input type="hidden" name="program_ids[]" value="${escapeHtml(id)}">`
+    ).join('');
+}
+
+function syncSyllabiProgramIdMirror() {
+    const programSel = document.getElementById('syllabiProgram');
+    if (!programSel) return;
+    const ids = getSelectedSyllabiProgramIds();
+    const first = ids[0] || '';
+    const meta = first ? window.__syllabiSelectedPrograms.get(first) : null;
+    const collegeId = meta?.college_id || document.getElementById('syllabiCollege')?.value || '';
+    if (first && ![...programSel.options].some((o) => String(o.value) === String(first))) {
+        fillSyllabiProgramsForCollege(collegeId, first);
+    }
+    programSel.value = first;
+}
+
+function getSyllabiProgramsTitlePhrase() {
+    return getSelectedSyllabiProgramIds().map((id) => {
+        const p = window.__syllabiSelectedPrograms.get(id);
+        if (!p) return '';
+        return String(p.program_name || '') + (p.program_code ? ` (${p.program_code})` : '');
+    }).filter(Boolean).join(', ');
+}
+
+function catalogCollegesList() {
+    return ((window.__registerCatalog || {}).colleges || []).slice();
+}
+
+function catalogProgramsForCollege(collegeId) {
+    return ((window.__registerCatalog || {}).programsByCollege || {})[String(collegeId)] || [];
+}
+
+function collegeNameById(collegeId) {
+    const hit = catalogCollegesList().find((c) => String(c.college_id) === String(collegeId));
+    return hit ? String(hit.college_name || '') : '';
+}
+
+function setSyllabiCpOpen(open) {
+    const panel = document.getElementById('syllabiCpPanel');
+    const trigger = document.getElementById('syllabiCpTrigger');
+    if (!panel || !trigger) return;
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    trigger.classList.toggle('is-open', open);
+}
+
+/** Prefer the college of current program selections when opening the picker. */
+function syllabiCpPreferredCollegeId() {
+    return getSyllabiSelectedProgramCollegeId()
+        || window.__syllabiCpActiveCollegeId
+        || document.getElementById('syllabiCollege')?.value
+        || '';
+}
+
+function setSyllabiCpTriggerEnabled(enabled) {
+    const trigger = document.getElementById('syllabiCpTrigger');
+    if (!trigger || syllabiContextFieldsLocked()) return;
+    if (enabled) {
+        trigger.disabled = false;
+        trigger.removeAttribute('disabled');
+        trigger.classList.remove('reg-field-locked');
+    } else {
+        trigger.disabled = true;
+        setSyllabiCpOpen(false);
+    }
+}
+
+function updateSyllabiCpTriggerLabel() {
+    const labelEl = document.getElementById('syllabiCpTriggerLabel');
+    const selectedWrap = document.getElementById('syllabiCpSelected');
+    if (!labelEl) return;
+    const selected = [...(window.__syllabiSelectedPrograms || new Map()).values()];
+    // Chips stay hidden — unselect only via checkboxes inside the dropdown.
+    if (selectedWrap) {
+        selectedWrap.hidden = true;
+        selectedWrap.innerHTML = '';
+    }
+    if (!selected.length) {
+        labelEl.textContent = 'Select college / program';
+        labelEl.title = '';
+        return;
+    }
+    const text = selected.length === 1
+        ? `${selected[0].college_name || 'College'} — ${selected[0].program_name || 'Program'}`
+        : selected.map((p) => (String(p.program_code || '').trim() || String(p.program_name || '').trim() || 'Program')).join(', ');
+    labelEl.textContent = text;
+    labelEl.title = selected.map((p) => `${p.college_name || 'College'} — ${p.program_name || 'Program'}`).join(', ');
+}
+
+function renderSyllabiCpPrograms(collegeId) {
+    const host = document.getElementById('syllabiCpPrograms');
+    if (!host) return;
+    window.__syllabiCpActiveCollegeId = String(collegeId || '');
+    const programs = catalogProgramsForCollege(collegeId);
+    const collegeName = collegeNameById(collegeId);
+    if (!collegeId) {
+        host.innerHTML = '<div class="reg-cp-programs-empty">Hover or click a college</div>';
+        return;
+    }
+    if (!programs.length) {
+        host.innerHTML = `<div class="reg-cp-programs-empty">No programs in ${escapeHtml(collegeName || 'this college')}</div>`;
+        return;
+    }
+    const lockedCollegeId = getSyllabiSelectedProgramCollegeId();
+    const lockedOut = !!(lockedCollegeId && String(collegeId) !== String(lockedCollegeId));
+    const lockedName = lockedOut
+        ? ([...window.__syllabiSelectedPrograms.values()].find((p) => String(p.college_id) === lockedCollegeId)?.college_name
+            || collegeNameById(lockedCollegeId)
+            || 'another college')
+        : '';
+    const note = lockedOut
+        ? `<div class="reg-cp-programs-empty">Programs already selected from ${escapeHtml(lockedName)}. Uncheck those first to choose from this college.</div>`
+        : '';
+    host.innerHTML = `<div class="reg-cp-programs-heading">${escapeHtml(collegeName || 'Programs')}</div>${note}` + programs.map((p) => {
+        const id = String(p.program_id);
+        const checked = window.__syllabiSelectedPrograms.has(id) ? 'checked' : '';
+        const label = String(p.program_name || '') + (p.program_code ? ` (${p.program_code})` : '');
+        const disabledAttr = lockedOut ? 'disabled' : '';
+        return `<label class="reg-cp-program${lockedOut ? ' is-locked-out' : ''}">
+            <input type="checkbox" value="${escapeHtml(id)}" data-college-id="${escapeHtml(String(collegeId))}" data-college-name="${escapeHtml(collegeName)}" data-program-name="${escapeHtml(p.program_name || '')}" data-program-code="${escapeHtml(p.program_code || '')}" ${checked} ${disabledAttr}>
+            <span>${escapeHtml(label)}</span>
+        </label>`;
+    }).join('');
+    host.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+            toggleSyllabiProgramSelection(cb.value, cb.checked, {
+                program_id: cb.value,
+                program_name: cb.dataset.programName || '',
+                program_code: cb.dataset.programCode || '',
+                college_id: cb.dataset.collegeId || '',
+                college_name: cb.dataset.collegeName || '',
+            });
+        });
+    });
+}
+
+function renderSyllabiCpColleges(preferCollegeId = '') {
+    const host = document.getElementById('syllabiCpColleges');
+    if (!host) return;
+    const allColleges = catalogCollegesList();
+    const courseType = String(document.getElementById('syllabiCourseType')?.value || '').trim();
+    const selectedCollegeId = String(document.getElementById('syllabiCollege')?.value || '').trim();
+    const colleges = (courseType === 'Major' && selectedCollegeId)
+        ? allColleges.filter((c) => String(c.college_id) === selectedCollegeId)
+        : allColleges;
+    if (!colleges.length) {
+        host.innerHTML = '<div class="reg-cp-programs-empty">No colleges found</div>';
+        return;
+    }
+    const active = (courseType === 'Major' && selectedCollegeId)
+        ? selectedCollegeId
+        : String(preferCollegeId || window.__syllabiCpActiveCollegeId || selectedCollegeId || colleges[0].college_id || '');
+    host.innerHTML = colleges.map((c) => {
+        const id = String(c.college_id);
+        const count = catalogProgramsForCollege(id).length;
+        const isActive = id === String(active) ? ' is-active' : '';
+        return `<button type="button" class="reg-cp-college${isActive}" data-college-id="${escapeHtml(id)}">
+            <span>${escapeHtml(c.college_name || ('College #' + id))}</span>
+            <span class="reg-cp-college-count">${count}</span>
+            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+        </button>`;
+    }).join('');
+
+    host.querySelectorAll('.reg-cp-college').forEach((btn) => {
+        const id = btn.getAttribute('data-college-id');
+        const activate = () => {
+            host.querySelectorAll('.reg-cp-college').forEach((b) => b.classList.remove('is-active'));
+            btn.classList.add('is-active');
+            renderSyllabiCpPrograms(id);
+        };
+        btn.addEventListener('mouseenter', activate);
+        btn.addEventListener('focus', activate);
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            activate();
+        });
+    });
+
+    if (active) renderSyllabiCpPrograms(active);
+    else {
+        const programsHost = document.getElementById('syllabiCpPrograms');
+        if (programsHost) programsHost.innerHTML = '<div class="reg-cp-programs-empty">Hover or click a college</div>';
+    }
+}
+
+function getSyllabiSelectedProgramCollegeId() {
+    for (const p of (window.__syllabiSelectedPrograms || new Map()).values()) {
+        const cid = String(p.college_id || '').trim();
+        if (cid) return cid;
+    }
+    return '';
+}
+
+function syllabiNotifyOneCollegeOnly(collegeName) {
+    const msg = collegeName
+        ? `Programs can only be selected from one college. Uncheck programs from ${collegeName} first.`
+        : 'Programs can only be selected from one college.';
+    if (typeof window.dcsShowToast === 'function') {
+        window.dcsShowToast(msg, 'error', 'College / Program');
+    } else if (typeof showToast === 'function') {
+        showToast(msg, 'error');
+    }
+}
+
+function toggleSyllabiProgramSelection(programId, selected, meta = null) {
+    const id = String(programId || '');
+    if (!id) return;
+    if (!selected) {
+        window.__syllabiSelectedPrograms.delete(id);
+        onSyllabiProgramToggle();
+        return;
+    }
+
+    const info = meta || window.__syllabiSelectedPrograms.get(id);
+    if (!info) return;
+
+    const nextCollegeId = String(info.college_id || '').trim();
+    const lockedCollegeId = getSyllabiSelectedProgramCollegeId();
+    if (lockedCollegeId && nextCollegeId && lockedCollegeId !== nextCollegeId) {
+        const lockedName = [...window.__syllabiSelectedPrograms.values()]
+            .find((p) => String(p.college_id) === lockedCollegeId)?.college_name
+            || collegeNameById(lockedCollegeId)
+            || 'another college';
+        syllabiNotifyOneCollegeOnly(lockedName);
+        const host = document.getElementById('syllabiCpPrograms');
+        host?.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            if (String(cb.value) === id) cb.checked = false;
+        });
+        return;
+    }
+
+    window.__syllabiSelectedPrograms.set(id, {
+        program_id: id,
+        program_name: info.program_name || '',
+        program_code: info.program_code || '',
+        college_id: nextCollegeId,
+        college_name: info.college_name || collegeNameById(info.college_id),
+    });
+    onSyllabiProgramToggle();
+}
+
+function refreshSyllabiProgramPicker(collegeId, selectedIds = null) {
+    if (Array.isArray(selectedIds)) {
+        const next = new Map();
+        let keepCollegeId = '';
+        selectedIds.map(String).filter(Boolean).forEach((id) => {
+            let meta = window.__syllabiSelectedPrograms.get(id) || null;
+            if (!meta) {
+                const colleges = catalogCollegesList();
+                for (const c of colleges) {
+                    const hit = catalogProgramsForCollege(c.college_id).find((p) => String(p.program_id) === id);
+                    if (hit) {
+                        meta = {
+                            program_id: id,
+                            program_name: hit.program_name || '',
+                            program_code: hit.program_code || '',
+                            college_id: String(c.college_id),
+                            college_name: c.college_name || '',
+                        };
+                        break;
+                    }
+                }
+            }
+            if (!meta) return;
+            const cid = String(meta.college_id || '');
+            if (!keepCollegeId && cid) keepCollegeId = cid;
+            if (keepCollegeId && cid && cid !== keepCollegeId) return; // one college only
+            next.set(id, meta);
+        });
+        window.__syllabiSelectedPrograms = next;
+    }
+
+    if (!syllabiContextFieldsLocked()) {
+        setSyllabiCpTriggerEnabled(syllabiCollegeProgramReady());
+    }
+
+    renderSyllabiCpColleges(collegeId || syllabiCpPreferredCollegeId());
+    updateSyllabiCpTriggerLabel();
+    syncSyllabiProgramIdsHiddens();
+    syncSyllabiProgramIdMirror();
+    wireSyllabiCpPickerOnce();
+}
+
+function wireSyllabiCpPickerOnce() {
+    const trigger = document.getElementById('syllabiCpTrigger');
+    const picker = document.getElementById('syllabiCollegeProgramPicker');
+    if (!trigger || !picker || trigger.dataset.bound === '1') return;
+    trigger.dataset.bound = '1';
+    trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (trigger.disabled || !syllabiCollegeProgramReady() || syllabiContextFieldsLocked()) return;
+        const panel = document.getElementById('syllabiCpPanel');
+        const willOpen = !!(panel && panel.hidden);
+        if (willOpen) {
+            renderSyllabiCpColleges(syllabiCpPreferredCollegeId());
+        }
+        setSyllabiCpOpen(willOpen);
+    });
+    document.addEventListener('click', (e) => {
+        if (!picker.contains(e.target)) setSyllabiCpOpen(false);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') setSyllabiCpOpen(false);
+    });
+}
+
+function editSyllabiCtxStorageKey() {
+    const reqId = document.getElementById('requestId')?.value || window.__excludeSyllabiRequestId || '';
+    return reqId ? ('dcs_edit_syllabi_ctx_v1_' + String(reqId)) : '';
+}
+
+function persistEditSyllabiContextSelection() {
+    if (syllabiContextFieldsLocked()) return;
+    const key = editSyllabiCtxStorageKey();
+    if (!key) return;
+    try {
+        const programs = [...(window.__syllabiSelectedPrograms || new Map()).values()];
+        const payload = {
+            college_id: document.getElementById('syllabiCollege')?.value || '',
+            course_type: document.getElementById('syllabiCourseType')?.value || '',
+            semester_id: document.getElementById('syllabiSemester')?.value || '',
+            school_year_id: document.getElementById('syllabiSchoolYear')?.value || '',
+            year_levels: typeof getSelectedSyllabiYearLevels === 'function' ? getSelectedSyllabiYearLevels() : [],
+            programs,
+        };
+        sessionStorage.setItem(key, JSON.stringify(payload));
+    } catch (_) {
+        // ignore quota / private mode
+    }
+}
+
+function readEditSyllabiContextSelection() {
+    if (syllabiContextFieldsLocked()) return null;
+    const key = editSyllabiCtxStorageKey();
+    try {
+        if (key) {
+            const raw = sessionStorage.getItem(key);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') return parsed;
+            }
+        }
+        // Fallback: draft just auto-saved from Create (/dcs/register) before redirecting to Edit.
+        if (window.__isDraftDoc) {
+            const createRaw = sessionStorage.getItem('dcs_reg_syllabi_ctx_v1');
+            if (createRaw) {
+                const parsed = JSON.parse(createRaw);
+                const curSub = String((window.APP_CONFIG && window.APP_CONFIG.CURRENT_SUB_TYPE_ID) || '');
+                if (parsed && typeof parsed === 'object' && (!parsed.sub_type_id || !curSub || String(parsed.sub_type_id) === curSub)) {
+                    if (key) sessionStorage.setItem(key, JSON.stringify(parsed));
+                    return parsed;
+                }
+            }
+        }
+        return null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function clearEditSyllabiContextSelection() {
+    const key = editSyllabiCtxStorageKey();
+    if (!key) return;
+    try {
+        sessionStorage.removeItem(key);
+    } catch (_) {
+        // ignore
+    }
+}
+
+function syllabiRowHasUserEntry(firstRow) {
+    if (!firstRow) return false;
+    const avail = firstRow.querySelector('.syllabi-merged-availability');
+    if (avail && avail.checked) return true;
+    const copies = Number(firstRow.querySelector('.syllabi-merged-copies')?.value || 1);
+    if (copies > 1) return true;
+    const groupId = firstRow.dataset.group;
+    const rows = groupId
+        ? [...document.querySelectorAll(`#syllabiTableBody tr[data-group="${groupId}"]`)]
+        : [firstRow];
+    return rows.some((tr) => {
+        const fac = (tr.querySelector('input[name="syllabiFaculty[]"]')?.value || '').trim();
+        const pages = Number(tr.querySelector('input[name="syllabiNoPages[]"]')?.value || 0);
+        const dateRec = (tr.querySelector('input[name="syllabiDateReceived[]"]')?.value || '').trim();
+        const timeRec = (tr.querySelector('input[name="syllabiTimeReceived[]"]')?.value || '').trim();
+        const drfAvail = !!tr.querySelector('.syllabi-drf-availability')?.checked;
+        const drfNo = (tr.querySelector('input[name="syllabiDrfNo[]"]')?.value || '').trim();
+        const drfDate = (tr.querySelector('input[name="syllabiDrfDate[]"]')?.value || '').trim();
+        const drfRecv = (tr.querySelector('input[name="syllabiDrfReceived[]"]')?.value || '').trim();
+        const scan = (tr.querySelector('input[name="syllabiExistingScannedDrf[]"]')?.value || '').trim();
+        return !!(fac || pages > 0 || dateRec || timeRec || drfAvail || drfNo || drfDate || drfRecv || scan);
+    });
+}
+
+function pruneUnselectedProgramSyllabiRows() {
+    const tbody = document.getElementById('syllabiTableBody');
+    if (!tbody) return;
+    const selectedSet = new Set(getSelectedSyllabiProgramIds().map(String));
+    [...tbody.querySelectorAll('tr[data-is-first="true"]')].forEach((row) => {
+        const pid = String(row.dataset.programId || '').trim();
+        if (!pid || selectedSet.has(pid)) return;
+        if (syllabiRowHasUserEntry(row)) return;
+        const groupId = row.dataset.group;
+        if (groupId) {
+            document.querySelectorAll(`#syllabiTableBody tr[data-group="${groupId}"]`).forEach((r) => {
+                if (typeof removeSyllabiFacultyPicker === 'function') removeSyllabiFacultyPicker(r.dataset.uid);
+                r.remove();
+            });
+        } else {
+            row.remove();
+        }
+    });
+}
+
+function onSyllabiProgramToggle() {
+    syncSyllabiProgramIdsHiddens();
+    syncSyllabiProgramIdMirror();
+    updateSyllabiCpTriggerLabel();
+    setSyllabiCpTriggerEnabled(syllabiCollegeProgramReady());
+    if (window.__syllabiCpActiveCollegeId) {
+        renderSyllabiCpPrograms(window.__syllabiCpActiveCollegeId);
+    }
+    const semSel = document.getElementById('syllabiSemester');
+    const hasPrograms = getSelectedSyllabiProgramIds().length > 0;
+    if (semSel && !syllabiContextFieldsLocked()) {
+        semSel.disabled = !hasPrograms;
+        if (!hasPrograms) semSel.value = '';
+    }
+    syncSyllabiContextCascade();
+    refreshSyllabiYearLevelDisplay(yearLevelsFromCourses(catalogCoursesForContext()));
+    updateSyllabiTitle();
+    syncSyllabiContextHidden();
+    persistEditSyllabiContextSelection();
+    if (typeof window.__regEditMarkDirty === 'function') {
+        window.__regEditMarkDirty();
+    }
+    window.__facultiesCacheKey = null;
+    reloadFacultiesForCollege();
+    if (!hasPrograms) {
+        clearSyllabiCourseRows();
+        return;
+    }
+    pruneUnselectedProgramSyllabiRows();
+    if (!syllabiContextFieldsLocked() && typeof syllabiContextComplete === 'function' && syllabiContextComplete()) {
+        const tbody = document.getElementById('syllabiTableBody');
+        const hasExistingRows = !!(tbody && tbody.querySelector('tr[data-is-first="true"]'));
+        if (!hasExistingRows && typeof autoPopulateSyllabiCourses === 'function') {
+            autoPopulateSyllabiCourses();
+        } else if (typeof applySyllabiYearLevelFilterToTable === 'function') {
+            applySyllabiYearLevelFilterToTable();
+        }
+    }
+}
+
+function syllabiCollegeProgramReady() {
+    const collegeId = document.getElementById('syllabiCollege')?.value || '';
+    const courseType = document.getElementById('syllabiCourseType')?.value || '';
+    return !!(collegeId && courseType) && catalogCollegesList().length > 0;
+}
+
+function syncSyllabiContextCascade() {
+    const collegeSel = document.getElementById('syllabiCollege');
+    const courseTypeSel = document.getElementById('syllabiCourseType');
+    const semSel = document.getElementById('syllabiSemester');
+    const sySel = document.getElementById('syllabiSchoolYear');
+    const locked = syllabiContextFieldsLocked();
+    const hasCollege = !!(collegeSel && collegeSel.value);
+    const hasType = !!(courseTypeSel && courseTypeSel.value);
+    const hasPrograms = getSelectedSyllabiProgramIds().length > 0;
+    const hasSemester = !!(semSel && semSel.value);
+    if (courseTypeSel && !locked) {
+        courseTypeSel.disabled = !hasCollege;
+        if (!courseTypeSel.disabled) courseTypeSel.removeAttribute('disabled');
+    }
+    if (!locked) {
+        setSyllabiCpTriggerEnabled(syllabiCollegeProgramReady());
+        const labelEl = document.getElementById('syllabiCpTriggerLabel');
+        if (labelEl && !getSelectedSyllabiProgramIds().length) {
+            if (!hasCollege) labelEl.textContent = 'Select college first';
+            else if (!hasType) labelEl.textContent = 'Select course type first';
+            else labelEl.textContent = 'Select college / program';
+        }
+    }
+    if (semSel && !locked) {
+        semSel.disabled = !hasPrograms;
+        if (!semSel.disabled) semSel.removeAttribute('disabled');
+    }
+    if (sySel && !locked) {
+        sySel.disabled = !hasSemester;
+        if (!sySel.disabled) sySel.removeAttribute('disabled');
+    }
 }
 
 /**
  * Catalogs courses for context.
  */
+function compareSyllabiCourseCode(a, b) {
+    const ca = String(a || '');
+    const cb = String(b || '');
+    return ca.localeCompare(cb, undefined, { numeric: true, sensitivity: 'base' });
+}
+
 function catalogCoursesForContext() {
-    const programId = document.getElementById('syllabiProgram')?.value;
     const semesterId = document.getElementById('syllabiSemester')?.value;
     const courseType = document.getElementById('syllabiCourseType')?.value || '';
-    if (!semesterId) return [];
-    if (isInstitutionalSyllabiCourseType(courseType)) {
-        const shared = ((window.__registerCatalog || {}).coursesBySharedSemester || {})[courseType + ':' + semesterId] || [];
-        return shared.filter((c) => !courseType || String(c.course_type || '') === courseType);
-    }
-    if (!programId) return [];
-    const courses = ((window.__registerCatalog || {}).coursesByProgramSemester || {})[programId + ':' + semesterId] || [];
-    return courses.filter((c) => !courseType || String(c.course_type || '') === courseType);
+    const schoolYearId = document.getElementById('syllabiSchoolYear')?.value
+        || document.getElementById('syllabiSchoolYearHidden')?.value
+        || '';
+    const programIds = getSelectedSyllabiProgramIds();
+    if (!semesterId || !programIds.length) return [];
+    const byKey = ((window.__registerCatalog || {}).coursesByProgramSemester || {});
+    const merged = [];
+    const seen = new Set();
+    programIds.forEach((programId) => {
+        const meta = (window.__syllabiSelectedPrograms || new Map()).get(String(programId)) || {};
+        (byKey[programId + ':' + semesterId] || []).forEach((c) => {
+            const dedupe = String(c.id || '') + '|' + String(c.course_name || '').toLowerCase() + '|' + String(programId);
+            if (seen.has(dedupe)) return;
+            seen.add(dedupe);
+            if (courseType && String(c.course_type || '') !== courseType) return;
+            // Only courses tagged with a School Year in Settings appear.
+            // Rows with no school year are excluded from registration.
+            const courseSy = Number(c.school_year_id || 0);
+            if (courseSy <= 0) return;
+            if (schoolYearId && String(courseSy) !== String(schoolYearId)) return;
+            merged.push({
+                ...c,
+                program_id: String(programId),
+                program_name: meta.program_name || c.program_name || '',
+                program_code: meta.program_code || c.program_code || '',
+            });
+        });
+    });
+    merged.sort((a, b) => {
+        const ai = programIds.indexOf(String(a.program_id));
+        const bi = programIds.indexOf(String(b.program_id));
+        if (ai !== bi) return ai - bi;
+        const yi = yearLevelSortIndex(String(a.year_level || '').trim()) - yearLevelSortIndex(String(b.year_level || '').trim());
+        if (yi !== 0) return yi;
+        const byCode = compareSyllabiCourseCode(a.course_code, b.course_code);
+        if (byCode !== 0) return byCode;
+        return String(a.course_name || '').localeCompare(String(b.course_name || ''), undefined, { sensitivity: 'base' });
+    });
+    return merged;
 }
 
 /**
@@ -6976,6 +7550,7 @@ function refreshSyllabiYearLevelDisplay(available, selected = null) {
 function onSyllabiYearLevelToggle() {
     syncSyllabiYearLevelHiddens();
     applySyllabiYearLevelFilterToTable();
+    persistEditSyllabiContextSelection();
 }
 
 /**
@@ -7021,19 +7596,15 @@ function appendSyllabiCatalogCourseRow(c) {
     if (c.id != null && c.id !== '') {
         newRow.dataset.courseId = String(c.id);
     }
+    if (c.program_id != null && c.program_id !== '') {
+        newRow.dataset.programId = String(c.program_id);
+        newRow.dataset.programName = String(c.program_name || '');
+        newRow.dataset.programCode = String(c.program_code || '');
+        const pidHidden = newRow.querySelector('.syllabi-merged-program-id');
+        if (pidHidden) pidHidden.value = String(c.program_id);
+    }
 
-    const courseInput = newRow.querySelector('.syllabi-merged-course');
-    if (courseInput) {
-        courseInput.value = c.course_name || '';
-        courseInput.dataset.autoFilled = 'true';
-        courseInput.title = 'Loaded from Settings';
-        autosizeSyllabiCourse(courseInput);
-        courseInput.addEventListener('input', () => { courseInput.dataset.autoFilled = 'false'; });
-    }
-    const codeInput = newRow.querySelector('.syllabi-merged-code');
-    if (codeInput) {
-        codeInput.value = c.course_code || '';
-    }
+    fillSyllabiCatalogCourseFields(newRow, c);
     const yearSel = newRow.querySelector('.syllabi-merged-year');
     if (yearSel) {
         yearSel.value = c.year_level || '';
@@ -7044,6 +7615,32 @@ function appendSyllabiCatalogCourseRow(c) {
     syncSyllabiMergedFields(groupId);
     syncSyllabiAvailability(groupId);
     return newRow;
+}
+
+/** Write catalog course name/code into both the visible display and posted hidden inputs. */
+function fillSyllabiCatalogCourseFields(row, c) {
+    if (!row || !c) return;
+    const name = String(c.course_name || c.name || '').trim();
+    const code = String(c.course_code || c.code || '').trim();
+    const courseHidden = row.querySelector('.syllabi-merged-course');
+    const courseDisplay = row.querySelector('.syllabi-merged-course-display');
+    const codeHidden = row.querySelector('.syllabi-merged-code');
+    const codeDisplay = row.querySelector('.syllabi-merged-code-display');
+    if (courseHidden) {
+        courseHidden.value = name;
+        courseHidden.dataset.autoFilled = 'true';
+    }
+    if (courseDisplay) {
+        courseDisplay.value = name;
+        courseDisplay.setAttribute('value', name);
+        courseDisplay.title = name || 'From Settings → Course Names';
+    }
+    if (codeHidden) codeHidden.value = code;
+    if (codeDisplay) {
+        codeDisplay.value = code;
+        codeDisplay.setAttribute('value', code);
+        codeDisplay.title = code || 'Code';
+    }
 }
 
 /** Hide/show a course group by year-level checkbox without destroying entered data. */
@@ -7106,10 +7703,11 @@ function applySyllabiYearLevelFilterToTable() {
 
     const existingKeys = new Set(
         [...tbody.querySelectorAll('tr[data-is-first="true"]')].map((row) => {
+            const programId = String(row.dataset.programId || '').trim();
             const name = (row.querySelector('.syllabi-merged-course')?.value || '').trim().toLowerCase();
             const code = (row.querySelector('.syllabi-merged-code')?.value || '').trim().toLowerCase();
             const year = (row.querySelector('.syllabi-merged-year')?.value || '').trim();
-            return `${name}|${code}|${year}`;
+            return `${programId}|${name}|${code}|${year}`;
         })
     );
 
@@ -7117,8 +7715,12 @@ function applySyllabiYearLevelFilterToTable() {
         .filter((c) => {
             const year = String(c.year_level || '').trim();
             if (!year || !selected.has(year)) return false;
-            const key = `${String(c.course_name || '').trim().toLowerCase()}|${String(c.course_code || '').trim().toLowerCase()}|${year}`;
-            return !existingKeys.has(key);
+            const pid = String(c.program_id || '').trim();
+            const name = String(c.course_name || '').trim().toLowerCase();
+            const code = String(c.course_code || '').trim().toLowerCase();
+            const key = `${pid}|${name}|${code}|${year}`;
+            const legacyKey = `|${name}|${code}|${year}`;
+            return !existingKeys.has(key) && !existingKeys.has(legacyKey);
         })
         .sort((a, b) => {
             const yi = yearLevelSortIndex(String(a.year_level || '').trim()) - yearLevelSortIndex(String(b.year_level || '').trim());
@@ -7197,34 +7799,108 @@ function buildSyllabiYearHeaderRow(year) {
     return tr;
 }
 
+function buildSyllabiProgramHeaderRow(programId, programName, programCode) {
+    const tr = document.createElement('tr');
+    tr.className = 'syllabi-program-header';
+    tr.dataset.programHeader = programId || 'unassigned';
+    const name = String(programName || '').trim() || 'Program';
+    const code = String(programCode || '').trim();
+    const label = code ? `${name} (${code})` : name;
+    tr.innerHTML = `<td colspan="${syllabiTableColspan()}">Program · ${escapeHtml(label)}</td>`;
+    return tr;
+}
+
 /**
- * Renders and synchronizes syllabi year section headers in the DOM.
+ * Renders section headers: Program → Year Level, courses ordered by course code.
  */
 function refreshSyllabiYearSectionHeaders() {
     const tbody = document.getElementById('syllabiTableBody');
     if (!tbody) return;
-    tbody.querySelectorAll('tr.syllabi-year-header').forEach((tr) => tr.remove());
+    tbody.querySelectorAll('tr.syllabi-year-header, tr.syllabi-program-header').forEach((tr) => tr.remove());
 
     const firstRows = [...tbody.querySelectorAll('tr[data-is-first="true"]:not(.is-year-filtered-out)')];
     if (!firstRows.length) return;
 
+    const selectedProgramIds = getSelectedSyllabiProgramIds();
+    const cat = window.__registerCatalog || {};
+    const progMetaById = {};
+    Object.values(cat.programsByCollege || {}).forEach((list) => {
+        (list || []).forEach((p) => {
+            progMetaById[String(p.program_id)] = p;
+        });
+    });
+    const allCatalogCourses = [];
+    Object.entries(cat.coursesByProgramSemester || {}).forEach(([key, rows]) => {
+        const pid = String(key.split(':')[0] || '');
+        (rows || []).forEach((c) => allCatalogCourses.push({ ...c, _pid: pid }));
+    });
     const groups = firstRows.map((first) => {
-        const year = (first.querySelector('.syllabi-merged-year')?.value || '').trim();
+        let year = (first.querySelector('.syllabi-merged-year')?.value || '').trim();
+        const code = (first.querySelector('.syllabi-merged-code')?.value || '').trim();
         const name = (first.querySelector('.syllabi-merged-course')?.value || '').trim();
+        let programId = String(first.dataset.programId || '');
+        let programName = String(first.dataset.programName || '');
+        let programCode = String(first.dataset.programCode || '');
+
+        // Hydrate missing program/year metadata on saved rows from catalog lookup so they never fall back to "PROGRAM · PROGRAM / NO YEAR LEVEL".
+        if ((!programId || !programName || !year) && (code || name)) {
+            const cLower = code.toLowerCase();
+            const nLower = name.toLowerCase();
+            const match = allCatalogCourses.find((c) =>
+                (cLower && String(c.course_code || '').trim().toLowerCase() === cLower)
+                || (nLower && String(c.course_name || '').trim().toLowerCase() === nLower)
+            );
+            if (match) {
+                if (!programId && match._pid) {
+                    programId = match._pid;
+                    first.dataset.programId = programId;
+                }
+                if (!year && match.year_level) {
+                    year = String(match.year_level).trim();
+                    const yEl = first.querySelector('.syllabi-merged-year');
+                    if (yEl) yEl.value = year;
+                }
+            }
+        }
+        if (programId && !programName && progMetaById[programId]) {
+            programName = String(progMetaById[programId].program_name || '').trim();
+            programCode = String(progMetaById[programId].program_code || '').trim();
+            first.dataset.programName = programName;
+            first.dataset.programCode = programCode;
+        }
         const groupId = first.dataset.group;
         const rows = [...tbody.querySelectorAll(`tr[data-group="${groupId}"]`)]
             .sort((a, b) => (parseInt(a.dataset.copyNo, 10) || 0) - (parseInt(b.dataset.copyNo, 10) || 0));
-        return { year, name, rows };
+        return { year, code, name, programId, programName, programCode, rows };
     });
 
     groups.sort((a, b) => {
+        const ai = selectedProgramIds.indexOf(a.programId);
+        const bi = selectedProgramIds.indexOf(b.programId);
+        const aOrd = ai === -1 ? 9999 : ai;
+        const bOrd = bi === -1 ? 9999 : bi;
+        if (aOrd !== bOrd) return aOrd - bOrd;
+        if (a.programName !== b.programName) {
+            return a.programName.localeCompare(b.programName, undefined, { sensitivity: 'base' });
+        }
         const yi = yearLevelSortIndex(a.year) - yearLevelSortIndex(b.year);
         if (yi !== 0) return yi;
+        const byCode = compareSyllabiCourseCode(a.code, b.code);
+        if (byCode !== 0) return byCode;
         return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
 
+    const multiProgram = selectedProgramIds.length > 1
+        || new Set(groups.map((g) => g.programId).filter(Boolean)).size > 1;
+    let lastProgram = null;
     let lastYear = null;
     groups.forEach((g) => {
+        const programKey = g.programId || g.programName || '';
+        if (multiProgram && programKey !== lastProgram) {
+            tbody.appendChild(buildSyllabiProgramHeaderRow(g.programId, g.programName, g.programCode));
+            lastProgram = programKey;
+            lastYear = null;
+        }
         if (g.year !== lastYear) {
             tbody.appendChild(buildSyllabiYearHeaderRow(g.year));
             lastYear = g.year;
@@ -7239,9 +7915,9 @@ function refreshSyllabiYearSectionHeaders() {
  */
 function syllabiContextComplete() {
     const courseType = document.getElementById('syllabiCourseType')?.value || '';
-    const needProgram = !isInstitutionalSyllabiCourseType(courseType);
+    const programsOk = getSelectedSyllabiProgramIds().length > 0 || !!document.getElementById('syllabiProgram')?.value;
     return !!document.getElementById('syllabiCollege')?.value
-        && (!needProgram || !!document.getElementById('syllabiProgram')?.value)
+        && programsOk
         && !!document.getElementById('syllabiSemester')?.value
         && !!courseType
         && !!document.getElementById('syllabiSchoolYear')?.value;
@@ -7354,11 +8030,7 @@ async function autoPopulateSyllabiCourses() {
     if (taken) return;
 
     try {
-        const allCourses = catalogCoursesForContext().slice().sort((a, b) => {
-            const yi = yearLevelSortIndex(String(a.year_level || '').trim()) - yearLevelSortIndex(String(b.year_level || '').trim());
-            if (yi !== 0) return yi;
-            return String(a.course_name || '').localeCompare(String(b.course_name || ''), undefined, { sensitivity: 'base' });
-        });
+        const allCourses = catalogCoursesForContext().slice();
         const availableYears = yearLevelsFromCourses(allCourses);
         refreshSyllabiYearLevelDisplay(availableYears, getSelectedSyllabiYearLevels());
         const selected = new Set(getSelectedSyllabiYearLevels());
@@ -7402,8 +8074,11 @@ async function autoPopulateSyllabiCourses() {
         updateSyllabiTotals();
         applySyllabiSectionLabel();
         refreshSyllabiYearLevelsFromRows();
-        if (typeof lockSyllabiContextDropdowns === 'function') {
+        // Only lock when this is a registered/office-intake context — not after picking programs on a draft.
+        if (syllabiContextFieldsLocked() && typeof lockSyllabiContextDropdowns === 'function') {
             lockSyllabiContextDropdowns();
+        } else if (typeof syncSyllabiContextCascade === 'function') {
+            syncSyllabiContextCascade();
         }
     } catch (err) {
         console.error('Failed to auto-populate syllabi courses:', err);
@@ -7548,67 +8223,10 @@ function syllabiContextFieldsLocked() {
 }
 
 function applySyllabiCourseTypeLayout(courseType) {
-    const hasType = !!courseType;
-    const comboWrap = document.getElementById('syllabiCollegeProgramComboWrap');
-    const comboLabel = document.getElementById('syllabiCollegeProgramComboLabel');
-    const collegeSel = document.getElementById('syllabiCollege');
-    const programSel = document.getElementById('syllabiProgram');
-    const combo = document.getElementById('syllabiCollegeProgramCombo');
-    const courseTypeSel = document.getElementById('syllabiCourseType');
-    const institutional = isInstitutionalSyllabiCourseType(courseType);
-    const keepCollege = collegeSel ? String(collegeSel.value || '') : '';
-    const keepProgram = programSel ? String(programSel.value || '') : '';
-    const keepCombo = combo ? String(combo.value || '') : '';
-    const contextLocked = syllabiContextFieldsLocked();
-
-    // Never re-enable context selects when this registration is already saved / intake-locked.
-    if (courseTypeSel && !contextLocked) {
-        courseTypeSel.disabled = false;
-        courseTypeSel.removeAttribute('disabled');
-    }
-
-    if (!hasType) {
-        if (comboWrap) comboWrap.hidden = true;
-        if (combo) {
-            combo.value = '';
-            combo.disabled = true;
-            combo.setAttribute('disabled', 'disabled');
-        }
-        if (collegeSel) collegeSel.value = '';
-        if (programSel) {
-            programSel.innerHTML = '<option value="" selected disabled>Select program</option>';
-        }
-        return;
-    }
-
-    if (comboWrap) comboWrap.hidden = false;
-    if (comboLabel) comboLabel.textContent = institutional ? 'College' : 'College / Program';
-    if (combo && !contextLocked) {
-        combo.disabled = false;
-        combo.removeAttribute('disabled');
-    }
-    if (institutional) {
-        populateSyllabiCollegeOnlyCombo();
-        if (programSel) {
-            programSel.innerHTML = '<option value="" selected>All programs</option>';
-            programSel.value = '';
-            programSel.disabled = true;
-        }
-        const collegeId = keepCollege || (keepCombo.includes('|') ? keepCombo.split('|')[0] : keepCombo);
-        if (combo && collegeId) combo.value = collegeId;
-        if (collegeSel && collegeId) collegeSel.value = collegeId;
-    } else {
-        populateSyllabiCollegeProgramCombo();
-        if (programSel && !contextLocked) programSel.disabled = false;
-        const comboVal = keepCombo.includes('|')
-            ? keepCombo
-            : (keepCollege && keepProgram ? (keepCollege + '|' + keepProgram) : '');
-        if (combo && comboVal) combo.value = comboVal;
-        if (collegeSel && keepCollege) collegeSel.value = keepCollege;
-        if (programSel && keepProgram) programSel.value = keepProgram;
-    }
-    // Hidden college mirror stays readable; do not unlock the visible context controls.
-    if (collegeSel && !contextLocked) collegeSel.disabled = false;
+    const collegeId = document.getElementById('syllabiCollege')?.value || '';
+    refreshSyllabiProgramPicker(collegeId, getSelectedSyllabiProgramIds());
+    syncSyllabiContextCascade();
+    void courseType;
 }
 
 /**
@@ -7616,33 +8234,29 @@ function applySyllabiCourseTypeLayout(courseType) {
  */
 async function initSyllabiContextWiring() {
     const collegeSel = document.getElementById("syllabiCollege");
-    const programSel = document.getElementById("syllabiProgram");
-    const comboSel = document.getElementById("syllabiCollegeProgramCombo");
     const semSel = document.getElementById("syllabiSemester");
     const courseTypeSel = document.getElementById("syllabiCourseType");
     const sySel = document.getElementById("syllabiSchoolYear");
 
-    /**
-     * Clears and resets downstream from course-type-first cascade.
-     * 1 = course type, 2 = college/program combo, 3 = semester, 4 = school year
-     */
     function resetDownstreamFrom(level) {
         if (syllabiContextFieldsLocked()) return;
-        if (level <= 1) {
-            if (comboSel) comboSel.value = '';
-            if (collegeSel) collegeSel.value = '';
-            if (programSel) {
-                programSel.innerHTML = '<option value="" selected disabled>Select program</option>';
-            }
+        if (level <= 1 && collegeSel) collegeSel.value = '';
+        if (level <= 2 && courseTypeSel) {
+            courseTypeSel.value = '';
+            courseTypeSel.disabled = !collegeSel?.value;
         }
-        if (level <= 2 && semSel) { semSel.value = ""; semSel.disabled = true; }
-        if (level <= 3 && sySel) { sySel.value = ""; sySel.disabled = true; }
-        // Course type / college-program changes always re-enable auto title and clear the old one.
-        if (level <= 2) {
+        if (level <= 3) {
+            refreshSyllabiProgramPicker(collegeSel?.value || '', []);
+            setSyllabiCpOpen(false);
+        }
+        if (level <= 4 && semSel) { semSel.value = ''; semSel.disabled = true; }
+        if (level <= 5 && sySel) { sySel.value = ''; sySel.disabled = true; }
+        if (level <= 3) {
             syllabiTitleManuallyEdited = false;
             const titleInput = document.getElementById('syllabiDocTitle');
             if (titleInput) titleInput.value = '';
         }
+        syncSyllabiContextCascade();
         updateSyllabiTitle();
         clearSyllabiCourseRows();
         refreshSyllabiYearLevelDisplay([]);
@@ -7650,34 +8264,41 @@ async function initSyllabiContextWiring() {
         setSyllabiContextHint('', false);
     }
 
-    if (courseTypeSel && !courseTypeSel.dataset.wired) {
-        courseTypeSel.dataset.wired = "true";
-        courseTypeSel.addEventListener("change", function () {
-            resetDownstreamFrom(1);
-            applySyllabiCourseTypeLayout(this.value);
-            window.__facultiesCacheKey = null;
+    if (collegeSel && !collegeSel.dataset.wired) {
+        collegeSel.dataset.wired = 'true';
+        collegeSel.addEventListener('change', async function () {
+            resetDownstreamFrom(2);
+            if (courseTypeSel) courseTypeSel.disabled = !this.value;
+            refreshSyllabiProgramPicker(this.value, []);
+            syncSyllabiContextCascade();
             syncSyllabiContextHidden();
+            persistEditSyllabiContextSelection();
+            window.__facultiesCacheKey = null;
+            if (this.value) await reloadFacultiesForCollege();
         });
     }
-    if (comboSel && !comboSel.dataset.wired) {
-        comboSel.dataset.wired = "true";
-        comboSel.addEventListener("change", async function () {
-            resetDownstreamFrom(2);
-            if (!this.value) return;
-            await syncSyllabiCollegeProgramFromCombo();
-            if (semSel && !syllabiContextFieldsLocked()) semSel.disabled = false;
+    if (courseTypeSel && !courseTypeSel.dataset.wired) {
+        courseTypeSel.dataset.wired = 'true';
+        courseTypeSel.addEventListener('change', function () {
+            resetDownstreamFrom(3);
+            refreshSyllabiProgramPicker(collegeSel?.value || '', []);
+            syncSyllabiContextCascade();
             syncSyllabiContextHidden();
+            persistEditSyllabiContextSelection();
+            window.__facultiesCacheKey = null;
         });
     }
     if (semSel && !semSel.dataset.wired) {
         semSel.dataset.wired = "true";
         semSel.addEventListener("change", function () {
-            resetDownstreamFrom(3);
+            resetDownstreamFrom(5);
             if (sySel && !syllabiContextFieldsLocked()) sySel.disabled = !this.value;
             refreshSyllabiYearLevelDisplay(yearLevelsFromCourses(catalogCoursesForContext()));
+            syncSyllabiContextCascade();
             window.__facultiesCacheKey = null;
             reloadFacultiesForCollege();
             syncSyllabiContextHidden();
+            persistEditSyllabiContextSelection();
         });
     }
     if (sySel && !sySel.dataset.wired) {
@@ -7685,14 +8306,19 @@ async function initSyllabiContextWiring() {
         sySel.addEventListener("change", function () {
             updateSyllabiTitle();
             syncSyllabiContextHidden();
+            persistEditSyllabiContextSelection();
             autoPopulateSyllabiCourses();
         });
     }
 
-    applySyllabiCourseTypeLayout(courseTypeSel?.value || '');
-    if (syllabiContextFieldsLocked()) {
-        lockSyllabiContextDropdowns();
+    if (typeof refreshSyllabiProgramPicker === 'function') {
+        refreshSyllabiProgramPicker(collegeSel?.value || '', getSelectedSyllabiProgramIds());
     }
+    if (typeof wireSyllabiCpPickerOnce === 'function') {
+        wireSyllabiCpPickerOnce();
+    }
+    syncSyllabiContextCascade();
+    if (syllabiContextFieldsLocked()) lockSyllabiContextDropdowns();
 }
 
 // ══════════════════════════════════════════════
@@ -7722,34 +8348,39 @@ function syllabiCourseTypeTitlePhrase(raw) {
 /**
  * Renders and synchronizes syllabi title in the DOM.
  */
+function getSyllabiForCollegeTitlePhrase() {
+    // "for …" uses college(s) from College / Program selections, not the first College field.
+    const names = [];
+    const seen = new Set();
+    (window.__syllabiSelectedPrograms || new Map()).forEach((p) => {
+        const name = String(p.college_name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        names.push(name);
+    });
+    return names.join(', ');
+}
+
 function updateSyllabiTitle() {
     const titleInput = document.getElementById('syllabiDocTitle');
     if (!titleInput || syllabiTitleManuallyEdited) return;
+    // Lead college = first College (syllabi source).
+    // "for …" college = College / Program selection(s).
     const college  = getSelectText('syllabiCollege');
-    const program  = getSelectTextWithCode('syllabiProgram');
+    const forCollege = getSyllabiForCollegeTitlePhrase();
     const semester = getSelectText('syllabiSemester');
     const schoolYr = getSelectText('syllabiSchoolYear');
     const rawType = document.getElementById('syllabiCourseType')?.value || '';
     const courseType = syllabiCourseTypeTitlePhrase(rawType);
     const label    = window.__syllabiModeLabel || 'Syllabi';
-    const institutional = isInstitutionalSyllabiCourseType(rawType);
-    // Incomplete context → clear so a prior auto-title cannot linger.
-    if (!college || !semester || !schoolYr || !courseType || (!institutional && !program)) {
+    if (!college || !forCollege || !semester || !schoolYr || !courseType) {
         titleInput.value = '';
         syncSyllabiToMasterlistFields();
         return;
     }
-    if (rawType === 'GE Courses') {
-        const colleges = (window.__registerCatalog || {}).colleges || [];
-        const casId = casCollegeId();
-        const cas = colleges.find((c) => String(c.college_id) === String(casId));
-        const casName = cas?.college_name || 'College of Arts and Sciences';
-        titleInput.value = casName + ' ' + label + ' in ' + courseType + ' for ' + college + ', ' + semester + ', ' + formatSchoolYearText(schoolYr);
-    } else if (institutional) {
-        titleInput.value = college + ' ' + label + ' in ' + courseType + ' for ' + college + ', ' + semester + ', ' + formatSchoolYearText(schoolYr);
-    } else {
-        titleInput.value = college + ' ' + label + ' in ' + courseType + ' for ' + program + ', ' + semester + ', ' + formatSchoolYearText(schoolYr);
-    }
+    titleInput.value = college + ' ' + label + ' in ' + courseType + ' for ' + forCollege + ', ' + semester + ', ' + formatSchoolYearText(schoolYr);
     syncSyllabiToMasterlistFields();
 }
 
@@ -8676,15 +9307,57 @@ function applyOfficeIntakeSyllabiDrfDefaults(prefill) {
     const drfDate = String(syl.drf_date || prefill?.drfDate || '').trim();
     const originators = officeIntakeSyllabiOriginatorNames(prefill);
     seedOfficeIntakePeerIds(prefill);
-    const tr = ensureSyllabiRowForIntakeCourse(prefill) || findSyllabiRowForIntakeCourse(prefill);
-    if (!tr) return;
+
+    // Ensure all incoming DRF year levels are enabled in the existing registration so new year-level rows appear.
+    const reqYears = Array.isArray(syl.year_levels) && syl.year_levels.length
+        ? syl.year_levels.map((y) => String(y).trim()).filter(Boolean)
+        : (syl.year_level ? [String(syl.year_level).trim()] : []);
+    if (reqYears.length) {
+        let yearChanged = false;
+        document.querySelectorAll('#syllabiYearLevelPicker input[type="checkbox"]').forEach((cb) => {
+            const val = String(cb.value || '').trim();
+            if (reqYears.includes(val) && !cb.checked) {
+                cb.checked = true;
+                cb.dispatchEvent(new Event('change', { bubbles: true }));
+                yearChanged = true;
+            }
+        });
+        if (yearChanged && typeof syncSyllabiYearLevelHiddens === 'function') {
+            syncSyllabiYearLevelHiddens();
+        }
+    }
+
+    const requestedCourseIds = Array.isArray(syl.course_ids) && syl.course_ids.length
+        ? syl.course_ids.map((id) => String(id)).filter(Boolean)
+        : (syl.course_id ? [String(syl.course_id)] : []);
+
+    const matchedEntries = [];
+    const seenTr = new Set();
+    if (requestedCourseIds.length > 0) {
+        requestedCourseIds.forEach((cid) => {
+            const subPrefill = { ...prefill, syllabi: { ...syl, course_id: cid } };
+            const r = ensureSyllabiRowForIntakeCourse(subPrefill) || findSyllabiRowForIntakeCourse(subPrefill);
+            if (r && !seenTr.has(r)) {
+                seenTr.add(r);
+                matchedEntries.push({ tr: r, courseId: cid });
+            }
+        });
+    } else {
+        const single = ensureSyllabiRowForIntakeCourse(prefill) || findSyllabiRowForIntakeCourse(prefill);
+        if (single) matchedEntries.push({ tr: single, courseId: syl.course_id ? String(syl.course_id) : '' });
+    }
+    if (!matchedEntries.length) return;
+
+    const perCourseOriginators = (syl.course_originators && typeof syl.course_originators === 'object')
+        ? syl.course_originators
+        : null;
 
     window.__syllabiIntakeStampLock = true;
     try {
-        tr.dataset.intakeCourse = '1';
+        matchedEntries.forEach(({ tr }) => { tr.dataset.intakeCourse = '1'; });
 
         document.querySelectorAll('#syllabiTableBody tr[data-is-first="true"]').forEach((other) => {
-            if (other === tr) return;
+            if (seenTr.has(other)) return;
             const cb = other.querySelector('.syllabi-drf-availability');
             if (!cb || !cb.checked) return;
             const date = String(other.querySelector('input[name="syllabiDrfDate[]"]')?.value || '').trim();
@@ -8694,34 +9367,39 @@ function applyOfficeIntakeSyllabiDrfDefaults(prefill) {
             if (typeof window.syncSyllabiDrfRow === 'function') window.syncSyllabiDrfRow(other);
         });
 
-        const availCb = tr.querySelector('.syllabi-merged-availability');
-        if (availCb && !availCb.checked) {
-            availCb.checked = true;
-            if (typeof window.syncSyllabiMergedFields === 'function') {
-                window.syncSyllabiMergedFields(tr.dataset.group);
+        matchedEntries.forEach(({ tr, courseId }) => {
+            const availCb = tr.querySelector('.syllabi-merged-availability');
+            if (availCb && !availCb.checked) {
+                availCb.checked = true;
+                if (typeof window.syncSyllabiMergedFields === 'function') {
+                    window.syncSyllabiMergedFields(tr.dataset.group);
+                }
+                if (typeof window.syncSyllabiAvailability === 'function') {
+                    window.syncSyllabiAvailability(tr.dataset.group);
+                }
             }
-            if (typeof window.syncSyllabiAvailability === 'function') {
-                window.syncSyllabiAvailability(tr.dataset.group);
-            }
-        }
 
-        const checkbox = tr.querySelector('.syllabi-drf-availability');
-        if (checkbox) {
-            checkbox.checked = true;
-            if (typeof window.syncSyllabiDrfRow === 'function') {
-                window.syncSyllabiDrfRow(tr);
+            const checkbox = tr.querySelector('.syllabi-drf-availability');
+            if (checkbox) {
+                checkbox.checked = true;
+                if (typeof window.syncSyllabiDrfRow === 'function') {
+                    window.syncSyllabiDrfRow(tr);
+                }
             }
-        }
-        if (drfDate) {
-            const dateInput = tr.querySelector('input[name="syllabiDrfDate[]"]');
-            if (dateInput) {
-                dateInput.disabled = false;
-                dateInput.readOnly = false;
-                dateInput.classList.remove('is-locked');
-                dateInput.value = drfDate;
+            if (drfDate) {
+                const dateInput = tr.querySelector('input[name="syllabiDrfDate[]"]');
+                if (dateInput) {
+                    dateInput.disabled = false;
+                    dateInput.readOnly = false;
+                    dateInput.classList.remove('is-locked');
+                    dateInput.value = drfDate;
+                }
             }
-        }
-        originators.forEach((name) => seedSyllabiFacultyFromOriginator(name, tr));
+            const rowOriginators = (perCourseOriginators && courseId && Array.isArray(perCourseOriginators[courseId]) && perCourseOriginators[courseId].length)
+                ? perCourseOriginators[courseId]
+                : originators;
+            rowOriginators.forEach((name) => seedSyllabiFacultyFromOriginator(name, tr));
+        });
     } finally {
         window.__syllabiIntakeStampLock = false;
     }
@@ -8784,6 +9462,24 @@ async function applyOfficeIntakeStampOnEdit() {
 /**
  * Seed existing syllabi groups.
  */
+function syllabiSeedGroupHasData(group) {
+    if (!group) return false;
+    if (group.availability) return true;
+    if (group.no_pages !== null && group.no_pages !== undefined && String(group.no_pages) !== '' && Number(group.no_pages) > 0) {
+        return true;
+    }
+    return (group.rows || []).some((r) => !!(
+        r.faculty
+        || r.date_received
+        || r.time_received
+        || r.drf_available
+        || r.drf_no
+        || r.drf_date
+        || r.drf_received_date
+        || r.scanned_drf
+    ));
+}
+
 async function seedExistingSyllabiGroups() {
     const groups = window.__existingSyllabiGroups || [];
     await loadSyllabiContextDropdowns();
@@ -8793,7 +9489,56 @@ async function seedExistingSyllabiGroups() {
     tbody.innerHTML = "";
     syllabiGroupCounter = 0;
 
+    const restoredDraftCtx = (window.__isDraftDoc && !window.__officeIntakeSyllabiLocked)
+        ? readEditSyllabiContextSelection()
+        : null;
+
     if (groups.length === 0) {
+        if (restoredDraftCtx) {
+            const collegeSel = document.getElementById("syllabiCollege");
+            const semSel = document.getElementById("syllabiSemester");
+            const courseTypeSel = document.getElementById("syllabiCourseType");
+            const sySel = document.getElementById("syllabiSchoolYear");
+            if (collegeSel && restoredDraftCtx.college_id) {
+                collegeSel.value = String(restoredDraftCtx.college_id);
+                collegeSel.disabled = false;
+            }
+            if (courseTypeSel && restoredDraftCtx.course_type) {
+                courseTypeSel.value = String(restoredDraftCtx.course_type);
+                courseTypeSel.disabled = false;
+            }
+            const restoredIds = Array.isArray(restoredDraftCtx.programs)
+                ? restoredDraftCtx.programs.map((p) => String(p.program_id || '')).filter(Boolean)
+                : [];
+            refreshSyllabiProgramPicker(String(restoredDraftCtx.college_id || ''), restoredIds);
+            syncSyllabiContextCascade();
+            if (semSel && restoredDraftCtx.semester_id) {
+                semSel.value = String(restoredDraftCtx.semester_id);
+                semSel.disabled = false;
+                semSel.removeAttribute('disabled');
+            }
+            if (sySel && restoredDraftCtx.school_year_id) {
+                sySel.value = String(restoredDraftCtx.school_year_id);
+                sySel.disabled = false;
+                sySel.removeAttribute('disabled');
+            }
+            window.__syllabiEditLocked = false;
+            unlockSyllabiContextDropdowns();
+            syncSyllabiContextHidden();
+            if (typeof refreshSyllabiYearLevelDisplay === 'function') {
+                refreshSyllabiYearLevelDisplay(
+                    yearLevelsFromCourses(catalogCoursesForContext()),
+                    Array.isArray(restoredDraftCtx.year_levels) ? restoredDraftCtx.year_levels : null
+                );
+            }
+            if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
+            if (restoredDraftCtx.college_id) await reloadFacultiesForCollege();
+            setSyllabiStep(1);
+            if (syllabiContextComplete() && typeof autoPopulateSyllabiCourses === 'function') {
+                await autoPopulateSyllabiCourses();
+            }
+            return;
+        }
         addSyllabiRow();
         setSyllabiStep(1);
         unlockSyllabiContextDropdowns();
@@ -8802,54 +9547,40 @@ async function seedExistingSyllabiGroups() {
 
     const first = groups[0];
     const collegeSel = document.getElementById("syllabiCollege");
-    const programSel = document.getElementById("syllabiProgram");
-    const comboSel = document.getElementById("syllabiCollegeProgramCombo");
     const semSel = document.getElementById("syllabiSemester");
     const courseTypeSel = document.getElementById("syllabiCourseType");
     const sySel = document.getElementById("syllabiSchoolYear");
 
-    const courseType = String(first.course_type || '').trim();
-    const institutional = isInstitutionalSyllabiCourseType(courseType);
-    if (courseTypeSel && courseType) courseTypeSel.value = courseType;
-    applySyllabiCourseTypeLayout(courseType);
-
-    if (collegeSel && first.college_id) {
-        collegeSel.value = String(first.college_id);
+    const courseType = String((restoredDraftCtx?.course_type || first.course_type || '')).trim();
+    const seedCollegeId = String(restoredDraftCtx?.college_id || first.college_id || '');
+    if (collegeSel && seedCollegeId) {
+        collegeSel.value = seedCollegeId;
         collegeSel.disabled = false;
-        if (institutional) {
-            if (programSel) {
-                programSel.innerHTML = '<option value="" selected>All programs</option>';
-                programSel.value = '';
-                programSel.disabled = true;
-            }
-            if (comboSel) {
-                populateSyllabiCollegeOnlyCombo();
-                comboSel.value = String(first.college_id);
-                comboSel.disabled = false;
-                comboSel.removeAttribute('disabled');
-            }
-        } else {
-            fillSyllabiProgramsForCollege(String(first.college_id), first.program_id || '');
-            if (programSel && first.program_id) {
-                programSel.value = String(first.program_id);
-                programSel.disabled = false;
-            }
-            if (comboSel && first.program_id) {
-                const comboVal = String(first.college_id) + '|' + String(first.program_id);
-                populateSyllabiCollegeProgramCombo();
-                comboSel.value = comboVal;
-                comboSel.disabled = false;
-                comboSel.removeAttribute('disabled');
-            }
-        }
     }
-    if (semSel && first.semester_id) {
-        semSel.value = String(first.semester_id);
+    if (courseTypeSel && courseType) {
+        courseTypeSel.value = courseType;
+        courseTypeSel.disabled = false;
+    }
+    const dbProgramIds = [...new Set(groups.map((g) => String(g.program_id || '')).filter(Boolean))];
+    const restoredProgramIds = Array.isArray(restoredDraftCtx?.programs)
+        ? restoredDraftCtx.programs.map((p) => String(p.program_id || '')).filter(Boolean)
+        : [];
+    const programIds = restoredProgramIds.length ? restoredProgramIds : dbProgramIds;
+    const appendRaw = new URLSearchParams(window.location.search).get('append_program_ids') || '';
+    appendRaw.split(',').map((s) => s.trim()).filter(Boolean).forEach((id) => {
+        if (!programIds.includes(id)) programIds.push(id);
+    });
+    refreshSyllabiProgramPicker(seedCollegeId, programIds);
+    syncSyllabiContextCascade();
+    const seedSemesterId = String(restoredDraftCtx?.semester_id || first.semester_id || '');
+    if (semSel && seedSemesterId) {
+        semSel.value = seedSemesterId;
         semSel.disabled = false;
         semSel.removeAttribute('disabled');
     }
-    if (sySel && first.school_year_id) {
-        sySel.value = String(first.school_year_id);
+    const seedSchoolYearId = String(restoredDraftCtx?.school_year_id || first.school_year_id || '');
+    if (sySel && seedSchoolYearId) {
+        sySel.value = seedSchoolYearId;
         sySel.disabled = false;
         sySel.removeAttribute('disabled');
     }
@@ -8872,7 +9603,27 @@ async function seedExistingSyllabiGroups() {
     if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
     if (first.college_id) await reloadFacultiesForCollege();
 
-    groups.forEach(group => {
+    // Exclude empty seeded rows whose course in Settings has no school year.
+    const renderGroups = groups.filter((group) => {
+        const hasCourseId = Number(group.course_id || 0) > 0;
+        const courseSy = Number(group.course_school_year_id || 0);
+        if (hasCourseId && courseSy <= 0 && !syllabiSeedGroupHasData(group)) {
+            return false;
+        }
+        return true;
+    });
+
+    if (renderGroups.length === 0) {
+        setSyllabiStep(1);
+        if (typeof autoPopulateSyllabiCourses === 'function' && syllabiContextComplete()) {
+            await autoPopulateSyllabiCourses();
+        } else if (typeof showSyllabiEmptyCatalogHint === 'function') {
+            showSyllabiEmptyCatalogHint();
+        }
+        return;
+    }
+
+    renderGroups.forEach(group => {
         syllabiGroupCounter++;
         const groupId = "g" + syllabiGroupCounter;
         const rowCount = Math.max(1, group.copies || group.rows?.length || 1);
@@ -8881,16 +9632,27 @@ async function seedExistingSyllabiGroups() {
         if (group.course_id) {
             firstRow.dataset.courseId = String(group.course_id);
         }
+        if (group.program_id) {
+            const pid = String(group.program_id);
+            const meta = (window.__syllabiSelectedPrograms || new Map()).get(pid) || {};
+            firstRow.dataset.programId = pid;
+            firstRow.dataset.programName = String(group.program_name || meta.program_name || '');
+            firstRow.dataset.programCode = String(group.program_code || meta.program_code || '');
+            const pidHidden = firstRow.querySelector('.syllabi-merged-program-id');
+            if (pidHidden) pidHidden.value = pid;
+        }
 
-        const courseInput = firstRow.querySelector('.syllabi-merged-course');
         const availCheckbox = firstRow.querySelector('.syllabi-merged-availability');
         const availHidden = firstRow.querySelector('.syllabi-merged-availability-hidden');
         const copiesInput = firstRow.querySelector('.syllabi-merged-copies');
         const pagesInput = firstRow.querySelector('.syllabi-merged-pages');
 
-        if (courseInput) { courseInput.value = group.course_name || ''; autosizeSyllabiCourse(courseInput); }
-        const codeInput = firstRow.querySelector('.syllabi-merged-code');
-        if (codeInput) codeInput.value = group.course_code || '';
+        fillSyllabiCatalogCourseFields(firstRow, {
+            course_name: group.course_name || '',
+            course_code: group.course_code || '',
+        });
+        const courseInput = firstRow.querySelector('.syllabi-merged-course');
+        if (courseInput && typeof autosizeSyllabiCourse === 'function') autosizeSyllabiCourse(courseInput);
         const yearSel = firstRow.querySelector('.syllabi-merged-year');
         if (yearSel) {
             yearSel.value = group.year_level || '';
@@ -8956,11 +9718,20 @@ async function seedExistingSyllabiGroups() {
     updateSyllabiTotals();
     const availableYears = yearLevelsFromCourses(catalogCoursesForContext());
     const selectedYears = collectSyllabiYearLevelsFromRows();
+    const restoredYears = Array.isArray(restoredDraftCtx?.year_levels) && restoredDraftCtx.year_levels.length
+        ? restoredDraftCtx.year_levels
+        : null;
     refreshSyllabiYearLevelDisplay(
         availableYears.length ? availableYears : selectedYears,
-        selectedYears.length ? selectedYears : null
+        restoredYears || (selectedYears.length ? selectedYears : null)
     );
-    refreshSyllabiYearSectionHeaders();
+    pruneUnselectedProgramSyllabiRows();
+    if (!window.__officeIntakeSyllabiLocked && typeof syllabiContextComplete === 'function' && syllabiContextComplete()
+        && typeof applySyllabiYearLevelFilterToTable === 'function') {
+        applySyllabiYearLevelFilterToTable();
+    } else {
+        refreshSyllabiYearSectionHeaders();
+    }
 }
 
 /**
@@ -8975,6 +9746,12 @@ function lockSyllabiContextDropdowns() {
         el.disabled = true;
         el.classList.add('reg-field-locked');
     });
+    const cpTrigger = document.getElementById('syllabiCpTrigger');
+    if (cpTrigger) {
+        cpTrigger.disabled = true;
+        cpTrigger.classList.add('reg-field-locked');
+        if (typeof setSyllabiCpOpen === 'function') setSyllabiCpOpen(false);
+    }
     if (typeof syncSyllabiContextHidden === 'function') {
         syncSyllabiContextHidden();
     }
@@ -9009,27 +9786,43 @@ function unlockSyllabiContextDropdowns() {
     const semSel = document.getElementById('syllabiSemester');
     const courseTypeSel = document.getElementById('syllabiCourseType');
     const sySel = document.getElementById('syllabiSchoolYear');
+    const cpTrigger = document.getElementById('syllabiCpTrigger');
     const courseType = courseTypeSel?.value || '';
-    const institutional = isInstitutionalSyllabiCourseType(courseType);
-    // GE/PE/NSTP: college alone unlocks semester. Major: need program.
-    const scopeReady = institutional
-        ? !!(collegeSel && collegeSel.value)
-        : !!(programSel && programSel.value);
+    const hasPrograms = typeof getSelectedSyllabiProgramIds === 'function'
+        && getSelectedSyllabiProgramIds().length > 0;
 
+    if (collegeSel) {
+        collegeSel.disabled = false;
+        collegeSel.removeAttribute('disabled');
+        collegeSel.classList.remove('reg-field-locked');
+    }
     if (courseTypeSel) {
-        courseTypeSel.disabled = false;
-        courseTypeSel.removeAttribute('disabled');
+        courseTypeSel.disabled = !(collegeSel && collegeSel.value);
+        if (!courseTypeSel.disabled) courseTypeSel.removeAttribute('disabled');
         courseTypeSel.classList.remove('reg-field-locked');
+    }
+    if (cpTrigger) {
+        cpTrigger.classList.remove('reg-field-locked');
+        if (typeof setSyllabiCpTriggerEnabled === 'function') {
+            setSyllabiCpTriggerEnabled(typeof syllabiCollegeProgramReady === 'function' && syllabiCollegeProgramReady());
+        } else {
+            const ready = typeof syllabiCollegeProgramReady === 'function' && syllabiCollegeProgramReady();
+            cpTrigger.disabled = !ready;
+            if (!cpTrigger.disabled) cpTrigger.removeAttribute('disabled');
+        }
     }
     applySyllabiCourseTypeLayout(courseType);
 
     if (comboSel) {
-        comboSel.disabled = !courseType;
+        comboSel.disabled = !(collegeSel && collegeSel.value);
         if (!comboSel.disabled) comboSel.removeAttribute('disabled');
         comboSel.classList.remove('reg-field-locked');
     }
+    if (programSel) {
+        programSel.classList.remove('reg-field-locked');
+    }
     if (semSel) {
-        semSel.disabled = !scopeReady;
+        semSel.disabled = !hasPrograms;
         if (!semSel.disabled) semSel.removeAttribute('disabled');
         semSel.classList.remove('reg-field-locked');
     }
@@ -9037,6 +9830,9 @@ function unlockSyllabiContextDropdowns() {
         sySel.disabled = !(semSel && semSel.value);
         if (!sySel.disabled) sySel.removeAttribute('disabled');
         sySel.classList.remove('reg-field-locked');
+    }
+    if (typeof syncSyllabiContextCascade === 'function') {
+        syncSyllabiContextCascade();
     }
 }
 
@@ -9568,20 +10364,20 @@ function buildSyllabiGroupFirstRow(groupId, rowspan) {
 
     tr.innerHTML = `
         <td class="col-pinned" rowspan="${rowspan}">
-            <textarea rows="1" name="syllabiCourseName[]" placeholder="Enter course name"
-                class="syllabi-merged-course"
-                oninput="syncSyllabiMergedFields('${groupId}'); autosizeSyllabiCourse(this);"></textarea>
-        </td>
-        <td class="col-pinned col-code" rowspan="${rowspan}">
-            <input type="text" name="syllabiCourseCode[]" placeholder="e.g. CS 101"
-                class="syllabi-merged-code"
+            <input type="text" class="syllabi-merged-course-display" readonly disabled tabindex="-1"
+                placeholder="Course name" title="From Settings → Course Names">
+            <input type="hidden" name="syllabiCourseName[]" class="syllabi-merged-course"
                 oninput="syncSyllabiMergedFields('${groupId}')">
-        </td>
-        <td class="col-pinned col-year" rowspan="${rowspan}">
-            <select name="syllabiYearLevel[]" class="syllabi-merged-year"
+            <input type="hidden" name="syllabiRowProgramId[]" class="syllabi-merged-program-id" value="">
+            <select name="syllabiYearLevel[]" class="syllabi-merged-year" hidden aria-hidden="true" tabindex="-1"
                 onchange="onSyllabiRowYearChanged(this)">
                 ${syllabiYearLevelOptionsHtml('')}
             </select>
+        </td>
+        <td class="col-pinned col-code" rowspan="${rowspan}">
+            <input type="text" class="syllabi-merged-code-display" readonly disabled tabindex="-1" placeholder="Code">
+            <input type="hidden" name="syllabiCourseCode[]" class="syllabi-merged-code"
+                oninput="syncSyllabiMergedFields('${groupId}')">
         </td>
         <td class="col-step1 col-avail" rowspan="${rowspan}">
             <input type="hidden" name="syllabiAvailability[]" value="not available" class="syllabi-merged-availability-hidden">
@@ -9628,6 +10424,7 @@ function buildSyllabiContinuationRow(groupId, copyNo) {
 
     const mirrors = `
         <input type="hidden" name="syllabiCourseName[]" class="syllabi-mirror-course">
+        <input type="hidden" name="syllabiRowProgramId[]" class="syllabi-mirror-program-id">
         <input type="hidden" name="syllabiCourseCode[]" class="syllabi-mirror-code">
         <input type="hidden" name="syllabiYearLevel[]" class="syllabi-mirror-year">
         <input type="hidden" name="syllabiAvailability[]" value="0" class="syllabi-mirror-availability">
@@ -9651,24 +10448,42 @@ window.syncSyllabiMergedFields = function (groupId) {
     const firstRow = document.querySelector(`#syllabiTableBody tr[data-group="${groupId}"][data-is-first="true"]`);
     if (!firstRow) return;
 
-    const courseVal = firstRow.querySelector('.syllabi-merged-course').value;
-    const codeVal = firstRow.querySelector('.syllabi-merged-code')?.value || '';
+    const courseVal = firstRow.querySelector('.syllabi-merged-course')?.value || firstRow.querySelector('.syllabi-merged-course-display')?.value || '';
+    const programIdVal = firstRow.querySelector('.syllabi-merged-program-id')?.value || firstRow.dataset.programId || '';
+    const codeVal = firstRow.querySelector('.syllabi-merged-code')?.value || firstRow.querySelector('.syllabi-merged-code-display')?.value || '';
     const yearVal = firstRow.querySelector('.syllabi-merged-year')?.value || '';
+    const pidHidden = firstRow.querySelector('.syllabi-merged-program-id');
+    if (pidHidden && programIdVal) pidHidden.value = programIdVal;
     const availCheckbox = firstRow.querySelector('.syllabi-merged-availability');
     const availHidden = firstRow.querySelector('.syllabi-merged-availability-hidden');
     availHidden.value = availCheckbox.checked ? 'available' : 'not available';
     const copiesVal = firstRow.querySelector('.syllabi-merged-copies').value;
-    const pagesVal = firstRow.querySelector('.syllabi-merged-pages').value;
+    const pagesVal = firstRow.querySelector('.syllabi-merged-pages')?.value || '';
+
+    const courseDisplay = firstRow.querySelector('.syllabi-merged-course-display');
+    const codeDisplay = firstRow.querySelector('.syllabi-merged-code-display');
+    if (courseDisplay && courseVal) {
+        courseDisplay.value = courseVal;
+        courseDisplay.setAttribute('value', courseVal);
+        courseDisplay.title = courseVal;
+    }
+    if (codeDisplay && codeVal) {
+        codeDisplay.value = codeVal;
+        codeDisplay.setAttribute('value', codeVal);
+        codeDisplay.title = codeVal;
+    }
 
     document.querySelectorAll(`#syllabiTableBody tr[data-group="${groupId}"]:not([data-is-first="true"])`)
         .forEach(row => {
             const mc = row.querySelector('.syllabi-mirror-course');
+            const mpid = row.querySelector('.syllabi-mirror-program-id');
             const mcode = row.querySelector('.syllabi-mirror-code');
             const my = row.querySelector('.syllabi-mirror-year');
             const ma = row.querySelector('.syllabi-mirror-availability');
             const mp = row.querySelector('.syllabi-mirror-copies');
             const mpg = row.querySelector('.syllabi-mirror-pages');
             if (mc) mc.value = courseVal;
+            if (mpid) mpid.value = programIdVal;
             if (mcode) mcode.value = codeVal;
             if (my) my.value = yearVal;
             if (ma) ma.value = availHidden.value;
@@ -11221,6 +12036,9 @@ window.submitForm = function () {
         syncSyllabiContextHidden();
     }
     window.__regFormSubmitting = true;
+    if (typeof clearEditSyllabiContextSelection === 'function') {
+        clearEditSyllabiContextSelection();
+    }
     showSavingDocumentOverlay();
     const form = document.getElementById("masterForm");
     if (form && typeof sanitizeFormFields === 'function') sanitizeFormFields(form);
@@ -11301,6 +12119,9 @@ function unlockSyllabiContextForSubmit() {
  */
 function prepareDraftSubmitDefaults() {
     unlockSyllabiContextForSubmit();
+    if (typeof persistEditSyllabiContextSelection === 'function') {
+        persistEditSyllabiContextSelection();
+    }
     const approvalChecked = document.querySelector('input[name="approval_status"]:checked');
     if (!approvalChecked) {
         const na = document.querySelector('input[name="approval_status"][value="not_applicable"]');

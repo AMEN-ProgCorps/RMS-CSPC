@@ -38,6 +38,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public int $page = 1;
     public string $notice = '';
     public bool $exportAllColumns = false;
+    public string $customReportTitle = 'DOCUMENT MASTERLIST';
+    public string $customReportOrientation = 'landscape';
+    public string $customReportPaperSize = 'a4';
+    public bool $customReportIncludeRevisions = true;
+    /** @var list<int|string> Selected column indexes for Custom Report */
+    public array $customReportColumns = [0, 2, 3, 4, 5, 6, 8, 10];
 
     /**
      * Initializes component state, authorization gates, and default configurations.
@@ -70,7 +76,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function updated($name): void
     {
-        if (in_array($name, ['page', 'notice'], true)) {
+        if (in_array($name, ['page', 'notice', 'customReportOpen', 'customReportPreview', 'customReportTitle', 'customReportOrientation', 'customReportIncludeRevisions', 'customReportColumns', 'customReportError'], true) || str_starts_with((string) $name, 'customReportColumns.')) {
             return;
         }
         $this->page = 1;
@@ -136,6 +142,320 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         RegisterQueryHelper::assertFullDcsUser('database');
         DcsDatabaseColumns::persistSystemVisibleGroups($visible);
+    }
+
+    /**
+     * All 40 inventory export headers grouped by section for the Custom Report modal.
+     *
+     * @return array{headers: list<string>, groups: array<string, list<int>>}
+     */
+    private function customReportCatalog(): array
+    {
+        return [
+            'headers' => [
+                'Item No.',
+                'Category',
+                'Document No.',
+                'Rev.',
+                'Document Title',
+                'Effectivity Date',
+                'Originator',
+                'Pages',
+                'Status',
+                'PDF File',
+                'Source Unit',
+                'Related Docs',
+                'Courses',
+                'Approval No.',
+                'Approval Date',
+                'Deadline Date',
+                'Day Diff',
+                'ML Receipt Date',
+                'ML Receipt Time',
+                'ML Registered Date',
+                'ML Registered Time',
+                'Time Spent (mins)',
+                'DCN No.',
+                'DCN Date',
+                'DCN Receipt Date',
+                'DCN Receipt Time',
+                'Purpose of Revision',
+                'Scanned DCN',
+                'DRF No.',
+                'DRF Date',
+                'DRF Receipt Date',
+                'DRF Receipt Time',
+                'Scanned DRF',
+                'Dist. On File Date',
+                'Dist. On File Time',
+                'Dist. Actual Date',
+                'Dist. Actual Time',
+                'Receiving Office(s)',
+                'Scanned Dist.',
+                'Retrieved Office(s)',
+            ],
+            'groups' => [
+                'Document Information' => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+                'Masterlist & Approval' => [13, 14, 15, 16, 17, 18, 19, 20, 21],
+                'DCN Details' => [22, 23, 24, 25, 26, 27],
+                'DRF Details' => [28, 29, 30, 31, 32],
+                'Distribution & Retrieval' => [33, 34, 35, 36, 37, 38, 39],
+            ],
+        ];
+    }
+
+    #[Renderless]
+    public function loadCustomReportPreview(array $config = []): array
+    {
+        RegisterQueryHelper::assertFullDcsUser('database');
+        $this->applyCustomReportConfig($config);
+
+        return $this->buildCustomReportPayload(60);
+    }
+
+    private function applyCustomReportConfig(array $config): void
+    {
+        if (isset($config['title'])) {
+            $this->customReportTitle = trim((string) $config['title']);
+        }
+        if (isset($config['orientation']) && in_array($config['orientation'], ['portrait', 'landscape'], true)) {
+            $this->customReportOrientation = $config['orientation'];
+        }
+        if (isset($config['paperSize']) && in_array($config['paperSize'], ['a4', 'short', 'long', 'legal'], true)) {
+            $this->customReportPaperSize = $config['paperSize'];
+        }
+        if (array_key_exists('includeRevisions', $config)) {
+            $this->customReportIncludeRevisions = (bool) $config['includeRevisions'];
+        }
+        if (isset($config['columns']) && is_array($config['columns'])) {
+            $this->customReportColumns = $config['columns'];
+        }
+    }
+
+    /**
+     * Builds the exact headers, rows, and metadata shared by Preview, PDF, and Excel exports.
+     *
+     * @return array{error?: string, title?: string, generatedAt?: string, filterSummary?: string, headers?: list<string>, rows?: list<array{is_child: bool, cells: list<string>}>}
+     */
+    private function buildCustomReportPayload(?int $limitRows = null): array
+    {
+        $catalog = $this->customReportCatalog();
+        $allHeaders = $catalog['headers'];
+        $maxIdx = count($allHeaders) - 1;
+        $selected = array_values(array_unique(array_filter(
+            array_map('intval', $this->customReportColumns),
+            fn (int $idx) => $idx >= 0 && $idx <= $maxIdx
+        )));
+        sort($selected);
+
+        if ($selected === []) {
+            return ['error' => 'Select at least one column to generate the report.'];
+        }
+
+        $list = $this->listing(paginate: false);
+        if (! empty($list['error'])) {
+            return ['error' => (string) $list['error']];
+        }
+
+        $headers = array_map(fn (int $idx) => $allHeaders[$idx], $selected);
+        $rows = [];
+        $totalRows = 0;
+        $item = 1;
+        foreach ($list['data'] ?? [] as $group) {
+            $totalRows++;
+            if ($limitRows === null || count($rows) < $limitRows) {
+                $parentFull = $this->exportRow($group['parent'], (string) $item);
+                $rows[] = [
+                    'is_child' => false,
+                    'cells' => array_map(fn (int $idx) => (string) ($parentFull[$idx] ?? ''), $selected),
+                ];
+            }
+            if ($this->customReportIncludeRevisions) {
+                foreach ($group['children'] ?? [] as $ci => $child) {
+                    $totalRows++;
+                    if ($limitRows === null || count($rows) < $limitRows) {
+                        $childFull = $this->exportRow($child, $item . '.' . ($ci + 1));
+                        $rows[] = [
+                            'is_child' => true,
+                            'cells' => array_map(fn (int $idx) => (string) ($childFull[$idx] ?? ''), $selected),
+                        ];
+                    }
+                }
+            }
+            $item++;
+        }
+
+        $title = trim($this->customReportTitle) !== ''
+            ? trim($this->customReportTitle)
+            : 'DCS Document Inventory Report';
+
+        $filterParts = [];
+        if ($this->search !== '') {
+            $filterParts[] = 'Search: "' . $this->search . '"';
+        }
+        if ($this->revisionStatus !== 'all') {
+            $filterParts[] = 'Revision: ' . ucfirst($this->revisionStatus);
+        }
+        if ($this->status !== '') {
+            $filterParts[] = 'Status: ' . ucfirst($this->status);
+        }
+        if ($this->originator !== '') {
+            $filterParts[] = 'Originator: ' . $this->originator;
+        }
+        if ($this->dateFrom !== '' || $this->dateTo !== '') {
+            $filterParts[] = 'Effectivity: ' . ($this->dateFrom ?: '…') . ' to ' . ($this->dateTo ?: '…');
+        }
+
+        return [
+            'title' => $title,
+            'generatedAt' => now()->format('M d, Y g:i A'),
+            'filterSummary' => implode(' · ', $filterParts),
+            'headers' => $headers,
+            'rows' => $rows,
+            'totalRows' => $totalRows,
+        ];
+    }
+
+    public function setCustomReportPreset(string $preset): void
+    {
+        $this->customReportError = '';
+        $catalog = $this->customReportCatalog();
+        if ($preset === 'all') {
+            $this->customReportColumns = array_keys($catalog['headers']);
+        } elseif ($preset === 'none') {
+            $this->customReportColumns = [];
+        } else {
+            $this->customReportColumns = [0, 2, 3, 4, 5, 6, 8, 10];
+        }
+    }
+
+    public function toggleCustomReportGroup(string $groupName): void
+    {
+        $this->customReportError = '';
+        $catalog = $this->customReportCatalog();
+        $groupCols = $catalog['groups'][$groupName] ?? [];
+        if ($groupCols === []) {
+            return;
+        }
+        $current = array_values(array_unique(array_map('intval', $this->customReportColumns)));
+        $missing = array_diff($groupCols, $current);
+        $next = $missing === []
+            ? array_values(array_diff($current, $groupCols))
+            : array_values(array_unique(array_merge($current, $groupCols)));
+        sort($next);
+        $this->customReportColumns = $next;
+    }
+
+    #[Renderless]
+    public function exportCustomReport(string $format, array $config = [])
+    {
+        RegisterQueryHelper::assertFullDcsUser('database');
+        $format = strtolower(trim($format));
+        if (! in_array($format, ['pdf', 'excel'], true)) {
+            return;
+        }
+
+        if ($config !== []) {
+            $this->applyCustomReportConfig($config);
+        }
+
+        $payload = $this->buildCustomReportPayload(null);
+        if (! empty($payload['error'])) {
+            return;
+        }
+
+        $title = $payload['title'];
+        $generatedAt = $payload['generatedAt'];
+        $filterSummary = $payload['filterSummary'];
+        $headers = $payload['headers'];
+        $rows = $payload['rows'];
+        $slug = \Illuminate\Support\Str::slug($title) ?: 'dcs-custom-report';
+
+        \App\Helpers\RegisterPersistHelper::logAdminChange(
+            'Generated custom database report (' . strtoupper($format) . ') — '
+            . count($rows) . ' row(s), ' . count($headers) . ' column(s)'
+        );
+
+        if ($format === 'excel') {
+            $filename = $slug . '-' . now()->format('Y-m-d') . '.xls';
+            return response()->streamDownload(function () use ($title, $generatedAt, $filterSummary, $headers, $rows) {
+                echo "\xEF\xBB\xBF";
+                echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
+                echo '<head><meta charset="UTF-8"><style>';
+                echo 'body{font-family:Arial,Calibri,sans-serif;font-size:10pt;}';
+                echo 'table{border-collapse:collapse;width:100%;}';
+                echo 'th{background:#8db3e2;color:#000000;font-weight:bold;border:1px solid #334155;padding:6px 8px;text-align:left;}';
+                echo 'td{border:1px solid #94a3b8;padding:5px 8px;vertical-align:top;mso-number-format:"\@";}';
+                echo 'tr.even td{background:#f8fafc;}';
+                echo '.org{font-size:10pt;color:#000;border:none;text-align:center;}';
+                echo '.org-bold{font-size:10pt;font-weight:bold;color:#000;border:none;text-align:center;}';
+                echo '.title{font-size:13pt;font-weight:bold;color:#000;border:none;text-align:center;}';
+                echo '.meta{font-size:9pt;color:#475569;border:none;text-align:center;}';
+                echo '</style></head><body>';
+                $colspan = max(1, count($headers));
+                echo '<table>';
+                echo '<tr><td class="org" colspan="' . $colspan . '">Republic of the Philippines</td></tr>';
+                echo '<tr><td class="org-bold" colspan="' . $colspan . '">CAMARINES SUR POLYTECHNIC COLLEGES</td></tr>';
+                echo '<tr><td class="org" colspan="' . $colspan . '">Nabua, Camarines Sur</td></tr>';
+                echo '<tr><td style="border:none;border-top:2px solid #0071BC;" colspan="' . $colspan . '">&nbsp;</td></tr>';
+                echo '<tr><td class="title" colspan="' . $colspan . '">' . e(mb_strtoupper($title)) . '</td></tr>';
+                echo '<tr><td class="meta" colspan="' . $colspan . '">Generated ' . e($generatedAt) . ' · ' . count($rows) . ' record(s)' . ($filterSummary !== '' ? ' · ' . e($filterSummary) : '') . '</td></tr>';
+                echo '<tr><td style="border:none;" colspan="' . $colspan . '">&nbsp;</td></tr>';
+                echo '<thead><tr>';
+                foreach ($headers as $h) {
+                    echo '<th>' . e($h) . '</th>';
+                }
+                echo '</tr></thead><tbody>';
+                foreach ($rows as $idx => $r) {
+                    echo '<tr' . ($idx % 2 === 1 ? ' class="even"' : '') . '>';
+                    foreach ($r['cells'] as $val) {
+                        echo '<td>' . e($val !== '' ? $val : '—') . '</td>';
+                    }
+                    echo '</tr>';
+                }
+                echo '</tbody></table></body></html>';
+            }, $filename, [
+                'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            ]);
+        }
+
+        // PDF export via DomPDF
+        $logoPath = public_path('images/logo.png');
+        $logoSrc = is_file($logoPath)
+            ? ('data:image/png;base64,' . base64_encode((string) file_get_contents($logoPath)))
+            : '';
+
+        $html = view('pages.dcs.database.custom-report-pdf', [
+            'title' => $title,
+            'generatedAt' => $generatedAt,
+            'filterSummary' => $filterSummary,
+            'headers' => $headers,
+            'rows' => $rows,
+            'logoSrc' => $logoSrc,
+        ])->render();
+
+        $options = new \Dompdf\Options();
+        $options->set('isRemoteEnabled', false);
+        $options->set('isHtml5ParserEnabled', true);
+        $dompdf = new \Dompdf\Dompdf($options);
+        $dompdf->loadHtml($html);
+        $orientation = $this->customReportOrientation === 'portrait' ? 'portrait' : 'landscape';
+        $paper = match ($this->customReportPaperSize) {
+            'short' => 'letter',
+            'long' => [0, 0, 612, 936], // 8.5 x 13 in (Folio / Long bond)
+            'legal' => 'legal',
+            default => 'A4',
+        };
+        $dompdf->setPaper($paper, $orientation);
+        $dompdf->render();
+        $pdfBytes = $dompdf->output();
+        $filename = $slug . '-' . now()->format('Y-m-d') . '.pdf';
+
+        return response()->streamDownload(function () use ($pdfBytes) {
+            echo $pdfBytes;
+        }, $filename, [
+            'Content-Type' => 'application/pdf',
+        ]);
     }
 
     /**
@@ -253,6 +573,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'groupColspans' => DcsDatabaseColumns::BUILTIN_COUNTS,
             'groupLabels' => DcsDatabaseColumns::GROUP_LABELS,
             'receivedByOfficeName' => $receivedByOfficeName,
+            'customReportCatalog' => $this->customReportCatalog(),
         ]);
     }
 
@@ -715,9 +1036,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             })->values();
 
             $total = $groups->count();
-            // ALL mixes every type in category order (Logbooks last). A small page size
-            // buried trailing types on page 2+ while collapsed headers looked "empty".
-            $perPage = ($this->docTypeId === 'all' || $this->docTypeId === '') ? 100 : 20;
+            $perPage = ($this->docTypeId === 'all' || $this->docTypeId === '') ? 40 : 20;
             $lastPage = max(1, (int) ceil($total / $perPage));
             $page = min(max(1, $this->page), $lastPage);
 
@@ -764,8 +1083,33 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      *
      * @return \Illuminate\Support\Collection
      */
+    /**
+     * Cached schema capability flags so information_schema isn't queried on every render.
+     *
+     * @return array{effectivity_date: bool, deleted_at: bool, allows_revision: bool, stack_group: bool, revised_from_doc_no: bool}
+     */
+    private function schemaFlags(): array
+    {
+        return Cache::remember('dcs.database.schema_flags.v1', 3600, static function (): array {
+            return [
+                'effectivity_date' => Schema::hasColumn('dcs_masterlist_registration', 'effectivity_date'),
+                'deleted_at' => Schema::hasColumn('dcs_document_requests', 'deleted_at'),
+                'allows_revision' => Schema::hasColumn('dcs_masterlist_registration', 'allows_revision'),
+                'stack_group' => Schema::hasColumn('dcs_masterlist_registration', 'stack_group'),
+                'revised_from_doc_no' => Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no'),
+            ];
+        });
+    }
+
     private function lightInventoryRows($query, int $receivedOfficeId = 0): \Illuminate\Support\Collection
     {
+        $flags = $this->schemaFlags();
+        $hasEffectivity = $flags['effectivity_date'];
+        $hasDeletedAt = $flags['deleted_at'];
+        $hasAllows = $flags['allows_revision'];
+        $hasStack = $flags['stack_group'];
+        $hasRevisedFrom = $flags['revised_from_doc_no'];
+
         $select = [
             'dr.id as request_id',
             'dr.doc_type_id',
@@ -776,27 +1120,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'ml.revise_no',
             'ml.revision_status',
         ];
-        if (Schema::hasColumn('dcs_masterlist_registration', 'effectivity_date')) {
+        if ($hasEffectivity) {
             $select[] = 'ml.effectivity_date';
         }
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if ($hasDeletedAt) {
             $select[] = 'dr.deleted_at';
         }
-        $hasAllows = Schema::hasColumn('dcs_masterlist_registration', 'allows_revision');
         if ($hasAllows) {
             $select[] = 'ml.allows_revision';
         }
-        $hasStack = Schema::hasColumn('dcs_masterlist_registration', 'stack_group');
         if ($hasStack) {
             $select[] = 'ml.stack_group';
         }
-        $hasRevisedFrom = Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no');
         if ($hasRevisedFrom) {
             $select[] = 'ml.revised_from_doc_no';
         }
 
         $mlColumns = ['doc_no', 'doc_title', 'revise_no', 'revision_status'];
-        if (Schema::hasColumn('dcs_masterlist_registration', 'effectivity_date')) {
+        if ($hasEffectivity) {
             $mlColumns[] = 'effectivity_date';
         }
         if ($hasAllows) {
@@ -837,6 +1178,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 $status = 'latest';
             }
 
+            $effSort = '';
+            $rawEff = $doc->effectivity_date ?? null;
+            if (! empty($rawEff)) {
+                $effStr = (string) $rawEff;
+                if (strlen($effStr) >= 10 && $effStr[4] === '-' && $effStr[7] === '-') {
+                    $effSort = substr($effStr, 0, 10);
+                } else {
+                    try {
+                        $effSort = \Carbon\Carbon::parse($effStr)->format('Y-m-d');
+                    } catch (\Throwable) {
+                        $effSort = '';
+                    }
+                }
+            }
+
             return [
                 'request_id' => (int) $doc->request_id,
                 'doc_type_id' => (int) ($doc->doc_type_id ?? 0),
@@ -844,9 +1200,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'doc_type_name' => $doc->doc_type_name ?? 'Uncategorized',
                 'doc_no' => trim((string) ($doc->doc_no ?? '')) !== '' ? trim((string) $doc->doc_no) : 'N/A',
                 'title' => trim((string) ($doc->doc_title ?? '')),
-                'effectivity_sort' => ! empty($doc->effectivity_date)
-                    ? \Carbon\Carbon::parse($doc->effectivity_date)->format('Y-m-d')
-                    : '',
+                'effectivity_sort' => $effSort,
                 'rev_no' => (int) ($doc->revise_no ?? 0),
                 'status' => $status,
                 'stack_group' => $hasStack ? trim((string) ($doc->stack_group ?? '')) : '',
@@ -924,6 +1278,85 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
             return $name ?: $code;
         })->filter()->values();
+
+        $syllabiCourseDetails = $doc->syllabi->map(function ($syl) {
+            $code = trim((string) ($syl->course->course_code ?? ''));
+            $name = trim((string) ($syl->course->course_name ?? ''));
+            if ($code === '' && $name === '') {
+                return null;
+            }
+            $drfs = collect($syl->drfs ?? []);
+            $originators = $drfs
+                ->map(fn ($d) => trim((string) ($d->faculty_name ?? '')))
+                ->filter()
+                ->unique(fn ($n) => mb_strtolower($n))
+                ->values()
+                ->all();
+            $drfAvailable = $drfs->contains(fn ($d) => ! empty($d->is_drf_available));
+            $drfNos = $drfs
+                ->map(fn ($d) => trim((string) ($d->drf_no ?? '')))
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+            $drfDates = $drfs
+                ->map(fn ($d) => ! empty($d->drf_date) ? RegisterQueryHelper::formatSmartDate($d->drf_date) : null)
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+            $drfReceivedDates = $drfs
+                ->map(fn ($d) => ! empty($d->drf_received_date) ? RegisterQueryHelper::formatSmartDate($d->drf_received_date) : null)
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+            $drfScans = [];
+            $seenScan = [];
+            foreach ($drfs as $d) {
+                $path = trim((string) ($d->scanned_drf ?? ''));
+                if ($path === '' || isset($seenScan[$path])) {
+                    continue;
+                }
+                $seenScan[$path] = true;
+                $url = RegisterQueryHelper::scanUrl($path, false);
+                if ($url) {
+                    $drfScans[] = [
+                        'url' => $url,
+                        'name' => basename($path),
+                    ];
+                }
+            }
+
+            $pName = trim((string) ($syl->program_name ?? ''));
+            $pCode = trim((string) ($syl->program_code ?? ''));
+            $progLabel = $pName !== ''
+                ? ($pCode !== '' ? "{$pName} ({$pCode})" : $pName)
+                : ($pCode !== '' ? $pCode : 'General / Unassigned Program');
+
+            return [
+                'program_label' => $progLabel,
+                'code' => $code,
+                'name' => $name,
+                'originators' => implode(', ', $originators),
+                'drf_available' => $drfAvailable,
+                'drf_no' => implode(', ', $drfNos),
+                'drf_date' => implode(', ', $drfDates),
+                'drf_received' => implode(', ', $drfReceivedDates),
+                'drf_scan' => $drfScans[0]['url'] ?? null,
+                'drf_scans' => $drfScans,
+            ];
+        })->filter()->values()->all();
+
+        $syllabiCourseGroups = collect($syllabiCourseDetails)
+            ->groupBy('program_label')
+            ->sortKeys()
+            ->map(fn ($items, $label) => [
+                'program' => (string) $label,
+                'courses' => $items->values()->all(),
+            ])
+            ->values()
+            ->all();
         $ml = $doc->masterlistRegistration;
         $appr = $doc->approvalRecords?->first();
         $dcn = $doc->documentChangeNotice;
@@ -946,15 +1379,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $retOffices = null;
+        $retOfficeNames = [];
+        $retUnretrievedOffices = [];
         if ($ret && $ret->offices) {
-            $retOffices = $ret->offices
-                ->map(fn ($o) => $o->office?->office_name)
-                ->filter()->implode(', ') ?: null;
+            $retOfficeNames = $ret->offices
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
+                ->filter()
+                ->values()
+                ->all();
+            $retUnretrievedOffices = $ret->offices
+                ->filter(fn ($o) => strtolower(trim((string) ($o->retrieval_status ?? 'pending'))) !== 'retrieved')
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
+                ->filter()
+                ->values()
+                ->all();
+            $retOffices = $retOfficeNames !== [] ? implode(', ', $retOfficeNames) : null;
         }
 
         $distOffices = null;
         $distOfficeIds = [];
         $distOfficeList = [];
+        $distUnreceivedOffices = [];
         if ($dist && $dist->offices) {
             $distOfficeIds = $dist->offices
                 ->map(fn ($o) => (int) ($o->office_id ?? 0))
@@ -973,6 +1418,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         'copies' => $o->copies !== null && $o->copies !== '' ? (string) (int) $o->copies : '',
                     ];
                 })
+                ->filter()
+                ->values()
+                ->all();
+            $distUnreceivedOffices = $dist->offices
+                ->filter(fn ($o) => empty($o->office_received_at))
+                ->map(fn ($o) => trim((string) ($o->office?->office_name ?? '')))
                 ->filter()
                 ->values()
                 ->all();
@@ -1044,6 +1495,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'title' => $r->doc_title,
             ])->values() : [],
             'syllabi_courses' => $syllabiCourses,
+            'syllabi_course_details' => $syllabiCourseDetails,
+            'syllabi_course_groups' => $syllabiCourseGroups,
             'syllabi_stack' => $syllabiStack,
             'approval_no' => $appr?->approval_no,
             'approval_date' => ($appr && $appr->approval_date) ? RegisterQueryHelper::formatSmartDate($appr->approval_date) : null,
@@ -1070,6 +1523,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'dist_actual_date' => ($dist && $dist->doc_distribution_date_actual) ? RegisterQueryHelper::formatSmartDate($dist->doc_distribution_date_actual) : null,
             'dist_actual_time' => $dist && $dist->doc_distribution_time_actual ? $this->formatTime($dist->doc_distribution_time_actual) : null,
             'dist_offices' => $distOffices,
+            'dist_unreceived_offices' => $distUnreceivedOffices,
             'dist_office_ids' => $distOfficeIds,
             'dist_office_list' => $distOfficeList,
             'dist_print_date' => ($dist && $dist->doc_distribution_date_actual)
@@ -1082,6 +1536,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 : null,
             'dist_scan' => ($dist && $dist->scanned_distribution) ? RegisterQueryHelper::scanUrl($dist->scanned_distribution, false) : null,
             'ret_offices' => $retOffices,
+            'ret_office_names' => $retOfficeNames,
+            'ret_unretrieved_offices' => $retUnretrievedOffices,
         ];
     }
 
@@ -1453,6 +1909,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     categories: {{ json_encode($categoryState) }},
     expandedRevs: {},
     openCourses: {},
+    collapsedCoursePrograms: {},
     openOffices: {},
     tableBusy: false,
     busyLabel: 'Loading documents…',
@@ -1603,10 +2060,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             window.__dcsDbStickyHooksBound = true;
             const ping = () => window.dispatchEvent(new CustomEvent('dcs-db-resync-sticky'));
             if (window.Livewire && typeof Livewire.hook === 'function') {
-                Livewire.hook('commit', ({ succeed }) => {
+                Livewire.hook('commit', ({ component, succeed }) => {
+                    const el = component && component.el;
+                    if (!el || (!el.hasAttribute('data-dcs-db-root') && !el.querySelector('[data-dcs-db-root]'))) {
+                        return;
+                    }
                     succeed(() => ping());
                 });
-                Livewire.hook('morph.updated', () => ping());
             }
         }
 
@@ -1798,14 +2258,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         // display:none / db-row-collapsed from collapsed categories — clear them.
         if (!showCats) {
             root.querySelectorAll('tbody tr').forEach((tr) => {
-                tr.classList.remove('db-row-collapsed');
-                tr.hidden = false;
-                tr.style.removeProperty('display');
-            });
-            // Still honor revision expand/collapse on child rows.
-            root.querySelectorAll('tr[data-rev-key]').forEach((tr) => {
                 const revKey = tr.getAttribute('data-rev-key') || '';
-                const open = !revKey || !!this.expandedRevs[revKey];
+                const courseReq = tr.getAttribute('data-course-req') || '';
+                const courseProg = tr.getAttribute('data-course-prog') || '';
+                const revOpen = !revKey || !!this.expandedRevs[revKey];
+                const courseOpen = !courseReq || !!this.openCourses[courseReq];
+                const progOpen = !courseProg || !this.collapsedCoursePrograms[courseProg];
+                const open = revOpen && courseOpen && progOpen;
                 tr.classList.toggle('db-row-collapsed', !open);
                 tr.hidden = !open;
                 if (open) {
@@ -1819,11 +2278,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         root.querySelectorAll('tr[data-cat]').forEach((tr) => {
             const slug = tr.getAttribute('data-cat') || '';
             const revKey = tr.getAttribute('data-rev-key') || '';
+            const courseReq = tr.getAttribute('data-course-req') || '';
+            const courseProg = tr.getAttribute('data-course-prog') || '';
             const catOpen = forced || !!this.categories[slug];
             const revOpen = !revKey || !!this.expandedRevs[revKey];
-            const open = catOpen && revOpen;
+            const courseOpen = !courseReq || !!this.openCourses[courseReq];
+            const progOpen = !courseProg || !this.collapsedCoursePrograms[courseProg];
+            const open = catOpen && revOpen && courseOpen && progOpen;
             tr.classList.toggle('db-row-collapsed', !open);
-            tr.classList.toggle('db-cat-open', catOpen);
+            tr.classList.toggle('db-cat-open', open);
             tr.hidden = !open;
             if (open) {
                 tr.style.removeProperty('display');
@@ -1858,42 +2321,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         });
     },
     syncStickyHeaders() {
-        const scroll = this.dbRoot()?.querySelector?.('.db-table-scroll');
-        if (!scroll) return;
-        const table = scroll.querySelector('.db-table');
-        const thead = scroll.querySelector('thead');
-        if (!table || !thead) return;
-
-        // Livewire morph can leave duplicate JS-injected frames.
-        const frames = scroll.querySelectorAll('.db-thead-frame');
-        frames.forEach((el, i) => { if (i > 0) el.remove(); });
-
-        const row1 = thead.querySelector('.db-head-primary');
-        const row2 = thead.querySelector('.db-head-secondary');
-        const row3 = thead.querySelector('.db-head-tertiary');
-
-        // Use offsetTop bands — getBoundingClientRect on rowspan rows reports the full span height.
-        const y1 = row1 ? row1.offsetTop : 0;
-        const y2 = row2 ? row2.offsetTop : y1;
-        const y3 = row3 ? row3.offsetTop : y2;
-        const totalH = Math.max(1, Math.ceil(thead.offsetHeight || 0));
-        let h1 = Math.ceil(y2 - y1);
-        let h2 = Math.ceil(y3 - y2);
-        if (h1 < 1) h1 = Math.ceil(this.headerBandHeight(row1) || 36);
-        if (h2 < 1) h2 = Math.ceil(this.headerBandHeight(row2) || 32);
-
-        scroll.style.setProperty('--header-row1-h', h1 + 'px');
-        scroll.style.setProperty('--header-row2-top', (h1 + h2) + 'px');
-        scroll.style.setProperty('--header-total-h', totalH + 'px');
-        scroll.style.setProperty('--header-total-w', Math.ceil(table.scrollWidth || scroll.clientWidth) + 'px');
-
-        let frame = scroll.querySelector('.db-thead-frame');
-        if (!frame) {
-            frame = document.createElement('div');
-            frame.className = 'db-thead-frame';
-            frame.setAttribute('aria-hidden', 'true');
-            scroll.insertBefore(frame, scroll.firstChild);
-        }
+        // Sticky header is now handled purely by CSS `thead { position: sticky; top: 0; }`.
     },
     headerBandHeight(tr) {
         if (!tr) return 0;
@@ -2214,7 +2642,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         this.applyCategoryVisibility();
         this.persistExpand();
     },
-    toggleCourses(id) { this.openCourses[id] = !this.openCourses[id]; this.persistExpand(); },
+    toggleCourses(id) {
+        this.openCourses[id] = !this.openCourses[id];
+        this.persistExpand();
+        this.applyCategoryVisibility();
+    },
+    toggleCourseProgram(progKey) {
+        this.collapsedCoursePrograms[progKey] = !this.collapsedCoursePrograms[progKey];
+        this.applyCategoryVisibility();
+    },
     slug(name) { return String(name || 'uncategorized').toLowerCase().replace(/[^a-z0-9]+/g, '-') }
 }" @keydown.escape.window="rowMenu.open = false; paintRowMenuDom(); closeGroupMenu()">
 
@@ -2327,9 +2763,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     <section class="db-controls">
         <div class="db-type-grid">
-            <button class="db-type-btn {{ $docTypeId === 'all' ? 'active' : '' }}" type="button" wire:click="setType('all')" wire:loading.attr="disabled" wire:target="setType">ALL</button>
+            <button wire:key="db-type-all" class="db-type-btn {{ $docTypeId === 'all' ? 'active' : '' }}" type="button" wire:click="setType('all')">ALL</button>
             @foreach($docTypes ?? [] as $type)
-                <button class="db-type-btn {{ (string) $docTypeId === (string) $type->id ? 'active' : '' }}" type="button" wire:click="setType('{{ $type->id }}')" wire:loading.attr="disabled" wire:target="setType">{{ strtoupper($type->doc_type_name) }}</button>
+                <button wire:key="db-type-{{ $type->id }}" class="db-type-btn {{ (string) $docTypeId === (string) $type->id ? 'active' : '' }}" type="button" wire:click="setType('{{ $type->id }}')">{{ strtoupper($type->doc_type_name) }}</button>
             @endforeach
         </div>
         <div class="db-controls-right">
@@ -2370,6 +2806,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @if($receivedBy !== '')
                     <span class="db-filter-dot" title="Received By filter active"></span>
                 @endif
+            </button>
+            <button class="db-custom-rpt-btn" type="button" @click="$dispatch('open-db-custom-report')" title="Choose columns and generate a PDF or Excel report">
+                <i class="fa-solid fa-file-export"></i>
+                <span class="btn-label">Custom Report</span>
             </button>
             <button class="db-export-btn" type="button" wire:click="export" title="Download CSV using the current filters">
                 <i class="fa-solid fa-download"></i>
@@ -2528,20 +2968,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @include('pages.dcs.database._row', ['r' => $r])
                         </tr>
 
-                        @if(!empty($r['syllabi_courses']) && count($r['syllabi_courses']))
-                            <tr class="db-courses-row @if($showCategoryRows && ! $catStartsOpen) db-row-collapsed @endif @if($showCategoryRows && $catStartsOpen) db-cat-open @endif" @if($showCategoryRows) data-cat="{{ $catSlug }}" :class="{ 'db-row-collapsed': !categories['{{ $catSlug }}'], 'db-cat-open': !!categories['{{ $catSlug }}'] }" @endif>
-                                <td colspan="47">
-                                    <div class="db-courses-toggle" :class="{ expanded: openCourses['{{ $r['request_id'] }}'] }" x-on:click="toggleCourses('{{ $r['request_id'] }}')">
-                                        <span class="db-courses-chevron" x-text="openCourses['{{ $r['request_id'] }}'] ? '▼' : '▶'">▶</span>
-                                        <span class="db-courses-label"><i class="fa-solid fa-graduation-cap"></i> Courses ({{ count($r['syllabi_courses']) }})</span>
-                                    </div>
-                                    <div class="db-courses-list" x-show="openCourses['{{ $r['request_id'] }}']" x-cloak>
-                                        @foreach($r['syllabi_courses'] as $course)
-                                            <span class="db-course-chip">{{ $course }}</span>
-                                        @endforeach
-                                    </div>
-                                </td>
-                            </tr>
+                        @if(!empty($r['syllabi_course_groups']))
+                            @php $totalProgGroups = count($r['syllabi_course_groups']); @endphp
+                            @foreach($r['syllabi_course_groups'] as $pIdx => $pGrp)
+                                @php
+                                    $isLastProgGroup = ($pIdx === $totalProgGroups - 1);
+                                    $progCourseCount = count($pGrp['courses']);
+                                    $progToggleKey = $r['request_id'] . ':' . $pIdx;
+                                @endphp
+                                <tr
+                                    wire:key="course-prog-{{ $r['request_id'] }}-{{ $pIdx }}"
+                                    class="db-course-prog-row {{ $pIdx === 0 ? 'is-course-block-start' : '' }} db-row-collapsed"
+                                    @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
+                                    data-course-req="{{ $r['request_id'] }}"
+                                    style="display:none;"
+                                    @click="toggleCourseProgram('{{ $progToggleKey }}')"
+                                    title="Click to collapse or expand courses for {{ $pGrp['program'] }}"
+                                >
+                                    <td colspan="47">
+                                        <span class="db-course-prog-badge" :class="{ 'is-collapsed': !!collapsedCoursePrograms['{{ $progToggleKey }}'] }">
+                                            <i class="fa-solid fa-chevron-down db-course-prog-caret" aria-hidden="true"></i>
+                                            <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>
+                                            <span>{{ $pGrp['program'] }}</span>
+                                            <span class="db-course-prog-count">{{ $progCourseCount }}</span>
+                                        </span>
+                                    </td>
+                                </tr>
+                                @foreach($pGrp['courses'] as $cIdx => $cd)
+                                    @php
+                                        $rowHasDrf = !empty($cd['drf_available']) || !empty($cd['drf_no']) || !empty($cd['drf_date']) || !empty($cd['drf_received']) || !empty($cd['drf_scan']);
+                                    @endphp
+                                    <tr
+                                        wire:key="course-sub-{{ $r['request_id'] }}-{{ $pIdx }}-{{ $cIdx }}"
+                                        class="db-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ! $rowHasDrf ? 'is-course-no-drf' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastProgGroup && $cIdx === $progCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
+                                        @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
+                                        data-course-req="{{ $r['request_id'] }}"
+                                        data-course-prog="{{ $progToggleKey }}"
+                                        style="display:none;"
+                                    >
+                                        @include('pages.dcs.database._course-row', ['cd' => $cd, 'cIdx' => $cIdx])
+                                    </tr>
+                                @endforeach
+                            @endforeach
                         @endif
 
                         @foreach($group['children'] ?? [] as $ci => $child)
@@ -2566,20 +3034,50 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <td class="db-child-ind"></td>
                                 @include('pages.dcs.database._row', ['r' => $child])
                             </tr>
-                            @if(!empty($child['syllabi_courses']) && count($child['syllabi_courses']))
-                                <tr class="db-courses-row db-child-courses-row @if($showCategoryRows && ! $catStartsOpen) db-row-collapsed @endif @if($showCategoryRows && $catStartsOpen) db-cat-open @endif" @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif data-rev-key="{{ $revKey }}" :class="{ 'db-row-collapsed': {{ $showCategoryRows ? "!categories['{$catSlug}'] || " : '' }}!expandedRevs['{{ $revKey }}'], 'db-cat-open': {{ $showCategoryRows ? "!!categories['{$catSlug}']" : 'true' }} }">
-                                    <td colspan="47">
-                                        <div class="db-courses-toggle" :class="{ expanded: openCourses['{{ $child['request_id'] }}'] }" x-on:click="toggleCourses('{{ $child['request_id'] }}')">
-                                            <span class="db-courses-chevron" x-text="openCourses['{{ $child['request_id'] }}'] ? '▼' : '▶'">▶</span>
-                                            <span class="db-courses-label"><i class="fa-solid fa-graduation-cap"></i> Courses ({{ count($child['syllabi_courses']) }})</span>
-                                        </div>
-                                        <div class="db-courses-list" x-show="openCourses['{{ $child['request_id'] }}']" x-cloak>
-                                            @foreach($child['syllabi_courses'] as $course)
-                                                <span class="db-course-chip">{{ $course }}</span>
-                                            @endforeach
-                                        </div>
-                                    </td>
-                                </tr>
+                            @if(!empty($child['syllabi_course_groups']))
+                                @php $totalChildProgGroups = count($child['syllabi_course_groups']); @endphp
+                                @foreach($child['syllabi_course_groups'] as $pIdx => $pGrp)
+                                    @php
+                                        $isLastChildProgGroup = ($pIdx === $totalChildProgGroups - 1);
+                                        $childProgCourseCount = count($pGrp['courses']);
+                                        $childProgToggleKey = $child['request_id'] . ':' . $pIdx;
+                                    @endphp
+                                    <tr
+                                        wire:key="child-course-prog-{{ $child['request_id'] }}-{{ $pIdx }}"
+                                        class="db-course-prog-row db-child-course-sub-row {{ $pIdx === 0 ? 'is-course-block-start' : '' }} db-row-collapsed"
+                                        @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
+                                        data-rev-key="{{ $revKey }}"
+                                        data-course-req="{{ $child['request_id'] }}"
+                                        style="display:none;"
+                                        @click="toggleCourseProgram('{{ $childProgToggleKey }}')"
+                                        title="Click to collapse or expand courses for {{ $pGrp['program'] }}"
+                                    >
+                                        <td colspan="47">
+                                            <span class="db-course-prog-badge" :class="{ 'is-collapsed': !!collapsedCoursePrograms['{{ $childProgToggleKey }}'] }">
+                                                <i class="fa-solid fa-chevron-down db-course-prog-caret" aria-hidden="true"></i>
+                                                <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i>
+                                                <span>{{ $pGrp['program'] }}</span>
+                                                <span class="db-course-prog-count">{{ $childProgCourseCount }}</span>
+                                            </span>
+                                        </td>
+                                    </tr>
+                                    @foreach($pGrp['courses'] as $cIdx => $cd)
+                                        @php
+                                            $childRowHasDrf = !empty($cd['drf_available']) || !empty($cd['drf_no']) || !empty($cd['drf_date']) || !empty($cd['drf_received']) || !empty($cd['drf_scan']);
+                                        @endphp
+                                        <tr
+                                            wire:key="child-course-sub-{{ $child['request_id'] }}-{{ $pIdx }}-{{ $cIdx }}"
+                                            class="db-course-sub-row db-child-course-sub-row {{ $cIdx % 2 === 1 ? 'is-course-alt' : '' }} {{ ! $childRowHasDrf ? 'is-course-no-drf' : '' }} {{ ($pIdx === 0 && $cIdx === 0) ? 'is-course-first' : '' }} {{ ($isLastChildProgGroup && $cIdx === $childProgCourseCount - 1) ? 'is-course-last' : '' }} db-row-collapsed"
+                                            @if($showCategoryRows) data-cat="{{ $catSlug }}" @endif
+                                            data-rev-key="{{ $revKey }}"
+                                            data-course-req="{{ $child['request_id'] }}"
+                                            data-course-prog="{{ $childProgToggleKey }}"
+                                            style="display:none;"
+                                        >
+                                            @include('pages.dcs.database._course-row', ['cd' => $cd, 'cIdx' => $cIdx])
+                                        </tr>
+                                    @endforeach
+                                @endforeach
                             @endif
                         @endforeach
                     @empty
@@ -2607,6 +3105,345 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         ])
 
     </section>
+<div
+    x-data="{
+        open: false,
+        previewMode: false,
+        loadingPreview: false,
+        exporting: '',
+        title: 'DOCUMENT MASTERLIST',
+        paperSize: 'a4',
+        orientation: 'landscape',
+        includeRevisions: true,
+        columns: [0, 2, 3, 4, 5, 6, 8, 10],
+        error: '',
+        previewData: null,
+        catalog: @js($customReportCatalog),
+        openModal() {
+            this.error = '';
+            this.previewMode = false;
+            if (this.columns.length === 0) {
+                this.columns = [0, 2, 3, 4, 5, 6, 8, 10];
+            }
+            this.open = true;
+        },
+        closeModal() {
+            this.open = false;
+            this.previewMode = false;
+            this.error = '';
+        },
+        toggleCol(idx) {
+            idx = Number(idx);
+            this.error = '';
+            if (this.columns.includes(idx)) {
+                this.columns = this.columns.filter(c => c !== idx);
+            } else {
+                this.columns = [...this.columns, idx].sort((a, b) => a - b);
+            }
+        },
+        setPreset(preset) {
+            this.error = '';
+            if (preset === 'all') {
+                this.columns = this.catalog.headers.map((_, i) => i);
+            } else if (preset === 'none') {
+                this.columns = [];
+            } else {
+                this.columns = [0, 2, 3, 4, 5, 6, 8, 10];
+            }
+        },
+        groupAllChecked(grpName) {
+            const cols = this.catalog.groups[grpName] || [];
+            return cols.length > 0 && cols.every(c => this.columns.includes(c));
+        },
+        toggleGroup(grpName) {
+            this.error = '';
+            const cols = this.catalog.groups[grpName] || [];
+            if (this.groupAllChecked(grpName)) {
+                this.columns = this.columns.filter(c => !cols.includes(c));
+            } else {
+                const merged = new Set([...this.columns, ...cols]);
+                this.columns = Array.from(merged).sort((a, b) => a - b);
+            }
+        },
+        configPayload() {
+            return {
+                title: this.title,
+                paperSize: this.paperSize,
+                orientation: this.orientation,
+                includeRevisions: this.includeRevisions,
+                columns: this.columns,
+            };
+        },
+        async showPreview() {
+            if (this.columns.length === 0) {
+                this.error = 'Select at least one column to preview the report.';
+                return;
+            }
+            this.error = '';
+            this.previewMode = true;
+            this.loadingPreview = true;
+            try {
+                const res = await $wire.loadCustomReportPreview(this.configPayload());
+                if (res && res.error) {
+                    this.error = res.error;
+                    this.previewMode = false;
+                } else {
+                    this.previewData = res;
+                }
+            } catch (e) {
+                this.error = 'Could not load preview. Please try again.';
+                this.previewMode = false;
+            } finally {
+                this.loadingPreview = false;
+            }
+        },
+        async runExport(format) {
+            if (this.columns.length === 0) {
+                this.error = 'Select at least one column to generate the report.';
+                return;
+            }
+            this.error = '';
+            this.exporting = format;
+            try {
+                await $wire.exportCustomReport(format, this.configPayload());
+            } finally {
+                this.exporting = '';
+            }
+        },
+        paperLabel() {
+            const map = { a4: 'A4 (8.27 × 11.69 in)', short: 'Short / Letter (8.5 × 11 in)', long: 'Long / Folio (8.5 × 13 in)', legal: 'Legal (8.5 × 14 in)' };
+            return map[this.paperSize] || 'A4';
+        }
+    }"
+    @open-db-custom-report.window="openModal()"
+    @keydown.escape.window="if (open) closeModal()"
+>
+<template x-teleport="body">
+<div class="db-crpt-backdrop" x-show="open" x-cloak @click.self="closeModal()" role="dialog" aria-modal="true" aria-labelledby="dbCrptTitle">
+    <div class="db-crpt-modal" :class="{ 'db-crpt-modal--preview': previewMode }">
+        <div class="db-crpt-head">
+            <div class="db-crpt-title-wrap">
+                <span class="db-crpt-icon"><i class="fa-solid" :class="previewMode ? 'fa-eye' : 'fa-file-export'" aria-hidden="true"></i></span>
+                <div>
+                    <h3 id="dbCrptTitle" x-text="previewMode ? 'Report Preview' : 'Custom Generate Report'"></h3>
+                    <p x-text="previewMode ? 'Review the letterhead, bond paper size, and orientation before exporting.' : 'Select the exact database columns to include. Uses your current active filters.'"></p>
+                </div>
+            </div>
+            <div class="db-crpt-head-right">
+                <div class="db-crpt-step-tabs" role="tablist">
+                    <button type="button" :class="{ 'is-active': !previewMode }" @click="previewMode = false">
+                        <i class="fa-solid fa-sliders" aria-hidden="true"></i> Columns
+                    </button>
+                    <button type="button" :class="{ 'is-active': previewMode }" @click="showPreview()">
+                        <i class="fa-solid fa-eye" aria-hidden="true"></i> Preview
+                    </button>
+                </div>
+                <button type="button" class="db-crpt-close" @click="closeModal()" aria-label="Close">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="db-crpt-body">
+            <div class="db-crpt-err" x-show="error !== ''" x-cloak role="alert">
+                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                <span x-text="error"></span>
+            </div>
+
+            <div x-show="previewMode" x-cloak>
+                <div class="db-crpt-preview-bar">
+                    <div class="db-crpt-preview-controls">
+                        <select class="db-crpt-paper-select" x-model="paperSize" aria-label="Bond paper size">
+                            <option value="a4">A4 (8.27 × 11.69 in)</option>
+                            <option value="short">Short / Letter (8.5 × 11 in)</option>
+                            <option value="long">Long / Folio (8.5 × 13 in)</option>
+                            <option value="legal">Legal (8.5 × 14 in)</option>
+                        </select>
+                        <div class="db-crpt-orient-switch" role="group" aria-label="Page orientation">
+                            <button type="button" :class="{ 'is-active': orientation === 'portrait' }" @click="orientation = 'portrait'">
+                                <i class="fa-regular fa-file" aria-hidden="true"></i> Portrait
+                            </button>
+                            <button type="button" :class="{ 'is-active': orientation === 'landscape' }" @click="orientation = 'landscape'">
+                                <i class="fa-regular fa-file-lines" aria-hidden="true"></i> Landscape
+                            </button>
+                        </div>
+                    </div>
+                    <span class="db-crpt-preview-meta" x-show="previewData">
+                        <span x-text="paperLabel()"></span> ·
+                        <span x-text="orientation === 'portrait' ? 'Portrait' : 'Landscape'"></span> ·
+                        Showing <span x-text="previewData ? previewData.rows.length : 0"></span> of <span x-text="previewData ? previewData.totalRows : 0"></span> records
+                    </span>
+                </div>
+
+                <div class="db-crpt-paper-stage">
+                    <div class="db-crpt-loading" x-show="loadingPreview">
+                        <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                        <span>Preparing preview…</span>
+                    </div>
+
+                    <div
+                        class="db-crpt-paper"
+                        x-show="!loadingPreview && previewData"
+                        :class="[orientation === 'portrait' ? 'is-portrait' : 'is-landscape', 'is-paper-' + paperSize]"
+                    >
+                        <div class="db-crpt-cspc-hdr">
+                            <div class="db-crpt-cspc-brand">
+                                <img src="{{ asset('images/logo.png') }}" alt="CSPC" class="db-crpt-cspc-logo">
+                                <div class="db-crpt-cspc-text">
+                                    <div>Republic of the Philippines</div>
+                                    <div class="db-crpt-cspc-name">CAMARINES SUR POLYTECHNIC COLLEGES</div>
+                                    <div>Nabua, Camarines Sur</div>
+                                </div>
+                            </div>
+                            <div class="db-crpt-cspc-rule"></div>
+                        </div>
+
+                        <div class="db-crpt-paper-title" x-text="(title || 'DOCUMENT MASTERLIST').toUpperCase()"></div>
+                        <div class="db-crpt-paper-sub" x-show="previewData">
+                            Generated <span x-text="previewData?.generatedAt"></span> · <span x-text="previewData?.totalRows"></span> record(s)
+                        </div>
+
+                        <div class="db-crpt-paper-filters" x-show="previewData && previewData.filterSummary">
+                            <strong>Active Filters:</strong> <span x-text="previewData?.filterSummary"></span>
+                        </div>
+
+                        <div class="db-crpt-paper-table-wrap">
+                            <table class="db-crpt-paper-table">
+                                <thead>
+                                    <tr>
+                                        <template x-for="(h, hi) in (previewData?.headers || [])" :key="hi">
+                                            <th x-text="h"></th>
+                                        </template>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-if="(previewData?.rows || []).length === 0">
+                                        <tr>
+                                            <td :colspan="Math.max(1, (previewData?.headers || []).length)" style="text-align:center; padding:18px; color:#64748b;">
+                                                No matching documents found for the current filters.
+                                            </td>
+                                        </tr>
+                                    </template>
+                                    <template x-for="(r, ri) in (previewData?.rows || [])" :key="ri">
+                                        <tr :class="{ 'is-child': r.is_child }">
+                                            <template x-for="(val, ci) in r.cells" :key="ci">
+                                                <td x-text="val !== '' ? val : '—'"></td>
+                                            </template>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="db-crpt-paper-more" x-show="previewData && previewData.totalRows > previewData.rows.length">
+                            Preview shows the first <span x-text="previewData?.rows.length"></span> rows. Exporting will include all <span x-text="previewData?.totalRows"></span> records.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div x-show="!previewMode" class="db-crpt-config-wrap">
+                <div class="db-crpt-options">
+                    <div class="db-crpt-field db-crpt-field--grow">
+                        <label for="dbCrptTitleInput">Report Title</label>
+                        <input id="dbCrptTitleInput" type="text" x-model="title" placeholder="DOCUMENT MASTERLIST">
+                    </div>
+                    <div class="db-crpt-field">
+                        <label for="dbCrptPaper">Bond Paper Size</label>
+                        <select id="dbCrptPaper" x-model="paperSize">
+                            <option value="a4">A4 (8.27 × 11.69 in)</option>
+                            <option value="short">Short / Letter (8.5 × 11 in)</option>
+                            <option value="long">Long / Folio (8.5 × 13 in)</option>
+                            <option value="legal">Legal (8.5 × 14 in)</option>
+                        </select>
+                    </div>
+                    <div class="db-crpt-field">
+                        <label for="dbCrptOrient">Orientation</label>
+                        <select id="dbCrptOrient" x-model="orientation">
+                            <option value="landscape">Landscape</option>
+                            <option value="portrait">Portrait</option>
+                        </select>
+                    </div>
+                    <label class="db-crpt-toggle">
+                        <input type="checkbox" x-model="includeRevisions">
+                        <span>Include superseded/obsolete rows</span>
+                    </label>
+                </div>
+
+                <div class="db-crpt-presets">
+                    <span class="db-crpt-count"><strong x-text="columns.length"></strong> of <span x-text="catalog.headers.length"></span> columns selected</span>
+                    <div class="db-crpt-preset-btns">
+                        <button type="button" @click="setPreset('default')">Default</button>
+                        <button type="button" @click="setPreset('all')">Select all</button>
+                        <button type="button" @click="setPreset('none')">Clear all</button>
+                    </div>
+                </div>
+
+                <div class="db-crpt-groups">
+                    @foreach($customReportCatalog['groups'] as $grpName => $colIndexes)
+                        <div class="db-crpt-group">
+                            <div class="db-crpt-group-head">
+                                <span>{{ $grpName }}</span>
+                                <button type="button" @click="toggleGroup(@js($grpName))" x-text="groupAllChecked(@js($grpName)) ? 'Unselect group' : 'Select group'"></button>
+                            </div>
+                            <div class="db-crpt-cols">
+                                @foreach($colIndexes as $cIdx)
+                                    <label class="db-crpt-col-chip">
+                                        <input type="checkbox" :checked="columns.includes({{ $cIdx }})" @change="toggleCol({{ $cIdx }})">
+                                        <span>{{ $customReportCatalog['headers'][$cIdx] }}</span>
+                                    </label>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+
+        <div class="db-crpt-foot">
+            <button type="button" class="db-crpt-btn-cancel" @click="closeModal()">Cancel</button>
+            <div class="db-crpt-export-btns">
+                <button
+                    type="button"
+                    class="db-crpt-btn-preview"
+                    x-show="!previewMode"
+                    @click="showPreview()"
+                >
+                    <i class="fa-solid fa-eye" aria-hidden="true"></i> Preview
+                </button>
+                <button
+                    type="button"
+                    class="db-crpt-btn-cancel"
+                    x-show="previewMode"
+                    x-cloak
+                    @click="previewMode = false"
+                >
+                    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Edit Columns
+                </button>
+                <button
+                    type="button"
+                    class="db-crpt-btn-excel"
+                    :disabled="exporting !== ''"
+                    @click="runExport('excel')"
+                >
+                    <i class="fa-solid fa-file-excel" aria-hidden="true"></i>
+                    <span x-text="exporting === 'excel' ? 'Generating…' : 'Export Excel'"></span>
+                </button>
+                <button
+                    type="button"
+                    class="db-crpt-btn-pdf"
+                    :disabled="exporting !== ''"
+                    @click="runExport('pdf')"
+                >
+                    <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                    <span x-text="exporting === 'pdf' ? 'Generating…' : 'Export PDF'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+</template>
+</div>
+
 </main>
 
 {{-- Fixed menus outside .db-page overflow; actions bound via document click (survives Livewire morph) --}}
@@ -2650,15 +3487,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
  * @param {*} offices
  * @param {*} highlightOffice
  */
-window.dcsOfficesClamp = function (offices, highlightOffice) {
+window.dcsOfficesClamp = function (offices, highlightOffice, unreceivedOffices) {
+    const unreceivedSet = new Set(
+        (Array.isArray(unreceivedOffices) ? unreceivedOffices : [])
+            .map((n) => String(n || '').trim().toLowerCase())
+            .filter(Boolean)
+    );
     return {
         offices: Array.isArray(offices) ? offices.filter(Boolean) : [],
         highlightOffice: String(highlightOffice || '').trim(),
+        unreceivedSet,
         expanded: false,
+        measured: false,
         visibleCount: 0,
         visibleHtml: '',
         showToggle: false,
         _ro: null,
+        _raf: 0,
+        _lastWidth: -1,
+        _lh: 0,
         escapeHtml(value) {
             return String(value ?? '')
                 .replace(/&/g, '&amp;')
@@ -2671,15 +3518,22 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             if (!this.highlightOffice) return false;
             return String(name).localeCompare(this.highlightOffice, undefined, { sensitivity: 'accent' }) === 0;
         },
+        isUnreceived(name) {
+            if (!this.unreceivedSet || this.unreceivedSet.size === 0) return false;
+            return this.unreceivedSet.has(String(name || '').trim().toLowerCase());
+        },
         hasHighlight() {
             return this.offices.some((name) => this.isHit(name));
         },
         renderHtml(list) {
             return (Array.isArray(list) ? list : []).map((name) => {
                 const safe = this.escapeHtml(name);
-                return this.isHit(name)
-                    ? '<mark class="db-office-hit">' + safe + '</mark>'
+                const inner = this.isUnreceived(name)
+                    ? '<span class="db-office-unreceived">' + safe + '</span>'
                     : safe;
+                return this.isHit(name)
+                    ? '<mark class="db-office-hit">' + inner + '</mark>'
+                    : inner;
             }).join(', ');
         },
         init() {
@@ -2690,21 +3544,36 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             if (this.hasHighlight()) {
                 this.expanded = true;
             }
+            // Fast path: very short office lists cannot wrap past 2 lines — skip ResizeObserver & reflow.
+            const fullLen = this.offices.join(', ').length;
+            if (fullLen <= 42 && !this.expanded) {
+                this.measured = true;
+                return;
+            }
             this.$nextTick(() => {
                 this.sync();
-                if (typeof ResizeObserver !== 'undefined') {
-                    this._ro = new ResizeObserver(() => {
-                        if (!this.expanded) this.sync();
+                if (typeof ResizeObserver !== 'undefined' && this.$refs.view) {
+                    this._ro = new ResizeObserver((entries) => {
+                        if (this.expanded) return;
+                        const w = Math.round(entries[0]?.contentRect?.width || 0);
+                        if (w < 8 || w === this._lastWidth) return;
+                        if (this._raf) cancelAnimationFrame(this._raf);
+                        this._raf = requestAnimationFrame(() => {
+                            this._raf = 0;
+                            this.sync();
+                        });
                     });
-                    if (this.$refs.view) this._ro.observe(this.$refs.view);
+                    this._ro.observe(this.$refs.view);
                 }
             });
         },
         lineHeightPx() {
+            if (this._lh > 0) return this._lh;
             const view = this.$refs.view;
             if (!view) return 18;
             const lh = parseFloat(getComputedStyle(view).lineHeight);
-            return Number.isFinite(lh) && lh > 0 ? lh : 18;
+            this._lh = Number.isFinite(lh) && lh > 0 ? lh : 18;
+            return this._lh;
         },
         fitsTwoLines(text) {
             const measure = this.$refs.measure;
@@ -2712,7 +3581,9 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             if (!measure || !view) return true;
             const width = view.clientWidth || view.offsetWidth;
             if (width < 8) return true;
-            measure.style.width = width + 'px';
+            this._lastWidth = Math.round(width);
+            measure.style.width = Math.max(8, width - 8) + 'px';
+            measure.style.fontWeight = (this.unreceivedSet && this.unreceivedSet.size > 0) ? '600' : '';
             measure.textContent = text;
             const maxH = (this.lineHeightPx() * 2) + 2;
             return measure.scrollHeight <= maxH;
@@ -2732,6 +3603,12 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
                 this.visibleHtml = '';
                 this.visibleCount = 0;
                 this.showToggle = false;
+                this.measured = true;
+                return;
+            }
+
+            const view = this.$refs.view;
+            if (!view || (view.clientWidth || view.offsetWidth) < 8) {
                 return;
             }
 
@@ -2740,8 +3617,8 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             if (this.expanded) {
                 this.visibleCount = total;
                 this.visibleHtml = this.renderHtml(this.offices);
-                // Only keep See less when something was actually truncated.
                 this.showToggle = !this.fitsTwoLines(full);
+                this.measured = true;
                 return;
             }
 
@@ -2749,6 +3626,7 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
                 this.visibleCount = total;
                 this.visibleHtml = this.renderHtml(this.offices);
                 this.showToggle = false;
+                this.measured = true;
                 return;
             }
 
@@ -2806,6 +3684,7 @@ window.dcsOfficesClamp = function (offices, highlightOffice) {
             this.visibleCount = best;
             this.visibleHtml = this.renderHtml(this.offices.slice(0, best));
             this.showToggle = true;
+            this.measured = true;
         },
         toggle() {
             this.expanded = !this.expanded;
@@ -2826,24 +3705,39 @@ window.dcsTextClamp = function (text) {
         visibleText: '',
         showToggle: false,
         _ro: null,
+        _raf: 0,
+        _lastWidth: -1,
+        _lh: 0,
         init() {
             this.visibleText = this.fullText;
             this.showToggle = false;
+            if (this.fullText.length <= 48) {
+                return;
+            }
             this.$nextTick(() => {
                 this.sync();
-                if (typeof ResizeObserver !== 'undefined') {
-                    this._ro = new ResizeObserver(() => {
-                        if (!this.expanded) this.sync();
+                if (typeof ResizeObserver !== 'undefined' && this.$refs.view) {
+                    this._ro = new ResizeObserver((entries) => {
+                        if (this.expanded) return;
+                        const w = Math.round(entries[0]?.contentRect?.width || 0);
+                        if (w < 8 || w === this._lastWidth) return;
+                        if (this._raf) cancelAnimationFrame(this._raf);
+                        this._raf = requestAnimationFrame(() => {
+                            this._raf = 0;
+                            this.sync();
+                        });
                     });
-                    if (this.$refs.view) this._ro.observe(this.$refs.view);
+                    this._ro.observe(this.$refs.view);
                 }
             });
         },
         lineHeightPx() {
+            if (this._lh > 0) return this._lh;
             const view = this.$refs.view;
             if (!view) return 18;
             const lh = parseFloat(getComputedStyle(view).lineHeight);
-            return Number.isFinite(lh) && lh > 0 ? lh : 18;
+            this._lh = Number.isFinite(lh) && lh > 0 ? lh : 18;
+            return this._lh;
         },
         fitsTwoLines(value) {
             const measure = this.$refs.measure;
@@ -2851,6 +3745,7 @@ window.dcsTextClamp = function (text) {
             if (!measure || !view) return true;
             const width = view.clientWidth || view.offsetWidth;
             if (width < 8) return true;
+            this._lastWidth = Math.round(width);
             measure.style.width = width + 'px';
             measure.textContent = value;
             const maxH = (this.lineHeightPx() * 2) + 2;

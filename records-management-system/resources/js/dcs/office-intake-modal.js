@@ -11,6 +11,7 @@
     let markingReceived = false;
     let unlockingEdit = false;
 
+    /** Read the Laravel CSRF token from the page `<meta>` tag. */
     function csrfToken() {
         return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     }
@@ -30,6 +31,7 @@
         return parsed.href;
     }
 
+    /** Navigate to `raw` only if it passes same-origin validation. */
     function navigateSameOrigin(raw) {
         const safe = safeSameOriginUrl(raw);
         if (!safe) return false;
@@ -37,6 +39,7 @@
         return true;
     }
 
+    /** Collect DOM references for the modal footer controls (receipt checkbox, proceed CTA, unlock form). */
     function footerEls() {
         if (!root) {
             return {};
@@ -55,6 +58,7 @@
         };
     }
 
+    /** Reset modal footer controls and transient flags to their default hidden state. */
     function resetFooter() {
         const els = footerEls();
         if (els.footer) els.footer.hidden = true;
@@ -86,6 +90,7 @@
         unlockingEdit = false;
     }
 
+    /** Update the Proceed button label while preserving its trailing arrow icon. */
     function setProceedLabel(proceed, label) {
         if (!proceed) return;
         proceed.textContent = '';
@@ -95,6 +100,7 @@
         proceed.appendChild(icon);
     }
 
+    /** Render footer visibility, receipt state, Proceed-to-Registration CTA, and edit-unlock controls from API payload. */
     function renderFooter(data) {
         const els = footerEls();
         if (!els.footer || !els.check || !els.proceed) {
@@ -204,6 +210,7 @@
         }
     }
 
+    /** Close the office intake modal, clear its body, and reset footer state. */
     function closeModal() {
         if (!root) return;
         root.classList.remove('is-open');
@@ -214,6 +221,7 @@
         resetFooter();
     }
 
+    /** POST receipt confirmation for the active DRF/DCN submission and refresh the footer. */
     async function markReceived() {
         if (!currentPayload || markingReceived) return;
         const type = currentPayload.type;
@@ -266,6 +274,7 @@
         }
     }
 
+    /** DELETE receipt confirmation for the active submission (allowed until registered) and refresh the footer. */
     async function clearReceived() {
         if (!currentPayload || markingReceived) return;
         const type = currentPayload.type;
@@ -317,6 +326,7 @@
         }
     }
 
+    /** Validate the return reason (>= 5 chars) and POST edit-unlock so the submitting office can revise the form. */
     async function unlockForEdit() {
         if (!currentPayload || unlockingEdit) return;
         const type = currentPayload.type;
@@ -385,6 +395,7 @@
         }
     }
 
+    /** Record registration handoff via API + sessionStorage backup, then navigate to the Document Registration page. */
     async function proceedToRegistration() {
         const els = footerEls();
         const url = els.proceed?.getAttribute('data-url') || currentPayload?.registerUrl;
@@ -424,6 +435,7 @@
         navigateSameOrigin(url);
     }
 
+    /** Fetch and display an office DRF or DCN submission inside the review modal. */
     async function openModal(type, id) {
         if (!root || !type || !id) return;
 
@@ -463,6 +475,7 @@
         }
     }
 
+    /** Wire click/change/input handlers on the modal footer controls (idempotent per modal DOM element). */
     function bindFooterActions() {
         if (!root || root.dataset.ofiFooterBound === '1') return;
         root.dataset.ofiFooterBound = '1';
@@ -492,6 +505,7 @@
         });
     }
 
+    /** Bind window/Livewire/Escape listeners once to open/close the modal and survive Livewire navigation. */
     function bindGlobalListeners() {
         if (listenersBound) return;
         listenersBound = true;
@@ -522,6 +536,7 @@
         });
     }
 
+    /** Re-apply the user's saved `rms-theme` attribute on standalone pages outside the portal shell. */
     function applyStoredTheme() {
         if (document.querySelector('meta[name="rms-portal"]')) return;
         try {
@@ -530,6 +545,7 @@
         } catch (error) { /* ignore */ }
     }
 
+    /** Auto-open the modal when deep-linked via `?intake=drf|dcn&id=...` and strip those query params from the URL. */
     function consumeIntakeQueryParams() {
         const params = new URLSearchParams(window.location.search);
         const intakeType = params.get('intake');
@@ -545,6 +561,7 @@
         window.history.replaceState({}, '', url.pathname + url.search + url.hash);
     }
 
+    /** Bind backdrop and close-button handlers to `#ofi-intake-modal` after initial load or Livewire swap. */
     function attachModalElement() {
         const nextRoot = document.getElementById('ofi-intake-modal');
         if (!nextRoot) return;
@@ -560,6 +577,7 @@
         bindFooterActions();
     }
 
+    /** Bootstrap the office intake modal and expose `window.openOfficeIntakeModal` / `window.closeOfficeIntakeModal`. */
     function initOfficeIntakeModal() {
         bindGlobalListeners();
         applyStoredTheme();

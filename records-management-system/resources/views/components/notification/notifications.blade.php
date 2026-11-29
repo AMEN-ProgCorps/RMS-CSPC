@@ -731,7 +731,7 @@ new class extends Component {
 
 <div
     class="notif-wrapper"
-    wire:poll.15s.keep-alive="loadNotifications"
+    wire:poll.3s.visible="loadNotifications"
     data-notif-sound-url="{{ asset('sfx/ping-message.mp3') }}"
     data-notif-tone="{{ Auth::user()?->notificationSoundTone() ?? 'ping-default' }}"
     x-data="{

@@ -4,9 +4,26 @@
  * DEBUG: RegisterQueryHelper::reviewCompare
  */
 
-import { runPdfCompare, buildCompareCacheKey } from './pdf-compare.js';
+import { runPdfCompare, cancelPdfCompare, buildCompareCacheKey } from './pdf-compare.js';
 import { hashFile, hashString } from './pdf-compare-cache.js';
 
+/**
+ * Cancel any in-flight PDF comparison on both the registered-document and ad-hoc modals.
+ * @param {boolean} [silent=true]
+ */
+function stopAllActiveCompares(silent = true) {
+    const mainRoot = document.getElementById('drr-pdf-compare');
+    if (mainRoot) cancelPdfCompare(mainRoot, { silent });
+    const adhocRoot = document.getElementById('drr-adhoc-pdf-compare');
+    if (adhocRoot) cancelPdfCompare(adhocRoot, { silent });
+}
+
+/**
+ * Render the pane header with a role label (e.g. Older / Newer) and optional filename tooltip.
+ * @param {HTMLElement|null} el
+ * @param {string} role
+ * @param {string} [filename='']
+ */
 function setScanLabel(el, role, filename = '') {
     if (!el) return;
     el.replaceChildren();
@@ -23,6 +40,11 @@ function setScanLabel(el, role, filename = '') {
     }
 }
 
+/**
+ * Strip transient query parameters (keeping `path`) so compare cache keys stay stable across Livewire updates.
+ * @param {string} url
+ * @returns {string}
+ */
 function stableUrlForHash(url) {
     try {
         const u = new URL(url, window.location.origin);
@@ -36,6 +58,11 @@ function stableUrlForHash(url) {
     }
 }
 
+/**
+ * Check whether either side of the compare container already has a rendered canvas or image.
+ * @param {HTMLElement} root
+ * @returns {boolean}
+ */
 function hasCompareContent(root) {
     return Boolean(
         root.querySelector(
@@ -45,6 +72,10 @@ function hasCompareContent(root) {
     );
 }
 
+/**
+ * Launch or reuse the side-by-side PDF diff for the active Document Review pair.
+ * Guards against redundant restarts or failure loops on Livewire commits.
+ */
 async function runReviewCompare() {
     const root = document.getElementById('drr-pdf-compare');
     if (!root) {
@@ -91,6 +122,9 @@ async function runReviewCompare() {
     }
 }
 
+/**
+ * Debounce starting the Document Review PDF comparison and display an inline error banner if startup throws.
+ */
 function scheduleCompare() {
     window.clearTimeout(scheduleCompare.timer);
     scheduleCompare.timer = window.setTimeout(() => {
@@ -121,12 +155,21 @@ function scheduleCompare() {
 let adhocLeftUrl = '';
 let adhocRightUrl = '';
 
+/**
+ * Validate whether a File object is a PDF by MIME type or `.pdf` extension.
+ * @param {File|null} file
+ * @returns {boolean}
+ */
 function isPdfFile(file) {
     if (!file) return false;
     const name = String(file.name || '').toLowerCase();
     return file.type === 'application/pdf' || name.endsWith('.pdf');
 }
 
+/**
+ * Show or clear the inline validation error message on the Quick Compare card.
+ * @param {string} msg
+ */
 function setAdhocError(msg) {
     const el = document.getElementById('drrAdhocError');
     if (!el) return;
@@ -139,6 +182,9 @@ function setAdhocError(msg) {
     el.textContent = msg;
 }
 
+/**
+ * Sync Quick Compare dropzone labels, active styles, and Compare button enabled state with the file inputs.
+ */
 function refreshAdhocRunState() {
     const left = document.getElementById('drrAdhocLeftFile')?.files?.[0] || null;
     const right = document.getElementById('drrAdhocRightFile')?.files?.[0] || null;
@@ -154,6 +200,11 @@ function refreshAdhocRunState() {
     if (btn) btn.disabled = !(left && right);
 }
 
+/**
+ * Programmatically assign a dropped File to a file `<input>` via DataTransfer and fire a `change` event.
+ * @param {HTMLInputElement|null} input
+ * @param {File|null} file
+ */
 function assignFileToInput(input, file) {
     if (!input || !file) return;
     try {
@@ -166,6 +217,11 @@ function assignFileToInput(input, file) {
     }
 }
 
+/**
+ * Attach drag-and-drop listeners (idempotently) to a Quick Compare PDF dropzone.
+ * @param {HTMLElement|null} dropEl
+ * @param {HTMLInputElement|null} input
+ */
 function bindDropZone(dropEl, input) {
     if (!dropEl || !input || dropEl.dataset.dropBound === '1') return;
     dropEl.dataset.dropBound = '1';
@@ -196,6 +252,9 @@ function bindDropZone(dropEl, input) {
     });
 }
 
+/**
+ * Revoke temporary object URLs allocated for ad-hoc Quick Compare PDFs.
+ */
 function revokeAdhocUrls() {
     if (adhocLeftUrl) {
         URL.revokeObjectURL(adhocLeftUrl);
@@ -207,6 +266,9 @@ function revokeAdhocUrls() {
     }
 }
 
+/**
+ * Open the ad-hoc Quick Compare modal and lock body scroll.
+ */
 function openAdhocModal() {
     const modal = document.getElementById('drrAdhocModal');
     if (!modal) return;
@@ -215,15 +277,15 @@ function openAdhocModal() {
     document.body.style.overflow = 'hidden';
 }
 
+/**
+ * Cancel any active ad-hoc comparison, reset modal DOM/state, revoke blob URLs, and restore body scroll.
+ */
 function closeAdhocModal() {
     const modal = document.getElementById('drrAdhocModal');
     if (!modal) return;
-    modal.hidden = true;
-    modal.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = '';
-    revokeAdhocUrls();
     const root = document.getElementById('drr-adhoc-pdf-compare');
     if (root) {
+        cancelPdfCompare(root, { silent: true });
         root.querySelectorAll('[data-review-side]').forEach((stage) => {
             stage.innerHTML = '';
         });
@@ -234,10 +296,22 @@ function closeAdhocModal() {
         delete root.dataset.activeCompareKey;
         delete root.dataset.compareFailed;
         delete root.dataset.cacheRestored;
-        root.__drrRunning = false;
+    }
+    modal.hidden = true;
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    revokeAdhocUrls();
+    const runBtn = document.getElementById('drrAdhocRun');
+    if (runBtn) {
+        runBtn.disabled = false;
+        runBtn.innerHTML = '<i class="fa-solid fa-code-compare"></i> Compare files';
+        refreshAdhocRunState();
     }
 }
 
+/**
+ * Validate the two locally chosen PDFs, create blob URLs, open the modal, and run the PDF diff.
+ */
 async function runAdhocCompare() {
     const leftFile = document.getElementById('drrAdhocLeftFile')?.files?.[0] || null;
     const rightFile = document.getElementById('drrAdhocRightFile')?.files?.[0] || null;
@@ -302,6 +376,9 @@ async function runAdhocCompare() {
     }
 }
 
+/**
+ * Bind Quick Compare file inputs, dropzones, run button, and modal close handlers (idempotent across Livewire navigations).
+ */
 function bindAdhocCompare() {
     const leftInput = document.getElementById('drrAdhocLeftFile');
     const rightInput = document.getElementById('drrAdhocRightFile');
@@ -352,6 +429,27 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
+
+document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-drr-stop-all="1"]')) {
+        stopAllActiveCompares(true);
+    }
+});
+
+document.addEventListener('change', (e) => {
+    if (e.target.closest('[data-drr-pair-control="1"]')) {
+        const mainRoot = document.getElementById('drr-pdf-compare');
+        if (mainRoot) cancelPdfCompare(mainRoot, { silent: true });
+    }
+});
+
+document.addEventListener('livewire:navigating', () => {
+    stopAllActiveCompares(true);
+});
+
+window.addEventListener('beforeunload', () => {
+    stopAllActiveCompares(true);
+});
 
 document.addEventListener('DOMContentLoaded', () => {
     scheduleCompare();

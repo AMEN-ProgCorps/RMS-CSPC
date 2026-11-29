@@ -30,11 +30,17 @@ class CalendarHelper
         'wfh' => '#2563eb',
     ];
 
+    /**
+     * Return all calendar categories as JSON (system categories first, then alphabetical).
+     */
     public static function categories(): JsonResponse
     {
         return response()->json(self::categoryRows());
     }
 
+    /**
+     * Return all DCS calendar events joined with their category metadata as JSON.
+     */
     public static function events(): JsonResponse
     {
         $rows = DB::table('dcs_calendar_events as e')
@@ -149,6 +155,9 @@ class CalendarHelper
         ];
     }
 
+    /**
+     * Validate and create a new custom calendar category; returns 429 on rate limit or 422 on duplicate name.
+     */
     public static function storeCategory(Request $request): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -190,6 +199,9 @@ class CalendarHelper
         return response()->json(self::categoryRows()->firstWhere('id', $id));
     }
 
+    /**
+     * Update an existing calendar category's color and optional name, logging the admin change.
+     */
     public static function updateCategory(Request $request, int $id): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -233,6 +245,9 @@ class CalendarHelper
         return response()->json(self::categoryRows()->firstWhere('id', $id));
     }
 
+    /**
+     * Validate and create a calendar event; returns the formatted event with HTTP 201.
+     */
     public static function storeEvent(Request $request): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -261,6 +276,9 @@ class CalendarHelper
         return response()->json(self::eventById($id), 201);
     }
 
+    /**
+     * Validate and update an existing calendar event by ID; aborts 404 if not found.
+     */
     public static function updateEvent(Request $request, int $id): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -292,6 +310,9 @@ class CalendarHelper
         return response()->json(self::eventById($id));
     }
 
+    /**
+     * Delete a calendar event by ID and log the admin change; aborts 404 if missing.
+     */
     public static function destroyEvent(int $id): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -314,6 +335,9 @@ class CalendarHelper
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * Delete an unused calendar category by ID; returns 422 if any events still reference it.
+     */
     public static function destroyCategory(int $id): JsonResponse
     {
         RegisterQueryHelper::assertFullDcsUser('settings');
@@ -339,6 +363,9 @@ class CalendarHelper
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * Validate and normalize calendar event request fields (HH:MM times, end_time >= start_time).
+     */
     private static function validatedEvent(Request $request): array
     {
         $data = $request->validate([
@@ -362,6 +389,11 @@ class CalendarHelper
         return $data;
     }
 
+    /**
+     * Query all calendar categories formatted for API responses.
+     *
+     * @return \Illuminate\Support\Collection<int, array{id: int, name: string, color: string, is_system: bool}>
+     */
     private static function categoryRows()
     {
         return DB::table('dcs_calendar_categories')
@@ -392,6 +424,9 @@ class CalendarHelper
             ?: self::CUSTOM_COLORS[0];
     }
 
+    /**
+     * Fetch a single calendar event with its category metadata and format it for JSON output.
+     */
     private static function eventById(int $id): array
     {
         $row = DB::table('dcs_calendar_events as e')
@@ -412,6 +447,9 @@ class CalendarHelper
         return $row ? self::formatEvent($row) : [];
     }
 
+    /**
+     * Normalize a raw joined calendar event row into the frontend payload shape.
+     */
     private static function formatEvent(object $row): array
     {
         return [

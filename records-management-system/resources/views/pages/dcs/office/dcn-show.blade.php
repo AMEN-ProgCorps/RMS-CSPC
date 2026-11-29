@@ -79,7 +79,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="ofi-page" @if(!($canPrint ?? false)) wire:poll.1s @endif>
+<div class="ofi-page">
     <div class="ofi-inner">
         <div class="ofi-show-toolbar">
             <a href="{{ ($isIntakeReviewer ?? false) ? route('dcs', absolute: false) : route('dcs.office.dcn.index', absolute: false) }}" class="reg-btn reg-btn-cancel">
@@ -118,16 +118,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
-        @if(session('success'))
-            <div class="ofi-alert ok">{{ session('success') }}</div>
-        @endif
 
         @if(($canEdit ?? false) && ($editReason ?? '') !== '')
             <div class="ofi-alert err ofi-correction-alert" role="status">
                 <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
                 <div class="ofi-alert-body">
                     <strong>RFIU asked for corrections</strong>
-                    <span>{{ $editReason }}</span>
+                    <span>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($editReason) !!}</span>
                 </div>
             </div>
         @endif
@@ -202,6 +199,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <div class="ofi-show-value is-multiline">{{ $dcn->brief_purpose ?: '—' }}</div>
                         </div>
                     </div>
+
+                    @php $dcnReviewLink = \App\Helpers\OfficeIntakeHelper::intakeReviewLink('dcn', (int) $dcn->id); @endphp
+                    @if($dcnReviewLink !== '')
+                    <div class="ofi-dcn-box-section">
+                        <div class="reg-field">
+                            <label>Document link for review</label>
+                            <div class="ofi-show-value">
+                                <a href="{{ $dcnReviewLink }}" target="_blank" rel="noopener noreferrer" style="color:#0d2a7a;font-weight:600;text-decoration:underline;word-break:break-all;">
+                                    <i class="fa-solid fa-arrow-up-right-from-square" style="margin-right:5px;font-size:0.8em;"></i>{{ $dcnReviewLink }}
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                    @endif
 
                     <div class="ofi-dcn-box-section">
                         <div class="reg-field">

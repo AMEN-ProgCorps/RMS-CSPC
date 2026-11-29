@@ -39,6 +39,7 @@
         @endphp
         <div
             class="drt-modal"
+            wire:key="drt-modal-{{ $leadRequestId }}"
             wire:keydown.escape.window="closeRevision"
             role="dialog"
             aria-modal="true"
@@ -51,17 +52,56 @@
                 actionDate: @js(($actionDate ?? '') ?: now('Asia/Manila')->format('Y-m-d')),
                 requestId: @js($leadRequestId),
                 oldRequestIds: @js($oldRequestIds),
+                stateBucket() {
+                    window.__drtModalState = window.__drtModalState || {};
+                    const k = String(this.requestId || 0);
+                    if (!window.__drtModalState[k]) {
+                        window.__drtModalState[k] = {
+                            filter: 'all',
+                            selected: [],
+                            actionDate: this.actionDate,
+                        };
+                    }
+                    return window.__drtModalState[k];
+                },
+                persistState() {
+                    const b = this.stateBucket();
+                    b.filter = this.filter;
+                    b.selected = [...this.selected];
+                    b.actionDate = this.actionDate;
+                },
+                clearPersistedState() {
+                    if (window.__drtModalState) {
+                        delete window.__drtModalState[String(this.requestId || 0)];
+                    }
+                },
+                init() {
+                    const b = this.stateBucket();
+                    this.filter = b.filter || 'all';
+                    this.selected = Array.isArray(b.selected) ? [...b.selected] : [];
+                    if (b.actionDate) this.actionDate = b.actionDate;
+                    this.$nextTick(() => {
+                        this.version++;
+                    });
+                },
                 setFilter(f) {
                     this.filter = f;
                     this.selected = [];
+                    this.persistState();
+                    this.version++;
                 },
                 syncAfterMorph(sig) {
                     if (this.lastSig !== sig) {
                         this.lastSig = sig;
                         this.$nextTick(() => {
+                            const b = this.stateBucket();
+                            if (this.selected.length === 0 && Array.isArray(b.selected) && b.selected.length > 0) {
+                                this.selected = [...b.selected];
+                            }
                             this.version++;
                             const validIds = new Set(this.visibleSelectableIds());
                             this.selected = this.selected.filter(id => validIds.has(id));
+                            this.persistState();
                         });
                     }
                 },
@@ -116,13 +156,14 @@
                 },
                 selectedDistIds() {
                     void this.version;
-                    if (this.filter === 'retrieved') return [];
+                    const sel = this.selected;
+                    if (!sel.length || this.filter === 'retrieved') return [];
                     const tbody = this.$refs.tbody;
                     if (!tbody) return [];
                     const ids = [];
                     tbody.querySelectorAll('tr[data-office-id]').forEach(tr => {
                         const id = parseInt(tr.dataset.officeId, 10);
-                        if (this.selected.includes(id) && this.rowMatches(tr) && tr.dataset.distributed !== '1') {
+                        if (sel.includes(id) && this.rowMatches(tr) && tr.dataset.distributed !== '1') {
                             ids.push(id);
                         }
                     });
@@ -130,21 +171,24 @@
                 },
                 selectedRetIds() {
                     void this.version;
-                    if (this.filter === 'retrieved') return [];
+                    const sel = this.selected;
+                    if (!sel.length || this.filter === 'retrieved') return [];
                     const tbody = this.$refs.tbody;
                     if (!tbody) return [];
                     const ids = [];
                     tbody.querySelectorAll('tr[data-office-id]').forEach(tr => {
                         const id = parseInt(tr.dataset.officeId, 10);
-                        if (this.selected.includes(id) && this.rowMatches(tr) && tr.dataset.oldCopy === 'pending') {
+                        if (sel.includes(id) && this.rowMatches(tr) && tr.dataset.oldCopy === 'pending') {
                             ids.push(id);
                         }
                     });
                     return ids;
                 },
                 allVisibleSelected() {
+                    void this.version;
+                    const sel = this.selected;
                     const ids = this.visibleSelectableIds();
-                    return ids.length > 0 && ids.every(id => this.selected.includes(id));
+                    return ids.length > 0 && ids.every(id => sel.includes(id));
                 },
                 toggleAllVisible() {
                     const ids = this.visibleSelectableIds();
@@ -153,36 +197,50 @@
                     } else {
                         this.selected = Array.from(new Set([...this.selected, ...ids]));
                     }
+                    this.persistState();
+                    this.version++;
                 },
                 toggleOne(id) {
-                    const idx = this.selected.indexOf(id);
-                    if (idx >= 0) this.selected.splice(idx, 1);
-                    else this.selected.push(id);
+                    if (this.selected.includes(id)) {
+                        this.selected = this.selected.filter(x => x !== id);
+                    } else {
+                        this.selected = [...this.selected, id];
+                    }
+                    this.persistState();
+                    this.version++;
                 },
                 submitDistBatch() {
                     const ids = this.selectedDistIds();
                     if (ids.length === 0) return;
                     this.selected = this.selected.filter(id => !ids.includes(id));
+                    this.persistState();
+                    this.version++;
                     $wire.markDistributedBatch(this.requestId, ids, this.actionDate);
                 },
                 submitRetBatch() {
                     const ids = this.selectedRetIds();
                     if (ids.length === 0) return;
                     this.selected = this.selected.filter(id => !ids.includes(id));
+                    this.persistState();
+                    this.version++;
                     $wire.markRetrievedBatch(this.requestId, this.oldRequestIds, ids, this.actionDate);
                 },
                 markOneDistributed(officeId) {
                     this.selected = this.selected.filter(id => id !== officeId);
+                    this.persistState();
+                    this.version++;
                     $wire.markDistributedBatch(this.requestId, [officeId], this.actionDate);
                 },
                 markOneRetrieved(officeId, reqIds) {
                     this.selected = this.selected.filter(id => id !== officeId);
+                    this.persistState();
+                    this.version++;
                     $wire.markRetrievedBatch(this.requestId, reqIds, [officeId], this.actionDate);
                 }
             }"
             x-effect="requestId = @js($leadRequestId); oldRequestIds = @js($oldRequestIds); syncAfterMorph(@js($leadRequestId . ':' . $openDist . ':' . $openRecv . ':' . $oldRet));"
         >
-            <div class="drt-modal-backdrop" wire:click="closeRevision" aria-hidden="true"></div>
+            <div class="drt-modal-backdrop" @click="clearPersistedState()" wire:click="closeRevision" aria-hidden="true"></div>
             <div class="drt-modal-dialog drt-modal-wide drt-modal-fixed">
                 <header class="drt-modal-hdr">
                     <div class="drt-modal-hdr-left">
@@ -196,7 +254,7 @@
                         </div>
                         <p>{{ $open['doc_title'] !== '' ? $open['doc_title'] : 'Untitled' }}</p>
                     </div>
-                    <button type="button" class="drt-modal-close-btn" wire:click="closeRevision" aria-label="Close modal">
+                    <button type="button" class="drt-modal-close-btn" @click="clearPersistedState()" wire:click="closeRevision" aria-label="Close modal">
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                     </button>
                 </header>

@@ -125,6 +125,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public array $sigReviewers = [['name' => '']];
     /** @var list<array{position: string, name: string}> */
     public array $sigApprovals = [['position' => '', 'name' => '']];
+    public string $sigClusterCode = '';
+    public string $sigOfficeId = '';
 
     /**
      * Sets the active sig history tab.
@@ -157,6 +159,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigEditingId = null;
         $this->sigEditingDateRange = '';
         $this->sigHistoryTab = 'all';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
         $this->loadSignatoryTemplateFields();
     }
 
@@ -178,8 +182,66 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigSubTypeId = '';
         $this->sigSubTypeIds = [];
         $this->sigCollegeId = '';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
         $this->syncSigDocTypeKindFromCatalog();
         $this->loadSignatoryTemplateFields();
+    }
+
+    /**
+     * Lifecycle hook executed after updating the sig cluster code.
+     */
+    public function updatedSigClusterCode(): void
+    {
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode) ?? '';
+        // Always reset office when cluster changes to prevent mismatched cluster/office pairs.
+        $this->sigOfficeId = '';
+    }
+
+    /**
+     * Lifecycle hook executed after updating the sig office id.
+     */
+    public function updatedSigOfficeId(): void
+    {
+        $oid = (int) $this->sigOfficeId;
+        if ($oid > 0) {
+            $officeCluster = OfficeIntakeHelper::resolveOfficeClusterCode($oid);
+            if ($officeCluster !== null && $this->sigClusterCode === '') {
+                $this->sigClusterCode = $officeCluster;
+            }
+        }
+    }
+
+    private function resolvedSigClusterCode(): ?string
+    {
+        return OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode);
+    }
+
+    private function resolvedSigOfficeId(): ?int
+    {
+        $id = (int) $this->sigOfficeId;
+
+        return $id > 0 ? $id : null;
+    }
+
+    /**
+     * Fast single-roundtrip scope sync triggered in the background by Alpine after
+     * client-side instant dropdown updates (Document Type → Sub-type → Cluster → Office).
+     *
+     * @param  list<string|int>  $subIds
+     */
+    public function syncSigScopeLive(string $parentId, array $subIds, string $clusterCode, string $officeId): void
+    {
+        $this->sigParentTypeId = trim($parentId);
+        $cleanSubs = array_values(array_unique(array_filter(
+            array_map(fn ($v) => (string) (int) $v, $subIds),
+            fn ($v) => (int) $v > 0
+        )));
+        $this->sigSubTypeIds = $cleanSubs;
+        $this->sigSubTypeId = count($cleanSubs) === 1 ? $cleanSubs[0] : '';
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($clusterCode) ?? '';
+        $this->sigOfficeId = (int) $officeId > 0 ? (string) (int) $officeId : '';
+        $this->syncSigDocTypeKindFromCatalog();
     }
 
     /**
@@ -303,70 +365,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function loadSignatoryTemplateFields(): void
     {
-        if ($this->sigEffectiveFrom === '') {
-            $this->sigEffectiveFrom = now()->toDateString();
-        }
-
-        // Editor shows only this exact scope — not parent/kind inheritance
-        // (inheritance still applies in office intake when this scope is empty).
-        $docTypeId = $this->resolvedSigDocTypeId();
-        $collegeId = $this->resolvedSigCollegeId();
-        $payload = OfficeIntakeHelper::signatoryTemplate(
-            $this->sigFormKind,
-            $this->sigDocTypeKind,
-            $docTypeId,
-            null,
-            false,
-            false,
-            $collegeId
-        ) ?? [];
-        // Exact college scope: ignore All-campuses fallback while editing a specific college.
-        if ($collegeId && $collegeId > 0) {
-            $hitCollege = (int) data_get($payload, '_meta.college_id', 0);
-            if ($hitCollege !== $collegeId) {
-                $payload = [];
-            }
-        } elseif ($this->sigScopeNeedsCollege()) {
-            // All campuses editor: only show NULL-college rows.
-            $hitCollege = (int) data_get($payload, '_meta.college_id', 0);
-            if ($hitCollege > 0) {
-                $payload = [];
-            }
-        }
-
-        $meta = is_array($payload['_meta'] ?? null) ? $payload['_meta'] : [];
-        $this->sigEffectiveUntil = ! empty($meta['effective_until']) ? (string) $meta['effective_until'] : '';
-        if (! empty($meta['effective_from'])) {
-            $this->sigEffectiveFrom = (string) $meta['effective_from'];
-        }
-
-        $this->sigPreparedByName = (string) ($payload['prepared_by_name'] ?? '');
-        $this->sigPreparedByDesignation = (string) ($payload['prepared_by_designation'] ?? '');
-        $this->sigReviewedByName = (string) ($payload['reviewed_by_name'] ?? '');
-        $this->sigReviewedByDesignation = (string) ($payload['reviewed_by_designation'] ?? '');
-        $this->sigApprovedByName = (string) ($payload['approved_by_name'] ?? '');
-        $this->sigApprovedByDesignation = (string) ($payload['approved_by_designation'] ?? '');
-
-        $reviewers = [];
-        foreach ((array) ($payload['reviewers'] ?? []) as $row) {
-            $name = trim((string) (is_array($row) ? ($row['name'] ?? '') : $row));
-            if ($name !== '') {
-                $reviewers[] = ['name' => $name];
-            }
-        }
-        $this->sigReviewers = $reviewers !== [] ? $reviewers : [['name' => '']];
-
-        $approvals = [];
-        foreach ((array) ($payload['approvals'] ?? []) as $row) {
-            if (! is_array($row)) {
-                continue;
-            }
-            $approvals[] = [
-                'position' => trim((string) ($row['position'] ?? '')),
-                'name' => trim((string) ($row['name'] ?? '')),
-            ];
-        }
-        $this->sigApprovals = $approvals !== [] ? $approvals : [['position' => '', 'name' => '']];
+        // Start with clean, empty dates and signatory fields when selecting a scope.
+        // Existing active/historical sets are shown in Recent Signatories (click Edit to load one).
+        $this->sigEffectiveFrom = '';
+        $this->sigEffectiveUntil = '';
+        $this->sigPreparedByName = '';
+        $this->sigPreparedByDesignation = '';
+        $this->sigReviewedByName = '';
+        $this->sigReviewedByDesignation = '';
+        $this->sigApprovedByName = '';
+        $this->sigApprovedByDesignation = '';
+        $this->sigReviewers = [['name' => '']];
+        $this->sigApprovals = [['position' => '', 'name' => '']];
     }
 
     /**
@@ -421,8 +431,53 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->sigEditingId = null;
         $this->sigEditingDateRange = '';
-        $this->sigEffectiveFrom = now()->toDateString();
+        $this->sigEffectiveFrom = '';
         $this->sigEffectiveUntil = '';
+
+        // Preserve names if the user already typed new/edited signatories before clicking "Add new timeline".
+        $docTypeId = $this->resolvedSigDocTypeId();
+        $collegeId = $this->resolvedSigCollegeId();
+        $saved = $docTypeId
+            ? (OfficeIntakeHelper::signatoryTemplate(
+                $this->sigFormKind,
+                $this->sigDocTypeKind,
+                $docTypeId,
+                null,
+                false,
+                false,
+                $collegeId,
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
+            ) ?? [])
+            : [];
+
+        $hasUserTypedChanges = false;
+        if ($this->sigFormKind === 'drf') {
+            $curRev = trim($this->sigReviewedByName);
+            $curRevDesig = trim($this->sigReviewedByDesignation);
+            $curApp = trim($this->sigApprovedByName);
+            $curAppDesig = trim($this->sigApprovedByDesignation);
+            $hasAny = $curRev !== '' || $curRevDesig !== '' || $curApp !== '' || $curAppDesig !== '';
+            $matchesSaved = $curRev === trim((string) ($saved['reviewed_by_name'] ?? ''))
+                && $curRevDesig === trim((string) ($saved['reviewed_by_designation'] ?? ''))
+                && $curApp === trim((string) ($saved['approved_by_name'] ?? ''))
+                && $curAppDesig === trim((string) ($saved['approved_by_designation'] ?? ''));
+            $hasUserTypedChanges = $hasAny && ! $matchesSaved;
+        } else {
+            $curRev = collect($this->sigReviewers)->map(fn ($r) => trim((string) ($r['name'] ?? '')))->filter()->values()->all();
+            $curApp = collect($this->sigApprovals)->map(fn ($r) => [trim((string) ($r['position'] ?? '')), trim((string) ($r['name'] ?? ''))])->filter(fn ($r) => $r[0] !== '' || $r[1] !== '')->values()->all();
+            $savedRev = collect((array) ($saved['reviewers'] ?? []))->map(fn ($r) => trim((string) (is_array($r) ? ($r['name'] ?? '') : $r)))->filter()->values()->all();
+            $savedApp = collect((array) ($saved['approvals'] ?? []))->map(fn ($r) => [trim((string) ($r['position'] ?? '')), trim((string) ($r['name'] ?? ''))])->filter(fn ($r) => $r[0] !== '' || $r[1] !== '')->values()->all();
+            $hasAny = $curRev !== [] || $curApp !== [];
+            $hasUserTypedChanges = $hasAny && ($curRev !== $savedRev || $curApp !== $savedApp);
+        }
+
+        if ($hasUserTypedChanges) {
+            $this->flashToast('Kept your entered signatory names — pick From & Until dates for this new timeline.', 'info');
+
+            return;
+        }
+
         $this->sigPreparedByName = '';
         $this->sigPreparedByDesignation = '';
         $this->sigReviewedByName = '';
@@ -506,6 +561,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
         $this->sigApprovals = $approvals !== [] ? $approvals : [['position' => '', 'name' => '']];
 
+        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode((string) ($row->cluster_code ?? '')) ?? '';
+        $this->sigOfficeId = ! empty($row->office_id) ? (string) ((int) $row->office_id) : '';
         $this->sigEditingId = $id;
         $this->sigEditingDateRange = OfficeIntakeHelper::formatSignatoryDateRange($fromRaw, $untilRaw);
     }
@@ -519,6 +576,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->sigEditingId = null;
         $this->sigEditingDateRange = '';
+        $this->sigClusterCode = '';
+        $this->sigOfficeId = '';
         $this->loadSignatoryTemplateFields();
     }
 
@@ -529,6 +588,60 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function confirmReplaceSignatoryAssignment(): void
     {
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        if (trim($this->sigClusterCode) === '') {
+            $this->fail('Select a cluster for this signatory timeline.');
+
+            return;
+        }
+        if (trim($this->sigEffectiveFrom) === '') {
+            $this->fail('Select a From date for this signatory timeline.');
+
+            return;
+        }
+        try {
+            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
+            );
+        } catch (\InvalidArgumentException $e) {
+            $this->fail($e->getMessage());
+
+            return;
+        }
+        $docTypeId = $this->resolvedSigDocTypeId();
+        if ($docTypeId) {
+            $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                $this->sigFormKind,
+                $docTypeId,
+                trim($this->sigEffectiveFrom),
+                null,
+                $this->resolvedSigCollegeId(),
+                null,
+                true,
+                $scopePair['cluster_code'],
+                $scopePair['office_id']
+            );
+            if ($conflict !== null) {
+                $this->fail($conflict);
+
+                return;
+            }
+        }
+        if ($this->sigFormKind === 'drf') {
+            if (trim($this->sigReviewedByName) === '' && trim($this->sigApprovedByName) === '') {
+                $this->fail('Enter at least one signatory name (Reviewed by or Approved by) before saving.');
+
+                return;
+            }
+        } else {
+            $hasRev = collect($this->sigReviewers)->contains(fn ($r) => trim((string) ($r['name'] ?? '')) !== '');
+            $hasApr = collect($this->sigApprovals)->contains(fn ($r) => trim((string) ($r['position'] ?? '')) !== '' || trim((string) ($r['name'] ?? '')) !== '');
+            if (! $hasRev && ! $hasApr) {
+                $this->fail('Enter at least one reviewer or approver before saving.');
+
+                return;
+            }
+        }
         $this->resetValidation();
         $this->editingId = null;
         $this->parentId = null;
@@ -555,6 +668,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'approved_by_name' => trim($this->sigApprovedByName),
                 'approved_by_designation' => trim($this->sigApprovedByDesignation),
             ];
+            if ($payload['reviewed_by_name'] === '' && $payload['approved_by_name'] === '') {
+                $this->fail('Enter at least one signatory name (Reviewed by or Approved by) before saving.');
+
+                return;
+            }
         } else {
             $payload = [
                 'reviewers' => collect($this->sigReviewers)
@@ -571,6 +689,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     ->values()
                     ->all(),
             ];
+            if ($payload['reviewers'] === [] && $payload['approvals'] === []) {
+                $this->fail('Enter at least one reviewer or approver before saving.');
+
+                return;
+            }
         }
 
         try {
@@ -580,13 +703,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                 return;
             }
-            if ($this->sigScopeNeedsCollege() && (int) $this->sigCollegeId < 1) {
-                $this->fail('Select a college for Syllabi / TOS signatories.');
+            $from = trim($this->sigEffectiveFrom);
+            if ($from === '') {
+                $this->fail('Select a From date for this signatory timeline.');
 
                 return;
             }
+            if (trim($this->sigClusterCode) === '') {
+                $this->fail('Select a cluster for this signatory timeline.');
+
+                return;
+            }
+            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                $this->resolvedSigClusterCode(),
+                $this->resolvedSigOfficeId()
+            );
+            $clusterCode = $scopePair['cluster_code'];
+            $officeId = $scopePair['office_id'];
+
             $this->syncSigDocTypeKindFromCatalog();
-            $from = trim($this->sigEffectiveFrom) !== '' ? trim($this->sigEffectiveFrom) : now()->toDateString();
             $until = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
             if ($this->sigEditingId !== null) {
                 OfficeIntakeHelper::updateSignatoryTemplate(
@@ -598,11 +733,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $docTypeId,
                     $from,
                     $until,
-                    $this->resolvedSigCollegeId()
+                    $this->resolvedSigCollegeId(),
+                    $clusterCode,
+                    $officeId
                 );
                 $this->sigEditingId = null;
                 $this->sigEditingDateRange = '';
                 $this->flashToast('Signatory timeline updated.', 'success');
+                $this->dispatch('sig-clean');
                 $this->loadSignatoryTemplateFields();
 
                 return;
@@ -625,6 +763,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                     return;
                 }
+                // Pre-check all selected sub-types for timeline conflicts before saving any.
+                foreach ($targetSubIds as $subId) {
+                    $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                        ? ((int) $this->sigCollegeId ?: null)
+                        : null;
+                    $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                        $this->sigFormKind,
+                        $subId,
+                        $from,
+                        $until,
+                        $subCollegeId,
+                        null,
+                        $until === null,
+                        $clusterCode,
+                        $officeId
+                    );
+                    if ($conflict !== null) {
+                        $this->fail($conflict);
+
+                        return;
+                    }
+                }
                 foreach ($targetSubIds as $subId) {
                     $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
                         ? ((int) $this->sigCollegeId ?: null)
@@ -637,7 +797,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         $subId,
                         $from,
                         $until,
-                        $subCollegeId
+                        $subCollegeId,
+                        $clusterCode,
+                        $officeId
                     );
                 }
                 $savedCount = count($targetSubIds);
@@ -656,10 +818,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $docTypeId,
                     $from,
                     $until,
-                    $this->resolvedSigCollegeId()
+                    $this->resolvedSigCollegeId(),
+                    $clusterCode,
+                    $officeId
                 );
                 $this->flashToast('Signatory assignment saved for this scope and date window.', 'success');
             }
+            $this->dispatch('sig-clean');
             $this->loadSignatoryTemplateFields();
             if ($this->modalKind === 'signatory:replace') {
                 $this->closeModal();
@@ -3665,7 +3830,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $modalLite = $this->modalKind !== '';
         $needsFaculties = ! $modalLite || in_array($this->modalKind, ['faculty', 'facultiesBulk', 'faculty:delete', 'facultiesSelected:delete', 'importFaculties'], true);
         $needsOriginators = ! $modalLite || in_array($this->modalKind, ['originator', 'importOriginators'], true);
-        $needsSignatories = ! $modalLite;
+        $needsSignatories = ! $modalLite || str_starts_with($this->modalKind, 'signatory:');
         $needsCourses = true;
 
         $docTypeParentsQ = DB::table('dcs_doc_types')->whereNull('parent_id')->orderBy('doc_type_name');
@@ -3820,24 +3985,103 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $signatoryAssignmentGroups = [];
         $sigHasActiveAssignment = false;
         $sigInheritanceHint = '';
+        $sigTimelineConflict = null;
+        $sigClusterOptions = collect();
+        $sigOfficeOptions = collect();
+        $sigAllOfficeOptions = collect();
         if ($needsSignatories) {
+            $liveCluster = $this->resolvedSigClusterCode();
+            $liveOffice = $this->resolvedSigOfficeId();
+            $sigClusterOptions = OfficeIntakeHelper::signatoryClusterOptions();
+            $sigAllOfficeOptions = OfficeIntakeHelper::signatoryOfficeOptions(null);
+            $sigOfficeOptions = $liveCluster !== null
+                ? $sigAllOfficeOptions->filter(fn ($o) => OfficeIntakeHelper::normalizeClusterCode((string) ($o->cluster ?? '')) === $liveCluster)->values()
+                : $sigAllOfficeOptions;
             $sigHistoryTabs = OfficeIntakeHelper::signatoryHistoryDocTypeTabs($this->sigFormKind, $docTypeParents);
             $signatoryAssignmentGroups = OfficeIntakeHelper::groupedSignatoryAssignments(
                 $this->sigFormKind,
-                $this->sigHistoryTab !== '' ? $this->sigHistoryTab : 'all'
+                'all'
             );
             $sigHasActiveAssignment = OfficeIntakeHelper::hasActiveSignatoryAssignment(
                 $this->sigFormKind,
                 $this->sigDocTypeKind,
                 $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId()
+                $this->resolvedSigCollegeId(),
+                $liveCluster,
+                $liveOffice
             );
             $sigInheritanceHint = OfficeIntakeHelper::signatoryInheritanceHint(
                 $this->sigFormKind,
                 $this->sigDocTypeKind,
                 $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId()
+                $this->resolvedSigCollegeId(),
+                $liveCluster,
+                $liveOffice
             );
+
+            // Live timeline conflict check once the user selects a From date.
+            $liveFrom = trim($this->sigEffectiveFrom);
+            $liveUntil = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
+            $allowReplace = $this->sigEditingId === null && $liveUntil === null;
+            $parentIdInt = (int) $this->sigParentTypeId;
+            $parentSubs = ($parentIdInt > 0 && isset($docTypeSubs[(string) $parentIdInt]))
+                ? $docTypeSubs[(string) $parentIdInt]
+                : collect();
+
+            if ($liveFrom !== '') {
+                if ($this->sigEditingId !== null) {
+                    $editDocTypeId = $this->resolvedSigDocTypeId();
+                    if ($editDocTypeId) {
+                        $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                            $this->sigFormKind,
+                            $editDocTypeId,
+                            $liveFrom,
+                            $liveUntil,
+                            $this->resolvedSigCollegeId(),
+                            $this->sigEditingId,
+                            false,
+                            $liveCluster,
+                            $liveOffice
+                        );
+                    }
+                } elseif ($parentSubs->isNotEmpty()) {
+                    $liveSubIds = array_values(array_unique(array_filter(
+                        array_map('intval', $this->sigSubTypeIds),
+                        fn ($id) => $id > 0
+                    )));
+                    foreach ($liveSubIds as $subId) {
+                        $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                            ? ((int) $this->sigCollegeId ?: null)
+                            : null;
+                        $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                            $this->sigFormKind,
+                            $subId,
+                            $liveFrom,
+                            $liveUntil,
+                            $subCollegeId,
+                            null,
+                            $allowReplace,
+                            $liveCluster,
+                            $liveOffice
+                        );
+                        if ($sigTimelineConflict !== null) {
+                            break;
+                        }
+                    }
+                } elseif ($parentIdInt > 0) {
+                    $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                        $this->sigFormKind,
+                        $parentIdInt,
+                        $liveFrom,
+                        $liveUntil,
+                        $this->resolvedSigCollegeId(),
+                        null,
+                        $allowReplace,
+                        $liveCluster,
+                        $liveOffice
+                    );
+                }
+            }
         }
 
         return [
@@ -3878,6 +4122,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'sigCollegeOptions' => $colleges,
             'sigHasActiveAssignment' => $sigHasActiveAssignment,
             'sigInheritanceHint' => $sigInheritanceHint,
+            'sigTimelineConflict' => $sigTimelineConflict,
+            'sigClusterOptions' => $sigClusterOptions,
+            'sigOfficeOptions' => $sigOfficeOptions,
+            'sigAllOfficeOptions' => $sigAllOfficeOptions,
         ];
     }
 
@@ -3974,8 +4222,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         sigLeaveModalOpen: false,
         sigLeaveTarget: null,
         sigLeaveBypass: false,
+        sigDirty: false,
         isEditingSignatory() {
-            return this.tab === 'signatories' && Number($wire.sigEditingId || 0) > 0;
+            if (this.tab !== 'signatories') return false;
+            if (Number($wire.sigEditingId || 0) > 0) return true;
+            return Boolean(this.sigDirty && String($wire.sigParentTypeId || '').trim() !== '');
         },
         init() {
             const legacySyllabi = {
@@ -4000,6 +4251,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             document.documentElement.removeAttribute('data-dcs-settings-boot-tab');
             document.documentElement.removeAttribute('data-dcs-settings-boot-section');
             if (this.tab === 'signatories') $wire.loadSignatoryTemplateFields();
+
+            window.addEventListener('sig-clean', () => {
+                this.sigDirty = false;
+            });
 
             window.addEventListener('beforeunload', (e) => {
                 if (!this.sigLeaveBypass && this.isEditingSignatory()) {
@@ -4041,11 +4296,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             this.sigLeaveTarget = null;
             if (!target) return;
             if (target.kind === 'tab') {
+                this.sigDirty = false;
                 await $wire.cancelSignatoryEdit();
                 this.tab = target.value;
                 sessionStorage.setItem('settingsActiveTab', target.value);
                 if (target.value === 'signatories') $wire.loadSignatoryTemplateFields();
             } else if (target.kind === 'url') {
+                this.sigDirty = false;
                 this.sigLeaveBypass = true;
                 window.location.href = target.value;
             }
@@ -4202,9 +4459,145 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @else
             @php
                 $today = now()->toDateString();
+                $sigSubsByParentMap = [];
+                foreach (($docTypeSubs ?? collect()) as $pidKey => $subCollection) {
+                    $sigSubsByParentMap[(string) $pidKey] = $subCollection->map(fn ($s) => [
+                        'id' => (string) $s->id,
+                        'name' => (string) $s->doc_type_name,
+                    ])->values()->all();
+                }
+                $sigClustersList = ($sigClusterOptions ?? collect())->map(function ($cl) {
+                    $code = strtoupper(trim((string) ($cl->cluster_code ?? '')));
+                    $name = trim((string) ($cl->cluster_name ?? ''));
+                    $head = trim((string) ($cl->cluster_head ?? ''));
+                    $label = $name . ($head !== '' && strcasecmp($head, $name) !== 0 ? ' (' . $head . ')' : '');
+                    return ['code' => $code, 'name' => $name, 'label' => $label];
+                })->values()->all();
+                $sigAllOfficesList = ($sigAllOfficeOptions ?? collect())->map(fn ($o) => [
+                    'id' => (string) $o->id,
+                    'name' => (string) $o->office_name,
+                    'cluster' => OfficeIntakeHelper::normalizeClusterCode((string) ($o->cluster ?? '')) ?? '',
+                ])->values()->all();
             @endphp
             <div class="sig-layout">
-                <div class="sig-editor">
+                <div
+                    class="sig-editor"
+                    wire:key="sig-editor-{{ $sigFormKind }}-{{ $sigEditingId ?? 'new' }}"
+                    x-data="{
+                        editing: @js($sigEditingId !== null),
+                        parentId: @js((string) $sigParentTypeId),
+                        subIds: @js(array_values(array_map('strval', $sigSubTypeIds))),
+                        subIdSingle: @js((string) $sigSubTypeId),
+                        clusterCode: @js((string) $sigClusterCode),
+                        officeId: @js((string) $sigOfficeId),
+                        subsByParent: @js($sigSubsByParentMap),
+                        clusters: @js($sigClustersList),
+                        allOffices: @js($sigAllOfficesList),
+                        subOpen: false,
+                        currentSubs() {
+                            return this.subsByParent[this.parentId] || [];
+                        },
+                        hasSubs() {
+                            return this.currentSubs().length > 0;
+                        },
+                        scopeReady() {
+                            if (!this.parentId) return false;
+                            if (!this.hasSubs()) return true;
+                            return this.editing ? this.subIdSingle !== '' : this.subIds.length > 0;
+                        },
+                        filteredOffices() {
+                            if (!this.clusterCode) return [];
+                            return this.allOffices.filter(o => !o.cluster || o.cluster === this.clusterCode);
+                        },
+                        allSubsPicked() {
+                            const subs = this.currentSubs();
+                            return subs.length > 0 && subs.every(s => this.subIds.includes(s.id));
+                        },
+                        subTriggerLabel() {
+                            const n = this.subIds.length;
+                            if (n === 0) return 'Select sub-types…';
+                            if (n === 1) {
+                                const hit = this.currentSubs().find(s => s.id === this.subIds[0]);
+                                return hit ? hit.name : '1 sub-type selected';
+                            }
+                            if (this.allSubsPicked()) return 'All sub-types (' + n + ')';
+                            return n + ' sub-types selected';
+                        },
+                        onParentChange(val) {
+                            this.parentId = String(val || '');
+                            this.subIds = [];
+                            this.subIdSingle = '';
+                            this.clusterCode = '';
+                            this.officeId = '';
+                            this.subOpen = false;
+                            $wire.set('sigParentTypeId', this.parentId, false);
+                            $wire.set('sigSubTypeIds', [], false);
+                            $wire.set('sigSubTypeId', '', false);
+                            $wire.set('sigClusterCode', '', false);
+                            $wire.set('sigOfficeId', '', false);
+                        },
+                        toggleSub(id) {
+                            id = String(id);
+                            if (this.subIds.includes(id)) {
+                                this.subIds = this.subIds.filter(x => x !== id);
+                            } else {
+                                this.subIds = [...this.subIds, id];
+                            }
+                            this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
+                            if (!this.scopeReady()) {
+                                this.clusterCode = '';
+                                this.officeId = '';
+                            }
+                            $wire.set('sigSubTypeIds', this.subIds, false);
+                            $wire.set('sigSubTypeId', this.subIdSingle, false);
+                            if (this.clusterCode) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            }
+                        },
+                        toggleAllSubs() {
+                            const subs = this.currentSubs();
+                            this.subIds = this.allSubsPicked() ? [] : subs.map(s => s.id);
+                            this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
+                            if (!this.scopeReady()) {
+                                this.clusterCode = '';
+                                this.officeId = '';
+                            }
+                            $wire.set('sigSubTypeIds', this.subIds, false);
+                            $wire.set('sigSubTypeId', this.subIdSingle, false);
+                            if (this.clusterCode) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            }
+                        },
+                        onClusterChange(val) {
+                            this.clusterCode = String(val || '');
+                            this.officeId = '';
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, '');
+                        },
+                        onOfficeChange(val) {
+                            this.officeId = String(val || '');
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, this.officeId);
+                        },
+                        scopeHint() {
+                            if (!this.scopeReady()) {
+                                return 'Select a document type' + (this.hasSubs() ? ' and sub-type' : '') + ' above to see which offices will use these signatories.';
+                            }
+                            if (!this.clusterCode) {
+                                return 'Select a cluster above — all offices under that cluster will share these signatories (or pick a specific office override).';
+                            }
+                            const cl = this.clusters.find(c => c.code === this.clusterCode);
+                            const clName = cl ? cl.name : this.clusterCode;
+                            const clPhrase = /cluster/i.test(clName) ? clName : (clName + ' cluster');
+                            if (this.officeId) {
+                                const off = this.allOffices.find(o => o.id === this.officeId);
+                                const offName = off ? off.name : 'the selected office';
+                                return 'These signatories apply only to ' + offName + ' (overrides the ' + clPhrase + ' default for this timeline).';
+                            }
+                            return 'These signatories are for the ' + clPhrase + ' — all offices under ' + clName + ' will see and use these signatories.';
+                        }
+                    }"
+                >
                     <div class="sig-section">
                         <div class="sig-section-head">
                             <span class="sig-section-num">1</span>
@@ -4223,8 +4616,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">Document type <span class="st-optional">catalog</span></label>
-                                <select class="st-input" wire:model.live="sigParentTypeId">
-                                    <option value="" disabled {{ $sigParentTypeId === '' ? 'selected' : '' }}>Select document type…</option>
+                                <select class="st-input" x-model="parentId" @change="onParentChange($event.target.value)">
+                                    <option value="" disabled>Select document type…</option>
                                     @foreach($sigParentOptions as $type)
                                         <option value="{{ $type->id }}">{{ $type->doc_type_name }}</option>
                                     @endforeach
@@ -4232,124 +4625,81 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </div>
                             <div class="st-field sig-field">
                                 @if($sigEditingId !== null)
-                                    <label class="st-label">Sub-type @if(($sigSubOptions ?? collect())->count())<span class="st-optional">editing</span>@else<span class="st-optional">none</span>@endif</label>
-                                    <select class="st-input" wire:model.live="sigSubTypeId" @disabled($sigParentTypeId === '' || ($sigSubOptions ?? collect())->count() < 1)>
-                                        <option value="">{{ ($sigSubOptions ?? collect())->count() ? 'Select sub-type…' : 'No sub-types' }}</option>
-                                        @foreach($sigSubOptions as $sub)
-                                            <option value="{{ $sub->id }}">{{ $sub->doc_type_name }}</option>
-                                        @endforeach
+                                    <label class="st-label">Sub-type <span class="st-optional" x-text="hasSubs() ? 'editing' : 'none'"></span></label>
+                                    <select
+                                        class="st-input"
+                                        x-model="subIdSingle"
+                                        @change="$wire.set('sigSubTypeId', subIdSingle, false); $wire.set('sigSubTypeIds', subIdSingle ? [subIdSingle] : [], false);"
+                                        :disabled="!parentId || !hasSubs()"
+                                    >
+                                        <option value="" x-text="hasSubs() ? 'Select sub-type…' : 'No sub-types'"></option>
+                                        <template x-for="sub in currentSubs()" :key="sub.id">
+                                            <option :value="sub.id" x-text="sub.name"></option>
+                                        </template>
                                     </select>
-                                @elseif(($sigSubOptions ?? collect())->count() > 0)
-                                    @php
-                                        $allSubIdsStr = ($sigSubOptions ?? collect())->pluck('id')->map(fn ($id) => (string) $id)->all();
-                                        $selectedSubStr = array_values(array_map('strval', $sigSubTypeIds));
-                                        $subNamesMap = ($sigSubOptions ?? collect())
-                                            ->mapWithKeys(fn ($s) => [(string) $s->id => (string) $s->doc_type_name])
-                                            ->all();
-                                        $syllabiSubIds = ($sigSubOptions ?? collect())
-                                            ->filter(fn ($s) => OfficeIntakeHelper::isOfficeDrfSyllabiLike((int) $s->id))
-                                            ->pluck('id')
-                                            ->map(fn ($id) => (string) $id)
-                                            ->values()
-                                            ->all();
-                                    @endphp
-                                    <label class="st-label">Sub-type <span class="st-optional">multi-select</span></label>
+                                @else
+                                    <label class="st-label">Sub-type <span class="st-optional" x-text="hasSubs() ? 'multi-select' : 'none'"></span></label>
                                     <div
                                         class="sig-sub-dd"
-                                        wire:key="sig-sub-dd-{{ $sigParentTypeId }}"
-                                        x-data="{
-                                            open: false,
-                                            selected: @js($selectedSubStr),
-                                            allIds: @js($allSubIdsStr),
-                                            names: @js($subNamesMap),
-                                            syllabiIds: @js($syllabiSubIds),
-                                            needsCollege(list) {
-                                                return list.some(id => this.syllabiIds.includes(String(id)));
-                                            },
-                                            allPicked() {
-                                                return this.allIds.length > 0 && this.allIds.every(id => this.selected.includes(id));
-                                            },
-                                            label() {
-                                                const n = this.selected.length;
-                                                if (n === 0) return 'Select sub-types…';
-                                                if (n === 1) return this.names[this.selected[0]] || '1 sub-type selected';
-                                                if (this.allPicked()) return 'All sub-types (' + n + ')';
-                                                return n + ' sub-types selected';
-                                            },
-                                            syncToWire(prevHadCollege) {
-                                                const nowNeedsCollege = this.needsCollege(this.selected);
-                                                $wire.set('sigSubTypeIds', this.selected, false);
-                                                if (nowNeedsCollege !== prevHadCollege) {
-                                                    $wire.syncSigSubTypeSelection(this.selected);
-                                                }
-                                            },
-                                            toggleOne(id) {
-                                                id = String(id);
-                                                const prevHadCollege = this.needsCollege(this.selected);
-                                                if (this.selected.includes(id)) {
-                                                    this.selected = this.selected.filter(x => x !== id);
-                                                } else {
-                                                    this.selected = [...this.selected, id];
-                                                }
-                                                this.syncToWire(prevHadCollege);
-                                            },
-                                            toggleAll() {
-                                                const prevHadCollege = this.needsCollege(this.selected);
-                                                this.selected = this.allPicked() ? [] : [...this.allIds];
-                                                this.syncToWire(prevHadCollege);
-                                            }
-                                        }"
-                                        @click.outside="open = false"
-                                        @keydown.escape.window="open = false"
+                                        x-show="hasSubs()"
+                                        x-cloak
+                                        @click.outside="subOpen = false"
+                                        @keydown.escape.window="subOpen = false"
                                     >
                                         <button
                                             type="button"
                                             class="st-input sig-sub-dd-trigger"
-                                            :class="{ 'is-open': open, 'is-placeholder': selected.length === 0 }"
-                                            @click="open = !open"
+                                            :class="{ 'is-open': subOpen, 'is-placeholder': subIds.length === 0 }"
+                                            @click="subOpen = !subOpen"
                                             aria-haspopup="listbox"
-                                            :aria-expanded="open ? 'true' : 'false'"
+                                            :aria-expanded="subOpen ? 'true' : 'false'"
                                         >
-                                            <span class="sig-sub-dd-label" x-text="label()"></span>
+                                            <span class="sig-sub-dd-label" x-text="subTriggerLabel()"></span>
                                             <i class="fa-solid fa-chevron-down sig-sub-dd-caret" aria-hidden="true"></i>
                                         </button>
-                                        <div class="sig-sub-dd-menu" x-show="open" x-cloak role="listbox" aria-multiselectable="true">
+                                        <div class="sig-sub-dd-menu" x-show="subOpen" x-cloak role="listbox" aria-multiselectable="true">
                                             <div class="sig-sub-dd-top">
-                                                <span><span x-text="selected.length"></span> of {{ count($allSubIdsStr) }} selected</span>
-                                                <button type="button" class="sig-sub-toggle-all" @click="toggleAll()" x-text="allPicked() ? 'Clear all' : 'Select all'"></button>
+                                                <span><span x-text="subIds.length"></span> of <span x-text="currentSubs().length"></span> selected</span>
+                                                <button type="button" class="sig-sub-toggle-all" @click="toggleAllSubs()" x-text="allSubsPicked() ? 'Clear all' : 'Select all'"></button>
                                             </div>
                                             <div class="sig-sub-dd-list">
-                                                @foreach($sigSubOptions as $sub)
+                                                <template x-for="sub in currentSubs()" :key="sub.id">
                                                     <label class="sig-sub-dd-item">
-                                                        <input type="checkbox" :checked="selected.includes('{{ $sub->id }}')" @change="toggleOne('{{ $sub->id }}')">
-                                                        <span>{{ $sub->doc_type_name }}</span>
+                                                        <input type="checkbox" :checked="subIds.includes(sub.id)" @change="toggleSub(sub.id)">
+                                                        <span x-text="sub.name"></span>
                                                     </label>
-                                                @endforeach
+                                                </template>
                                             </div>
                                         </div>
                                     </div>
-                                @else
-                                    <label class="st-label">Sub-type <span class="st-optional">none</span></label>
-                                    <select class="st-input" disabled>
-                                        <option value="">No sub-types</option>
-                                    </select>
-                                    @if($sigParentTypeId !== '')
-                                        <span class="sig-field-note">No sub-types — save against this document type.</span>
-                                    @endif
+                                    <div x-show="!hasSubs()">
+                                        <select class="st-input" disabled>
+                                            <option value="">No sub-types</option>
+                                        </select>
+                                        <span class="sig-field-note" x-show="parentId !== ''">No sub-types — save against this document type.</span>
+                                    </div>
                                 @endif
                             </div>
-                            @if($sigNeedsCollege ?? false)
-                                <div class="st-field sig-field">
-                                    <label class="st-label">College <span class="st-optional">required</span></label>
-                                    <select class="st-input" wire:model.live="sigCollegeId">
-                                        <option value="" disabled {{ $sigCollegeId === '' ? 'selected' : '' }}>Select college…</option>
-                                        @foreach(($sigCollegeOptions ?? collect()) as $college)
-                                            <option value="{{ $college->id }}">{{ $college->college_name }}</option>
-                                        @endforeach
-                                    </select>
-                                    <span class="sig-field-note">Syllabi and TOS/Rubrics signatories are per college (e.g. Buhi Campus vs CCS).</span>
-                                </div>
-                            @endif
+                            <div class="st-field sig-field">
+                                <label class="st-label">Cluster <span class="st-optional">required</span></label>
+                                <select class="st-input" x-model="clusterCode" @change="onClusterChange($event.target.value)" :disabled="!scopeReady()">
+                                    <option value="" disabled x-text="scopeReady() ? 'Select cluster…' : 'Select document type / sub-type first'"></option>
+                                    <template x-for="cl in clusters" :key="cl.code">
+                                        <option :value="cl.code" x-text="cl.label"></option>
+                                    </template>
+                                </select>
+                                <span class="sig-field-note" x-text="scopeReady() ? 'All offices under the selected cluster will share these signatories unless overridden by a specific office.' : ('Select a document type' + (hasSubs() ? ' and sub-type' : '') + ' before choosing a cluster.')"></span>
+                            </div>
+                            <div class="st-field sig-field">
+                                <label class="st-label">Office <span class="st-optional">optional</span></label>
+                                <select class="st-input" x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !clusterCode">
+                                    <option value="" x-text="!scopeReady() ? 'Select document type / sub-type first' : (!clusterCode ? 'Select a cluster first' : 'All offices in this cluster')"></option>
+                                    <template x-for="off in filteredOffices()" :key="off.id">
+                                        <option :value="off.id" x-text="off.name"></option>
+                                    </template>
+                                </select>
+                                <span class="sig-field-note">Optional: pick a specific office only if it uses a different reviewer than the rest of its cluster.</span>
+                            </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">From</label>
                                 <input class="st-input" type="date" wire:model.live="sigEffectiveFrom">
@@ -4362,12 +4712,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
 
-                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigParentTypeId }}-{{ $sigSubTypeId }}-{{ $sigCollegeId }}">
+                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigParentTypeId }}-{{ $sigSubTypeId }}-{{ $sigCollegeId }}-{{ $sigClusterCode }}-{{ $sigOfficeId }}" @input="sigDirty = true">
                         <div class="sig-section-head">
                             <span class="sig-section-num">2</span>
                             <div>
                                 <h3 class="sig-section-title">Signatories</h3>
-                                <p class="sig-section-hint">{{ $sigFormKind === 'drf' ? 'Reviewed and approved by (Prepared by is filled in by Office Intake)' : 'Reviewers and approvals for DCN' }}</p>
+                                <p class="sig-section-hint" x-text="scopeHint()"></p>
                             </div>
                         </div>
 
@@ -4440,12 +4790,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <div class="sig-actions">
                         @if($sigParentTypeId === '')
                             <p class="sig-actions-hint">Select a Document type from the catalog to assign signatories.</p>
-                        @elseif(($sigNeedsCollege ?? false) && $sigCollegeId === '')
-                            <p class="sig-actions-hint">Select a college to assign Syllabi / TOS signatories for that campus.</p>
+                        @elseif($sigClusterCode === '' && $sigEditingId === null)
+                            <p class="sig-actions-hint">Select a Cluster above to assign signatories for that cluster (or a specific office inside it).</p>
                         @elseif($sigEditingId !== null)
-                            <div class="sig-replace-banner sig-edit-banner" role="status">
-                                <strong>Editing signatory timeline ({{ $sigEditingDateRange }})</strong>
-                                <span>Fix any typos in names, designations, or effective dates above, then click <em>Update timeline</em>.</span>
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
+                                @endif
+                                <div class="sig-replace-banner sig-edit-banner" role="status">
+                                    <strong>Editing signatory timeline ({{ $sigEditingDateRange }})</strong>
+                                    <span>Fix any typos in names, designations, or effective dates above, then click <em>Update timeline</em>.</span>
+                                </div>
                             </div>
                             <div class="sig-actions-row">
                                 <button type="button" class="btn-secondary" wire:click="cancelSignatoryEdit">
@@ -4460,16 +4818,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @php
                                 $isBoundedTimeline = trim((string) $sigEffectiveUntil) !== '';
                             @endphp
-                            <div class="sig-replace-banner" role="status">
-                                <strong>Active assignment exists for this exact scope</strong>
-                                @if($isBoundedTimeline)
-                                    <span>You set an <strong>Until</strong> date — clicking <em>Save timeline</em> will add this date-range signatory set alongside the current active set (for matching DRF dates).</span>
-                                @else
-                                    <span>Click <em>Add new timeline</em> to add a separate date range (From &amp; Until), or save with Until blank to replace the current active set.</span>
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
                                 @endif
+                                <div class="sig-replace-banner" role="status">
+                                    <strong>Active assignment exists for this exact scope</strong>
+                                    @if($isBoundedTimeline)
+                                        <span>You set an <strong>Until</strong> date — clicking <em>Save timeline</em> will add this date-range signatory set alongside the current active set (for matching DRF dates).</span>
+                                    @else
+                                        <span>Click <em>Add new timeline</em> to add a separate date range (From &amp; Until), or save with Until blank to replace the current active set.</span>
+                                    @endif
+                                </div>
                             </div>
                             <div class="sig-actions-row">
-                                <button type="button" class="btn-secondary" wire:click="beginNewSignatoryAssignment">
+                                <button type="button" class="btn-secondary sig-btn-new-timeline" wire:click="beginNewSignatoryAssignment">
                                     <i class="fa-solid fa-plus"></i> Add new timeline
                                 </button>
                                 @if($isBoundedTimeline)
@@ -4485,48 +4851,74 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 @endif
                             </div>
                         @else
-                            @if(! empty($sigInheritanceHint))
-                                <div class="sig-replace-banner sig-inherit-banner" role="status">
-                                    <strong>Inherited in office intake</strong>
-                                    <span>{{ $sigInheritanceHint }}</span>
-                                </div>
-                            @else
-                                <p class="sig-actions-hint">No active assignment for this scope yet. Fill the names and save.</p>
-                            @endif
-                            <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled">
-                                <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Save assignment</span>
-                                <span wire:loading wire:target="saveSignatoryTemplate">Saving…</span>
-                            </button>
+                            <div class="sig-banners-grid">
+                                @if(! empty($sigTimelineConflict))
+                                    <div class="sig-replace-banner sig-conflict-banner" role="alert">
+                                        <strong><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Timeline conflict</strong>
+                                        <span>{{ $sigTimelineConflict }}</span>
+                                    </div>
+                                @endif
+                                @if(! empty($sigInheritanceHint))
+                                    <div class="sig-replace-banner sig-inherit-banner" role="status">
+                                        <strong>Inherited in office intake</strong>
+                                        <span>{{ $sigInheritanceHint }}</span>
+                                    </div>
+                                @elseif(empty($sigTimelineConflict))
+                                    <p class="sig-actions-hint">No active assignment for this scope yet. Pick a From date, fill the names, and save.</p>
+                                @endif
+                            </div>
+                            <div class="sig-actions-row">
+                                <button type="button" class="btn-primary" wire:click="saveSignatoryTemplate" wire:loading.attr="disabled">
+                                    <span wire:loading.remove wire:target="saveSignatoryTemplate"><i class="fa-solid fa-floppy-disk"></i> Save assignment</span>
+                                    <span wire:loading wire:target="saveSignatoryTemplate">Saving…</span>
+                                </button>
+                            </div>
                         @endif
                     </div>
                 </div>
 
-                <aside class="sig-history" aria-label="Recent signatories">
+                <aside
+                    class="sig-history"
+                    aria-label="Recent signatories"
+                    wire:key="sig-history-{{ $sigFormKind }}"
+                    x-data="{
+                        histTab: @js($sigHistoryTab !== '' ? $sigHistoryTab : 'all'),
+                        tabs: @js($sigHistoryTabs ?? []),
+                        activeTabObj() {
+                            return this.tabs.find(t => t.key === this.histTab) || this.tabs[0] || { key: 'all', label: 'All', count: 0 };
+                        },
+                        selectHistTab(key) {
+                            this.histTab = key;
+                            $wire.set('sigHistoryTab', key, false);
+                        }
+                    }"
+                >
                     <div class="sig-history-head">
                         <h3 class="sig-section-title">Recent signatories</h3>
-                        @php
-                            $activeHistTab = collect($sigHistoryTabs ?? [])->firstWhere('key', $sigHistoryTab)
-                                ?? collect($sigHistoryTabs ?? [])->first();
-                        @endphp
-                        <span class="sig-history-count">{{ (int) ($activeHistTab['count'] ?? 0) }}</span>
+                        <span class="sig-history-count" x-text="activeTabObj().count"></span>
                     </div>
                     <div class="sig-history-tabs" role="tablist" aria-label="Document types">
                         @foreach(($sigHistoryTabs ?? []) as $tab)
                             <button
                                 type="button"
                                 role="tab"
-                                class="sig-history-tab {{ $sigHistoryTab === $tab['key'] ? 'is-active' : '' }}"
-                                aria-selected="{{ $sigHistoryTab === $tab['key'] ? 'true' : 'false' }}"
-                                wire:click="setSigHistoryTab('{{ $tab['key'] }}')"
+                                class="sig-history-tab"
+                                :class="{ 'is-active': histTab === @js($tab['key']) }"
+                                :aria-selected="(histTab === @js($tab['key'])).toString()"
+                                @click="selectHistTab(@js($tab['key']))"
                             >
                                 {{ $tab['label'] }} <span>{{ (int) $tab['count'] }}</span>
                             </button>
                         @endforeach
                     </div>
-                    <p class="sig-history-sub">Showing {{ strtoupper($sigFormKind) }} · {{ $activeHistTab['label'] ?? 'All' }}. Click <strong>Edit</strong> on any signatory period to fix typos or update dates.</p>
+                    <p class="sig-history-sub">Showing {{ strtoupper($sigFormKind) }} · <span x-text="activeTabObj().label"></span>. Click <strong>Edit</strong> on any signatory period to fix typos or update dates.</p>
                     <div class="sig-history-list">
                         @forelse($signatoryAssignmentGroups as $parentGroup)
-                            <div class="sig-history-parent" wire:key="sig-p-{{ $parentGroup['key'] }}">
+                            <div
+                                class="sig-history-parent"
+                                wire:key="sig-p-{{ $parentGroup['key'] }}"
+                                x-show="histTab === 'all' || histTab === @js($parentGroup['key'])"
+                            >
                                 <div class="sig-history-group-parent">
                                     {{ $parentGroup['label'] }}
                                 </div>
@@ -4606,8 +4998,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <article class="sig-history-item {{ $active ? 'is-active' : 'is-scheduled' }} {{ $isBeingEdited ? 'is-editing' : '' }}" wire:key="sig-hist-{{ $row->id }}">
                                                     <div class="sig-history-top">
                                                         <div class="sig-history-title-wrap">
-                                                            <span class="sig-history-k">{{ $active ? 'Current period' : 'Upcoming period' }}</span>
                                                             <strong class="sig-history-type">{{ $dateRange }}</strong>
+                                                            <span class="sig-history-meta-inline">{{ $formLabel }} · {{ $kindLabel }}</span>
                                                         </div>
                                                         <div class="sig-history-top-actions">
                                                             @if($active)
@@ -4626,11 +5018,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                             </button>
                                                         </div>
                                                     </div>
-                                                    <div class="sig-history-meta">
-                                                        <span>{{ $formLabel }}</span>
-                                                        <span aria-hidden="true">·</span>
-                                                        <span>{{ $kindLabel }} documents</span>
-                                                    </div>
                                                     <ul class="sig-history-detail">
                                                         @forelse($detailRows as $d)
                                                             <li>
@@ -4641,35 +5028,54 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                                 @endif
                                                             </li>
                                                         @empty
-                                                            <li><span class="sig-history-detail-name">{{ $peoplePreview }}</span></li>
+                                                            <li class="sig-history-empty-row">No signatories assigned</li>
                                                         @endforelse
                                                     </ul>
                                                 </article>
                                             @else
-                                                <details class="sig-history-item is-timeline is-compact {{ $isBeingEdited ? 'is-editing' : '' }}" wire:key="sig-hist-{{ $row->id }}" @if($isBeingEdited) open @endif>
-                                                    <summary class="sig-history-summary">
+                                                <article
+                                                    class="sig-history-item is-timeline is-compact {{ $isBeingEdited ? 'is-editing' : '' }}"
+                                                    wire:key="sig-hist-{{ $row->id }}"
+                                                    x-data="{ open: @js($isBeingEdited) }"
+                                                    :class="{ 'is-open': open }"
+                                                >
+                                                    <div class="sig-history-summary">
                                                         <div class="sig-history-summary-top">
-                                                            <span class="sig-history-summary-main">
-                                                                <span class="sig-pill is-timeline"><i class="fa-regular fa-clock" aria-hidden="true"></i> Signatories of period</span>
-                                                                <span class="sig-history-summary-dates">{{ $dateRange }}</span>
-                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                class="sig-history-summary-toggle"
+                                                                @click="open = !open"
+                                                                :aria-expanded="open.toString()"
+                                                            >
+                                                                <span class="sig-history-summary-main">
+                                                                    <span class="sig-pill is-timeline"><i class="fa-regular fa-clock" aria-hidden="true"></i> Signatories of period</span>
+                                                                    <span class="sig-history-summary-dates">{{ $dateRange }}</span>
+                                                                </span>
+                                                            </button>
                                                             <span class="sig-history-summary-actions">
                                                                 <button
                                                                     type="button"
                                                                     class="sig-history-edit-btn {{ $isBeingEdited ? 'is-active' : '' }}"
-                                                                    onclick="event.preventDefault(); event.stopPropagation();"
                                                                     wire:click="editSignatoryTemplate({{ $row->id }})"
                                                                     title="Edit signatories or dates for this period"
                                                                 >
                                                                     <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
                                                                     <span>{{ $isBeingEdited ? 'Editing' : 'Edit' }}</span>
                                                                 </button>
-                                                                <i class="fa-solid fa-chevron-down sig-history-chevron" aria-hidden="true"></i>
+                                                                <button
+                                                                    type="button"
+                                                                    class="sig-history-chevron-btn"
+                                                                    @click="open = !open"
+                                                                    :aria-expanded="open.toString()"
+                                                                    aria-label="Toggle signatory details"
+                                                                >
+                                                                    <i class="fa-solid fa-chevron-down sig-history-chevron" :style="open ? 'transform:rotate(180deg)' : ''" aria-hidden="true"></i>
+                                                                </button>
                                                             </span>
                                                         </div>
-                                                        <span class="sig-history-summary-people">{{ $peoplePreview }}</span>
-                                                    </summary>
-                                                    <div class="sig-history-compact-body">
+                                                        <span class="sig-history-summary-people" @click="open = !open">{{ $peoplePreview }}</span>
+                                                    </div>
+                                                    <div class="sig-history-compact-body" x-show="open" @if(!$isBeingEdited) style="display:none;" @endif>
                                                         <div class="sig-history-meta">
                                                             <span>{{ $formLabel }}</span>
                                                             <span aria-hidden="true">·</span>
@@ -4691,7 +5097,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                             @endforelse
                                                         </ul>
                                                     </div>
-                                                </details>
+                                                </article>
                                             @endif
                                         @endforeach
                                     </div>

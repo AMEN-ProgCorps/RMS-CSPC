@@ -366,7 +366,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="rpt-page" wire:poll.4s.visible>
+<div class="rpt-page" @if(empty($openCard)) wire:poll.4s.visible @endif>
     <header class="rpt-hdr">
         <div class="rpt-hdr-copy">
             <div class="rpt-crumb">Document Control System / Monitoring /<span> Distribution &amp; Retrieval</span></div>

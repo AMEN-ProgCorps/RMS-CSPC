@@ -111,7 +111,7 @@ new class extends Component {
     }
 }; ?>
 
-<div wire:poll.4s.visible>
+<div @if(empty($openDrtCard)) wire:poll.4s.visible @endif>
     @include('pages.dcs.partials.admin-dashboard.distribution-retrieval', [
         'dashDistRet' => $dashDistRet,
     ])

@@ -313,7 +313,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @endphp
                         @include('pages.dcs.office.partials.drf-syllabi-context', [
                             'syllabiContextVisible' => $syllabiContextVisible,
-                            'allowBatchMode' => ! ($isRecurring ?? false) && (($fromDcnId ?? 0) < 1),
+                            'allowBatchMode' => ($fromDcnId ?? 0) < 1,
                             'oldSyllabiMode' => old('syllabiMode', 'single'),
                             'oldCourseType' => old('courseType', ''),
                             'oldCollegeId' => old('collegeId', ''),

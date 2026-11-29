@@ -3237,7 +3237,12 @@ class OfficeIntakeHelper
                 $data,
                 $officeIds,
                 $userId,
-                $now
+                $now,
+                $previousDocNo,
+                $previousTitle,
+                $previousOriginator,
+                $previousMasterlistId,
+                $previousRequestId
             ) {
                 $row = [
                     'drf_no' => null,
@@ -3259,6 +3264,21 @@ class OfficeIntakeHelper
                 self::applyOfficeDrfSyllabiColumns($row, $batchSyllabiCtx);
                 if (Schema::hasColumn('dcs_office_intake_drf', 'originator_name')) {
                     $row['originator_name'] = $combinedOriginator !== '' ? $combinedOriginator : null;
+                }
+                if ($previousDocNo !== '' && Schema::hasColumn('dcs_office_intake_drf', 'previous_document_no')) {
+                    $row['previous_document_no'] = $previousDocNo;
+                }
+                if ($previousTitle !== '' && Schema::hasColumn('dcs_office_intake_drf', 'previous_document_title')) {
+                    $row['previous_document_title'] = $previousTitle;
+                }
+                if ($previousOriginator !== '' && Schema::hasColumn('dcs_office_intake_drf', 'previous_originator')) {
+                    $row['previous_originator'] = $previousOriginator;
+                }
+                if ($previousMasterlistId > 0 && Schema::hasColumn('dcs_office_intake_drf', 'previous_masterlist_id')) {
+                    $row['previous_masterlist_id'] = $previousMasterlistId;
+                }
+                if ($previousRequestId > 0 && Schema::hasColumn('dcs_office_intake_drf', 'previous_request_id')) {
+                    $row['previous_request_id'] = $previousRequestId;
                 }
                 foreach ([
                     'prepared_by_designation' => 'preparedByDesignation',
@@ -3296,14 +3316,14 @@ class OfficeIntakeHelper
             $notifyOffice = RegisterQueryHelper::rfioNotificationOfficeCode();
             $submitter = RegisterQueryHelper::currentUserDisplayName();
             RegisterPersistHelper::logAdminChange(
-                'Created office DRF #' . $drfId . ' (batch of ' . $batchCount . '): ' . $summaryTitle
+                ($isRecurring ? 'Created recurring office DRF #' : 'Created office DRF #') . $drfId . ' (batch of ' . $batchCount . '): ' . $summaryTitle
             );
             \App\Services\DcsAuditService::log(
                 'office.drf.create',
                 'review_intake',
                 null,
                 null,
-                ['drf_id' => $drfId, 'title' => $summaryTitle, 'batch' => true, 'course_count' => $batchCount]
+                ['drf_id' => $drfId, 'title' => $summaryTitle, 'batch' => true, 'recurring' => $isRecurring, 'course_count' => $batchCount]
             );
             DcsNotificationService::notifyOfficeDrfSubmitted(
                 $notifyOffice,
@@ -3530,6 +3550,7 @@ class OfficeIntakeHelper
                     'id' => 0,
                     'doc_title' => $itemTitle,
                     'drf_date' => $request->input('drfDate') ?: null,
+                    'previous_document_no' => trim((string) $request->input('documentNo', '')),
                     'originator_name' => RegisterPersistHelper::joinedOriginatorNames($bItem['originatorName'] ?? ''),
                     'doc_type_kind' => $request->input('docTypeKind'),
                     'description_reason' => trim((string) ($bItem['descriptionReason'] ?? '')),

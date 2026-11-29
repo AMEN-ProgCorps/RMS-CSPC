@@ -32,6 +32,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public string $rightId = '';
 
+    public string $pairSelection = '';
+
     public string $tab = 'masterlist';
 
     /**
@@ -71,14 +73,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if (($compare['left_id'] ?? null) && (string) $compare['left_id'] !== $this->leftId) {
             $this->leftId = (string) $compare['left_id'];
         }
+        if ($this->pairSelection !== 'custom') {
+            $this->pairSelection = !empty($compare['is_consecutive_pair'])
+                ? (string) ($compare['pair_key'] ?? ($this->leftId . ':' . $this->rightId))
+                : 'custom';
+        }
 
         $tabKeys = array_column($compare['tabs'], 'key');
         $activeTab = in_array($this->tab, $tabKeys, true) ? $this->tab : ($tabKeys[0] ?? $this->tab);
         $pair = $compare['pairs'][$activeTab] ?? null;
+        $isViewingDoc = $this->selectedDocNo !== '';
 
         return [
-            'docTypes' => RegisterQueryHelper::parentDocTypes(),
-            'list' => RegisterQueryHelper::reviewList($this->search, $this->docTypeId, $this->page, $this->pageSize()),
+            'docTypes' => $isViewingDoc ? [] : RegisterQueryHelper::parentDocTypes(),
+            'list' => $isViewingDoc
+                ? [
+                    'rows' => [],
+                    'total' => 0,
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $this->pageSize(),
+                    'filtered' => false,
+                ]
+                : RegisterQueryHelper::reviewList($this->search, $this->docTypeId, $this->page, $this->pageSize()),
             'compare' => $compare,
             'pair' => $pair,
             'activeTab' => $activeTab,
@@ -155,11 +172,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $this->selectedDocNo = $docNo;
-        $preview = RegisterQueryHelper::reviewCompare($docNo, null, null);
-        // Default to the tip consecutive pair (previous → latest).
-        $this->rightId = (string) ($preview['right_id'] ?? $preview['latest_id'] ?? '');
-        $this->leftId = (string) ($preview['left_id'] ?? '');
-        $this->tab = $preview['tabs'][0]['key'] ?? 'masterlist';
+        // Let with() resolve the default tip consecutive pair in a single query pass.
+        $this->leftId = '';
+        $this->rightId = '';
+        $this->pairSelection = '';
+        $this->tab = 'masterlist';
     }
 
     /**
@@ -171,7 +188,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->selectedDocNo = '';
         $this->leftId = '';
         $this->rightId = '';
+        $this->pairSelection = '';
         $this->tab = 'masterlist';
+    }
+
+    /**
+     * Lifecycle hook executed after updating the quick pair selection.
+     * @return void
+     */
+    public function updatedPairSelection(): void
+    {
+        if ($this->pairSelection === 'custom' || $this->pairSelection === '') {
+            return;
+        }
+        $this->selectPair($this->pairSelection);
+    }
+
+    /**
+     * Selects a document type filter pill.
+     */
+    public function setDocType(string $id): void
+    {
+        $this->docTypeId = $id;
+        $this->page = 1;
     }
 
     /**
@@ -213,6 +252,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if ($left === '' || $right === '' || $left === $right) {
             return;
         }
+        $this->pairSelection = $key;
         $this->leftId = $left;
         $this->rightId = $right;
     }
@@ -267,7 +307,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
         @if($selectedDocNo !== '')
             <div class="drr-header-actions">
-                <button type="button" class="drr-btn-ghost" wire:click="clearDocument">
+                <button type="button" class="drr-btn-ghost" wire:click="clearDocument" data-drr-stop-all="1">
                     <i class="fa-solid fa-arrow-left"></i> Back to documents
                 </button>
             </div>
@@ -280,31 +320,37 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             wire:target="selectDocument"
         >
             <div class="drr-adhoc-head">
-                <div>
-                    <h2 id="drrAdhocHeading" class="drr-adhoc-title">
-                        <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
-                        Quick compare
-                    </h2>
-                    <p class="drr-adhoc-desc">Drop any two PDFs to highlight changes — no registration needed.</p>
+                <div class="drr-adhoc-head-left">
+                    <span class="drr-adhoc-badge" aria-hidden="true">
+                        <i class="fa-solid fa-file-pdf"></i>
+                    </span>
+                    <div>
+                        <h2 id="drrAdhocHeading" class="drr-adhoc-title">Quick Compare</h2>
+                        <p class="drr-adhoc-desc">Drop any two PDFs to highlight differences side-by-side — no registration required.</p>
+                    </div>
                 </div>
             </div>
             <div class="drr-adhoc-fields">
                 <label class="drr-drop" id="drrAdhocLeftDrop" for="drrAdhocLeftFile">
                     <input type="file" id="drrAdhocLeftFile" class="drr-drop-input" accept="application/pdf,.pdf">
                     <span class="drr-drop-icon" aria-hidden="true"><i class="fa-solid fa-file-arrow-up"></i></span>
-                    <span class="drr-drop-label">Older / original</span>
-                    <span class="drr-drop-hint">Click or drop a PDF</span>
-                    <span class="drr-drop-name" id="drrAdhocLeftName">No file chosen</span>
+                    <div class="drr-drop-meta">
+                        <span class="drr-drop-label">Older / original</span>
+                        <span class="drr-drop-hint">Click or drop a PDF</span>
+                        <span class="drr-drop-name" id="drrAdhocLeftName">No file chosen</span>
+                    </div>
                 </label>
                 <div class="drr-adhoc-vs" aria-hidden="true">
-                    <i class="fa-solid fa-arrows-left-right"></i>
+                    <i class="fa-solid fa-arrow-right-arrow-left"></i>
                 </div>
                 <label class="drr-drop" id="drrAdhocRightDrop" for="drrAdhocRightFile">
                     <input type="file" id="drrAdhocRightFile" class="drr-drop-input" accept="application/pdf,.pdf">
                     <span class="drr-drop-icon" aria-hidden="true"><i class="fa-solid fa-file-arrow-up"></i></span>
-                    <span class="drr-drop-label">Newer / revised</span>
-                    <span class="drr-drop-hint">Click or drop a PDF</span>
-                    <span class="drr-drop-name" id="drrAdhocRightName">No file chosen</span>
+                    <div class="drr-drop-meta">
+                        <span class="drr-drop-label">Newer / revised</span>
+                        <span class="drr-drop-hint">Click or drop a PDF</span>
+                        <span class="drr-drop-name" id="drrAdhocRightName">No file chosen</span>
+                    </div>
                 </label>
                 <button type="button" class="drr-btn-review drr-adhoc-run" id="drrAdhocRun" disabled>
                     <i class="fa-solid fa-code-compare" aria-hidden="true"></i> Compare files
@@ -319,29 +365,45 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         >
             <div class="drr-list-head">
                 <div>
-                    <h2 id="drrListHeading" class="drr-list-title">Registered documents</h2>
-                    <p class="drr-list-sub">A document is listed when it already has another revision with a file to compare. Open it, then pick any two revisions — or use a quick consecutive pair (e.g. Rev 0→1, 1→2).</p>
+                    <h2 id="drrListHeading" class="drr-list-title">Registered Documents</h2>
+                    <p class="drr-list-sub">Documents with at least two revisions available to compare. Open any document to pick revisions or switch consecutive pairs.</p>
                 </div>
-                @if(($list['total'] ?? 0) > 0)
-                    <span class="drr-count-pill">{{ $list['total'] }} {{ $list['total'] === 1 ? 'document' : 'documents' }}</span>
-                @endif
+                <span class="drr-count-pill">
+                    <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
+                    {{ $list['total'] ?? 0 }} {{ ($list['total'] ?? 0) === 1 ? 'document' : 'documents' }}
+                </span>
             </div>
 
-            <div class="drr-search-bar">
-                <div class="drr-search-wrapper">
-                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                    <input type="text" class="drr-search-input" wire:model.live.debounce.400ms="search"
-                        placeholder="Search by title, document no, or keywords..." autocomplete="off" aria-label="Search documents">
+            <div class="drr-toolbar">
+                <div class="drr-search-row">
+                    <div class="drr-search-wrapper">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="text" class="drr-search-input" wire:model.live.debounce.400ms="search"
+                            placeholder="Search by title, document no., or keywords..." autocomplete="off" aria-label="Search documents">
+                    </div>
+                    @if($search !== '' || $docTypeId !== 'all')
+                        <button type="button" class="drr-btn-clear" wire:click="clearFilters" title="Reset filters">
+                            <i class="fa-solid fa-xmark"></i> Clear
+                        </button>
+                    @endif
                 </div>
-                <select class="drr-filter-select" wire:model.live="docTypeId" aria-label="Document type">
-                    <option value="all">All Document Types</option>
-                    @foreach($docTypes as $type)
-                        <option value="{{ $type->id }}">{{ $type->doc_type_name }}</option>
-                    @endforeach
-                </select>
-                <button type="button" class="drr-btn-clear" wire:click="clearFilters" title="Reset filters">
-                    <i class="fa-solid fa-xmark"></i> Clear
-                </button>
+
+                @if(count($docTypes) > 0)
+                    <div class="drr-type-pills" role="tablist" aria-label="Filter by document type">
+                        <button
+                            type="button"
+                            class="drr-type-pill @if($docTypeId === 'all') is-active @endif"
+                            wire:click="setDocType('all')"
+                        >All</button>
+                        @foreach($docTypes as $type)
+                            <button
+                                type="button"
+                                class="drr-type-pill @if((string) $docTypeId === (string) $type->id) is-active @endif"
+                                wire:click="setDocType('{{ $type->id }}')"
+                            >{{ $type->doc_type_name }}</button>
+                        @endforeach
+                    </div>
+                @endif
             </div>
 
             <div class="drr-table-card">
@@ -349,12 +411,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <table class="drr-table">
                         <thead>
                             <tr>
-                                <th>Doc Type</th>
-                                <th>Title</th>
-                                <th>Document No.</th>
-                                <th>Latest rev</th>
-                                <th>Revisions</th>
-                                <th style="width:120px;">Review</th>
+                                <th style="width:140px;">Doc Type</th>
+                                <th>Document Title</th>
+                                <th style="width:190px;">Document No.</th>
+                                <th style="width:110px;">Latest Rev</th>
+                                <th style="width:105px;">Revisions</th>
+                                <th style="width:130px; text-align:right;">Action</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -366,8 +428,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <td class="drr-doc-title" title="{{ $doc['title'] }}">{{ $doc['title'] }}</td>
                                     <td class="drr-doc-no">{{ $doc['doc_no'] }}</td>
                                     <td><span class="drr-rev-pill">Rev {{ $doc['rev_no'] }}</span></td>
-                                    <td class="drr-rev-count">{{ $doc['rev_count'] }}</td>
-                                    <td>
+                                    <td class="drr-rev-count">{{ $doc['rev_count'] }} {{ (int) $doc['rev_count'] === 1 ? 'rev' : 'revs' }}</td>
+                                    <td class="drr-action-cell">
                                         <button
                                             type="button"
                                             class="drr-btn-review"
@@ -375,11 +437,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             wire:loading.attr="disabled"
                                             wire:target="selectDocument"
                                         >
-                                            <span wire:loading.remove.delay wire:target="selectDocument">
-                                                <i class="fa-solid fa-code-compare" aria-hidden="true"></i> Review
+                                            <span class="drr-btn-inner" wire:loading.remove.delay wire:target="selectDocument">
+                                                <i class="fa-solid fa-code-compare" aria-hidden="true"></i>
+                                                <span>Review</span>
                                             </span>
-                                            <span wire:loading.delay wire:target="selectDocument">
-                                                <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Opening…
+                                            <span class="drr-btn-inner" wire:loading.delay wire:target="selectDocument">
+                                                <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                                                <span>Opening…</span>
                                             </span>
                                         </button>
                                     </td>
@@ -453,69 +517,136 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @endif
 
-            <div class="drr-rev-bar">
+            @php
+                $isCustomPick = ($pairSelection === 'custom' || count($pairOptions) < 1);
+                $revLabelMap = [];
+                foreach ($revOptions as $opt) {
+                    $revLabelMap[(string) $opt['id']] = (string) $opt['label'];
+                }
+                $leftOptionLabel = isset($revLabelMap[(string) $leftId])
+                    ? $revLabelMap[(string) $leftId] . ' · left'
+                    : $olderLabel;
+                $rightOptionLabel = isset($revLabelMap[(string) $rightId])
+                    ? $revLabelMap[(string) $rightId] . ' · right'
+                    : $newerLabel;
+            @endphp
+            <div
+                class="drr-rev-bar"
+                x-data="{
+                    mode: @js($isCustomPick ? 'custom' : $pairSelection),
+                    leftId: @js((string) $leftId),
+                    rightId: @js((string) $rightId),
+                    labels: @js($revLabelMap),
+                    onPairChange(val) {
+                        this.mode = val;
+                        if (val === 'custom') {
+                            $wire.set('pairSelection', 'custom', false);
+                            return;
+                        }
+                        const parts = String(val).split(':');
+                        if (parts.length === 2) {
+                            this.leftId = parts[0];
+                            this.rightId = parts[1];
+                        }
+                        $wire.selectPair(val);
+                    },
+                    leftText() {
+                        return (this.labels[this.leftId] || @js($olderLabel)) + ' · left';
+                    },
+                    rightText() {
+                        return (this.labels[this.rightId] || @js($newerLabel)) + ' · right';
+                    }
+                }"
+            >
                 <label class="drr-rev-select">
                     Quick pair
                     <select
-                        wire:change="selectPair($event.target.value)"
+                        x-model="mode"
+                        x-on:change="onPairChange($event.target.value)"
+                        data-drr-pair-control="1"
                         @disabled(count($pairOptions) < 1)
                         aria-label="Quick consecutive pair"
                     >
-                        <option value="" @selected(! $isConsecutivePair)>Custom · pick sides →</option>
+                        <option value="custom">Custom · pick sides →</option>
                         @forelse($pairOptions as $po)
-                            <option value="{{ $po['key'] }}" @selected($isConsecutivePair && $pairKey === ($po['key'] ?? ''))>{{ $po['label'] }}</option>
+                            <option value="{{ $po['key'] }}">{{ $po['label'] }}</option>
                         @empty
-                            <option value="">No consecutive pairs</option>
+                            <option value="custom">No consecutive pairs</option>
                         @endforelse
                     </select>
                 </label>
 
-                <label class="drr-rev-select drr-rev-side">
-                    Older (left)
+                <div class="drr-rev-select drr-rev-side">
+                    <span>Older (left)</span>
                     <select
                         class="drr-side-select"
                         wire:model.live="leftId"
+                        data-drr-pair-control="1"
+                        x-show="mode === 'custom'"
+                        @if(!$isCustomPick) style="display:none;" @endif
                         @disabled(count($revOptions) < 2)
                         aria-label="Older revision on the left"
                     >
                         @forelse($revOptions as $opt)
-                            <option value="{{ $opt['id'] }}">
+                            <option value="{{ $opt['id'] }}" @selected((string) $opt['id'] === (string) $leftId)>
                                 {{ $opt['label'] }}{{ (string) $opt['id'] === (string) $leftId ? ' · left' : '' }}
                             </option>
                         @empty
                             <option value="">No revisions</option>
                         @endforelse
                     </select>
-                </label>
+                    <div
+                        class="drr-latest-value"
+                        aria-label="Older revision on the left"
+                        x-show="mode !== 'custom'"
+                        @if($isCustomPick) style="display:none;" @endif
+                        x-text="leftText()"
+                    >
+                        {{ $leftOptionLabel }}
+                    </div>
+                </div>
 
-                <div class="drr-pair-arrow" aria-hidden="true"><i class="fa-solid fa-arrow-right"></i></div>
+                <div class="drr-pair-arrow" aria-hidden="true">
+                    <i class="fa-solid fa-arrow-right" wire:loading.remove wire:target="selectPair,leftId,rightId"></i>
+                    <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="selectPair,leftId,rightId"></i>
+                </div>
 
-                <label class="drr-rev-select drr-rev-side">
-                    Newer (right)
+                <div class="drr-rev-select drr-rev-side">
+                    <span>Newer (right)</span>
                     <select
                         class="drr-side-select is-newer"
                         wire:model.live="rightId"
+                        data-drr-pair-control="1"
+                        x-show="mode === 'custom'"
+                        @if(!$isCustomPick) style="display:none;" @endif
                         @disabled(count($revOptions) < 2)
                         aria-label="Newer revision on the right"
                     >
                         @forelse($revOptions as $opt)
-                            <option value="{{ $opt['id'] }}">
+                            <option value="{{ $opt['id'] }}" @selected((string) $opt['id'] === (string) $rightId)>
                                 {{ $opt['label'] }}{{ (string) $opt['id'] === (string) $rightId ? ' · right' : '' }}
                             </option>
                         @empty
                             <option value="">No revisions</option>
                         @endforelse
                     </select>
-                </label>
-
-                @if($canCompare)
-                    <div class="drr-legend" data-drr-compare-legend="1" aria-label="Highlight legend">
-                        <span class="drr-legend-label">Legend:</span>
-                        <span class="drr-leg drr-leg-del"><i class="drr-leg-swatch is-del" aria-hidden="true"></i>Removed</span>
-                        <span class="drr-leg drr-leg-ins"><i class="drr-leg-swatch is-ins" aria-hidden="true"></i>Added</span>
-                        <span class="drr-leg drr-leg-chg"><i class="drr-leg-swatch is-chg" aria-hidden="true"></i>Changed</span>
+                    <div
+                        class="drr-latest-value is-newer"
+                        aria-label="Newer revision on the right"
+                        x-show="mode !== 'custom'"
+                        @if($isCustomPick) style="display:none;" @endif
+                        x-text="rightText()"
+                    >
+                        {{ $rightOptionLabel }}
                     </div>
-                @endif
+                </div>
+
+                <div class="drr-legend" data-drr-compare-legend="1" aria-label="Highlight legend">
+                    <span class="drr-legend-label">Legend:</span>
+                    <span class="drr-leg drr-leg-del"><i class="drr-leg-swatch is-del" aria-hidden="true"></i>Removed</span>
+                    <span class="drr-leg drr-leg-ins"><i class="drr-leg-swatch is-ins" aria-hidden="true"></i>Added</span>
+                    <span class="drr-leg drr-leg-chg"><i class="drr-leg-swatch is-chg" aria-hidden="true"></i>Changed</span>
+                </div>
             </div>
 
             @if(!$canView)
@@ -645,8 +776,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     <div class="drr-adhoc-modal" role="dialog" aria-modal="true" aria-labelledby="drrAdhocModalTitle">
         <div class="drr-adhoc-modal-head">
             <h3 id="drrAdhocModalTitle"><i class="fa-solid fa-code-compare"></i> Compare two files</h3>
-            <button type="button" class="drr-adhoc-modal-close" id="drrAdhocClose" aria-label="Close">
-                <i class="fa-solid fa-xmark"></i>
+            <button type="button" class="drr-adhoc-modal-close" id="drrAdhocClose" aria-label="Stop and close comparison">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                <span>Close</span>
             </button>
         </div>
         <div class="drr-adhoc-modal-body">

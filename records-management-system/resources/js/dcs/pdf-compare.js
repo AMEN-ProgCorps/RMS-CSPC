@@ -1639,15 +1639,18 @@ async function applyOcrToPages(pages, pageNumbers, sideMeta, setStatus, warnings
             || (!(row?.text) && !tokens.length)
         );
         if (needImageOcr) {
+            if (sideMeta?.signal?.aborted) return;
             try {
                 reportProgress(`OCR ${sideMeta.label}: re-reading page ${pageNo} from image…`);
                 const blob = await renderPageJpegBlob(doc, pageNo, 1600);
+                if (sideMeta?.signal?.aborted) return;
                 if (blob) {
                     const imageFile = new File([blob], `drr-page-${pageNo}.jpg`, { type: 'image/jpeg' });
                     const imgResults = await ocrPageBatch({
                         file: imageFile,
                         storagePath: '',
                         pages: [1],
+                        signal: sideMeta.signal || null,
                     });
                     const imgRow = imgResults[0] || null;
                     if (imgRow && (imgRow.ok !== false || (imgRow.words || []).length || imgRow.text)) {
@@ -1715,18 +1718,24 @@ async function applyOcrToPages(pages, pageNumbers, sideMeta, setStatus, warnings
             : `pages ${pageNos[0]}–${pageNos[pageNos.length - 1]}`;
         reportProgress(`OCR ${sideMeta.label}: ${label} (${done + 1}/${total})…`);
 
+        if (sideMeta?.signal?.aborted) return;
         let results = [];
         try {
             results = await ocrPageBatch({
                 file: sideMeta.file || null,
                 storagePath: sideMeta.storagePath || '',
                 pages: pageNos,
+                signal: sideMeta.signal || null,
             });
         } catch (err) {
+            if (err?.name === 'AbortError' || sideMeta?.signal?.aborted) {
+                return;
+            }
             results = pageNos.map((pageNo) => ({ page: pageNo, text: '', words: [], used_ocr: true, ok: false }));
         }
 
         for (const pageNo of pageNos) {
+            if (sideMeta?.signal?.aborted) return;
             const row = results.find((r) => Number(r.page) === pageNo) || null;
             await applyOcrRow(pageNo, row);
         }
@@ -1739,6 +1748,7 @@ async function applyOcrToPages(pages, pageNumbers, sideMeta, setStatus, warnings
 
     const workers = Array.from({ length: Math.min(OCR_CONCURRENCY, batches.length) }, async () => {
         while (cursor < batches.length) {
+            if (sideMeta?.signal?.aborted) return;
             const batch = batches[cursor];
             cursor += 1;
             await ocrBatch(batch);
@@ -1872,12 +1882,42 @@ function storagePathFromUrl(url) {
     }
 }
 
-async function ocrPageBatch({ file, storagePath, pages }, attempt = 0) {
+function createCompareAbortError() {
+    const err = new Error('Comparison cancelled.');
+    err.name = 'AbortError';
+    return err;
+}
+
+function waitAbortable(ms, signal) {
+    if (!signal) {
+        return new Promise((r) => setTimeout(r, ms));
+    }
+    if (signal.aborted) {
+        return Promise.reject(createCompareAbortError());
+    }
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            reject(createCompareAbortError());
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+async function ocrPageBatch({ file, storagePath, pages, signal = null }, attempt = 0) {
     if (!pages.length) return [];
+    if (signal?.aborted) throw createCompareAbortError();
 
     // Retries stay inside one queue slot so we never deadlock waiting on ourselves.
     return enqueueOcrRequest(async () => {
         for (let tryNo = attempt; tryNo <= 6; tryNo++) {
+            if (signal?.aborted) throw createCompareAbortError();
+
             const body = new FormData();
             pages.forEach((p) => body.append('pages[]', String(p)));
             if (file) {
@@ -1905,16 +1945,22 @@ async function ocrPageBatch({ file, storagePath, pages }, attempt = 0) {
                     body,
                     credentials: 'same-origin',
                     redirect: 'manual',
+                    signal: signal || undefined,
                 });
             } catch (err) {
+                if (err?.name === 'AbortError' || signal?.aborted) {
+                    throw createCompareAbortError();
+                }
                 if (tryNo < 6) {
-                    await new Promise((r) => setTimeout(r, 600 * (tryNo + 1)));
+                    await waitAbortable(600 * (tryNo + 1), signal);
                     continue;
                 }
                 const error = new Error(friendlyError(err, 'OCR request failed.'));
                 error.cause = err;
                 throw error;
             }
+
+            if (signal?.aborted) throw createCompareAbortError();
 
             if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
                 throw new Error(
@@ -1942,19 +1988,19 @@ async function ocrPageBatch({ file, storagePath, pages }, attempt = 0) {
                     Number(data.retry_after || 0) * 1000,
                     700 * (tryNo + 1)
                 );
-                await new Promise((r) => setTimeout(r, waitMs));
+                await waitAbortable(waitMs, signal);
                 continue;
             }
 
             if (res.status === 504 && tryNo < 6) {
-                await new Promise((r) => setTimeout(r, 800 * (tryNo + 1)));
+                await waitAbortable(800 * (tryNo + 1), signal);
                 continue;
             }
 
             if (!res.ok) {
                 const detail = data?.message || data?.reason || '';
                 if (tryNo < 3) {
-                    await new Promise((r) => setTimeout(r, 700 * (tryNo + 1)));
+                    await waitAbortable(700 * (tryNo + 1), signal);
                     continue;
                 }
                 throw new Error(
@@ -1966,7 +2012,7 @@ async function ocrPageBatch({ file, storagePath, pages }, attempt = 0) {
 
             if (data && data.ok === false) {
                 if (tryNo < 3) {
-                    await new Promise((r) => setTimeout(r, 700 * (tryNo + 1)));
+                    await waitAbortable(700 * (tryNo + 1), signal);
                     continue;
                 }
                 throw new Error(data.message || data.reason || 'OCR could not process these pages.');
@@ -1986,6 +2032,7 @@ async function ensurePageTexts(doc, sideMeta, setStatus, options = {}) {
     const warnings = [];
 
     for (let p = 1; p <= doc.numPages; p++) {
+        if (sideMeta?.signal?.aborted) break;
         const unchanged = unchangedPages.has(p);
 
         if (unchanged) {
@@ -5560,7 +5607,17 @@ function setStatus(root, text, type = 'loading', progress = null) {
     if (kind === 'loading') {
         el.innerHTML = '<span class="drr-compare-spinner" aria-hidden="true"></span>'
             + `<span class="drr-compare-status-text">${escapeAttr(text)}</span>`
-            + progressHtml;
+            + progressHtml
+            + '<button type="button" class="drr-compare-stop-btn" data-drr-stop-compare="1" title="Stop comparison">'
+            + '<i class="fa-solid fa-stop" aria-hidden="true"></i><span>Stop</span></button>';
+        if (!el.__drrStopBound) {
+            el.__drrStopBound = true;
+            el.addEventListener('click', (e) => {
+                if (!e.target.closest('[data-drr-stop-compare="1"]')) return;
+                e.preventDefault();
+                cancelPdfCompare(root, { silent: false });
+            });
+        }
     } else if (kind === 'error') {
         el.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>'
             + `<span class="drr-compare-status-text">${escapeAttr(text)}</span>`;
@@ -5786,6 +5843,48 @@ async function paintCached(root, cached, cacheKey = '') {
  * - dense rewrites use a light tint so PDF text stays readable
  * - IndexedDB cache + chunked render
  */
+export function cancelPdfCompare(root, { silent = false } = {}) {
+    if (!root) return;
+    const wasRunning = Boolean(root.__drrRunning);
+    root.__drrAbort = true;
+    root.__drrRunning = false;
+    root.__drrRunToken = (root.__drrRunToken || 0) + 1;
+
+    try {
+        root.__drrAbortController?.abort();
+    } catch {}
+    root.__drrAbortController = null;
+
+    const tasks = Array.isArray(root.__drrLoadingTasks) ? root.__drrLoadingTasks : [];
+    root.__drrLoadingTasks = [];
+    for (const task of tasks) {
+        try {
+            task?.destroy?.();
+        } catch {}
+    }
+
+    root.classList.remove('is-comparing');
+
+    if (silent) {
+        setStatus(root, '', 'info');
+        return;
+    }
+
+    if (wasRunning) {
+        const leftStage = root.querySelector('[data-review-side="left"]');
+        const rightStage = root.querySelector('[data-review-side="right"]');
+        if (leftStage && !leftStage.querySelector('canvas, img')) {
+            showStagePlaceholder(leftStage, 'Comparison stopped');
+            leftStage.querySelector('.drr-compare-spinner')?.remove();
+        }
+        if (rightStage && !rightStage.querySelector('canvas, img')) {
+            showStagePlaceholder(rightStage, 'Comparison stopped');
+            rightStage.querySelector('.drr-compare-spinner')?.remove();
+        }
+        setStatus(root, 'Comparison stopped.', 'info');
+    }
+}
+
 export async function runPdfCompare(root, options = {}) {
     if (!root) return;
 
@@ -5793,8 +5892,20 @@ export async function runPdfCompare(root, options = {}) {
     if (root.__drrRunning) {
         return;
     }
+    const runToken = (root.__drrRunToken || 0) + 1;
+    root.__drrRunToken = runToken;
+    const abortController = new AbortController();
+    root.__drrAbortController = abortController;
+    root.__drrLoadingTasks = [];
     root.__drrRunning = true;
     root.__drrAbort = false;
+
+    const isAborted = () => Boolean(
+        root.__drrAbort
+        || abortController.signal.aborted
+        || root.__drrRunToken !== runToken
+        || !root.isConnected
+    );
 
     const leftUrl = options.leftUrl || root.dataset.leftUrl || '';
     const rightUrl = options.rightUrl || root.dataset.rightUrl || '';
@@ -5875,15 +5986,21 @@ export async function runPdfCompare(root, options = {}) {
         let rightLoadError = null;
 
     try {
-            leftDoc = await pdfjsLib.getDocument({ url: leftUrl }).promise;
+            const leftTask = pdfjsLib.getDocument({ url: leftUrl });
+            root.__drrLoadingTasks.push(leftTask);
+            leftDoc = await leftTask.promise;
         } catch (err) {
             leftLoadError = err;
         }
+        if (isAborted()) return;
         try {
-            rightDoc = await pdfjsLib.getDocument({ url: rightUrl }).promise;
+            const rightTask = pdfjsLib.getDocument({ url: rightUrl });
+            root.__drrLoadingTasks.push(rightTask);
+            rightDoc = await rightTask.promise;
         } catch (err) {
             rightLoadError = err;
         }
+        if (isAborted()) return;
 
         if (!leftDoc || !rightDoc) {
             if (leftStage) {
@@ -5914,6 +6031,7 @@ export async function runPdfCompare(root, options = {}) {
             storagePath: storagePathFromUrl(leftUrl),
             progressBase: 20,
             progressSpan: 28,
+            signal: abortController.signal,
         };
         const rightMeta = {
             label: 'new',
@@ -5921,6 +6039,7 @@ export async function runPdfCompare(root, options = {}) {
             storagePath: storagePathFromUrl(rightUrl),
             progressBase: 48,
             progressSpan: 28,
+            signal: abortController.signal,
         };
 
         if (!leftMeta.storagePath && !leftMeta.file) {
@@ -6287,6 +6406,9 @@ export async function runPdfCompare(root, options = {}) {
             100
         );
     } catch (err) {
+        if (isAborted() || err?.name === 'AbortError') {
+            return;
+        }
         console.error('DRR compare failed', err);
         if (leftStage && !leftStage.querySelector('canvas, img')) {
             showStagePlaceholder(leftStage, 'Comparison failed');
@@ -6298,7 +6420,13 @@ export async function runPdfCompare(root, options = {}) {
         }
         setStatus(root, friendlyError(err, 'Document comparison failed. Please try again.'), 'error');
     } finally {
-        root.__drrRunning = false;
+        if (root.__drrRunToken === runToken) {
+            root.__drrRunning = false;
+            if (root.__drrAbortController === abortController) {
+                root.__drrAbortController = null;
+            }
+            root.__drrLoadingTasks = [];
+        }
     }
 }
 

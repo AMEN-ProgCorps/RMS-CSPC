@@ -4,8 +4,15 @@
  * DEBUG: RegisterQueryHelper::reviewCompare
  */
 
-import { runPdfCompare, buildCompareCacheKey } from './pdf-compare.js';
+import { runPdfCompare, cancelPdfCompare, buildCompareCacheKey } from './pdf-compare.js';
 import { hashFile, hashString } from './pdf-compare-cache.js';
+
+function stopAllActiveCompares(silent = true) {
+    const mainRoot = document.getElementById('drr-pdf-compare');
+    if (mainRoot) cancelPdfCompare(mainRoot, { silent });
+    const adhocRoot = document.getElementById('drr-adhoc-pdf-compare');
+    if (adhocRoot) cancelPdfCompare(adhocRoot, { silent });
+}
 
 function setScanLabel(el, role, filename = '') {
     if (!el) return;
@@ -218,12 +225,9 @@ function openAdhocModal() {
 function closeAdhocModal() {
     const modal = document.getElementById('drrAdhocModal');
     if (!modal) return;
-    modal.hidden = true;
-    modal.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = '';
-    revokeAdhocUrls();
     const root = document.getElementById('drr-adhoc-pdf-compare');
     if (root) {
+        cancelPdfCompare(root, { silent: true });
         root.querySelectorAll('[data-review-side]').forEach((stage) => {
             stage.innerHTML = '';
         });
@@ -234,7 +238,16 @@ function closeAdhocModal() {
         delete root.dataset.activeCompareKey;
         delete root.dataset.compareFailed;
         delete root.dataset.cacheRestored;
-        root.__drrRunning = false;
+    }
+    modal.hidden = true;
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    revokeAdhocUrls();
+    const runBtn = document.getElementById('drrAdhocRun');
+    if (runBtn) {
+        runBtn.disabled = false;
+        runBtn.innerHTML = '<i class="fa-solid fa-code-compare"></i> Compare files';
+        refreshAdhocRunState();
     }
 }
 
@@ -352,6 +365,27 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
+
+document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-drr-stop-all="1"]')) {
+        stopAllActiveCompares(true);
+    }
+});
+
+document.addEventListener('change', (e) => {
+    if (e.target.closest('[data-drr-pair-control="1"]')) {
+        const mainRoot = document.getElementById('drr-pdf-compare');
+        if (mainRoot) cancelPdfCompare(mainRoot, { silent: true });
+    }
+});
+
+document.addEventListener('livewire:navigating', () => {
+    stopAllActiveCompares(true);
+});
+
+window.addEventListener('beforeunload', () => {
+    stopAllActiveCompares(true);
+});
 
 document.addEventListener('DOMContentLoaded', () => {
     scheduleCompare();

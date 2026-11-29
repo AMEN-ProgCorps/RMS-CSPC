@@ -4372,7 +4372,11 @@ class RegisterQueryHelper
         $query = DB::table('dcs_document_requests as dr')
             ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
             ->where('dr.is_draft', true);
-        self::joinLatestByRequest($query, 'dcs_masterlist_registration', 'ml', 'dr', 'id', ['doc_no', 'doc_title', 'revise_no']);
+        $mlDraftCols = ['id', 'doc_no', 'doc_title', 'revise_no'];
+        if (self::hasColumnCached('dcs_masterlist_registration', 'keywords')) {
+            $mlDraftCols[] = 'keywords';
+        }
+        self::joinLatestByRequest($query, 'dcs_masterlist_registration', 'ml', 'dr', 'id', $mlDraftCols);
         self::joinLatestByRequest($query, 'dcs_document_request_form', 'drf', 'dr', 'id', ['doc_title', 'drf_no']);
         self::joinLatestByRequest($query, 'dcs_document_change_notice', 'dcn', 'dr', 'id', ['dcn_no']);
         self::applyNotDeleted($query, 'dr');
@@ -4987,11 +4991,18 @@ class RegisterQueryHelper
             return array_merge($empty, ['error' => 'no_doc_no']);
         }
 
-        if (!DB::table('dcs_masterlist_registration')->where('doc_no', $docNo)->exists()) {
-            return array_merge($empty, ['error' => 'not_found']);
+        $authUser = \Illuminate\Support\Facades\Auth::user();
+        $scopeKey = 'u' . (int) ($authUser?->id ?? 0)
+            . '_o' . (int) ($authUser?->office_id ?? 0);
+        $historyCacheKey = 'dcs.review.history.' . $scopeKey . '.' . md5($docNo);
+        $history = \Illuminate\Support\Facades\Cache::get($historyCacheKey);
+        if (!is_array($history)) {
+            if (!DB::table('dcs_masterlist_registration')->where('doc_no', $docNo)->exists()) {
+                return array_merge($empty, ['error' => 'not_found']);
+            }
+            $history = self::history($docNo);
+            \Illuminate\Support\Facades\Cache::put($historyCacheKey, $history, now()->addSeconds(60));
         }
-
-        $history = self::history($docNo);
         $revs = array_values(array_filter($history['revisions'], function ($rev) {
             $status = strtolower(trim((string) ($rev['revision_status'] ?? 'latest')));
 

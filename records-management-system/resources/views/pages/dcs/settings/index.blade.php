@@ -4628,13 +4628,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <label class="st-label">Sub-type <span class="st-optional" x-text="hasSubs() ? 'editing' : 'none'"></span></label>
                                     <select
                                         class="st-input"
+                                        wire:ignore
                                         x-model="subIdSingle"
                                         @change="$wire.set('sigSubTypeId', subIdSingle, false); $wire.set('sigSubTypeIds', subIdSingle ? [subIdSingle] : [], false);"
                                         :disabled="!parentId || !hasSubs()"
                                     >
                                         <option value="" x-text="hasSubs() ? 'Select sub-type…' : 'No sub-types'"></option>
                                         <template x-for="sub in currentSubs()" :key="sub.id">
-                                            <option :value="sub.id" x-text="sub.name"></option>
+                                            <option :value="sub.id" :selected="subIdSingle === sub.id" x-text="sub.name"></option>
                                         </template>
                                     </select>
                                 @else
@@ -4662,7 +4663,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <span><span x-text="subIds.length"></span> of <span x-text="currentSubs().length"></span> selected</span>
                                                 <button type="button" class="sig-sub-toggle-all" @click="toggleAllSubs()" x-text="allSubsPicked() ? 'Clear all' : 'Select all'"></button>
                                             </div>
-                                            <div class="sig-sub-dd-list">
+                                            <div class="sig-sub-dd-list" wire:ignore>
                                                 <template x-for="sub in currentSubs()" :key="sub.id">
                                                     <label class="sig-sub-dd-item">
                                                         <input type="checkbox" :checked="subIds.includes(sub.id)" @change="toggleSub(sub.id)">
@@ -4684,18 +4685,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <label class="st-label">Cluster <span class="st-optional">required</span></label>
                                 <select class="st-input" x-model="clusterCode" @change="onClusterChange($event.target.value)" :disabled="!scopeReady()">
                                     <option value="" disabled x-text="scopeReady() ? 'Select cluster…' : 'Select document type / sub-type first'"></option>
-                                    <template x-for="cl in clusters" :key="cl.code">
-                                        <option :value="cl.code" x-text="cl.label"></option>
-                                    </template>
+                                    @foreach($sigClustersList as $cl)
+                                        <option value="{{ $cl['code'] }}">{{ $cl['label'] }}</option>
+                                    @endforeach
                                 </select>
                                 <span class="sig-field-note" x-text="scopeReady() ? 'All offices under the selected cluster will share these signatories unless overridden by a specific office.' : ('Select a document type' + (hasSubs() ? ' and sub-type' : '') + ' before choosing a cluster.')"></span>
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">Office <span class="st-optional">optional</span></label>
-                                <select class="st-input" x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !clusterCode">
+                                <select class="st-input" wire:ignore x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !clusterCode">
                                     <option value="" x-text="!scopeReady() ? 'Select document type / sub-type first' : (!clusterCode ? 'Select a cluster first' : 'All offices in this cluster')"></option>
                                     <template x-for="off in filteredOffices()" :key="off.id">
-                                        <option :value="off.id" x-text="off.name"></option>
+                                        <option :value="off.id" :selected="officeId === off.id" x-text="off.name"></option>
                                     </template>
                                 </select>
                                 <span class="sig-field-note">Optional: pick a specific office only if it uses a different reviewer than the rest of its cluster.</span>

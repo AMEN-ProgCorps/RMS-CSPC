@@ -19,6 +19,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
     public bool $showFullConfiguredPath = false;
     public bool $showMoreDetails = false;
     public bool $showPassword = false;
+    public int $modalOpenNonce = 0;
+    public string $resubmitTarget = 'start';
+    public bool $showRevisionResubmitModal = false;
 
     // Show More Details edit properties
     public string $requestorName = '';
@@ -1120,6 +1123,13 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
      */
     public function openTransaction(string $id): void
     {
+        $this->editingAll = false;
+        $this->showCopyFurnished = false;
+        $this->showPassword = false;
+        $this->showMoreDetails = false;
+        $this->showFullConfiguredPath = false;
+        $this->showRevisionResubmitModal = false;
+        $this->modalOpenNonce++;
         $this->selectedTransactionId = $id;
         $this->loadSelectedTransaction();
     }
@@ -1149,6 +1159,8 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
         $this->forwardHubOffices = [];
         $this->forwardHubTempSelected = [];
         $this->showForwardHubModal = false;
+        $this->resubmitTarget = 'start';
+        $this->showRevisionResubmitModal = false;
     }
 
     /**
@@ -1168,7 +1180,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
     {
         $perms = auth()->user()?->permissions;
         $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-        $canEditMetadata = ($this->selectedTransaction?->status !== 'completed') || $canListModify;
+        $canEditMetadata = (bool) $canListModify;
         if (!$canEditMetadata) {
             return;
         }
@@ -1272,7 +1284,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
     {
         $perms = auth()->user()?->permissions;
         $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-        $canEditMetadata = ($this->selectedTransaction?->status !== 'completed') || $canListModify;
+        $canEditMetadata = (bool) $canListModify;
         if (!$canEditMetadata) {
             return;
         }
@@ -1536,6 +1548,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
             ->select(
                 'dt.*',
                 'dtd.*',
+                'dt.status as status',
                 'so.s_office_name as source_office_name',
                 'req.requestor_name',
                 'req.requestor_position as requestor_label',
@@ -1926,7 +1939,18 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
      * Completes transaction.
      * @return void
      */
-    public function completeTransaction(): void
+    public function closeRevisionResubmitModal(): void
+    {
+        $this->showRevisionResubmitModal = false;
+    }
+
+    public function confirmRevisionResubmit(): void
+    {
+        $this->showRevisionResubmitModal = false;
+        $this->completeTransaction(true);
+    }
+
+    public function completeTransaction(bool $confirmedRevision = false): void
     {
         if (!$this->selectedTransactionId || !$this->selectedTransaction) {
             return;
@@ -1972,6 +1996,15 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
             return;
         }
 
+        if (
+            !$confirmedRevision
+            && strtolower($this->selectedTransaction->status ?? '') === 'revision'
+            && !in_array(strtolower(trim($this->activeAction)), ['for revision', 'returned for revision'], true)
+        ) {
+            $this->showRevisionResubmitModal = true;
+            return;
+        }
+
         // Calculate time duration
         $duration = null;
         $currentStep = DB::table('dts_sequence_list')
@@ -2011,13 +2044,18 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
 
         if ($this->activeAction === 'For Revision') {
             // Returned for Revision
+            $revUpdateData = [
+                'current_office' => $this->selectedTransaction->originated_from,
+                'sequence' => 1,
+                'status' => 'revision',
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_requested_by_sequence')) {
+                $revUpdateData['revision_requested_by_sequence'] = $this->selectedTransaction->sequence;
+                $revUpdateData['revision_requested_by_office'] = $userOfficeCode;
+            }
             DB::table('dts_transactions')
                 ->where('transaction_id', $this->selectedTransactionId)
-                ->update([
-                    'current_office' => $this->selectedTransaction->originated_from,
-                    'sequence' => 1,
-                    'status' => 'revision',
-                ]);
+                ->update($revUpdateData);
 
             // Reset subsequent steps and set first step as active again
             DB::table('dts_sequence_list')
@@ -2053,9 +2091,19 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
 
         } else {
             // Forwarded/Completed logic
+            $targetSeqNum = $this->selectedTransaction->sequence + 1;
+            if ($this->selectedTransaction->status === 'revision') {
+                $reqSeq = $this->selectedTransaction->revision_requested_by_sequence ?? null;
+                if ($this->resubmitTarget === 'requestor' && $reqSeq && $reqSeq > 1) {
+                    $targetSeqNum = (int) $reqSeq;
+                } else {
+                    $targetSeqNum = 2;
+                }
+            }
+
             $nextSequence = DB::table('dts_sequence_list')
                 ->where('control_id', $flow->id)
-                ->where('sequence_ranking', $this->selectedTransaction->sequence + 1)
+                ->where('sequence_ranking', $targetSeqNum)
                 ->first();
 
             // Also update the sub_document_tracking_system_logs completion of current step
@@ -2087,18 +2135,39 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                 }
 
                 // Route to next office
+                $fwdUpdateData = [
+                    'current_office' => $destOfficeCode,
+                    'sequence' => $targetSeqNum,
+                    'status' => 'ongoing',
+                ];
+                if ($this->selectedTransaction->status === 'revision' && \Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_resubmit_type')) {
+                    $fwdUpdateData['revision_resubmit_type'] = $this->resubmitTarget;
+                }
                 DB::table('dts_transactions')
                     ->where('transaction_id', $this->selectedTransactionId)
-                    ->update([
-                        'current_office' => $destOfficeCode,
-                        'sequence' => $this->selectedTransaction->sequence + 1,
-                        'status' => 'ongoing',
-                    ]);
+                    ->update($fwdUpdateData);
+
+                if ($this->selectedTransaction->status === 'revision') {
+                    $reqSeq = $this->selectedTransaction->revision_requested_by_sequence ?? null;
+                    if ($reqSeq && $this->resubmitTarget === 'start') {
+                        DB::table('dts_sequence_list')
+                            ->where('control_id', $flow->id)
+                            ->where('sequence_ranking', '>', 1)
+                            ->where('sequence_ranking', '<=', $reqSeq)
+                            ->update([
+                                'date_in' => null,
+                                'date_out' => null,
+                                'action_needed' => null,
+                                'note' => null,
+                                'total_time_completed' => null,
+                            ]);
+                    }
+                }
 
                 // Update next step in sequence list (date_in remains null until received at next office)
                 DB::table('dts_sequence_list')
                     ->where('control_id', $flow->id)
-                    ->where('sequence_ranking', $this->selectedTransaction->sequence + 1)
+                    ->where('sequence_ranking', $targetSeqNum)
                     ->update([
                         'date_in' => null,
                         'date_out' => null,
@@ -2183,7 +2252,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
         }
 
         $isCreator = ($this->selectedTransaction->created_by === auth()->id());
-        $canDeleteState = in_array($this->selectedTransaction->status, ['revision', 'drafted', 'completed', 'cancelled']) 
+        $canDeleteState = in_array($this->selectedTransaction->status, ['drafted', 'completed', 'cancelled']) 
                        || !is_null($this->selectedTransaction->append_transaction);
 
         if (!$isCreator || !$canDeleteState) {
@@ -3050,7 +3119,12 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                                 $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                                 $isOnHubArea = $isHubStep && ($isCurrentOffice || $step->sequence_ranking == $t->sequence || $t->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                                if ($isRevisionStep) {
+                                                $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
+                                                if ($isCurrentRevisionOrigin) {
+                                                    $dotColor = '#2563eb';
+                                                    $lineColor = '#fca5a5';
+                                                    $textColor = '#1d4ed8';
+                                                } elseif ($isRevisionStep) {
                                                     $dotColor = '#ef4444';
                                                     $lineColor = '#fca5a5';
                                                     $textColor = '#dc2626';
@@ -3078,8 +3152,8 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                             @endphp
 
                                             <div class="dts-timeline-node-wrapper" style="position: relative; display: inline-flex; flex-direction: column; align-items: center; margin: 0; flex-shrink: 0;">
-                                                <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ ($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}">
-                                                    @if ($isRevisionStep)
+                                                <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}">
+                                                    @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                         <i class="fa-solid fa-rotate-left" style="font-size: 10px;"></i>
                                                     @elseif ($isHubStep)
                                                         @if ($isForwarded && ($step->hub_forwarded_count ?? 0) >= ($step->hub_total ?: 1))
@@ -3238,8 +3312,13 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
 
     <!-- Details Overlay Modal (Executive Dossier) -->
     @if($selectedTransactionId && $selectedTransaction)
-        <div class="dts-im-backdrop" wire:click="closeTransaction">
-            <div class="dts-im-card" wire:click.stop>
+        <div class="dts-im-backdrop"
+             wire:key="dts-modal-{{ $selectedTransactionId }}-{{ $modalOpenNonce }}"
+             x-data="{ open: true }"
+             x-show="open"
+             x-on:keydown.escape.window="if (open) { open = false; $wire.set('selectedTransactionId', '', false); }"
+             x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
+            <div class="dts-im-card" x-on:click.stop>
                 
                 <!-- ══ Header Banner ══ -->
                 <div class="dts-im-header">
@@ -3264,7 +3343,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                 <span>{{ $statusConfig['label'] }}</span>
                             </div>
                         </div>
-                        <button type="button" class="dts-im-close-btn" wire:click="closeTransaction" title="Close modal">&times;</button>
+                        <button type="button" class="dts-im-close-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);" title="Close modal">&times;</button>
                     </div>
 
                     <div class="dts-im-header-main">
@@ -3702,10 +3781,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                 <div style="display: flex; align-items: center; justify-content: {{ count($this->visiblePath) <= 1 ? 'center' : 'space-between' }}; width: 100%; min-width: max-content; padding: 0; position: relative;">
                                     @forelse ($this->visiblePath as $index => $step)
                                         @php
-                                            $seqRank = $step->sequence_ranking ?? ($index + 1);
+                                            $seqRank = (int) ($step->sequence_ranking ?? ($index + 1));
+                                            $currentSeq = (int) ($selectedTransaction->sequence ?? 1);
                                             $isReceived = !is_null($step->date_in) || $selectedTransaction->status === 'completed';
                                             $isForwarded = !is_null($step->date_out) || $selectedTransaction->status === 'completed';
-                                            $isCompleted = ($isReceived && $isForwarded) || strtolower($selectedTransaction->status ?? '') === 'completed';
+                                            $isCompleted = ($isReceived && $isForwarded) || ($seqRank < $currentSeq) || strtolower($selectedTransaction->status ?? '') === 'completed';
 
                                             $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence);
                                             $revReqSeq = $selectedTransaction->revision_requested_by_sequence ?? null;
@@ -3725,7 +3805,15 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                             $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                             $isOnHubArea = $isHubStep && ($isCurrentStation || $selectedTransaction->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                            if ($isRevisionStep) {
+                                            if ($isRevisionStep && $isCurrentStation) {
+                                                $dotBg = '#3b82f6';
+                                                $dotBorder = '#ffffff';
+                                                $dotColor = '#ffffff';
+                                                $lineColor = '#fca5a5';
+                                                $labelColor = '#2563eb';
+                                                $boxShadow = '0 0 0 4px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
+                                                $iconHtml = '<span style="font-size: 13px; font-weight: 700; color: #ffffff;">' . $seqRank . '</span>';
+                                            } elseif ($isRevisionStep) {
                                                 $dotBg = '#ef4444';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
@@ -3773,7 +3861,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                             <div class="dts-timeline-node-dot" style="width: 32px; height: 32px; border-radius: 50%; background: {{ $dotBg }}; border: 2px solid {{ $dotBorder }}; display: flex; align-items: center; justify-content: center; z-index: 2; box-shadow: {{ $boxShadow }}; cursor: pointer; position: relative;">
                                                 {!! $iconHtml !!}
                                                 @if ($isCurrentStation || $isOnHubArea)
-                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ $isCurrentStation ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
+                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
                                                 @endif
                                             </div>
 
@@ -3782,7 +3870,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                                 <div style="font-size: 11.5px; font-weight: 700; color: {{ $labelColor }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                     {{ $step->office_code }}
                                                 </div>
-                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? '#b45309' : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
+                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#1d4ed8' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
                                                     Step {{ $seqRank }}
                                                 </div>
                                             </div>
@@ -4103,7 +4191,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                         @php
                             $perms = auth()->user()?->permissions;
                             $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-                            $canEditMetadata = ($selectedTransaction->status !== 'completed') || $canListModify;
+                            $canEditMetadata = (bool) $canListModify;
                         @endphp
                         @if ($canEditMetadata)
                             @if ($editingAll)
@@ -4123,7 +4211,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                         @endif
 
                         <!-- Close Modal Button -->
-                        <button type="button" class="dts-im-btn" wire:click="closeTransaction">
+                        <button type="button" class="dts-im-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
                             Close
                         </button>
                     </div>
@@ -4132,6 +4220,18 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
             </div>
         </div>
     @endif
+
+    <!-- Revision Resubmission Path Selection Re-Confirmation Modal -->
+    <x-dts.revision-resubmit-modal
+        :show="$showRevisionResubmitModal"
+        mode="confirm"
+        :target="$resubmitTarget"
+        :requestorSequence="$selectedTransaction?->revision_requested_by_sequence ?? null"
+        :requestorOffice="$selectedTransaction?->revision_requested_by_office ?? null"
+        :controlNumber="$selectedTransaction?->control_number ?? ''"
+        wireClose="closeRevisionResubmitModal"
+        wireConfirm="confirmRevisionResubmit"
+    />
 
     <!-- Complete Transaction Confirmation Popout Modal -->
     @if ($showCompletionConfirmModal)

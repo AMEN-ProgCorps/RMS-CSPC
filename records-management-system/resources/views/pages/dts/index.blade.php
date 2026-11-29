@@ -42,6 +42,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
     // Modal state properties
     public string $attachedDocName = '';
     public string $selectedTransactionId = '';
+    public int $modalOpenNonce = 0;
     public $selectedTransaction = null;
     public string $controlNumber = '';
     public string $transactionFlow = '';
@@ -156,6 +157,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
     }
 
     public string $resubmitTarget = 'start'; // 'start' (Option A: Restart chain) or 'requestor' (Option B: Fast-Track to Requestor)
+    public bool $showRevisionResubmitModal = false;
     public bool $editingAll = false;
 
     /**
@@ -1219,6 +1221,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
     #[On('open-transaction')]
     public function openTransaction(string $id): void
     {
+        $this->editingAll = false;
+        $this->showCopyFurnished = false;
+        $this->showPassword = false;
+        $this->showMoreDetails = false;
+        $this->showFullConfiguredPath = false;
+        $this->showRevisionResubmitModal = false;
+        $this->modalOpenNonce++;
         $this->selectedTransactionId = $id;
         $this->loadSelectedTransaction();
     }
@@ -1251,6 +1260,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
         $this->applyToOffice = '';
         $this->transactionFlow = '';
         $this->resubmitTarget = 'start';
+        $this->showRevisionResubmitModal = false;
         $this->showCompletionConfirmModal = false;
         $this->showUploadModal = false;
         $this->uploadedFile = null;
@@ -1389,6 +1399,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
             ->select(
                 'dt.*',
                 'dtd.*',
+                'dt.status as status',
                 'req.requestor_name',
                 'req.requestor_position as requestor_label',
                 'src.s_office_name as source_office_name',
@@ -1965,7 +1976,18 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
      * Completes transaction.
      * @return void
      */
-    public function completeTransaction(): void
+    public function closeRevisionResubmitModal(): void
+    {
+        $this->showRevisionResubmitModal = false;
+    }
+
+    public function confirmRevisionResubmit(): void
+    {
+        $this->showRevisionResubmitModal = false;
+        $this->completeTransaction(true);
+    }
+
+    public function completeTransaction(bool $confirmedRevision = false): void
     {
         if (!\App\Services\DtsWorkingHoursService::canProcessStationAction()) {
             session()->flash('error', \App\Services\DtsWorkingHoursService::getStationActionRestrictionNotice());
@@ -2024,6 +2046,15 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
             } catch (\Throwable $e) {
                 session()->flash('error', 'Failed to forward transaction: ' . $e->getMessage());
             }
+            return;
+        }
+
+        if (
+            !$confirmedRevision
+            && strtolower($this->selectedTransaction->status ?? '') === 'revision'
+            && !in_array(strtolower(trim($this->activeAction)), ['for revision', 'returned for revision'], true)
+        ) {
+            $this->showRevisionResubmitModal = true;
             return;
         }
 
@@ -2152,14 +2183,30 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                     'sequence' => $targetSeqNum,
                     'status' => 'ongoing',
                 ];
-                if (\Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_requested_by_sequence')) {
-                    $updateTransData['revision_requested_by_sequence'] = null;
-                    $updateTransData['revision_requested_by_office'] = null;
+                if ($this->selectedTransaction->status === 'revision' && \Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_resubmit_type')) {
+                    $updateTransData['revision_resubmit_type'] = $this->resubmitTarget;
                 }
 
                 DB::table('dts_transactions')
                     ->where('transaction_id', $this->selectedTransactionId)
                     ->update($updateTransData);
+
+                if ($this->selectedTransaction->status === 'revision') {
+                    $reqSeq = $this->selectedTransaction->revision_requested_by_sequence ?? null;
+                    if ($reqSeq && $this->resubmitTarget === 'start') {
+                        DB::table('dts_sequence_list')
+                            ->where('control_id', $flow->id)
+                            ->where('sequence_ranking', '>', 1)
+                            ->where('sequence_ranking', '<=', $reqSeq)
+                            ->update([
+                                'date_in' => null,
+                                'date_out' => null,
+                                'action_needed' => null,
+                                'note' => null,
+                                'total_time_completed' => null,
+                            ]);
+                    }
+                }
 
                 // Update next step in sequence list (date_in remains null until received at next office)
                 DB::table('dts_sequence_list')
@@ -2277,7 +2324,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
         }
 
         $isCreator = ($this->selectedTransaction->created_by === auth()->id());
-        $canDeleteState = in_array($this->selectedTransaction->status, ['revision', 'drafted', 'completed', 'cancelled']) 
+        $canDeleteState = in_array($this->selectedTransaction->status, ['drafted', 'completed', 'cancelled']) 
                        || !is_null($this->selectedTransaction->append_transaction);
 
         if (!$isCreator || !$canDeleteState) {
@@ -2301,7 +2348,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
         $isIssuance = ($this->selectedTransaction?->trans_type ?? '') === 'issuances';
         $canCtrlMod = $isIssuance ? ($perms?->can_dts_modify_issuance_control_no ?? false) : ($perms?->can_dts_modify_control_no ?? false);
         $hasWideEditClearance = $isSadm || ($perms?->can_dts_list_modify_transaction ?? false) || ($perms?->can_dts_modify_transaction ?? false) || $canCtrlMod;
-        $canEditMetadata = ($this->selectedTransaction?->status !== 'completed') || $hasWideEditClearance;
+        $canEditMetadata = (bool) $hasWideEditClearance;
 
         if (!$canEditMetadata) {
             return;
@@ -2347,7 +2394,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
         $isIssuance = ($this->selectedTransaction?->trans_type ?? '') === 'issuances';
         $canCtrlMod = $isIssuance ? ($perms?->can_dts_modify_issuance_control_no ?? false) : ($perms?->can_dts_modify_control_no ?? false);
         $hasWideEditClearance = $isSadm || ($perms?->can_dts_list_modify_transaction ?? false) || ($perms?->can_dts_modify_transaction ?? false) || $canCtrlMod;
-        $canEditMetadata = ($this->selectedTransaction?->status !== 'completed') || $hasWideEditClearance;
+        $canEditMetadata = (bool) $hasWideEditClearance;
 
         if ($canEditMetadata) {
             try {
@@ -3272,7 +3319,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
         $isIssuance = ($this->selectedTransaction?->trans_type ?? '') === 'issuances';
         $canCtrlMod = $isIssuance ? ($perms?->can_dts_modify_issuance_control_no ?? false) : ($perms?->can_dts_modify_control_no ?? false);
         $hasWideEditClearance = $isSadm || ($perms?->can_dts_list_modify_transaction ?? false) || ($perms?->can_dts_modify_transaction ?? false) || $canCtrlMod;
-        $canEditMetadata = isset($selectedTransaction) && (($selectedTransaction->status !== 'completed') || $hasWideEditClearance);
+        $canEditMetadata = isset($selectedTransaction) && (bool) $hasWideEditClearance;
         $canProcess = $isSadm || ($perms?->can_dts_user_received ?? false);
     @endphp
 
@@ -3534,7 +3581,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                             $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                                             $isOnHubArea = $isHubStep && ($isCurrentOffice || $step->sequence_ranking == $t->sequence || $t->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                                            if ($isRevisionStep) {
+                                                            $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
+                                                            if ($isCurrentRevisionOrigin) {
+                                                                $dotColor = '#2563eb';
+                                                                $lineColor = '#fca5a5';
+                                                                $textColor = '#1d4ed8';
+                                                            } elseif ($isRevisionStep) {
                                                                 $dotColor = '#ef4444';
                                                                 $lineColor = '#fca5a5';
                                                                 $textColor = '#dc2626';
@@ -3562,8 +3614,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                         @endphp
 
                                                         <div class="dts-timeline-node-wrapper" style="width: 26px; min-width: 26px; height: 26px; position: relative; display: inline-flex; align-items: center; justify-content: center; margin: 0;">
-                                                            <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ ($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ $isRevisionStep ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
-                                                                @if ($isRevisionStep)
+                                                            <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ ($isRevisionStep && !$isCurrentRevisionOrigin) ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
+                                                                @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                                     <i class="fa-solid fa-rotate-left" style="font-size: 10px;"></i>
                                                                 @elseif ($isCompleted || $isReceived)
                                                                     <i class="fa-solid fa-check" style="font-size: 10px;"></i>
@@ -3955,7 +4007,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                                     $isOnHubArea = $isHubStep && ($isCurrentOffice || $step->sequence_ranking == $t->sequence || $t->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                                    if ($isRevisionStep) {
+                                                    $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
+                                                    if ($isCurrentRevisionOrigin) {
+                                                        $dotColor = '#2563eb';
+                                                        $lineColor = '#fca5a5';
+                                                        $textColor = '#1d4ed8';
+                                                    } elseif ($isRevisionStep) {
                                                         $dotColor = '#ef4444';
                                                         $lineColor = '#fca5a5';
                                                         $textColor = '#dc2626';
@@ -3983,8 +4040,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 @endphp
 
                                                 <div class="dts-timeline-node-wrapper" style="width: 26px; min-width: 26px; height: 26px; position: relative; display: inline-flex; align-items: center; justify-content: center; margin: 0;">
-                                                    <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ ($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ $isRevisionStep ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
-                                                        @if ($isRevisionStep)
+                                                    <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ ($isRevisionStep && !$isCurrentRevisionOrigin) ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
+                                                        @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                             <i class="fa-solid fa-rotate-left" style="font-size: 10px;"></i>
                                                         @elseif ($isCompleted || $isReceived)
                                                             <i class="fa-solid fa-check" style="font-size: 10px;"></i>
@@ -4411,7 +4468,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                         $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                                         $isOnHubArea = $isHubStep && ($isCurrentOffice || $step->sequence_ranking == $t->sequence || $t->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                                        if ($isRevisionStep) {
+                                                        $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
+                                                        if ($isCurrentRevisionOrigin) {
+                                                            $dotColor = '#2563eb';
+                                                            $lineColor = '#fca5a5';
+                                                            $textColor = '#1d4ed8';
+                                                        } elseif ($isRevisionStep) {
                                                             $dotColor = '#ef4444';
                                                             $lineColor = '#fca5a5';
                                                             $textColor = '#dc2626';
@@ -4439,8 +4501,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     @endphp
 
                                                     <div class="dts-timeline-node-wrapper" style="width: 24px; min-width: 24px; height: 24px; position: relative; display: inline-flex; align-items: center; justify-content: center; margin: 0;">
-                                                        <div class="dts-timeline-node-dot" style="width: 24px; height: 24px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ ($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ $isRevisionStep ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
-                                                            @if ($isRevisionStep)
+                                                        <div class="dts-timeline-node-dot" style="width: 24px; height: 24px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ ($isRevisionStep && !$isCurrentRevisionOrigin) ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
+                                                            @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                                 <i class="fa-solid fa-rotate-left" style="font-size: 9px;"></i>
                                                             @elseif ($isCompleted || $isReceived)
                                                                 <i class="fa-solid fa-check" style="font-size: 9px;"></i>
@@ -4583,7 +4645,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                                     $isOnHubArea = $isHubStep && ($isCurrentOffice || $step->sequence_ranking == $t->sequence || $t->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                                    if ($isRevisionStep) {
+                                                    $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
+                                                    if ($isCurrentRevisionOrigin) {
+                                                        $dotColor = '#2563eb';
+                                                        $lineColor = '#fca5a5';
+                                                        $textColor = '#1d4ed8';
+                                                    } elseif ($isRevisionStep) {
                                                         $dotColor = '#ef4444';
                                                         $lineColor = '#fca5a5';
                                                         $textColor = '#dc2626';
@@ -4611,8 +4678,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 @endphp
 
                                                     <div class="dts-timeline-node-wrapper" style="width: 24px; min-width: 24px; height: 24px; position: relative; display: inline-flex; align-items: center; justify-content: center; margin: 0;">
-                                                        <div class="dts-timeline-node-dot" style="width: 24px; height: 24px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ ($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ $isRevisionStep ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
-                                                            @if ($isRevisionStep)
+                                                        <div class="dts-timeline-node-dot" style="width: 24px; height: 24px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}" title="Step {{ $index + 1 }}: {{ $step->office_name ?? $step->office_code }} ({{ ($isRevisionStep && !$isCurrentRevisionOrigin) ? 'Returned for Revision' : ($isCompleted ? 'Forwarded' : ($isReceived ? 'Received/Holder' : ($isCurrentOffice || $isInTransitToThisOffice ? 'In Transit / Incoming' : 'Pending'))) }})">
+                                                            @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                                 <i class="fa-solid fa-rotate-left" style="font-size: 9px;"></i>
                                                             @elseif ($isCompleted || $isReceived)
                                                                 <i class="fa-solid fa-check" style="font-size: 9px;"></i>
@@ -4694,8 +4761,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
     <!-- Details Overlay Modal -->
     <!-- Details Overlay Modal (Executive Dossier) -->
     @if($selectedTransactionId && $selectedTransaction)
-        <div class="dts-im-backdrop" wire:click="closeTransaction">
-            <div class="dts-im-card" wire:click.stop>
+        <div class="dts-im-backdrop"
+             wire:key="dts-modal-{{ $selectedTransactionId }}-{{ $modalOpenNonce }}"
+             x-data="{ open: true }"
+             x-show="open"
+             x-on:keydown.escape.window="if (open) { open = false; $wire.set('selectedTransactionId', '', false); }"
+             x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
+            <div class="dts-im-card" x-on:click.stop>
                 
                 <!-- ══ Header Banner ══ -->
                 <div class="dts-im-header">
@@ -4735,7 +4807,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                 <span>{{ $statusConfig['label'] }}</span>
                             </div>
                         </div>
-                        <button type="button" class="dts-im-close-btn" wire:click="closeTransaction" title="Close modal">&times;</button>
+                        <button type="button" class="dts-im-close-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);" title="Close modal">&times;</button>
                     </div>
 
                     <div class="dts-im-header-main">
@@ -4776,13 +4848,6 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                 <div>
                                     <span class="dts-im-meta-k">Created</span>
                                     <span class="dts-im-meta-v">{{ !empty($selectedTransaction->date_created) ? \Carbon\Carbon::parse($selectedTransaction->date_created)->format('M d, Y · h:i A') : 'N/A' }}</span>
-                                </div>
-                            </div>
-                            <div class="dts-im-meta-item" title="Originating Office">
-                                <i class="fa-solid fa-landmark"></i>
-                                <div>
-                                    <span class="dts-im-meta-k">Origin Office</span>
-                                    <span class="dts-im-meta-v">{{ $selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? 'N/A') }}</span>
                                 </div>
                             </div>
                             <div class="dts-im-meta-item" title="Originating Office">
@@ -5210,10 +5275,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                 <div style="display: flex; align-items: center; justify-content: {{ count($this->visiblePath) <= 1 ? 'center' : 'space-between' }}; width: 100%; min-width: max-content; padding: 0; position: relative;">
                                     @forelse ($this->visiblePath as $index => $step)
                                         @php
-                                            $seqRank = $step->sequence_ranking ?? ($index + 1);
+                                            $seqRank = (int) ($step->sequence_ranking ?? ($index + 1));
+                                            $currentSeq = (int) ($selectedTransaction->sequence ?? 1);
                                             $isReceived = !is_null($step->date_in) || $selectedTransaction->status === 'completed';
                                             $isForwarded = !is_null($step->date_out) || $selectedTransaction->status === 'completed';
-                                            $isCompleted = ($isReceived && $isForwarded) || strtolower($selectedTransaction->status ?? '') === 'completed';
+                                            $isCompleted = ($isReceived && $isForwarded) || ($seqRank < $currentSeq) || strtolower($selectedTransaction->status ?? '') === 'completed';
 
                                             $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence);
                                             $revReqSeq = $selectedTransaction->revision_requested_by_sequence ?? null;
@@ -5233,7 +5299,15 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                             $isHubStep = ($step->office_code === '[HUB]' || !empty($step->is_hub));
                                             $isOnHubArea = $isHubStep && ($isCurrentStation || $selectedTransaction->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
-                                            if ($isRevisionStep) {
+                                            if ($isRevisionStep && $isCurrentStation) {
+                                                $dotBg = '#3b82f6';
+                                                $dotBorder = '#ffffff';
+                                                $dotColor = '#ffffff';
+                                                $lineColor = '#fca5a5';
+                                                $labelColor = '#2563eb';
+                                                $boxShadow = '0 0 0 4px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
+                                                $iconHtml = '<span style="font-size: 13px; font-weight: 700; color: #ffffff;">' . $seqRank . '</span>';
+                                            } elseif ($isRevisionStep) {
                                                 $dotBg = '#ef4444';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
@@ -5281,7 +5355,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                             <div class="dts-timeline-node-dot" style="width: 32px; height: 32px; border-radius: 50%; background: {{ $dotBg }}; border: 2px solid {{ $dotBorder }}; display: flex; align-items: center; justify-content: center; z-index: 2; box-shadow: {{ $boxShadow }}; cursor: pointer; position: relative;">
                                                 {!! $iconHtml !!}
                                                 @if ($isCurrentStation || $isOnHubArea)
-                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ $isCurrentStation ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
+                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
                                                 @endif
                                             </div>
 
@@ -5290,7 +5364,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 <div style="font-size: 11.5px; font-weight: 700; color: {{ $labelColor }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                     {{ $step->office_code }}
                                                 </div>
-                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? '#b45309' : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
+                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#1d4ed8' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
                                                     Step {{ $seqRank }}
                                                 </div>
                                             </div>
@@ -5621,7 +5695,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                             $isIssuanceModal = ($selectedTransaction->trans_type ?? '') === 'issuances';
                             $canCtrlModModal = $isIssuanceModal ? ($perms?->can_dts_modify_issuance_control_no ?? false) : ($perms?->can_dts_modify_control_no ?? false);
                             $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || $canCtrlModModal);
-                            $canEditMetadata = ($selectedTransaction->status !== 'completed') || $canListModify;
+                            $canEditMetadata = (bool) $canListModify;
                         @endphp
                         @if ($canEditMetadata)
                             @if ($editingAll)
@@ -5640,51 +5714,30 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                             @endif
                         @endif
 
-                        <!-- Delete Transaction (Super Admin Only) -->
-                        @if (auth()->user()?->permissions?->is_sadm)
-                            <button type="button" class="dts-im-btn dts-im-btn-danger" wire:click="deleteTransaction" wire:confirm="Are you sure you want to permanently delete this transaction?">
-                                <i class="fa-solid fa-trash-can"></i>
-                                <span>Delete</span>
-                            </button>
-                        @endif
-
                         <!-- Close Modal Button -->
-                        <button type="button" class="dts-im-btn" wire:click="closeTransaction">
+                        <button type="button" class="dts-im-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
                             Close
                         </button>
                     </div>
                 </div>
 
             </div>
-                                @if ($selectedTransaction->status === 'revision' && $selectedTransaction->current_office === auth()->user()?->details?->office?->office_code)
-                            <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-radius: 10px; padding: 14px 16px; margin-top: 16px;">
-                                <div style="font-size: 13px; font-weight: 700; color: #92400e; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
-                                    <i class="fa-solid fa-triangle-exclamation" style="color: #d97706;"></i> Revision Resubmission Path Selection:
-                                </div>
-                                <div style="display: flex; flex-direction: column; gap: 8px;">
-                                    <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 12px; color: #334155;">
-                                        <input type="radio" wire:model="resubmitTarget" value="start" style="margin-top: 2px;">
-                                        <div>
-                                            <strong style="color: #0f172a;">Option A: Standard Re-route (Return to Sequence 1)</strong>
-                                            <div style="font-size: 11px; color: #64748b; margin-top: 2px;">Document will start from Sequence 1 and circulate through all intervening offices again.</div>
-                                        </div>
-                                    </label>
-                                    @if (!empty($selectedTransaction->revision_requested_by_sequence) && $selectedTransaction->revision_requested_by_sequence > 1)
-                                        <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 12px; color: #334155;">
-                                            <input type="radio" wire:model="resubmitTarget" value="requestor" style="margin-top: 2px;">
-                                            <div>
-                                                <strong style="color: #2563eb;">Option B: Fast-Track to Revision Requestor</strong>
-                                                <div style="font-size: 11px; color: #64748b; margin-top: 2px;">Bypass prior steps and send directly back to {{ $selectedTransaction->revision_requested_by_office ?? 'Revision Requestor' }}.</div>
-                                            </div>
-                                        </label>
-                                    @endif
-                                </div>
-                            </div>
-                        @endif
-</div>
+        </div>
     @endif
 
     
+    <!-- Revision Resubmission Path Selection Re-Confirmation Modal -->
+    <x-dts.revision-resubmit-modal
+        :show="$showRevisionResubmitModal"
+        mode="confirm"
+        :target="$resubmitTarget"
+        :requestorSequence="$selectedTransaction?->revision_requested_by_sequence ?? null"
+        :requestorOffice="$selectedTransaction?->revision_requested_by_office ?? null"
+        :controlNumber="$selectedTransaction?->control_number ?? ''"
+        wireClose="closeRevisionResubmitModal"
+        wireConfirm="confirmRevisionResubmit"
+    />
+
     <!-- Complete Transaction Confirmation Popout Modal -->
     @if ($showCompletionConfirmModal)
         <div style="position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 16px;">

@@ -40,7 +40,8 @@ new #[Layout('layouts.dts')] #[Title('Advanced Scanner Console - DTS')] class ex
     public string $notes = '';
 
     /** @var string Resubmit routing target: 'start' or 'requestor' */
-    public string $resubmitTarget = 'requestor';
+    public string $resubmitTarget = 'start';
+    public bool $showRevisionResubmitModal = false;
 
     public int $cooldownUntil = 0;
     public bool $isManualInput = false;
@@ -1064,7 +1065,19 @@ new #[Layout('layouts.dts')] #[Title('Advanced Scanner Console - DTS')] class ex
     /**
      * Execute Forward or Dispatch action to next office in sequence.
      */
-    public function executeForward(): void
+    public function closeRevisionResubmitModal(): void
+    {
+        $this->showRevisionResubmitModal = false;
+    }
+
+    public function confirmRevisionResubmit(string $target = 'start'): void
+    {
+        $this->resubmitTarget = in_array($target, ['start', 'requestor'], true) ? $target : 'start';
+        $this->showRevisionResubmitModal = false;
+        $this->executeForward(true);
+    }
+
+    public function executeForward(bool $confirmedRevision = false): void
     {
         $this->clearAlerts();
 
@@ -1127,6 +1140,16 @@ new #[Layout('layouts.dts')] #[Title('Advanced Scanner Console - DTS')] class ex
             } catch (\Throwable $e) {
                 $this->errorMessage = 'Failed to forward transaction: ' . $e->getMessage();
             }
+            return;
+        }
+
+        if (
+            !$confirmedRevision
+            && ($this->activeTransaction['raw_status'] ?? '') === 'revision'
+            && $this->actionNeeded !== 'To be Forwarded to'
+            && !in_array(strtolower(trim($this->actionNeeded)), ['for revision', 'returned for revision'], true)
+        ) {
+            $this->showRevisionResubmitModal = true;
             return;
         }
 
@@ -1837,24 +1860,6 @@ new #[Layout('layouts.dts')] #[Title('Advanced Scanner Console - DTS')] class ex
 
                         {{-- Case B: Document IS received -> Ready to Forward / Return / Complete --}}
                         @elseif($activeTransaction['is_received_here'] && !$activeTransaction['is_completed'] && !$activeTransaction['is_cancelled'])
-                            
-                            {{-- If Resubmitting from Revision at Origin --}}
-                            @if($activeTransaction['raw_status'] === 'revision')
-                                <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px; margin-bottom: 14px;">
-                                    <div style="font-size: 12px; font-weight: 700; color: #991b1b; margin-bottom: 6px;">Revision Resubmit Routing:</div>
-                                    <div style="display: flex; gap: 16px;">
-                                        <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #7f1d1d; cursor: pointer;">
-                                            <input type="radio" wire:model="resubmitTarget" value="requestor" style="accent-color: #dc2626;">
-                                            Fast-Track back to requesting office
-                                        </label>
-                                        <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #7f1d1d; cursor: pointer;">
-                                            <input type="radio" wire:model="resubmitTarget" value="start" style="accent-color: #dc2626;">
-                                            Restart approval flow
-                                        </label>
-                                    </div>
-                                </div>
-                            @endif
-
                             @php
                                 $pageIsLastStep = empty($this->activeTransaction['next_office_code']) || ($this->activeTransaction['next_office'] ?? '') === 'End of Flow (Complete)' || ($this->activeTransaction['next_office'] ?? '') === 'End of Flow' || str_contains($this->activeTransaction['next_office'] ?? '', 'End of Flow');
                             @endphp
@@ -2476,6 +2481,18 @@ new #[Layout('layouts.dts')] #[Title('Advanced Scanner Console - DTS')] class ex
         wireClear="clearForwardHubOffices"
         wireApply="applyForwardHubModal"
         wireSearch="forwardHubSearch"
+    />
+
+    <!-- Revision Resubmission Path Selection Popout Modal -->
+    <x-dts.revision-resubmit-modal
+        :show="$showRevisionResubmitModal"
+        mode="popout"
+        :target="$resubmitTarget"
+        :requestorSequence="$activeTransaction['revision_requested_by_sequence'] ?? null"
+        :requestorOffice="$activeTransaction['revision_requested_by_office'] ?? null"
+        :controlNumber="$activeTransaction['control_number'] ?? ''"
+        wireClose="closeRevisionResubmitModal"
+        wireConfirm="confirmRevisionResubmit"
     />
 </div>
 

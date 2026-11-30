@@ -247,35 +247,37 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         $sylCourseType = trim((string) ($syllabiCtx['course_type'] ?? ''));
                         $sylIsShared = \App\Helpers\CourseTypeRules::isSharedType($sylCourseType);
                     @endphp
-                    <div class="reg-grid-3" style="margin-top:8px;">
-                        <div class="reg-field">
-                            <label>Course Type</label>
-                            <div class="ofi-show-value">{{ $sylCourseType !== '' ? $sylCourseType : '—' }}</div>
-                        </div>
-                        <div class="reg-field">
-                            <label>College</label>
-                            <div class="ofi-show-value">{{ $syllabiCtx['college'] ?: '—' }}</div>
-                        </div>
-                        @unless($sylIsShared)
-                            <div class="reg-field">
-                                <label>Program</label>
-                                <div class="ofi-show-value">{{ $syllabiCtx['program'] ?: '—' }}</div>
+                    <div class="ofi-show-syllabi-card">
+                        <div class="ofi-show-syllabi-grid">
+                            <div class="ofi-show-syllabi-cell">
+                                <span class="ofi-show-syllabi-label">Course Type</span>
+                                <div class="ofi-show-syllabi-val">{{ $sylCourseType !== '' ? $sylCourseType : '—' }}</div>
                             </div>
-                        @endunless
-                        <div class="reg-field">
-                            <label>Semester</label>
-                            <div class="ofi-show-value">{{ $syllabiCtx['semester'] ?: '—' }}</div>
+                            <div class="ofi-show-syllabi-cell">
+                                <span class="ofi-show-syllabi-label">College</span>
+                                <div class="ofi-show-syllabi-val">{{ $syllabiCtx['college'] ?: '—' }}</div>
+                            </div>
+                            @unless($sylIsShared)
+                                <div class="ofi-show-syllabi-cell">
+                                    <span class="ofi-show-syllabi-label">Program</span>
+                                    <div class="ofi-show-syllabi-val">{{ $syllabiCtx['program'] ?: '—' }}</div>
+                                </div>
+                            @endunless
+                            <div class="ofi-show-syllabi-cell">
+                                <span class="ofi-show-syllabi-label">Semester</span>
+                                <div class="ofi-show-syllabi-val">{{ $syllabiCtx['semester'] ?: '—' }}</div>
+                            </div>
+                            <div class="ofi-show-syllabi-cell">
+                                <span class="ofi-show-syllabi-label">School Year</span>
+                                <div class="ofi-show-syllabi-val">{{ $syllabiCtx['school_year'] ?: '—' }}</div>
+                            </div>
+                            @unless($isBatchShow)
+                                <div class="ofi-show-syllabi-cell">
+                                    <span class="ofi-show-syllabi-label">Course Name</span>
+                                    <div class="ofi-show-syllabi-val">{{ $syllabiCtx['course'] ?: '—' }}</div>
+                                </div>
+                            @endunless
                         </div>
-                        <div class="reg-field">
-                            <label>School year</label>
-                            <div class="ofi-show-value">{{ $syllabiCtx['school_year'] ?: '—' }}</div>
-                        </div>
-                        @unless($isBatchShow)
-                        <div class="reg-field">
-                            <label>Course name</label>
-                            <div class="ofi-show-value">{{ $syllabiCtx['course'] ?: '—' }}</div>
-                        </div>
-                        @endunless
                     </div>
                 @endif
 
@@ -288,20 +290,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @if($isRecurringShow)
                     <div class="reg-field ofi-recur-source">
                         <label>Recurring from registered document</label>
-                        <div class="ofi-dcn-selected ofi-show-recur-card" style="margin-top:6px;">
-                            <div class="ofi-dcn-selected-head">
-                                <span>Selected document (recur source)</span>
+                        <div class="ofi-dcn-selected ofi-recur-selected-card ofi-show-recur-card" style="margin-top:6px;">
+                            <div class="ofi-dcn-selected-head ofi-recur-selected-head">
+                                <div class="ofi-recur-selected-badge">
+                                    <i class="fa-solid fa-rotate" aria-hidden="true"></i>
+                                    <span>Selected document (recur source)</span>
+                                </div>
                             </div>
-                            <dl class="ofi-dcn-selected-meta">
-                                <div>
+                            <div class="ofi-recur-selected-title-row">
+                                <span class="ofi-recur-meta-label">Document title</span>
+                                <div class="ofi-recur-selected-title">{{ $previousTitle !== '' ? $previousTitle : '—' }}</div>
+                            </div>
+                            <dl class="ofi-dcn-selected-meta ofi-recur-selected-grid ofi-recur-selected-grid--2">
+                                <div class="ofi-recur-meta-cell">
                                     <dt>Document no.</dt>
                                     <dd>{{ $previousDocNo !== '' ? $previousDocNo : '—' }}</dd>
                                 </div>
-                                <div>
-                                    <dt>Title</dt>
-                                    <dd>{{ $previousTitle !== '' ? $previousTitle : '—' }}</dd>
-                                </div>
-                                <div>
+                                <div class="ofi-recur-meta-cell">
                                     <dt>Originator</dt>
                                     <dd>{{ $previousOriginator !== '' ? $previousOriginator : '—' }}</dd>
                                 </div>

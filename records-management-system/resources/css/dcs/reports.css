@@ -2232,106 +2232,136 @@ body {
 }
 
 .mon-table-wrap--simple {
-    border: 1px solid var(--rpt-border);
-    border-radius: var(--rpt-radius);
+    border: 1px solid var(--rpt-border, #e2e8f0);
+    border-radius: 12px;
     overflow-x: auto;
+    background: #ffffff;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
 }
 
 .mon-table--simple {
     width: max-content;
+    min-width: 100%;
     max-width: none;
-    min-width: 0;
-    table-layout: fixed;
+    table-layout: auto;
+    border-collapse: separate;
+    border-spacing: 0;
 }
 
 .mon-table-wrap--simple.is-all-collapsed .mon-table--simple {
-    width: max-content;
-    min-width: 0;
+    width: 100%;
+    min-width: 100%;
+    table-layout: fixed;
 }
 
 .mon-table--simple td,
 .mon-table--simple tfoot td {
-    background: #fff;
-    border: 1px solid var(--rpt-border, #e2e8f0);
+    background: #ffffff;
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 12px 14px;
+    vertical-align: middle;
 }
 
 .mon-table--simple tbody tr:hover td {
-    background: #f8fafc;
+    background: #f8fbff;
 }
 
 .mon-table--simple .mon-sticky,
 .mon-table--simple thead .mon-sticky,
 .mon-table--simple tbody .mon-sticky,
 .mon-table--simple tfoot .mon-sticky {
-    width: 6.75rem;
-    min-width: 6.75rem;
-    max-width: 6.75rem;
-    background: #f1f5f9;
+    width: 9rem;
+    min-width: 9rem;
+    max-width: 11rem;
+    background: #f8fafc;
     color: var(--rpt-text, #0f172a);
+    font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     box-sizing: border-box;
+    box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.06);
 }
 
 .mon-table--simple thead th {
-    background: #f1f5f9;
+    background: #f8fafc;
     color: var(--rpt-text, #0f172a);
-    border: 1px solid var(--rpt-border, #e2e8f0);
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
     font-weight: 700;
+    padding: 10px 12px;
 }
 
 .mon-table--simple thead tr.mon-head-primary th {
-    background: #f1f5f9;
-    color: var(--rpt-text, #0f172a);
-    border-color: var(--rpt-border, #e2e8f0);
-    font-size: 0.72rem;
-    letter-spacing: 0.04em;
+    background: #eef4ff;
+    color: #0d2a7a;
+    border-color: #dbe6f7;
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
+    padding: 11px 14px;
 }
 
 .mon-table--simple thead tr.mon-head-secondary th {
     background: #f8fafc;
     color: var(--rpt-text-secondary, #334155);
-    border-color: var(--rpt-border, #e2e8f0);
-    font-size: 0.68rem;
-    letter-spacing: 0.03em;
+    border-color: #e2e8f0;
+    font-size: 0.7rem;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mon-table--simple thead tr.mon-head-secondary th.mon-group-cell {
+    cursor: pointer;
+}
+
+.mon-table--simple thead tr.mon-head-secondary th.mon-group-cell:hover {
+    background: #eff6ff;
+    color: #0d2a7a;
 }
 
 .mon-table--simple thead tr.mon-leaf th {
-    background: #fff;
-    color: var(--rpt-text-secondary, #334155);
-    border: 1px solid var(--rpt-border, #e2e8f0);
-    font-size: 0.68rem;
+    background: #ffffff;
+    color: #475569;
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 2px solid #cbd5e1;
+    font-size: 0.69rem;
     letter-spacing: 0.02em;
     text-transform: none;
     font-weight: 600;
+    white-space: nowrap;
+    padding: 8px 12px;
 }
 
 .mon-table--simple thead .mon-sticky {
     z-index: 6;
+    background: #eef4ff;
+    color: #0d2a7a;
 }
 
 .mon-table--simple tbody tr:hover .mon-sticky {
-    background: #e2e8f0;
+    background: #eff6ff;
 }
 
 .mon-table--simple tfoot td {
-    background: #f8fafc;
+    background: #f1f5f9;
     font-weight: 700;
+    color: #0f172a;
+    border-top: 2px solid #cbd5e1;
 }
 
 .mon-table--simple .mon-section-gap,
 .mon-table--simple thead .mon-section-gap,
 .mon-table--simple tbody .mon-section-gap,
 .mon-table--simple tfoot .mon-section-gap {
-    width: 1.25rem !important;
-    min-width: 1.25rem !important;
-    max-width: 1.25rem !important;
+    width: 0.85rem !important;
+    min-width: 0.85rem !important;
+    max-width: 0.85rem !important;
     padding: 0 !important;
     border: none !important;
-    background: transparent !important;
+    background: #f1f5f9 !important;
     pointer-events: none;
 }
 

@@ -2964,13 +2964,23 @@ function lockSyllabiContextDropdowns() {
             el.removeAttribute('name');
         }
         el.disabled = true;
+        el.setAttribute('disabled', 'disabled');
         el.classList.add('reg-field-locked');
     });
     const cpTrigger = document.getElementById('syllabiCpTrigger');
     if (cpTrigger) {
         cpTrigger.disabled = true;
+        cpTrigger.setAttribute('disabled', 'disabled');
         cpTrigger.classList.add('reg-field-locked');
         if (typeof setSyllabiCpOpen === 'function') setSyllabiCpOpen(false);
+    }
+    const ylPicker = document.getElementById('syllabiYearLevelPicker');
+    if (ylPicker) {
+        ylPicker.classList.add('reg-field-locked');
+        ylPicker.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            cb.disabled = true;
+            cb.setAttribute('disabled', 'disabled');
+        });
     }
     const titleInput = document.getElementById('syllabiDocTitle');
     if (titleInput) {
@@ -2986,6 +2996,16 @@ function unlockSyllabiContextDropdowns() {
     // Office-intake / registered packs stay locked.
     if (window.__officeIntakeSyllabiLocked) {
         lockSyllabiContextDropdowns();
+        return;
+    }
+    if (window.__recurSyllabiLocked) {
+        lockRecurSyllabiContextDropdowns();
+    setTimeout(() => {
+        if (window.__recurSyllabiLocked) lockRecurSyllabiContextDropdowns();
+    }, 150);
+    setTimeout(() => {
+        if (window.__recurSyllabiLocked) lockRecurSyllabiContextDropdowns();
+    }, 450);
         return;
     }
 
@@ -3441,10 +3461,12 @@ async function applyOfficeIntakeSyllabiPrefill(prefill) {
     setTimeout(() => {
         applyOfficeIntakeSyllabiDrfDefaults(prefill);
         if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
+        if (window.__officeIntakeSyllabiLocked) lockSyllabiContextDropdowns();
     }, 400);
     setTimeout(() => {
         applyOfficeIntakeSyllabiDrfDefaults(prefill);
         if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
+        if (window.__officeIntakeSyllabiLocked) lockSyllabiContextDropdowns();
     }, 900);
 }
 
@@ -3871,9 +3893,13 @@ function lockRecurSyllabiContextDropdowns() {
             hidden.value = el.value;
         }
         el.disabled = true;
+        el.setAttribute('disabled', 'disabled');
         el.classList.add('reg-field-locked');
     });
     window.__recurSyllabiLocked = true;
+    if (window.__officeIntakeSyllabiLocked && typeof lockSyllabiContextDropdowns === 'function') {
+        lockSyllabiContextDropdowns();
+    }
 }
 
 function clearRecurringSyllabiLock() {
@@ -3967,6 +3993,12 @@ async function applyRecurringSyllabiContext(recurSyl) {
     }
 
     lockRecurSyllabiContextDropdowns();
+    setTimeout(() => {
+        if (window.__recurSyllabiLocked) lockRecurSyllabiContextDropdowns();
+    }, 150);
+    setTimeout(() => {
+        if (window.__recurSyllabiLocked) lockRecurSyllabiContextDropdowns();
+    }, 450);
 
     if (typeof syllabiTitleManuallyEdited !== 'undefined') {
         syllabiTitleManuallyEdited = false;
@@ -7696,7 +7728,7 @@ function validateChecklistState() {
     syncSyllabiToMasterlistFields();
     loadSyllabiContextDropdowns();
     // Ensure College (and College/Program picker) are selectable for new registrations.
-    if (!window.__officeIntakeSyllabiLocked && typeof unlockSyllabiContextDropdowns === 'function') {
+    if (!window.__officeIntakeSyllabiLocked && !window.__recurSyllabiLocked && typeof unlockSyllabiContextDropdowns === 'function') {
         unlockSyllabiContextDropdowns();
     }
     if (typeof syncSyllabiContextCascade === 'function') {
@@ -11711,10 +11743,12 @@ function refreshSyllabiYearLevelDisplay(available, selected = null) {
     }
     const chosenSet = new Set(chosen);
 
+    const lockYears = !!window.__officeIntakeSyllabiLocked;
     picker.classList.remove('is-empty');
+    picker.classList.toggle('reg-field-locked', lockYears);
     picker.innerHTML = years.map((y) => `
-        <label class="reg-syllabi-year-chip">
-            <input type="checkbox" value="${escapeHtml(y)}" ${chosenSet.has(y) ? 'checked' : ''}>
+        <label class="reg-syllabi-year-chip${lockYears ? ' is-locked' : ''}">
+            <input type="checkbox" value="${escapeHtml(y)}" ${chosenSet.has(y) ? 'checked' : ''} ${lockYears ? 'disabled' : ''}>
             <span>${escapeHtml(y)}</span>
         </label>
     `).join('');
@@ -11729,6 +11763,7 @@ function refreshSyllabiYearLevelDisplay(available, selected = null) {
  * Handles syllabi year level toggle event or response.
  */
 function onSyllabiYearLevelToggle() {
+    if (window.__officeIntakeSyllabiLocked) return;
     syncSyllabiYearLevelHiddens();
     applySyllabiYearLevelFilterToTable();
     persistSyllabiContextSelection();

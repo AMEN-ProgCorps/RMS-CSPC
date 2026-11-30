@@ -2840,7 +2840,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <th rowspan="3">EFFECTIVITY DATE</th>
                         <th rowspan="3">ORIGINATOR</th>
                         <th rowspan="3">PAGES</th>
-                        <th rowspan="3">STATUS</th>
+                        <th rowspan="3" class="db-status-col">STATUS</th>
                         <th rowspan="3">PDF FILE</th>
                         <th rowspan="3" class="db-offices-col db-source-unit-col">SOURCE UNIT</th>
                         <th rowspan="3" class="db-related-col">RELATED DOCS</th>

@@ -3913,23 +3913,34 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if ($hasCourseCode) {
             $existingCols[] = 'course_code';
         }
+        if ($hasYearLevel) {
+            $existingCols[] = 'year_level';
+        }
+        if ($hasCourseType) {
+            $existingCols[] = 'course_type';
+        }
         $existingRows = $existingQ->get($existingCols);
 
-        $existingNameKeys = [];
-        $existingCodeKeys = [];
+        $buildCourseKey = static function ($pid, $sid, $yl, $ct, $code, $name): string {
+            return (int) $pid
+                . '|' . (int) $sid
+                . '|' . mb_strtolower(trim((string) ($yl ?? '')))
+                . '|' . mb_strtolower(trim((string) ($ct ?? '')))
+                . '|' . mb_strtolower(trim((string) ($code ?? '')))
+                . '|' . mb_strtolower(trim((string) ($name ?? '')));
+        };
+
+        $existingFullKeys = [];
         foreach ($existingRows as $ex) {
-            $pid = (int) ($ex->program_id ?? 0);
-            $sid = (int) ($ex->semester_id ?? 0);
-            $name = mb_strtolower(trim((string) ($ex->course_name ?? '')));
-            if ($name !== '') {
-                $existingNameKeys[$pid . '|' . $sid . '|' . $name] = true;
-            }
-            if ($hasCourseCode) {
-                $code = mb_strtolower(trim((string) ($ex->course_code ?? '')));
-                if ($code !== '') {
-                    $existingCodeKeys[$pid . '|' . $sid . '|' . $code] = true;
-                }
-            }
+            $k = $buildCourseKey(
+                $ex->program_id ?? 0,
+                $ex->semester_id ?? 0,
+                $hasYearLevel ? ($ex->year_level ?? '') : '',
+                $hasCourseType ? ($ex->course_type ?? '') : '',
+                $hasCourseCode ? ($ex->course_code ?? '') : '',
+                $ex->course_name ?? ''
+            );
+            $existingFullKeys[$k] = true;
         }
 
         $toInsert = collect();
@@ -3937,8 +3948,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $excludedCount = 0;
         $allSelectableIds = [];
         $excludedLookup = array_flip(array_map('intval', $this->copyExcludedCourseIds));
-        $seenBatchNames = [];
-        $seenBatchCodes = [];
+        $seenBatchKeys = [];
         $tree = [];
         $programKeys = [];
         $yearOrder = \App\Helpers\CourseTypeRules::allYearLevels();
@@ -3947,25 +3957,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $courseId = (int) ($row->id ?? 0);
             $pid = (int) ($row->program_id ?? 0);
             $sid = (int) ($row->semester_id ?? 0);
-            $name = mb_strtolower(trim((string) ($row->course_name ?? '')));
-            $code = $hasCourseCode ? mb_strtolower(trim((string) ($row->course_code ?? ''))) : '';
-            $nameKey = $pid . '|' . $sid . '|' . $name;
-            $codeKey = $code !== '' ? ($pid . '|' . $sid . '|' . $code) : '';
+            $fullKey = $buildCourseKey(
+                $pid,
+                $sid,
+                $hasYearLevel ? ($row->year_level ?? '') : '',
+                $hasCourseType ? ($row->course_type ?? '') : '',
+                $hasCourseCode ? ($row->course_code ?? '') : '',
+                $row->course_name ?? ''
+            );
 
             $isDuplicate = ($this->copySelectedOnly && (int) ($row->school_year_id ?? 0) === $targetSyId)
-                || ($name !== '' && (isset($existingNameKeys[$nameKey]) || isset($seenBatchNames[$nameKey])))
-                || ($codeKey !== '' && (isset($existingCodeKeys[$codeKey]) || isset($seenBatchCodes[$codeKey])));
+                || isset($existingFullKeys[$fullKey])
+                || isset($seenBatchKeys[$fullKey]);
 
             if ($isDuplicate) {
                 $skipped++;
                 $status = 'skip';
             } else {
-                if ($name !== '') {
-                    $seenBatchNames[$nameKey] = true;
-                }
-                if ($codeKey !== '') {
-                    $seenBatchCodes[$codeKey] = true;
-                }
+                $seenBatchKeys[$fullKey] = true;
                 $allSelectableIds[] = $courseId;
                 if (isset($excludedLookup[$courseId])) {
                     $excludedCount++;
@@ -6479,7 +6488,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     x-on:click.self="dismiss()"
     style="display: none;"
 >
-    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk', 'programCoursesCopySy', 'facultiesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}" id="settingsModalBox" x-on:click.stop>
+    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk', 'programCoursesCopySy', 'facultiesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}{{ $modalKind === 'programCoursesCopySy' ? ' modal--courses-copy' : '' }}" id="settingsModalBox" x-on:click.stop>
         @if(str_ends_with($modalKind, ':delete'))
             <div class="st-modal delete-modal">
                 <div class="st-modal-top">
@@ -7393,8 +7402,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 $selectedToCopy = (int) ($copyCoursesPreview['to_copy'] ?? 0);
                                 $skippedCount = (int) ($copyCoursesPreview['skipped'] ?? 0);
                             @endphp
-                            <div style="margin-top:10px;border-radius:10px;border:1px solid #e2e8f0;background:#f8fafc;overflow:hidden;">
-                                <div style="padding:10px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:#0f172a;">
+                            <div class="st-copy-preview-box" style="margin-top:10px;border-radius:10px;border:1px solid #e2e8f0;background:#f8fafc;">
+                                <div style="padding:10px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:#0f172a;flex-shrink:0;">
                                     <div>
                                         <strong>{{ $selectedToCopy }}</strong> of <strong>{{ $selectableTotal }}</strong> selected to copy
                                         @if($skippedCount > 0)
@@ -7425,7 +7434,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <div style="padding:6px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#64748b;">
                                     Click any course chip to include or exclude it. Unselected courses will not be copied.
                                 </div>
-                                <div style="max-height:340px;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;">
+                                <div class="st-copy-preview-scroll" style="padding:10px 12px;display:flex;flex-direction:column;gap:10px;">
                                     @foreach(($copyCoursesPreview['preview_tree'] ?? []) as $cGroup)
                                         @php
                                             $cIds = $cGroup['selectable_ids'] ?? [];

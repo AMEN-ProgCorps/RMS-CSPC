@@ -1272,9 +1272,10 @@ class OfficeIntakeHelper
                 $previousNo = trim((string) ($drf->previous_document_no ?? ''));
                 if ($previousNo !== '') {
                     $registerType = 'recurring';
-                } else {
-                    $mergeRequestId = self::existingSyllabiRequestIdForDrf($drf);
                 }
+                // Both New and Recurring Syllabi/TOS DRFs merge into the existing
+                // registration for that college + course type + semester + school year when present.
+                $mergeRequestId = self::existingSyllabiRequestIdForDrf($drf);
             }
         }
 
@@ -1726,7 +1727,7 @@ class OfficeIntakeHelper
         $exceptId = $exceptId > 0 ? $exceptId : null;
         $purpose = self::revisableSearchPurpose($request);
         $matches = [];
-        $matched = self::findRevisableRegistrationMatch($docNo, $title, $originator);
+        $matched = self::findRevisableRegistrationMatch($docNo, $title, $originator, $purpose);
         if ($matched) {
             $matches[] = self::revisableMatchPayload($matched, false, $exceptId, $purpose);
         }
@@ -1760,7 +1761,7 @@ class OfficeIntakeHelper
     /**
      * Loads or finds data for find revisable registration match.
      */
-    public static function findRevisableRegistrationMatch(string $docNo, string $title, string $originator): ?object
+    public static function findRevisableRegistrationMatch(string $docNo, string $title, string $originator, string $purpose = 'dcn'): ?object
     {
         $docNo = trim($docNo);
         $title = trim($title);
@@ -1781,7 +1782,9 @@ class OfficeIntakeHelper
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
         RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
         RegisterQueryHelper::applyExcludeOfficeIntakeRequests($query, 'dr');
-        RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+        if ($purpose !== 'recur') {
+            RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+        }
         self::excludeObsoleteRevisions($query);
 
         $select = [
@@ -1796,11 +1799,44 @@ class OfficeIntakeHelper
             'st.doc_type_name as sub_type_name',
             DB::raw($originDisplay . ' as originator_label'),
         ];
+        if (RegisterQueryHelper::supportsRevisionStatus()) {
+            $select[] = 'ml.revision_status';
+        }
         if (RegisterQueryHelper::supportsAllowsRevisionColumn()) {
             $select[] = 'ml.allows_revision';
         }
 
-        return $query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->first($select);
+        foreach ($query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->get($select) as $row) {
+            if (! self::rowEligibleForRevisablePurpose($row, $purpose)) {
+                continue;
+            }
+
+            return $row;
+        }
+
+        return null;
+    }
+
+    /**
+     * Latest rows are always eligible; a Superseded Syllabi/TOS row is also eligible for
+     * recurring when its next school year still has remaining (unregistered/unrequested) courses.
+     */
+    private static function rowEligibleForRevisablePurpose(object $row, string $purpose): bool
+    {
+        $status = strtolower(trim((string) ($row->revision_status ?? 'latest')));
+        if ($status === '' || $status === 'latest') {
+            return true;
+        }
+        if ($purpose !== 'recur' || $status !== 'superseded') {
+            return false;
+        }
+        $subTypeId = (int) ($row->sub_type_id ?? 0);
+        if (! self::isOfficeDrfSyllabiLike($subTypeId)) {
+            return false;
+        }
+        $completion = RegisterQueryHelper::recurringSyllabiNextYearCompletion((int) ($row->request_id ?? 0), $subTypeId);
+
+        return ! $completion['all_completed'];
     }
 
     /**
@@ -1841,7 +1877,9 @@ class OfficeIntakeHelper
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
         RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
         RegisterQueryHelper::applyExcludeOfficeIntakeRequests($query, 'dr');
-        RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+        if ($purpose !== 'recur') {
+            RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+        }
         self::excludeObsoleteRevisions($query);
 
         $select = [
@@ -1856,12 +1894,18 @@ class OfficeIntakeHelper
             'st.doc_type_name as sub_type_name',
             DB::raw($originDisplay . ' as originator_label'),
         ];
+        if (RegisterQueryHelper::supportsRevisionStatus()) {
+            $select[] = 'ml.revision_status';
+        }
         if (RegisterQueryHelper::supportsAllowsRevisionColumn()) {
             $select[] = 'ml.allows_revision';
         }
 
         $latestByDocument = [];
         foreach ($query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->limit(40)->get($select) as $row) {
+            if (! self::rowEligibleForRevisablePurpose($row, $purpose)) {
+                continue;
+            }
             $storedTitle = trim((string) ($row->doc_title ?? ''));
             $storedOrigin = trim((string) ($row->originator_label ?? ''));
             $titleExact = mb_strtolower($storedTitle) === mb_strtolower(trim($title));
@@ -2019,9 +2063,12 @@ class OfficeIntakeHelper
         $docTitle = (string) ($row->doc_title ?? '');
         $originLabel = trim((string) ($row->originator_label ?? ''));
         if ($purpose === 'recur') {
-            // Recurring DRF cannot start while another Recurring DRF OR an open DCN
-            // for the same registered document is still waiting to be registered.
-            $openDrf = self::findOpenDuplicateRecurringDrf($docNo, $docTitle, $exceptId);
+            // Non-syllabi: only one open Recurring DRF at a time per registered document.
+            // Syllabi/TOS: allow multiple open Recurring DRFs for remaining courses until
+            // all configured courses for the next school year are requested/registered.
+            $openDrf = $recurSylForSig === null
+                ? self::findOpenDuplicateRecurringDrf($docNo, $docTitle, $exceptId)
+                : null;
             if ($openDrf) {
                 $payload['open_request_type'] = 'recurring_drf';
                 $payload['open_request_message'] = self::duplicateRecurringDrfMessage($openDrf);
@@ -2055,6 +2102,17 @@ class OfficeIntakeHelper
                 ) {
                     $payload['open_request_type'] = 'missing_school_year';
                     $payload['open_request_message'] = (string) $recurSylForSig['missing_next_school_year_message'];
+                } elseif (empty($payload['open_request_message'])) {
+                    $completion = RegisterQueryHelper::recurringSyllabiNextYearCompletion($requestId, (int) ($row->sub_type_id ?? 0));
+                    if ($completion['all_completed']) {
+                        $nextLabel = (string) ($recurSylForSig['next_school_year'] ?: $recurSylForSig['expected_next_school_year'] ?: 'the next school year');
+                        $cName = (string) ($recurSylForSig['college_name'] ?: 'this college');
+                        $sName = (string) ($recurSylForSig['semester_name'] ?: 'this semester');
+                        $ctName = trim((string) ($recurSylForSig['course_type'] ?? ''));
+                        $scope = implode(', ', array_filter([$cName, $ctName, $sName]));
+                        $payload['open_request_type'] = 'all_courses_completed';
+                        $payload['open_request_message'] = "All courses for S/Y {$nextLabel} ({$scope}) have already been requested or registered. This school year can no longer be recurred.";
+                    }
                 }
             }
         } else {
@@ -2234,13 +2292,13 @@ class OfficeIntakeHelper
             $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId);
         }
         if (! $matched && $pickedRequestId > 0 && $currentTitle !== '') {
-            $matched = self::findRevisableRegistrationMatch($finderNo !== '' ? $finderNo : $storedNo, $currentTitle, $finderOriginator);
+            $matched = self::findRevisableRegistrationMatch($finderNo !== '' ? $finderNo : $storedNo, $currentTitle, $finderOriginator, 'recur');
             if ($matched && (int) ($matched->request_id ?? 0) !== $pickedRequestId) {
                 $matched = null;
             }
         }
         if (! $matched) {
-            $matched = self::findRevisableRegistrationMatch($finderNo, $currentTitle, $finderOriginator);
+            $matched = self::findRevisableRegistrationMatch($finderNo, $currentTitle, $finderOriginator, 'recur');
         }
         if (! $matched) {
             throw ValidationException::withMessages([
@@ -3180,7 +3238,9 @@ class OfficeIntakeHelper
             if ($previousTitle !== '' && trim((string) ($data['drfTitle'] ?? '')) === '') {
                 $data['drfTitle'] = $previousTitle;
             }
-            self::assertNoOpenDuplicateRecurringDrf($previousDocNo, $previousTitle);
+            if (empty($syllabiCtx['is_syllabi'])) {
+                self::assertNoOpenDuplicateRecurringDrf($previousDocNo, $previousTitle);
+            }
             $openDcn = self::findOpenDuplicateDcn(
                 $previousDocNo,
                 $previousTitle,
@@ -3201,6 +3261,16 @@ class OfficeIntakeHelper
                     if (! empty($recurSyl['missing_next_school_year_message'])) {
                         throw ValidationException::withMessages([
                             'schoolYearId' => (string) $recurSyl['missing_next_school_year_message'],
+                        ]);
+                    }
+                    $completion = RegisterQueryHelper::recurringSyllabiNextYearCompletion(
+                        $previousRequestId,
+                        (int) ($data['resolvedSubTypeId'] ?? 0)
+                    );
+                    if ($completion['all_completed']) {
+                        $nextLabel = (string) ($recurSyl['next_school_year'] ?: $recurSyl['expected_next_school_year'] ?: 'the next school year');
+                        throw ValidationException::withMessages([
+                            'schoolYearId' => "All courses for S/Y {$nextLabel} have already been requested or registered. This school year can no longer be recurred.",
                         ]);
                     }
                     $expectedCollegeId = (int) ($recurSyl['college_id'] ?? 0);
@@ -3246,6 +3316,35 @@ class OfficeIntakeHelper
                 }
             }
         }
+
+            // Guard on New DRF (non-recurring, non-DCN): if an earlier school year is already registered
+            // for this college + course type + semester + sub-type, require Recurring DRF instead.
+            if (! $isRecurring && $sourceDcnId < 1 && ! empty($syllabiCtx['is_syllabi'])) {
+                $selCollegeId = (int) ($syllabiCtx['college_id'] ?? 0);
+                $selSemesterId = (int) ($syllabiCtx['semester_id'] ?? 0);
+                $selSyId = (int) ($syllabiCtx['school_year_id'] ?? 0);
+                $selSubId = (int) ($data['resolvedSubTypeId'] ?? 0);
+                $selCourseType = trim((string) ($data['courseType'] ?? ''));
+                if ($selCourseType === '' && ! empty($syllabiCtx['course_id']) && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+                    $selCourseType = trim((string) (DB::table('dcs_program_courses')->where('id', (int) $syllabiCtx['course_id'])->value('course_type') ?? ''));
+                }
+                if ($selCollegeId > 0 && $selSemesterId > 0 && $selSyId > 0 && $selSubId > 0 && $selCourseType !== '') {
+                    $selSyLabel = trim((string) (DB::table('dcs_school_years')->where('id', $selSyId)->value('school_year') ?? ''));
+                    $selRange = RegisterQueryHelper::parseSchoolYearRange($selSyLabel);
+                    if ($selRange !== null) {
+                        $ctxKey = $selCollegeId . ':' . $selSemesterId . ':' . mb_strtolower($selCourseType) . ':' . $selSubId;
+                        $registeredList = self::officeDrfRegisteredSyllabiContexts()[$ctxKey] ?? [];
+                        foreach ($registeredList as $regEntry) {
+                            if ((int) ($regEntry['start_year'] ?? 0) < $selRange[0]) {
+                                $prevSy = (string) ($regEntry['school_year'] ?? '');
+                                throw ValidationException::withMessages([
+                                    'schoolYearId' => "A registered document already exists for S/Y {$prevSy}. To request S/Y {$selSyLabel}, please submit a Recurring DRF instead of a New DRF.",
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
 
         // Syllabi/TOS batch mode: create 1 single DRF request record carrying all selected courses
         // (each with its own Document Title, Originator, and Description) so Admin sees 1 request
@@ -6157,23 +6256,89 @@ class OfficeIntakeHelper
                 $cols[] = 'sub_type_id';
             }
             $batchMap = self::readDrfBatchCourseMap();
-            foreach ($intake->get($cols) as $row) {
+            $rows = $intake->get($cols);
+
+            // Resolve each course's own program_id so multi-program batches (e.g. BSM + BSN)
+            // mark courses under their actual program rather than only the DRF's first program_id.
+            $allCourseIds = [];
+            foreach ($rows as $row) {
                 $drfIdKey = (string) ((int) ($row->id ?? 0));
                 $batchIds = $batchMap[$drfIdKey] ?? [];
                 if ($batchIds === [] && ! empty($row->course_id)) {
                     $batchIds = [(int) $row->course_id];
                 }
                 foreach ($batchIds as $cid) {
+                    $cid = (int) $cid;
+                    if ($cid > 0) {
+                        $allCourseIds[$cid] = $cid;
+                    }
+                }
+            }
+            $courseProgramMap = ($allCourseIds !== [] && Schema::hasTable('dcs_program_courses'))
+                ? DB::table('dcs_program_courses')
+                    ->whereIn('id', array_values($allCourseIds))
+                    ->pluck('program_id', 'id')
+                    ->map(fn ($pid) => (int) ($pid ?? 0))
+                    ->all()
+                : [];
+
+            foreach ($rows as $row) {
+                $drfIdKey = (string) ((int) ($row->id ?? 0));
+                $batchIds = $batchMap[$drfIdKey] ?? [];
+                if ($batchIds === [] && ! empty($row->course_id)) {
+                    $batchIds = [(int) $row->course_id];
+                }
+                foreach ($batchIds as $cid) {
+                    $cid = (int) $cid;
+                    $resolvedProgramId = array_key_exists($cid, $courseProgramMap)
+                        ? $courseProgramMap[$cid]
+                        : (int) ($row->program_id ?? 0);
                     $push(
                         $taken,
                         $row->college_id ?? 0,
-                        $row->program_id ?? 0,
+                        $resolvedProgramId,
                         $row->semester_id ?? 0,
                         $cid,
                         $row->school_year_id ?? 0,
                         $row->sub_type_id ?? 0
                     );
                 }
+            }
+        }
+
+        // Draft registrations (in progress, not yet published) also count as "Already requested".
+        if (
+            Schema::hasTable('dcs_syllabi')
+            && Schema::hasTable('dcs_document_requests')
+            && RegisterQueryHelper::supportsDrafts()
+        ) {
+            $draftQ = DB::table('dcs_syllabi as s')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+                ->where('s.is_available', true)
+                ->where('dr.is_draft', true)
+                ->whereNotNull('s.course_id')
+                ->whereNotNull('s.school_year_id')
+                ->whereNotNull('dr.sub_type_id');
+            if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+                $draftQ->whereNull('dr.deleted_at');
+            }
+            foreach ($draftQ->get([
+                's.college_id',
+                's.program_id',
+                's.semester_id',
+                's.course_id',
+                's.school_year_id',
+                'dr.sub_type_id',
+            ]) as $dRow) {
+                $push(
+                    $taken,
+                    $dRow->college_id ?? 0,
+                    $dRow->program_id ?? 0,
+                    $dRow->semester_id ?? 0,
+                    $dRow->course_id ?? 0,
+                    $dRow->school_year_id ?? 0,
+                    $dRow->sub_type_id ?? 0
+                );
             }
         }
 
@@ -6210,6 +6375,7 @@ class OfficeIntakeHelper
         if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
             $regQ->whereNull('dr.deleted_at');
         }
+        RegisterQueryHelper::applyExcludeDrafts($regQ, 'dr');
         if (Schema::hasColumn('dcs_document_requests', 'approval_status')) {
             $regQ->where(function ($q) {
                 $q->whereNull('dr.approval_status')
@@ -6777,7 +6943,96 @@ class OfficeIntakeHelper
             'schoolYears' => self::officeDrfActiveSchoolYears($exceptDrfId),
             'takenSchoolYearsByCourse' => self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId),
             'registeredSchoolYearsByCourse' => self::officeDrfSyllabiRegisteredSchoolYearsByCourse(),
+            'registeredContexts' => self::officeDrfRegisteredSyllabiContexts(),
         ];
+    }
+
+    /**
+     * Map of "{college_id}:{semester_id}:{course_type_lower}:{sub_type_id}" to registered school years
+     * so New DRF can detect when an earlier S/Y is already registered and direct the user to Recurring DRF.
+     *
+     * @return array<string, list<array{school_year_id:int,school_year:string,start_year:int}>>
+     */
+    public static function officeDrfRegisteredSyllabiContexts(): array
+    {
+        $map = [];
+        if (
+            ! Schema::hasTable('dcs_syllabi')
+            || ! Schema::hasTable('dcs_document_requests')
+            || ! Schema::hasTable('dcs_school_years')
+            || ! Schema::hasColumn('dcs_program_courses', 'course_type')
+        ) {
+            return $map;
+        }
+
+        $q = DB::table('dcs_syllabi as s')
+            ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+            ->join('dcs_school_years as sy', 'sy.id', '=', 's.school_year_id')
+            ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+            ->leftJoin(
+                DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
+                'ml.request_id',
+                '=',
+                's.request_id'
+            )
+            ->whereNotNull('s.college_id')
+            ->whereNotNull('s.semester_id')
+            ->whereNotNull('s.school_year_id')
+            ->whereNotNull('dr.sub_type_id')
+            ->whereNotNull('pc.course_type');
+
+        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+            $q->whereNull('dr.deleted_at');
+        }
+        RegisterQueryHelper::applyExcludeDrafts($q, 'dr');
+        if (Schema::hasColumn('dcs_masterlist_registration', 'revision_status')) {
+            $q->where(function ($inner) {
+                $inner->whereNull('ml.revision_status')
+                    ->orWhere('ml.revision_status', '!=', 'obsolete');
+            });
+        }
+
+        $rows = $q->distinct()->get([
+            's.college_id',
+            's.semester_id',
+            's.school_year_id',
+            'sy.school_year',
+            'pc.course_type',
+            'dr.sub_type_id',
+        ]);
+
+        foreach ($rows as $row) {
+            $cid = (int) ($row->college_id ?? 0);
+            $sid = (int) ($row->semester_id ?? 0);
+            $syId = (int) ($row->school_year_id ?? 0);
+            $subId = (int) ($row->sub_type_id ?? 0);
+            $ct = mb_strtolower(trim((string) ($row->course_type ?? '')));
+            $syLabel = trim((string) ($row->school_year ?? ''));
+            $range = RegisterQueryHelper::parseSchoolYearRange($syLabel);
+            if ($cid < 1 || $sid < 1 || $syId < 1 || $subId < 1 || $ct === '' || $range === null) {
+                continue;
+            }
+            $key = $cid . ':' . $sid . ':' . $ct . ':' . $subId;
+            if (! isset($map[$key])) {
+                $map[$key] = [];
+            }
+            $already = false;
+            foreach ($map[$key] as $existing) {
+                if ($existing['school_year_id'] === $syId) {
+                    $already = true;
+                    break;
+                }
+            }
+            if (! $already) {
+                $map[$key][] = [
+                    'school_year_id' => $syId,
+                    'school_year' => $syLabel,
+                    'start_year' => $range[0],
+                ];
+            }
+        }
+
+        return $map;
     }
 
     /**

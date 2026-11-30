@@ -915,6 +915,74 @@ class RegisterQueryHelper
     }
 
     /**
+     * Checks whether the next school year for a recurring Syllabi / TOS source request
+     * still has remaining (unregistered / unrequested) courses in Settings.
+     *
+     * @return array{total: int, done: int, remaining: int, all_completed: bool}
+     */
+    public static function recurringSyllabiNextYearCompletion(int $sourceRequestId, int $subTypeId): array
+    {
+        $open = ['total' => 0, 'done' => 0, 'remaining' => 1, 'all_completed' => false];
+        if ($sourceRequestId < 1 || $subTypeId < 1 || ! Schema::hasTable('dcs_program_courses')) {
+            return $open;
+        }
+        $ctx = self::recurringSyllabiContextForRequest($sourceRequestId);
+        if ($ctx === null || empty($ctx['next_school_year_id'])) {
+            return $open;
+        }
+
+        $collegeId = (int) ($ctx['college_id'] ?? 0);
+        $semesterId = (int) ($ctx['semester_id'] ?? 0);
+        $nextSyId = (int) ($ctx['next_school_year_id'] ?? 0);
+        $courseType = trim((string) ($ctx['course_type'] ?? ''));
+        if ($collegeId < 1 || $semesterId < 1 || $nextSyId < 1) {
+            return $open;
+        }
+
+        $q = DB::table('dcs_program_courses as pc')
+            ->join('dcs_programs as p', 'p.id', '=', 'pc.program_id')
+            ->where('p.college_id', $collegeId)
+            ->where('pc.semester_id', $semesterId);
+        if (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            $q->where('pc.school_year_id', $nextSyId);
+        }
+        if ($courseType !== '' && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+            $q->where('pc.course_type', $courseType);
+        }
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses', 'pc');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_programs', 'p');
+
+        $courses = $q->get(['pc.id', 'pc.program_id']);
+        $total = $courses->count();
+        if ($total === 0) {
+            return $open;
+        }
+
+        $registered = OfficeIntakeHelper::officeDrfSyllabiRegisteredSchoolYearsByCourse();
+        $taken = OfficeIntakeHelper::officeDrfSyllabiTakenSchoolYearsByCourse();
+        $done = 0;
+        foreach ($courses as $c) {
+            $cid = (int) ($c->id ?? 0);
+            $pid = (int) ($c->program_id ?? 0);
+            $key = $collegeId . ':' . $pid . ':' . $semesterId . ':' . $cid . ':' . $subTypeId;
+            if (
+                in_array($nextSyId, $registered[$key] ?? [], true)
+                || in_array($nextSyId, $taken[$key] ?? [], true)
+            ) {
+                $done++;
+            }
+        }
+        $remaining = max(0, $total - $done);
+
+        return [
+            'total' => $total,
+            'done' => $done,
+            'remaining' => $remaining,
+            'all_completed' => $remaining === 0,
+        ];
+    }
+
+    /**
      * Phrase match, or every word present in any order across the given columns.
      *
      * DEBUG: wrong rows visible → check this scope/filter.

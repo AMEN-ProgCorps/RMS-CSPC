@@ -192,6 +192,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      */
     function blockedNoticeTitle(type) {
         if (type === 'missing_school_year') return 'Next school year not configured';
+        if (type === 'all_courses_completed') return 'All courses already completed';
         return type === 'dcn' ? 'Document Change Notice already open' : 'Recurring DRF already open';
     }
 
@@ -202,6 +203,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      */
     function blockedBannerTitle(type) {
         if (type === 'missing_school_year') return 'Cannot start Recurring DRF yet';
+        if (type === 'all_courses_completed') return 'Cannot recur this school year';
         return type === 'dcn'
             ? 'Cannot start a Recurring DRF'
             : 'Cannot start another Recurring DRF';
@@ -665,7 +667,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 if (masterlistIdInput) masterlistIdInput.value = '';
                 if (requestIdInput) requestIdInput.value = '';
                 setStatus(
-                    blockedType === 'missing_school_year'
+                    (blockedType === 'missing_school_year' || blockedType === 'all_courses_completed')
                         ? blockedMessage
                         : (blockedType === 'dcn'
                             ? 'A Document Change Notice is already open for this document. Open it or select a different document.'

@@ -111,6 +111,10 @@ All course types use college + program (per-program catalog).
     }
 
     function selectedSubTypeId() {
+        const lockedHidden = form ? form.querySelector('input[type="hidden"][name="subTypeId"]') : null;
+        if (lockedHidden && String(lockedHidden.value || '').trim() !== '') {
+            return String(lockedHidden.value || '').trim();
+        }
         if (!subSelect) return '';
         return String(subSelect.value || '').trim();
     }
@@ -982,6 +986,86 @@ All course types use college + program (per-program catalog).
     }
 
     let allCoursesAlreadyRegistered = false;
+    const isRecurringForm = !!form.querySelector('input[name="drfMode"][value="recurring"]');
+
+    function parseSchoolYearStart(label) {
+        const m = String(label || '').match(/(\d{4})\s*[-–—]\s*(\d{4})/);
+        return m ? Number(m[1]) : null;
+    }
+
+    function syncNewDrfSyllabiGuard() {
+        const box = document.getElementById('ofiDrfNewSylGuard');
+        const titleEl = document.getElementById('ofiDrfNewSylGuardTitle');
+        const textEl = document.getElementById('ofiDrfNewSylGuardText');
+        const linkEl = document.getElementById('ofiDrfNewSylGuardLink');
+        if (!box) return;
+
+        const hideGuard = function () {
+            box.hidden = true;
+            box.style.display = 'none';
+            form.classList.remove('is-new-syl-blocked');
+        };
+
+        if (isRecurringForm || block.hidden) {
+            hideGuard();
+            return;
+        }
+        const collegeId = collegeSel ? String(collegeSel.value || '') : '';
+        const semesterId = semesterSel ? String(semesterSel.value || '') : '';
+        const schoolYearId = schoolYearSel ? String(schoolYearSel.value || '') : '';
+        const courseType = selectedCourseType();
+        const subTypeId = selectedSubTypeId();
+        if (!collegeId || !semesterId || !schoolYearId || !courseType || !subTypeId) {
+            hideGuard();
+            return;
+        }
+
+        const syLabel = selectText(schoolYearSel);
+        const selStart = parseSchoolYearStart(syLabel);
+        const ctxKey = collegeId + ':' + semesterId + ':' + courseType.toLowerCase() + ':' + subTypeId;
+        const regList = (catalog.registeredContexts || {})[ctxKey] || [];
+        const collegeName = selectText(collegeSel) || 'this college';
+        const semesterName = selectText(semesterSel) || 'this semester';
+
+        // Case 1: An earlier S/Y is already registered for this College + Course Type + Semester → must use Recurring DRF.
+        const earlierReg = selStart !== null
+            ? regList.find(function (r) { return Number(r.start_year || 0) < selStart; })
+            : null;
+        if (earlierReg) {
+            if (titleEl) titleEl.textContent = 'Use Recurring DRF instead';
+            if (textEl) {
+                textEl.textContent = 'A registered document already exists for ' + collegeName + ' (' + courseType + ', ' + semesterName
+                    + ', S/Y ' + earlierReg.school_year + '). To request S/Y ' + syLabel + ', please use Recurring DRF instead of New DRF.';
+            }
+            if (linkEl) linkEl.hidden = false;
+            box.hidden = false;
+            box.style.display = 'flex';
+            form.classList.add('is-new-syl-blocked');
+            return;
+        }
+
+        // Case 2: All configured courses for this S/Y are already requested or registered.
+        const progIds = activeProgramIds();
+        const allTaken = allContextCourses.length > 0 && allContextCourses.every(function (c) {
+            return isCourseTakenForSelectedYear(String(c.id), c._program_id);
+        });
+        if (progIds.length > 0 && (allCoursesAlreadyRegistered || allTaken)) {
+            const hasSameSyReg = regList.some(function (r) { return String(r.school_year_id) === schoolYearId; });
+            if (titleEl) titleEl.textContent = 'All courses for S/Y ' + syLabel + ' are already requested or registered';
+            if (textEl) {
+                textEl.textContent = 'Every course for ' + collegeName + ' (' + courseType + ', ' + semesterName + ', S/Y ' + syLabel
+                    + ') is already requested or registered.'
+                    + (hasSameSyReg ? ' Use Recurring DRF to request the next school year.' : '');
+            }
+            if (linkEl) linkEl.hidden = !hasSameSyReg;
+            box.hidden = false;
+            box.style.display = 'flex';
+            form.classList.add('is-new-syl-blocked');
+            return;
+        }
+
+        hideGuard();
+    }
 
     function rebuildCourses(keep) {
         const type = selectedCourseType();
@@ -1027,6 +1111,7 @@ All course types use college + program (per-program catalog).
         });
         renderYearLevelPills(allContextCourses, keep);
         applyYearLevelCourseFilter(keep);
+        syncNewDrfSyllabiGuard();
     }
 
     function syncTitle() {
@@ -1377,6 +1462,12 @@ All course types use college + program (per-program catalog).
     if (courseSel) courseSel.addEventListener('change', syncTitle);
 
     form.addEventListener('submit', function (e) {
+        if (!block.hidden && form.classList.contains('is-new-syl-blocked')) {
+            e.preventDefault();
+            const guardBox = document.getElementById('ofiDrfNewSylGuard');
+            if (guardBox) guardBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
         if (!block.hidden && currentMode() === 'batch' && selectedBatchIds.size < 1) {
             e.preventDefault();
             if (batchWrap) batchWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });

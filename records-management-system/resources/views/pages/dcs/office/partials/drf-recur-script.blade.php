@@ -191,6 +191,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      * @param {*} type
      */
     function blockedNoticeTitle(type) {
+        if (type === 'missing_school_year') return 'Next school year not configured';
         return type === 'dcn' ? 'Document Change Notice already open' : 'Recurring DRF already open';
     }
 
@@ -200,6 +201,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      * @param {*} type
      */
     function blockedBannerTitle(type) {
+        if (type === 'missing_school_year') return 'Cannot start Recurring DRF yet';
         return type === 'dcn'
             ? 'Cannot start a Recurring DRF'
             : 'Cannot start another Recurring DRF';
@@ -323,6 +325,9 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         clearDistributeOffices();
         clearSeededSignatories();
         unlockDocTypeKind();
+        if (typeof window.__ofiClearRecurringSyllabiLock === 'function') {
+            window.__ofiClearRecurringSyllabiLock();
+        }
     }
 
     /**
@@ -660,9 +665,11 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 if (masterlistIdInput) masterlistIdInput.value = '';
                 if (requestIdInput) requestIdInput.value = '';
                 setStatus(
-                    blockedType === 'dcn'
-                        ? 'A Document Change Notice is already open for this document. Open it or select a different document.'
-                        : 'A Recurring DRF is already open for this document. Open it or select a different document.',
+                    blockedType === 'missing_school_year'
+                        ? blockedMessage
+                        : (blockedType === 'dcn'
+                            ? 'A Document Change Notice is already open for this document. Open it or select a different document.'
+                            : 'A Recurring DRF is already open for this document. Open it or select a different document.'),
                     false
                 );
                 showSelected(data);
@@ -694,6 +701,16 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
             showFieldSuggestions(data);
             if (data.doc_type_kind || data.doc_type_id || data.sub_type_id) {
                 lockDocTypeKind(data.doc_type_kind, data.doc_type_id, data.sub_type_id);
+            }
+            if (data.recurring_syllabi && typeof window.__ofiApplyRecurringSyllabiLock === 'function') {
+                window.__ofiApplyRecurringSyllabiLock(data.recurring_syllabi);
+                setTimeout(function () {
+                    if (typeof window.__ofiApplyRecurringSyllabiLock === 'function') {
+                        window.__ofiApplyRecurringSyllabiLock(data.recurring_syllabi);
+                    }
+                }, 30);
+            } else if (typeof window.__ofiClearRecurringSyllabiLock === 'function') {
+                window.__ofiClearRecurringSyllabiLock();
             }
             refreshSignatoriesAfterLock(data.signatories || null);
             // Sub-type lock applies on the next tick — refresh again so disabled selects still resolve.

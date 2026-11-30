@@ -79,6 +79,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $courseListProgramId = '';
     public string $courseListSchoolYearId = '';
     public int $courseListEpoch = 0;
+    public string $copySourceSchoolYearId = '';
+    public string $copyTargetSchoolYearId = '';
+    public string $copyCollegeId = '';
+    public string $copyProgramId = '';
+    public string $copySemesterId = '';
+    public bool $copySelectedOnly = false;
+    public string $copyErrorMessage = '';
+    /** @var list<int> Non-duplicate course IDs explicitly unselected by the user in Copy to S/Y modal */
+    public array $copyExcludedCourseIds = [];
     /** Target college when importing faculty CSV (empty = read college_name from CSV column 2). */
     public string $importFacultyCollegeId = '';
     /** @var list<int|string> Multi-select on the Faculty table */
@@ -863,8 +872,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'facultyName', 'facultyCollegeIds', 'collegeId', 'collegeName', 'officeId', 'programName', 'programCode',
             'semesterName', 'yearLevelName', 'yearLevelOriginal', 'yearLevelEditingId', 'yearLevelScope', 'yearLevelCollegeId', 'yearLevelProgramId', 'schoolYear', 'schoolYearIsActive', 'programId', 'semesterId', 'courseName', 'courseCode', 'courseYearLevel', 'courseType', 'courseSchoolYearId',
             'bulkCollegeId', 'bulkProgramId', 'bulkFillSchoolYear', 'bulkFillSemester', 'bulkFillYear', 'bulkFillType',
+            'copySourceSchoolYearId', 'copyTargetSchoolYearId', 'copyCollegeId', 'copyProgramId', 'copySemesterId', 'copyErrorMessage',
             'deleteTitle', 'deleteMessage',
         ]);
+        $this->copySelectedOnly = false;
+        $this->copyExcludedCourseIds = [];
         $this->deletePreviewItems = [];
         $this->bulkSelectionMode = false;
         $this->facultyCollegeIds = [];
@@ -1763,6 +1775,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'schoolYear' => $this->saveSchoolYear(),
             'programCourse' => $this->saveProgramCourse(),
             'programCoursesBulk' => $this->saveProgramCoursesBulk(),
+            'programCoursesCopySy' => $this->copyProgramCoursesToSchoolYear(),
             default => null,
         };
     }
@@ -3570,6 +3583,664 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->loadBulkProgramCoursesByIds($ids);
     }
 
+    /**
+     * Count of non-deleted program courses per school_year_id.
+     *
+     * @return array<int, int>
+     */
+    private function courseCountsBySchoolYear(): array
+    {
+        if (! Schema::hasTable('dcs_program_courses') || ! Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            return [];
+        }
+        $q = DB::table('dcs_program_courses')
+            ->whereNotNull('school_year_id')
+            ->selectRaw('school_year_id, COUNT(*) as cnt')
+            ->groupBy('school_year_id');
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses');
+        $out = [];
+        foreach ($q->get() as $row) {
+            $syId = (int) ($row->school_year_id ?? 0);
+            if ($syId > 0) {
+                $out[$syId] = (int) ($row->cnt ?? 0);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Opens the Copy Courses to School Year modal (either all/filtered courses or checked selection).
+     */
+    public function openCopyCoursesSchoolYear(bool $selectedOnly = false): void
+    {
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+
+        if (! Schema::hasTable('dcs_program_courses') || ! Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            $this->fail('Course school year support is not available in the database yet.');
+
+            return;
+        }
+
+        if ($selectedOnly) {
+            $ids = array_values(array_unique(array_filter(
+                array_map('intval', $this->selectedCourseIds),
+                fn ($id) => $id > 0
+            )));
+            if ($ids === []) {
+                $this->fail('Select at least one course to copy.');
+
+                return;
+            }
+        }
+
+        $this->resetFormFor('programCoursesCopySy', null);
+        $this->copySelectedOnly = $selectedOnly;
+        $this->copyErrorMessage = '';
+        $this->copyExcludedCourseIds = [];
+        $this->copyCollegeId = $selectedOnly ? '' : $this->courseListCollegeId;
+        $this->copyProgramId = $selectedOnly ? '' : $this->courseListProgramId;
+        $this->copySemesterId = '';
+        $this->copySourceSchoolYearId = '';
+        $this->copyTargetSchoolYearId = '';
+
+        if (! $selectedOnly && $this->courseListSchoolYearId !== '') {
+            $counts = $this->courseCountsBySchoolYear();
+            $activeSyId = (int) $this->courseListSchoolYearId;
+            if (($counts[$activeSyId] ?? 0) > 0) {
+                // Current filter S/Y has courses → use as Source and auto-pick Next S/Y as Target.
+                $this->copySourceSchoolYearId = (string) $activeSyId;
+                $next = \App\Helpers\RegisterQueryHelper::nextSchoolYearFor($activeSyId);
+                if (! empty($next['next_school_year_id'])) {
+                    $this->copyTargetSchoolYearId = (string) $next['next_school_year_id'];
+                }
+            } else {
+                // Current filter S/Y has NO courses (e.g. a future year like 2027-2028) →
+                // treat it as Target and pre-select the latest earlier S/Y that has courses as Source.
+                $this->copyTargetSchoolYearId = (string) $activeSyId;
+                $targetLabel = (string) (DB::table('dcs_school_years')->where('id', $activeSyId)->value('school_year') ?? '');
+                $targetRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange($targetLabel);
+                if ($targetRange !== null) {
+                    $syQ = DB::table('dcs_school_years')->orderBy('school_year');
+                    \App\Helpers\SettingsRecycleHelper::applyNotDeleted($syQ, 'dcs_school_years');
+                    $bestId = 0;
+                    $bestStart = -1;
+                    foreach ($syQ->get(['id', 'school_year']) as $syRow) {
+                        $sid = (int) $syRow->id;
+                        if (($counts[$sid] ?? 0) < 1) {
+                            continue;
+                        }
+                        $r = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange((string) ($syRow->school_year ?? ''));
+                        if ($r !== null && $r[0] < $targetRange[0] && $r[0] > $bestStart) {
+                            $bestStart = $r[0];
+                            $bestId = $sid;
+                        }
+                    }
+                    if ($bestId > 0) {
+                        $this->copySourceSchoolYearId = (string) $bestId;
+                    }
+                }
+            }
+        }
+    }
+
+    public function updatedCopyCollegeId(): void
+    {
+        $this->copyProgramId = '';
+        $this->copyExcludedCourseIds = [];
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+    }
+
+    public function updatedCopySourceSchoolYearId(): void
+    {
+        $this->copyExcludedCourseIds = [];
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+        if ($this->copySourceSchoolYearId !== '') {
+            $next = \App\Helpers\RegisterQueryHelper::nextSchoolYearFor((int) $this->copySourceSchoolYearId);
+            if (! empty($next['next_school_year_id'])) {
+                $this->copyTargetSchoolYearId = (string) $next['next_school_year_id'];
+            } elseif ($this->copyTargetSchoolYearId === $this->copySourceSchoolYearId) {
+                $this->copyTargetSchoolYearId = '';
+            }
+        }
+    }
+
+    public function updatedCopyTargetSchoolYearId(): void
+    {
+        $this->copyExcludedCourseIds = [];
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+    }
+
+    public function updatedCopyProgramId(): void
+    {
+        $this->copyExcludedCourseIds = [];
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+    }
+
+    public function updatedCopySemesterId(): void
+    {
+        $this->copyExcludedCourseIds = [];
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+    }
+
+    /**
+     * Toggles a single course chip between selected (will copy) and unselected (excluded).
+     */
+    public function toggleCopyCourse(int $courseId): void
+    {
+        if ($courseId < 1) {
+            return;
+        }
+        $this->copyErrorMessage = '';
+        $excluded = array_values(array_unique(array_map('intval', $this->copyExcludedCourseIds)));
+        if (in_array($courseId, $excluded, true)) {
+            $excluded = array_values(array_filter($excluded, fn (int $id) => $id !== $courseId));
+        } else {
+            $excluded[] = $courseId;
+        }
+        $this->copyExcludedCourseIds = $excluded;
+    }
+
+    /**
+     * Selects ($include = true) or unselects ($include = false) a group of course IDs at once.
+     *
+     * @param  list<int|string>  $courseIds
+     */
+    public function toggleCopyCourseGroup(array $courseIds, bool $include): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $courseIds), fn (int $id) => $id > 0)));
+        if ($ids === []) {
+            return;
+        }
+        $this->copyErrorMessage = '';
+        $excluded = array_values(array_unique(array_map('intval', $this->copyExcludedCourseIds)));
+        if ($include) {
+            $excluded = array_values(array_filter($excluded, fn (int $id) => ! in_array($id, $ids, true)));
+        } else {
+            $excluded = array_values(array_unique(array_merge($excluded, $ids)));
+        }
+        $this->copyExcludedCourseIds = $excluded;
+    }
+
+    /**
+     * Queries source courses and splits them into new-to-insert vs duplicate-skipped for the target school year.
+     *
+     * @return array{
+     *   total: int,
+     *   to_copy: int,
+     *   skipped: int,
+     *   rows: \Illuminate\Support\Collection,
+     *   error: ?string
+     * }
+     */
+    private function computeCopyCoursesPlan(): array
+    {
+        $empty = [
+            'total' => 0,
+            'to_copy' => 0,
+            'selectable_total' => 0,
+            'excluded_count' => 0,
+            'skipped' => 0,
+            'college_count' => 0,
+            'program_count' => 0,
+            'all_selectable_ids' => [],
+            'preview_tree' => [],
+            'rows' => collect(),
+            'error' => null,
+        ];
+        if (! Schema::hasTable('dcs_program_courses') || ! Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            return array_merge($empty, ['error' => 'Course school year column is missing.']);
+        }
+
+        $targetSyId = (int) $this->copyTargetSchoolYearId;
+        $sourceSyId = (int) $this->copySourceSchoolYearId;
+
+        if ($targetSyId < 1) {
+            return $empty;
+        }
+        if (! $this->copySelectedOnly && $sourceSyId < 1) {
+            return $empty;
+        }
+        if (! $this->copySelectedOnly && $sourceSyId === $targetSyId) {
+            return array_merge($empty, ['error' => 'Target school year must be different from the source school year.']);
+        }
+
+        $syLabels = DB::table('dcs_school_years')->pluck('school_year', 'id')->all();
+        $targetLabel = trim((string) ($syLabels[$targetSyId] ?? ''));
+        $targetRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange($targetLabel);
+
+        if (! $this->copySelectedOnly) {
+            $sourceLabel = trim((string) ($syLabels[$sourceSyId] ?? ''));
+            $sourceRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange($sourceLabel);
+            if ($sourceRange !== null && $targetRange !== null && $sourceRange[0] >= $targetRange[0]) {
+                return array_merge($empty, [
+                    'error' => "Courses can only be copied forward from a previous school year into a later school year (cannot copy from S/Y {$sourceLabel} into S/Y {$targetLabel}).",
+                ]);
+            }
+        }
+
+        $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
+        $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
+        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $cols = [
+            'pc.id',
+            'pc.program_id',
+            'pc.semester_id',
+            'pc.course_name',
+            'pc.school_year_id',
+            'p.program_name',
+            'p.program_code',
+            'p.college_id',
+            'c.college_name',
+            'c.college_code',
+            'sem.semester_name',
+        ];
+        if ($hasCourseCode) {
+            $cols[] = 'pc.course_code';
+        }
+        if ($hasYearLevel) {
+            $cols[] = 'pc.year_level';
+        }
+        if ($hasCourseType) {
+            $cols[] = 'pc.course_type';
+        }
+
+        $q = DB::table('dcs_program_courses as pc')
+            ->leftJoin('dcs_programs as p', 'p.id', '=', 'pc.program_id')
+            ->leftJoin('dcs_colleges as c', 'c.id', '=', 'p.college_id')
+            ->leftJoin('dcs_semesters as sem', 'sem.id', '=', 'pc.semester_id');
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses', 'pc');
+
+        if ($this->copySelectedOnly) {
+            $ids = array_values(array_unique(array_filter(
+                array_map('intval', $this->selectedCourseIds),
+                fn ($id) => $id > 0
+            )));
+            if ($ids === []) {
+                return array_merge($empty, ['error' => 'No courses are selected.']);
+            }
+            $q->whereIn('pc.id', $ids);
+        } else {
+            $q->where('pc.school_year_id', $sourceSyId);
+            if ($this->copyCollegeId !== '') {
+                $q->where('p.college_id', (int) $this->copyCollegeId);
+            }
+            if ($this->copyProgramId !== '') {
+                $q->where('pc.program_id', (int) $this->copyProgramId);
+            }
+            if ($this->copySemesterId !== '') {
+                $q->where('pc.semester_id', (int) $this->copySemesterId);
+            }
+        }
+
+        $sourceRows = $q->orderBy('c.college_name')
+            ->orderBy('p.program_name')
+            ->orderBy('sem.semester_name')
+            ->orderBy('pc.id')
+            ->get($cols);
+
+        $total = $sourceRows->count();
+        if ($total === 0) {
+            return $empty;
+        }
+
+        // Guard in selected-only mode: cannot copy a course from a future school year into an earlier school year.
+        if ($this->copySelectedOnly && $targetRange !== null) {
+            foreach ($sourceRows as $row) {
+                $rowSyId = (int) ($row->school_year_id ?? 0);
+                if ($rowSyId > 0 && $rowSyId !== $targetSyId) {
+                    $rowSyLabel = trim((string) ($syLabels[$rowSyId] ?? ''));
+                    $rowRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange($rowSyLabel);
+                    if ($rowRange !== null && $rowRange[0] > $targetRange[0]) {
+                        return array_merge($empty, [
+                            'error' => "Cannot copy selected course(s) from a future school year (S/Y {$rowSyLabel}) into an earlier school year (S/Y {$targetLabel}).",
+                        ]);
+                    }
+                }
+            }
+        }
+
+        // Load existing courses already in the target school year for duplicate detection.
+        $existingQ = DB::table('dcs_program_courses')
+            ->where('school_year_id', $targetSyId);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existingQ, 'dcs_program_courses');
+        $existingCols = ['program_id', 'semester_id', 'course_name'];
+        if ($hasCourseCode) {
+            $existingCols[] = 'course_code';
+        }
+        $existingRows = $existingQ->get($existingCols);
+
+        $existingNameKeys = [];
+        $existingCodeKeys = [];
+        foreach ($existingRows as $ex) {
+            $pid = (int) ($ex->program_id ?? 0);
+            $sid = (int) ($ex->semester_id ?? 0);
+            $name = mb_strtolower(trim((string) ($ex->course_name ?? '')));
+            if ($name !== '') {
+                $existingNameKeys[$pid . '|' . $sid . '|' . $name] = true;
+            }
+            if ($hasCourseCode) {
+                $code = mb_strtolower(trim((string) ($ex->course_code ?? '')));
+                if ($code !== '') {
+                    $existingCodeKeys[$pid . '|' . $sid . '|' . $code] = true;
+                }
+            }
+        }
+
+        $toInsert = collect();
+        $skipped = 0;
+        $excludedCount = 0;
+        $allSelectableIds = [];
+        $excludedLookup = array_flip(array_map('intval', $this->copyExcludedCourseIds));
+        $seenBatchNames = [];
+        $seenBatchCodes = [];
+        $tree = [];
+        $programKeys = [];
+        $yearOrder = \App\Helpers\CourseTypeRules::allYearLevels();
+
+        foreach ($sourceRows as $row) {
+            $courseId = (int) ($row->id ?? 0);
+            $pid = (int) ($row->program_id ?? 0);
+            $sid = (int) ($row->semester_id ?? 0);
+            $name = mb_strtolower(trim((string) ($row->course_name ?? '')));
+            $code = $hasCourseCode ? mb_strtolower(trim((string) ($row->course_code ?? ''))) : '';
+            $nameKey = $pid . '|' . $sid . '|' . $name;
+            $codeKey = $code !== '' ? ($pid . '|' . $sid . '|' . $code) : '';
+
+            $isDuplicate = ($this->copySelectedOnly && (int) ($row->school_year_id ?? 0) === $targetSyId)
+                || ($name !== '' && (isset($existingNameKeys[$nameKey]) || isset($seenBatchNames[$nameKey])))
+                || ($codeKey !== '' && (isset($existingCodeKeys[$codeKey]) || isset($seenBatchCodes[$codeKey])));
+
+            if ($isDuplicate) {
+                $skipped++;
+                $status = 'skip';
+            } else {
+                if ($name !== '') {
+                    $seenBatchNames[$nameKey] = true;
+                }
+                if ($codeKey !== '') {
+                    $seenBatchCodes[$codeKey] = true;
+                }
+                $allSelectableIds[] = $courseId;
+                if (isset($excludedLookup[$courseId])) {
+                    $excludedCount++;
+                    $status = 'excluded';
+                } else {
+                    $status = 'copy';
+                    $toInsert->push($row);
+                }
+            }
+
+            $cidKey = (string) ((int) ($row->college_id ?? 0));
+            $collegeLabel = trim((string) ($row->college_name ?? '')) ?: 'Unassigned College';
+            $collegeCode = trim((string) ($row->college_code ?? ''));
+            $pidKey = (string) $pid;
+            $progName = trim((string) ($row->program_name ?? '')) ?: 'Unassigned Program';
+            $progCode = trim((string) ($row->program_code ?? ''));
+            $progDisplay = $progName . ($progCode !== '' ? " ({$progCode})" : '');
+            $semKey = (string) $sid;
+            $semLabel = trim((string) ($row->semester_name ?? '')) ?: 'Unassigned Semester';
+            $ylLabel = $hasYearLevel ? (trim((string) ($row->year_level ?? '')) ?: 'Unspecified Year Level') : 'All Year Levels';
+            $ylKey = mb_strtolower($ylLabel);
+
+            if (! isset($tree[$cidKey])) {
+                $tree[$cidKey] = [
+                    'college_name' => $collegeLabel,
+                    'college_code' => $collegeCode,
+                    'selected_count' => 0,
+                    'selectable_ids' => [],
+                    'skip_count' => 0,
+                    'programs' => [],
+                ];
+            }
+            if (! isset($tree[$cidKey]['programs'][$pidKey])) {
+                $tree[$cidKey]['programs'][$pidKey] = [
+                    'program_name' => $progDisplay,
+                    'selected_count' => 0,
+                    'selectable_ids' => [],
+                    'skip_count' => 0,
+                    'semesters' => [],
+                ];
+                $programKeys[$cidKey . ':' . $pidKey] = true;
+            }
+            if (! isset($tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey])) {
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey] = [
+                    'semester_name' => $semLabel,
+                    'selected_count' => 0,
+                    'selectable_ids' => [],
+                    'skip_count' => 0,
+                    'year_levels' => [],
+                ];
+            }
+            if (! isset($tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey])) {
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey] = [
+                    'year_level' => $ylLabel,
+                    'selected_count' => 0,
+                    'selectable_ids' => [],
+                    'skip_count' => 0,
+                    'courses' => [],
+                ];
+            }
+
+            if ($status === 'skip') {
+                $tree[$cidKey]['skip_count']++;
+                $tree[$cidKey]['programs'][$pidKey]['skip_count']++;
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['skip_count']++;
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey]['skip_count']++;
+            } else {
+                $tree[$cidKey]['selectable_ids'][] = $courseId;
+                $tree[$cidKey]['programs'][$pidKey]['selectable_ids'][] = $courseId;
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['selectable_ids'][] = $courseId;
+                $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey]['selectable_ids'][] = $courseId;
+                if ($status === 'copy') {
+                    $tree[$cidKey]['selected_count']++;
+                    $tree[$cidKey]['programs'][$pidKey]['selected_count']++;
+                    $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['selected_count']++;
+                    $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey]['selected_count']++;
+                }
+            }
+
+            $tree[$cidKey]['programs'][$pidKey]['semesters'][$semKey]['year_levels'][$ylKey]['courses'][] = [
+                'id' => $courseId,
+                'code' => $hasCourseCode ? trim((string) ($row->course_code ?? '')) : '',
+                'name' => trim((string) ($row->course_name ?? '')),
+                'course_type' => $hasCourseType ? trim((string) ($row->course_type ?? '')) : '',
+                'status' => $status,
+            ];
+        }
+
+        $previewTree = array_values(array_map(function (array $college) use ($yearOrder) {
+            $college['programs'] = array_values(array_map(function (array $prog) use ($yearOrder) {
+                $prog['semesters'] = array_values(array_map(function (array $sem) use ($yearOrder) {
+                    $yls = array_values($sem['year_levels']);
+                    usort($yls, function (array $a, array $b) use ($yearOrder): int {
+                        $ia = array_search($a['year_level'], $yearOrder, true);
+                        $ib = array_search($b['year_level'], $yearOrder, true);
+                        $ia = $ia === false ? 999 : $ia;
+                        $ib = $ib === false ? 999 : $ib;
+                        if ($ia !== $ib) {
+                            return $ia <=> $ib;
+                        }
+
+                        return strnatcasecmp($a['year_level'], $b['year_level']);
+                    });
+                    $sem['year_levels'] = $yls;
+
+                    return $sem;
+                }, $prog['semesters']));
+
+                return $prog;
+            }, $college['programs']));
+
+            return $college;
+        }, $tree));
+
+        return [
+            'total' => $total,
+            'to_copy' => $toInsert->count(),
+            'selectable_total' => count($allSelectableIds),
+            'excluded_count' => $excludedCount,
+            'skipped' => $skipped,
+            'college_count' => count($previewTree),
+            'program_count' => count($programKeys),
+            'all_selectable_ids' => $allSelectableIds,
+            'preview_tree' => $previewTree,
+            'rows' => $toInsert,
+            'error' => null,
+        ];
+    }
+
+    /**
+     * Copies matching courses into the target school year inside a DB transaction with full error handling.
+     */
+    private function copyProgramCoursesToSchoolYear(): void
+    {
+        $this->copyErrorMessage = '';
+        $this->resetValidation();
+
+        if (! Schema::hasTable('dcs_program_courses') || ! Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            $this->copyErrorMessage = 'Course school year support is not available in the database.';
+
+            return;
+        }
+
+        $rules = [
+            'copyTargetSchoolYearId' => 'required|integer|exists:dcs_school_years,id',
+        ];
+        $messages = [
+            'copyTargetSchoolYearId.required' => 'Select a target school year.',
+            'copyTargetSchoolYearId.exists' => 'Selected target school year does not exist.',
+        ];
+        if (! $this->copySelectedOnly) {
+            $rules['copySourceSchoolYearId'] = 'required|integer|exists:dcs_school_years,id';
+            $messages['copySourceSchoolYearId.required'] = 'Select a source school year to copy from.';
+            $messages['copySourceSchoolYearId.exists'] = 'Selected source school year does not exist.';
+        }
+        $this->validate($rules, $messages);
+
+        $targetSyId = (int) $this->copyTargetSchoolYearId;
+        $sourceSyId = (int) $this->copySourceSchoolYearId;
+
+        $targetSyQuery = DB::table('dcs_school_years')->where('id', $targetSyId);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($targetSyQuery, 'dcs_school_years');
+        $targetSyLabel = trim((string) ($targetSyQuery->value('school_year') ?? ''));
+        if ($targetSyLabel === '') {
+            $this->addError('copyTargetSchoolYearId', 'The target school year is deleted or no longer available.');
+
+            return;
+        }
+
+        $sourceSyLabel = '';
+        if (! $this->copySelectedOnly) {
+            $sourceSyQuery = DB::table('dcs_school_years')->where('id', $sourceSyId);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($sourceSyQuery, 'dcs_school_years');
+            $sourceSyLabel = trim((string) ($sourceSyQuery->value('school_year') ?? ''));
+            if ($sourceSyLabel === '') {
+                $this->addError('copySourceSchoolYearId', 'The source school year is deleted or no longer available.');
+
+                return;
+            }
+            if ($sourceSyId === $targetSyId) {
+                $this->addError('copyTargetSchoolYearId', 'Target school year must be different from the source school year.');
+
+                return;
+            }
+        }
+
+        $plan = $this->computeCopyCoursesPlan();
+        if (! empty($plan['error'])) {
+            $this->copyErrorMessage = (string) $plan['error'];
+
+            return;
+        }
+        if ($plan['total'] === 0) {
+            $this->copyErrorMessage = $this->copySelectedOnly
+                ? 'None of the selected courses could be found.'
+                : "No courses found in S/Y {$sourceSyLabel} for the selected filters.";
+
+            return;
+        }
+        if ($plan['to_copy'] === 0) {
+            if (($plan['selectable_total'] ?? 0) > 0) {
+                $this->copyErrorMessage = 'No courses are selected to copy. Click at least one course chip above to include it.';
+            } else {
+                $this->copyErrorMessage = $this->copySelectedOnly
+                    ? "All {$plan['total']} selected course(s) already exist in S/Y {$targetSyLabel}. Nothing new to copy."
+                    : "All {$plan['total']} matching course(s) from S/Y {$sourceSyLabel} already exist in S/Y {$targetSyLabel}. Nothing new to copy.";
+            }
+
+            return;
+        }
+
+        $hasCourseCode = Schema::hasColumn('dcs_program_courses', 'course_code');
+        $hasYearLevel = Schema::hasColumn('dcs_program_courses', 'year_level');
+        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $now = now();
+        $inserted = 0;
+
+        try {
+            DB::transaction(function () use ($plan, $targetSyId, $hasCourseCode, $hasYearLevel, $hasCourseType, $now, &$inserted) {
+                $batch = [];
+                foreach ($plan['rows'] as $row) {
+                    $payload = [
+                        'program_id' => $row->program_id,
+                        'semester_id' => $row->semester_id,
+                        'course_name' => $row->course_name,
+                        'school_year_id' => $targetSyId,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                    if ($hasCourseCode) {
+                        $payload['course_code'] = $row->course_code ?? null;
+                    }
+                    if ($hasYearLevel) {
+                        $payload['year_level'] = $row->year_level ?? null;
+                    }
+                    if ($hasCourseType) {
+                        $payload['course_type'] = $row->course_type ?? null;
+                    }
+                    $batch[] = $payload;
+                    if (count($batch) >= 200) {
+                        DB::table('dcs_program_courses')->insert($batch);
+                        $inserted += count($batch);
+                        $batch = [];
+                    }
+                }
+                if ($batch !== []) {
+                    DB::table('dcs_program_courses')->insert($batch);
+                    $inserted += count($batch);
+                }
+            });
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('DCS settings: failed to copy program courses to school year', [
+                'source_school_year_id' => $sourceSyId,
+                'target_school_year_id' => $targetSyId,
+                'selected_only' => $this->copySelectedOnly,
+                'error' => $e->getMessage(),
+            ]);
+            $this->copyErrorMessage = 'Could not copy courses due to a database error. No partial changes were saved — please try again.';
+
+            return;
+        }
+
+        $skipped = (int) $plan['skipped'];
+        $summary = "Copied {$inserted} " . ($inserted === 1 ? 'course' : 'courses') . " to S/Y {$targetSyLabel}";
+        if ($skipped > 0) {
+            $summary .= " ({$skipped} duplicate" . ($skipped === 1 ? '' : 's') . ' skipped)';
+        }
+        $summary .= '.';
+
+        $this->selectedCourseIds = [];
+        $this->courseListSchoolYearId = (string) $targetSyId;
+        $this->bumpCourseList();
+        $this->done($summary);
+    }
+
     public function confirmDestroySelectedProgramCourses(): void
     {
         if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
@@ -4102,6 +4773,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     ? ['id', 'school_year', 'is_active']
                     : ['id', 'school_year']
             ),
+            'copyCoursesPreview' => $this->modalKind === 'programCoursesCopySy'
+                ? $this->computeCopyCoursesPlan()
+                : null,
+            'copySyCourseCounts' => $this->modalKind === 'programCoursesCopySy'
+                ? $this->courseCountsBySchoolYear()
+                : [],
             'programCourses' => $programCourses,
             'signatoryTemplatesReady' => Schema::hasTable('dcs_signatory_templates'),
             'sigHistoryTabs' => $sigHistoryTabs,
@@ -5575,9 +6252,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <div class="panel-actions">
                     @if(count($selectedCourseIds) > 0)
                         <button type="button" class="btn-secondary" wire:click="openSelectedCoursesBulk"><i class="fa-solid fa-pen-to-square"></i> Edit selected</button>
+                        @if(\Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
+                            <button type="button" class="btn-secondary" wire:click="openCopyCoursesSchoolYear(true)"><i class="fa-solid fa-copy"></i> Copy selected to S/Y</button>
+                        @endif
                         @if(!empty($canSoftDelete))
                         <button type="button" class="btn-secondary" wire:click="confirmDestroySelectedProgramCourses"><i class="fa-solid fa-trash"></i> Delete selected</button>
                         @endif
+                    @endif
+                    @if(\Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
+                        <button type="button" class="btn-secondary" wire:click="openCopyCoursesSchoolYear(false)"><i class="fa-solid fa-copy"></i> Copy to S/Y</button>
                     @endif
                     <button
                         type="button"
@@ -5796,7 +6479,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     x-on:click.self="dismiss()"
     style="display: none;"
 >
-    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk', 'facultiesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}" id="settingsModalBox" x-on:click.stop>
+    <div class="modal{{ $modalKind === 'college' ? ' modal--college' : '' }}{{ $modalKind === 'faculty' ? ' modal--faculty' : '' }}{{ ($modalKind === 'docType' && ! $editingId && ! $parentId) ? ' modal--doc-type' : '' }}{{ in_array($modalKind, ['programCourse', 'programCoursesBulk', 'programCoursesCopySy', 'facultiesBulk'], true) ? ' modal--courses' : '' }}{{ $modalKind === 'programCoursesBulk' ? ' modal--courses-bulk' : '' }}" id="settingsModalBox" x-on:click.stop>
         @if(str_ends_with($modalKind, ':delete'))
             <div class="st-modal delete-modal">
                 <div class="st-modal-top">
@@ -5845,7 +6528,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <form class="st-modal{{ $modalKind === 'faculty' ? ' st-modal--faculty' : ($modalKind === 'facultiesBulk' ? ' st-modal--wide' : '') }}" wire:submit.prevent="{{ str_starts_with($modalKind, 'import') ? 'runCsvImport' : 'save' }}">
                 <div class="st-modal-top">
                     <div class="st-modal-heading">
-                        <div class="st-modal-icon"><i class="fa-solid {{ $modalKind === 'faculty' ? 'fa-chalkboard-user' : (str_starts_with($modalKind, 'import') ? 'fa-file-csv' : 'fa-pen-to-square') }}"></i></div>
+                        <div class="st-modal-icon"><i class="fa-solid {{ $modalKind === 'faculty' ? 'fa-chalkboard-user' : ($modalKind === 'programCoursesCopySy' ? 'fa-copy' : (str_starts_with($modalKind, 'import') ? 'fa-file-csv' : 'fa-pen-to-square')) }}"></i></div>
                         <div class="st-modal-title">
                             @if($modalKind === 'docType') {{ $editingId ? 'Edit Document Type' : ($parentId ? 'Add Sub-type' : 'Add Document Type') }}
                             @elseif($modalKind === 'originator') {{ $editingId ? 'Edit Originator' : 'Add Originator' }}
@@ -5860,6 +6543,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @elseif($modalKind === 'schoolYear') {{ $editingId ? 'Edit School Year' : 'Add School Year' }}
                             @elseif($modalKind === 'programCourse') {{ $editingId ? 'Edit Course' : 'Add Courses' }}
                             @elseif($modalKind === 'programCoursesBulk') Edit courses by program
+                            @elseif($modalKind === 'programCoursesCopySy') {{ $copySelectedOnly ? 'Copy Selected Courses to School Year' : 'Copy Courses to School Year' }}
                             @endif
                         </div>
                     </div>
@@ -6580,18 +7264,332 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <p class="st-faculty-hint">No courses for this program yet. Use Add Courses to enter GE, PE, NSTP, and Major for a semester.</p>
                     @endif
                     @error('bulkRows') <div class="field-error">{{ $message }}</div> @enderror
+                @elseif($modalKind === 'programCoursesCopySy')
+                    @php
+                        $copySourceLabel = '';
+                        $copySourceStartYear = null;
+                        if (! $copySelectedOnly && $copySourceSchoolYearId !== '') {
+                            $srcObj = $schoolYears->first(fn ($s) => (string) $s->id === (string) $copySourceSchoolYearId);
+                            $copySourceLabel = $srcObj ? trim((string) ($srcObj->school_year ?? '')) : '';
+                            $srcRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange($copySourceLabel);
+                            $copySourceStartYear = $srcRange ? $srcRange[0] : null;
+                        }
+                        $anySourceWithCourses = collect($copySyCourseCounts ?? [])->contains(fn ($c) => (int) $c > 0);
+                    @endphp
+                    <p class="st-faculty-hint" style="margin-top:0;">
+                        @if($copySelectedOnly)
+                            Clone your <strong>{{ count($selectedCourseIds) }}</strong> selected course(s) forward into a later school year. Existing courses stay untouched, and duplicates in the target year are skipped automatically.
+                        @else
+                            Clone courses forward from a <strong>previous school year</strong> (with existing courses) into a <strong>later school year</strong> (e.g., S/Y 2025 – 2026 → S/Y 2026 – 2027). Copying backwards from a future year or from an empty year is not allowed.
+                        @endif
+                    </p>
+
+                    @if($schoolYears->count() < 2 && ! $copySelectedOnly)
+                        <div class="st-program-warn" role="alert" style="margin-bottom:12px;">
+                            <div class="st-program-warn-msg">
+                                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                <span>Add at least two school years in <strong>School Years</strong> first before copying courses to a new school year.</span>
+                            </div>
+                        </div>
+                    @elseif(! $copySelectedOnly && ! $anySourceWithCourses)
+                        <div class="st-program-warn" role="alert" style="margin-bottom:12px;">
+                            <div class="st-program-warn-msg">
+                                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                <span>No school year has any courses yet. Add courses to a school year first before copying.</span>
+                            </div>
+                        </div>
+                    @endif
+
+                    @if($copyErrorMessage !== '')
+                        <div class="st-program-warn" role="alert" style="margin-bottom:12px;">
+                            <div class="st-program-warn-msg">
+                                <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                                <span>{{ $copyErrorMessage }}</span>
+                            </div>
+                        </div>
+                    @endif
+
+                    <div class="st-bulk-filters">
+                        @if(! $copySelectedOnly)
+                            <div class="st-field">
+                                <label class="st-label">Copy from Previous School Year</label>
+                                <select class="st-input @error('copySourceSchoolYearId') error @enderror" wire:model.live="copySourceSchoolYearId">
+                                    <option value="">Select source school year…</option>
+                                    @foreach($schoolYears as $sy)
+                                        @php $syCnt = (int) (($copySyCourseCounts ?? [])[(int) $sy->id] ?? 0); @endphp
+                                        <option value="{{ $sy->id }}" @disabled($syCnt < 1)>
+                                            {{ $sy->school_year }} ({{ $syCnt }} {{ $syCnt === 1 ? 'course' : 'courses' }}{{ $syCnt < 1 ? ' — empty' : '' }})
+                                        </option>
+                                    @endforeach
+                                </select>
+                                @error('copySourceSchoolYearId') <div class="field-error">{{ $message }}</div> @enderror
+                            </div>
+                        @endif
+
+                        <div class="st-field">
+                            <label class="st-label">Copy to Target School Year</label>
+                            <select class="st-input @error('copyTargetSchoolYearId') error @enderror" wire:model.live="copyTargetSchoolYearId">
+                                <option value="">Select target school year…</option>
+                                @foreach($schoolYears as $sy)
+                                    @php
+                                        $tRange = \App\Helpers\RegisterQueryHelper::parseSchoolYearRange((string) ($sy->school_year ?? ''));
+                                        $isNotAfterSource = ! $copySelectedOnly && $copySourceSchoolYearId !== '' && (
+                                            (string) $sy->id === (string) $copySourceSchoolYearId
+                                            || ($copySourceStartYear !== null && $tRange !== null && $tRange[0] <= $copySourceStartYear)
+                                        );
+                                    @endphp
+                                    <option value="{{ $sy->id }}" @disabled($isNotAfterSource)>
+                                        {{ $sy->school_year }}{{ $isNotAfterSource ? ' (must be later than source)' : '' }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            @error('copyTargetSchoolYearId') <div class="field-error">{{ $message }}</div> @enderror
+                        </div>
+                    </div>
+
+                    @if(! $copySelectedOnly)
+                        <div class="st-bulk-filters" style="margin-top:8px;">
+                            <div class="st-field">
+                                <label class="st-label">College (optional)</label>
+                                <select class="st-input" wire:model.live="copyCollegeId">
+                                    <option value="">All colleges</option>
+                                    @foreach($colleges as $college)
+                                        <option value="{{ $college->id }}">{{ $college->college_name }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="st-field">
+                                <label class="st-label">Program (optional)</label>
+                                <select class="st-input" wire:model.live="copyProgramId" @disabled($copyCollegeId === '')>
+                                    <option value="">All programs</option>
+                                    @foreach($programs as $prog)
+                                        @if((string) $prog->college_id === (string) $copyCollegeId)
+                                            <option value="{{ $prog->id }}">{{ $prog->program_name }}{{ $prog->program_code ? ' (' . $prog->program_code . ')' : '' }}</option>
+                                        @endif
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        <div class="st-field">
+                            <label class="st-label">Semester (optional)</label>
+                            <select class="st-input" wire:model.live="copySemesterId">
+                                <option value="">All semesters</option>
+                                @foreach($semesters as $sem)
+                                    <option value="{{ $sem->id }}">{{ $sem->semester_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+
+                    @if($copyTargetSchoolYearId !== '' && ($copySelectedOnly || $copySourceSchoolYearId !== '') && is_array($copyCoursesPreview))
+                        @if(! empty($copyCoursesPreview['error']))
+                            <div class="field-error" style="margin-top:8px;">{{ $copyCoursesPreview['error'] }}</div>
+                        @elseif(($copyCoursesPreview['total'] ?? 0) === 0)
+                            <p class="st-faculty-hint" style="color:#b45309;margin-top:8px;">No courses found for this selection.</p>
+                        @else
+                            @php
+                                $allCopyIds = $copyCoursesPreview['all_selectable_ids'] ?? [];
+                                $selectableTotal = (int) ($copyCoursesPreview['selectable_total'] ?? 0);
+                                $selectedToCopy = (int) ($copyCoursesPreview['to_copy'] ?? 0);
+                                $skippedCount = (int) ($copyCoursesPreview['skipped'] ?? 0);
+                            @endphp
+                            <div style="margin-top:10px;border-radius:10px;border:1px solid #e2e8f0;background:#f8fafc;overflow:hidden;">
+                                <div style="padding:10px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:#0f172a;">
+                                    <div>
+                                        <strong>{{ $selectedToCopy }}</strong> of <strong>{{ $selectableTotal }}</strong> selected to copy
+                                        @if($skippedCount > 0)
+                                            <span style="color:#64748b;"> · {{ $skippedCount }} duplicate{{ $skippedCount === 1 ? '' : 's' }} skipped</span>
+                                        @endif
+                                        <span style="color:#64748b;font-size:12px;">
+                                            · {{ $copyCoursesPreview['college_count'] ?? 0 }} {{ ($copyCoursesPreview['college_count'] ?? 0) === 1 ? 'college' : 'colleges' }}
+                                            · {{ $copyCoursesPreview['program_count'] ?? 0 }} {{ ($copyCoursesPreview['program_count'] ?? 0) === 1 ? 'program' : 'programs' }}
+                                        </span>
+                                    </div>
+                                    @if($selectableTotal > 0)
+                                        <div style="display:flex;align-items:center;gap:6px;">
+                                            <button
+                                                type="button"
+                                                wire:click="toggleCopyCourseGroup(@js($allCopyIds), true)"
+                                                @disabled($selectedToCopy === $selectableTotal)
+                                                style="padding:3px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#1d4ed8;font-size:11.5px;font-weight:600;cursor:pointer;"
+                                            >Select all</button>
+                                            <button
+                                                type="button"
+                                                wire:click="toggleCopyCourseGroup(@js($allCopyIds), false)"
+                                                @disabled($selectedToCopy === 0)
+                                                style="padding:3px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;font-size:11.5px;font-weight:600;cursor:pointer;"
+                                            >Unselect all</button>
+                                        </div>
+                                    @endif
+                                </div>
+                                <div style="padding:6px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#64748b;">
+                                    Click any course chip to include or exclude it. Unselected courses will not be copied.
+                                </div>
+                                <div style="max-height:340px;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;">
+                                    @foreach(($copyCoursesPreview['preview_tree'] ?? []) as $cGroup)
+                                        @php
+                                            $cIds = $cGroup['selectable_ids'] ?? [];
+                                            $cAllOn = count($cIds) > 0 && (int) ($cGroup['selected_count'] ?? 0) === count($cIds);
+                                        @endphp
+                                        <details open style="border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;">
+                                            <summary style="cursor:pointer;padding:8px 12px;font-weight:600;font-size:13px;color:#0f172a;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;">
+                                                <span>
+                                                    <i class="fa-solid fa-building-columns" style="margin-right:6px;color:#2563eb;font-size:12px;" aria-hidden="true"></i>
+                                                    {{ $cGroup['college_name'] }}
+                                                </span>
+                                                <span style="display:flex;align-items:center;gap:8px;">
+                                                    <span style="font-size:11.5px;font-weight:500;color:#475569;">
+                                                        {{ $cGroup['selected_count'] }}/{{ count($cIds) }} selected{{ ($cGroup['skip_count'] ?? 0) > 0 ? (' · ' . $cGroup['skip_count'] . ' skip') : '' }}
+                                                    </span>
+                                                    @if(count($cIds) > 0)
+                                                        <button
+                                                            type="button"
+                                                            wire:click.stop="toggleCopyCourseGroup(@js($cIds), {{ $cAllOn ? 'false' : 'true' }})"
+                                                            style="padding:2px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#f8fafc;color:{{ $cAllOn ? '#475569' : '#1d4ed8' }};font-size:11px;font-weight:600;cursor:pointer;"
+                                                        >{{ $cAllOn ? 'Uncopy college' : 'Copy college' }}</button>
+                                                    @endif
+                                                </span>
+                                            </summary>
+                                            <div style="border-top:1px solid #e2e8f0;padding:8px 10px;display:flex;flex-direction:column;gap:8px;">
+                                                @foreach($cGroup['programs'] as $pGroup)
+                                                    @php
+                                                        $pIds = $pGroup['selectable_ids'] ?? [];
+                                                        $pAllOn = count($pIds) > 0 && (int) ($pGroup['selected_count'] ?? 0) === count($pIds);
+                                                    @endphp
+                                                    <details open style="border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;">
+                                                        <summary style="cursor:pointer;padding:7px 10px;font-weight:600;font-size:12.5px;color:#1e293b;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;">
+                                                            <span>
+                                                                <i class="fa-solid fa-graduation-cap" style="margin-right:6px;color:#0ea5e9;font-size:11.5px;" aria-hidden="true"></i>
+                                                                {{ $pGroup['program_name'] }}
+                                                            </span>
+                                                            <span style="display:flex;align-items:center;gap:8px;">
+                                                                <span style="font-size:11px;font-weight:500;color:#64748b;">
+                                                                    {{ $pGroup['selected_count'] }}/{{ count($pIds) }} selected
+                                                                </span>
+                                                                @if(count($pIds) > 0)
+                                                                    <button
+                                                                        type="button"
+                                                                        wire:click.stop="toggleCopyCourseGroup(@js($pIds), {{ $pAllOn ? 'false' : 'true' }})"
+                                                                        style="padding:2px 7px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:{{ $pAllOn ? '#475569' : '#1d4ed8' }};font-size:10.5px;font-weight:600;cursor:pointer;"
+                                                                    >{{ $pAllOn ? 'Uncopy all' : 'Copy all' }}</button>
+                                                                @endif
+                                                            </span>
+                                                        </summary>
+                                                        <div style="border-top:1px solid #e2e8f0;padding:8px 10px;display:flex;flex-direction:column;gap:8px;background:#ffffff;border-radius:0 0 7px 7px;">
+                                                            @foreach($pGroup['semesters'] as $sGroup)
+                                                                @php
+                                                                    $sIds = $sGroup['selectable_ids'] ?? [];
+                                                                    $sAllOn = count($sIds) > 0 && (int) ($sGroup['selected_count'] ?? 0) === count($sIds);
+                                                                @endphp
+                                                                <div style="border:1px solid #f1f5f9;border-radius:6px;background:#f8fafc;padding:7px 9px;">
+                                                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                                                                        <span style="font-size:12px;font-weight:600;color:#334155;">
+                                                                            <i class="fa-regular fa-calendar" style="margin-right:5px;color:#6366f1;font-size:11px;" aria-hidden="true"></i>
+                                                                            {{ $sGroup['semester_name'] }}
+                                                                        </span>
+                                                                        @if(count($sIds) > 0)
+                                                                            <button
+                                                                                type="button"
+                                                                                wire:click="toggleCopyCourseGroup(@js($sIds), {{ $sAllOn ? 'false' : 'true' }})"
+                                                                                style="padding:1px 7px;border-radius:4px;border:1px solid #e2e8f0;background:#ffffff;color:{{ $sAllOn ? '#64748b' : '#1d4ed8' }};font-size:10.5px;font-weight:600;cursor:pointer;"
+                                                                            >{{ $sAllOn ? 'Uncopy sem' : 'Copy sem' }}</button>
+                                                                        @endif
+                                                                    </div>
+                                                                    <div style="display:flex;flex-direction:column;gap:7px;">
+                                                                        @foreach($sGroup['year_levels'] as $yGroup)
+                                                                            @php
+                                                                                $yIds = $yGroup['selectable_ids'] ?? [];
+                                                                                $yAllOn = count($yIds) > 0 && (int) ($yGroup['selected_count'] ?? 0) === count($yIds);
+                                                                            @endphp
+                                                                            <div>
+                                                                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                                                                                    <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.03em;color:#64748b;">
+                                                                                        {{ $yGroup['year_level'] }}
+                                                                                        <span style="font-weight:500;text-transform:none;">({{ $yGroup['selected_count'] }}/{{ count($yIds) }})</span>
+                                                                                    </span>
+                                                                                    @if(count($yIds) > 0)
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            wire:click="toggleCopyCourseGroup(@js($yIds), {{ $yAllOn ? 'false' : 'true' }})"
+                                                                                            style="padding:1px 6px;border-radius:4px;border:none;background:transparent;color:{{ $yAllOn ? '#64748b' : '#2563eb' }};font-size:10.5px;font-weight:600;cursor:pointer;"
+                                                                                        >{{ $yAllOn ? 'Uncopy' : 'Copy' }}</button>
+                                                                                    @endif
+                                                                                </div>
+                                                                                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                                                                                    @foreach($yGroup['courses'] as $cItem)
+                                                                                        @if($cItem['status'] === 'skip')
+                                                                                            <span
+                                                                                                title="Already exists in the target school year — will be skipped"
+                                                                                                style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid #e2e8f0;background:#f1f5f9;color:#94a3b8;font-size:11.5px;line-height:1.25;cursor:not-allowed;"
+                                                                                            >
+                                                                                                <i class="fa-solid fa-ban" style="font-size:10px;" aria-hidden="true"></i>
+                                                                                                @if($cItem['code'] !== '')<strong>{{ $cItem['code'] }}</strong>@endif
+                                                                                                <span>{{ $cItem['name'] }}</span>
+                                                                                                <span style="font-size:10px;opacity:0.85;">· Exists</span>
+                                                                                            </span>
+                                                                                        @elseif($cItem['status'] === 'copy')
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                wire:click="toggleCopyCourse({{ $cItem['id'] }})"
+                                                                                                title="Selected to copy — click to exclude"
+                                                                                                style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid #93c5fd;background:#eff6ff;color:#1e3a8a;font-size:11.5px;line-height:1.25;cursor:pointer;text-align:left;"
+                                                                                            >
+                                                                                                <i class="fa-solid fa-circle-check" style="font-size:11px;color:#2563eb;" aria-hidden="true"></i>
+                                                                                                @if($cItem['code'] !== '')<strong style="color:#1d4ed8;">{{ $cItem['code'] }}</strong>@endif
+                                                                                                <span>{{ $cItem['name'] }}</span>
+                                                                                                @if($cItem['course_type'] !== '')<span style="font-size:10px;color:#3b82f6;">· {{ $cItem['course_type'] }}</span>@endif
+                                                                                            </button>
+                                                                                        @else
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                wire:click="toggleCopyCourse({{ $cItem['id'] }})"
+                                                                                                title="Excluded — click to include for copying"
+                                                                                                style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px dashed #cbd5e1;background:#ffffff;color:#94a3b8;font-size:11.5px;line-height:1.25;cursor:pointer;text-align:left;text-decoration:line-through;"
+                                                                                            >
+                                                                                                <i class="fa-regular fa-circle" style="font-size:11px;color:#94a3b8;" aria-hidden="true"></i>
+                                                                                                @if($cItem['code'] !== '')<strong>{{ $cItem['code'] }}</strong>@endif
+                                                                                                <span>{{ $cItem['name'] }}</span>
+                                                                                            </button>
+                                                                                        @endif
+                                                                                    @endforeach
+                                                                                </div>
+                                                                            </div>
+                                                                        @endforeach
+                                                                    </div>
+                                                                </div>
+                                                            @endforeach
+                                                        </div>
+                                                    </details>
+                                                @endforeach
+                                            </div>
+                                        </details>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
+                    @endif
                 @endif
 
                 <div class="st-actions-row">
                     <button type="button" class="st-btn st-btn-ghost" x-on:click="dismiss()">{{ $modalKind === 'programCourse' && ! $editingId ? 'Done' : 'Cancel' }}</button>
-                    <button type="submit" class="st-btn st-btn-primary" wire:loading.attr="disabled" @disabled($modalKind === 'programCoursesBulk' && $bulkRows === [])>
-                        <i class="fa-solid fa-check"></i>
+                    <button
+                        type="submit"
+                        class="st-btn st-btn-primary"
+                        wire:loading.attr="disabled"
+                        @disabled(
+                            ($modalKind === 'programCoursesBulk' && $bulkRows === [])
+                            || ($modalKind === 'programCoursesCopySy' && (($copyCoursesPreview['to_copy'] ?? 0) < 1))
+                        )
+                    >
+                        <i class="fa-solid {{ $modalKind === 'programCoursesCopySy' ? 'fa-copy' : 'fa-check' }}"></i>
                         @if(str_starts_with($modalKind, 'import'))
                             Import
                         @elseif($modalKind === 'programCourse' && ! $editingId)
                             Save courses
                         @elseif($modalKind === 'programCoursesBulk' || $modalKind === 'facultiesBulk')
                             Save all
+                        @elseif($modalKind === 'programCoursesCopySy')
+                            Copy {{ $copyCoursesPreview['to_copy'] ?? 0 }} {{ ($copyCoursesPreview['to_copy'] ?? 0) === 1 ? 'course' : 'courses' }}
                         @else
                             Save
                         @endif

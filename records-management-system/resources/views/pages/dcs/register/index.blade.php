@@ -3716,7 +3716,8 @@ function applyRevisedDocumentContext(data, options = {}) {
     }
 
     const titleField = document.getElementById('masterlistDocTitle');
-    if (titleField && data.latest_title) {
+    const isRecurringSyllabi = isRecurringMode() && window.__isSyllabiMode && !!data.recurring_syllabi;
+    if (titleField && data.latest_title && !isRecurringSyllabi) {
         titleField.value = data.latest_title;
         titleField.readOnly = false;
     }
@@ -3817,6 +3818,169 @@ function applyRevisedDocumentContext(data, options = {}) {
 
     document.getElementById('uploadScannedCopy')?.dispatchEvent(new Event('change'));
     window.DCSScanNamePreview?.update();
+
+    if (isRecurringMode() && data.recurring_syllabi && typeof applyRecurringSyllabiContext === 'function') {
+        applyRecurringSyllabiContext(data.recurring_syllabi);
+    }
+}
+
+function setRecurSyllabiBanner(message, isError) {
+    const section = document.getElementById('section-syllabi');
+    const body = section ? (section.querySelector('.reg-card-body') || section) : null;
+    if (!body) return;
+    let banner = document.getElementById('recurSyllabiBanner');
+    if (!message) {
+        if (banner) banner.remove();
+        return;
+    }
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'recurSyllabiBanner';
+        banner.style.cssText = 'margin:0 0 12px;padding:10px 14px;border-radius:8px;font-size:13px;line-height:1.45;border:1px solid;';
+        body.prepend(banner);
+    }
+    if (isError) {
+        banner.style.background = '#fef2f2';
+        banner.style.borderColor = '#fecaca';
+        banner.style.color = '#991b1b';
+    } else {
+        banner.style.background = '#eff6ff';
+        banner.style.borderColor = '#bfdbfe';
+        banner.style.color = '#1e40af';
+    }
+    banner.textContent = message;
+}
+
+function lockRecurSyllabiContextDropdowns() {
+    ['syllabiCollege', 'syllabiCourseType', 'syllabiSemester', 'syllabiSchoolYear'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const name = el.getAttribute('name');
+        let hidden = document.getElementById(id + '__locked');
+        if (name) {
+            if (!hidden) {
+                hidden = document.createElement('input');
+                hidden.type = 'hidden';
+                hidden.id = id + '__locked';
+                el.insertAdjacentElement('afterend', hidden);
+            }
+            hidden.name = name;
+            hidden.value = el.value;
+            el.removeAttribute('name');
+        } else if (hidden) {
+            hidden.value = el.value;
+        }
+        el.disabled = true;
+        el.classList.add('reg-field-locked');
+    });
+    window.__recurSyllabiLocked = true;
+}
+
+function clearRecurringSyllabiLock() {
+    window.__recurSyllabiLocked = false;
+    setRecurSyllabiBanner('', false);
+    if (!window.__officeIntakeSyllabiLocked) {
+        ['syllabiCollege', 'syllabiCourseType', 'syllabiSemester', 'syllabiSchoolYear'].forEach((id) => {
+            const el = document.getElementById(id);
+            const hidden = document.getElementById(id + '__locked');
+            if (el) {
+                if (hidden && hidden.name) {
+                    el.setAttribute('name', hidden.name);
+                    hidden.remove();
+                }
+                el.classList.remove('reg-field-locked');
+                el.disabled = false;
+                el.removeAttribute('disabled');
+            }
+        });
+        if (typeof syncSyllabiContextCascade === 'function') {
+            syncSyllabiContextCascade();
+        }
+    }
+}
+
+async function applyRecurringSyllabiContext(recurSyl) {
+    if (!recurSyl || typeof recurSyl !== 'object') return;
+    if (window.__officeIntakeSyllabiLocked) return;
+
+    if (recurSyl.missing_next_school_year_message) {
+        setRecurSyllabiBanner(String(recurSyl.missing_next_school_year_message), true);
+        if (typeof setSaveEnabled === 'function') setSaveEnabled(false);
+        const hint = document.getElementById('docNoHint');
+        if (hint) {
+            hint.textContent = String(recurSyl.missing_next_school_year_message);
+            hint.style.color = '#dc2626';
+            hint.dataset.valid = 'false';
+        }
+        return;
+    }
+
+    const collegeSel = document.getElementById('syllabiCollege');
+    const courseTypeSel = document.getElementById('syllabiCourseType');
+    const semSel = document.getElementById('syllabiSemester');
+    const sySel = document.getElementById('syllabiSchoolYear');
+    if (!collegeSel) return;
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const fireChange = (el) => {
+        if (!el) return;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    clearRecurringSyllabiLock();
+    if (typeof loadSyllabiContextDropdowns === 'function') {
+        loadSyllabiContextDropdowns();
+    }
+
+    if (recurSyl.college_id) {
+        collegeSel.disabled = false;
+        collegeSel.value = String(recurSyl.college_id);
+        fireChange(collegeSel);
+        await wait(30);
+    }
+    if (recurSyl.course_type && courseTypeSel) {
+        courseTypeSel.disabled = false;
+        courseTypeSel.value = String(recurSyl.course_type);
+        fireChange(courseTypeSel);
+        await wait(30);
+    }
+    const targetProgIds = Array.isArray(recurSyl.program_ids)
+        ? recurSyl.program_ids.map((id) => String(id)).filter(Boolean)
+        : [];
+    if (recurSyl.college_id && targetProgIds.length && typeof refreshSyllabiProgramPicker === 'function') {
+        refreshSyllabiProgramPicker(String(recurSyl.college_id), targetProgIds);
+        if (typeof syncSyllabiProgramIdsHiddens === 'function') syncSyllabiProgramIdsHiddens();
+        if (typeof syncSyllabiProgramIdMirror === 'function') syncSyllabiProgramIdMirror();
+        await wait(30);
+    }
+    if (recurSyl.semester_id && semSel) {
+        semSel.disabled = false;
+        semSel.value = String(recurSyl.semester_id);
+        fireChange(semSel);
+        await wait(30);
+    }
+    if (recurSyl.next_school_year_id && sySel) {
+        sySel.disabled = false;
+        sySel.value = String(recurSyl.next_school_year_id);
+        fireChange(sySel);
+        await wait(80);
+    }
+
+    lockRecurSyllabiContextDropdowns();
+
+    if (typeof syllabiTitleManuallyEdited !== 'undefined') {
+        syllabiTitleManuallyEdited = false;
+    }
+    if (typeof updateSyllabiTitle === 'function') {
+        updateSyllabiTitle();
+    }
+    const prevSy = String(recurSyl.school_year || '').trim();
+    const nextSy = String(recurSyl.next_school_year || recurSyl.expected_next_school_year || '').trim();
+    setRecurSyllabiBanner(
+        'Recurring from S/Y ' + (prevSy || 'previous') + ' → S/Y ' + (nextSy || 'next')
+        + '. College, course type, semester, and next school year are locked; only courses for S/Y ' + (nextSy || 'the next school year') + ' are shown.',
+        false
+    );
 }
 
 /**
@@ -5176,7 +5340,7 @@ async function applyRecurPickToMasterlist(doc) {
     const originator = String(doc.originator_name || '').trim();
     const effectivity = doc.effectivity_date || doc.effectivity || '';
     const titleField = document.getElementById('masterlistDocTitle');
-    if (titleField && title) titleField.value = title;
+    if (titleField && title && !window.__isSyllabiMode) titleField.value = title;
     const effectivityField = document.getElementById('masterlistEffectivityDate');
     if (effectivityField && effectivity) {
         const raw = String(effectivity);
@@ -8245,6 +8409,7 @@ function clearRecurPickedDetails() {
         if (typeof renderRelatedDocsChips === 'function') renderRelatedDocsChips();
     }
     if (typeof unlockRecurDistributionOffices === 'function') unlockRecurDistributionOffices();
+    if (typeof clearRecurringSyllabiLock === 'function') clearRecurringSyllabiLock();
     const distBody = document.getElementById('distBody');
     if (distBody && typeof emptyOfficeRowHTML === 'function') {
         distBody.innerHTML = emptyOfficeRowHTML('distBody');
@@ -11230,7 +11395,7 @@ function syncSyllabiContextCascade() {
     const hasType = !!(courseTypeSel && courseTypeSel.value);
     const hasPrograms = getSelectedSyllabiProgramIds().length > 0;
     const hasSemester = !!(semSel && semSel.value);
-    if (courseTypeSel && !window.__officeIntakeSyllabiLocked) {
+    if (courseTypeSel && !window.__officeIntakeSyllabiLocked && !window.__recurSyllabiLocked) {
         courseTypeSel.disabled = !hasCollege;
         if (!courseTypeSel.disabled) courseTypeSel.removeAttribute('disabled');
     }
@@ -11245,11 +11410,11 @@ function syncSyllabiContextCascade() {
             else labelEl.textContent = 'Select college / program';
         }
     }
-    if (semSel && !window.__officeIntakeSyllabiLocked) {
+    if (semSel && !window.__officeIntakeSyllabiLocked && !window.__recurSyllabiLocked) {
         semSel.disabled = !hasPrograms;
         if (!semSel.disabled) semSel.removeAttribute('disabled');
     }
-    if (sySel && !window.__officeIntakeSyllabiLocked) {
+    if (sySel && !window.__officeIntakeSyllabiLocked && !window.__recurSyllabiLocked) {
         sySel.disabled = !hasSemester;
         if (!sySel.disabled) sySel.removeAttribute('disabled');
     }

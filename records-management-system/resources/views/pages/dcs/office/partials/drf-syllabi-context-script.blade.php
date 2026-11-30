@@ -58,6 +58,7 @@ All course types use college + program (per-program catalog).
     let titleManual = false;
     let lastAutoTitle = '';
     let seeding = false;
+    let recurringSyllabiLock = null;
     let currentCourses = [];
     let allContextCourses = [];
     let currentCollegePrograms = [];
@@ -742,6 +743,7 @@ All course types use college + program (per-program catalog).
             setEnabled(courseSel, ready && currentCourses.length > 0, true);
             renderBatchDrfCards();
         }
+        syncRecurringSyllabiLockInputs();
         syncTitle();
     }
 
@@ -818,14 +820,67 @@ All course types use college + program (per-program catalog).
         syncMultiProgramUI();
     }
 
+    function syncRecurringSyllabiLockInputs() {
+        const hintEl = document.getElementById('ofiDrfRecurSyllabiHint');
+        const specs = [
+            { el: courseTypeSel, name: 'courseType', val: recurringSyllabiLock ? String(recurringSyllabiLock.course_type || '') : '' },
+            { el: collegeSel, name: 'collegeId', val: recurringSyllabiLock ? String(recurringSyllabiLock.college_id || '') : '' },
+            { el: semesterSel, name: 'semesterId', val: recurringSyllabiLock ? String(recurringSyllabiLock.semester_id || '') : '' },
+            { el: schoolYearSel, name: 'schoolYearId', val: recurringSyllabiLock ? String(recurringSyllabiLock.next_school_year_id || '') : '' },
+        ];
+        form.querySelectorAll('input[type="hidden"][data-ofi-recur-syl-lock="1"]').forEach(function (h) {
+            h.remove();
+        });
+        if (!recurringSyllabiLock || block.hidden) {
+            specs.forEach(function (s) {
+                if (s.el && !s.el.getAttribute('name')) {
+                    s.el.setAttribute('name', s.name);
+                }
+            });
+            if (hintEl) {
+                hintEl.hidden = true;
+                hintEl.textContent = '';
+            }
+            return;
+        }
+        specs.forEach(function (s) {
+            if (!s.el) return;
+            if (s.val && [...s.el.options].some(function (o) { return o.value === s.val; })) {
+                s.el.value = s.val;
+            }
+            s.el.disabled = true;
+            s.el.required = false;
+            s.el.removeAttribute('name');
+            const hidden = document.createElement('input');
+            hidden.type = 'hidden';
+            hidden.name = s.name;
+            hidden.value = s.val || s.el.value || '';
+            hidden.dataset.ofiRecurSylLock = '1';
+            form.appendChild(hidden);
+        });
+        if (hintEl) {
+            const prevSy = String(recurringSyllabiLock.school_year || '').trim();
+            const nextSy = String(recurringSyllabiLock.next_school_year || recurringSyllabiLock.expected_next_school_year || '').trim();
+            hintEl.textContent = 'Recurring from S/Y ' + (prevSy || 'previous') + ' → S/Y ' + (nextSy || 'next')
+                + '. Course type, college, semester, and next school year are locked; only courses for S/Y ' + (nextSy || 'the next school year') + ' are shown.';
+            hintEl.hidden = false;
+        }
+    }
+
     function rebuildSemesters(keep) {
-        const ready = activeProgramIds().length > 0;
-        fillSelect(semesterSel, catalog.semesters || [], 'semester_id', 'semester_name', 'Select semester…', keep);
-        setEnabled(semesterSel, ready, true);
+        const ready = activeProgramIds().length > 0 || !!recurringSyllabiLock;
+        fillSelect(semesterSel, catalog.semesters || [], 'semester_id', 'semester_name', 'Select semester…', keep || !!recurringSyllabiLock);
+        if (recurringSyllabiLock && recurringSyllabiLock.semester_id && semesterSel) {
+            semesterSel.value = String(recurringSyllabiLock.semester_id);
+        }
+        setEnabled(semesterSel, ready && !recurringSyllabiLock, !recurringSyllabiLock);
+        if (recurringSyllabiLock && recurringSyllabiLock.semester_id && semesterSel) {
+            semesterSel.value = String(recurringSyllabiLock.semester_id);
+        }
     }
 
     function rebuildSchoolYears(keep) {
-        const semReady = activeProgramIds().length > 0 && !!(semesterSel && semesterSel.value);
+        const semReady = (activeProgramIds().length > 0 && !!(semesterSel && semesterSel.value)) || !!recurringSyllabiLock;
         const available = catalog.schoolYears || [];
         let placeholder = 'Select school year…';
         if (!semReady) {
@@ -833,8 +888,14 @@ All course types use college + program (per-program catalog).
         } else if (!available.length) {
             placeholder = 'No school year in Settings…';
         }
-        fillSelect(schoolYearSel, available, 'school_year_id', 'school_year', placeholder, keep);
-        setEnabled(schoolYearSel, semReady && available.length > 0, true);
+        fillSelect(schoolYearSel, available, 'school_year_id', 'school_year', placeholder, keep || !!recurringSyllabiLock);
+        if (recurringSyllabiLock && recurringSyllabiLock.next_school_year_id && schoolYearSel) {
+            schoolYearSel.value = String(recurringSyllabiLock.next_school_year_id);
+        }
+        setEnabled(schoolYearSel, semReady && available.length > 0 && !recurringSyllabiLock, !recurringSyllabiLock);
+        if (recurringSyllabiLock && recurringSyllabiLock.next_school_year_id && schoolYearSel) {
+            schoolYearSel.value = String(recurringSyllabiLock.next_school_year_id);
+        }
     }
 
     function renderYearLevelPills(courses, keepSelection) {
@@ -941,7 +1002,7 @@ All course types use college + program (per-program catalog).
                     const ct = String(c.course_type || '').trim();
                     if (year === '' || ct === '' || (type && ct !== type)) return false;
                     const cSy = c.school_year_id !== undefined && c.school_year_id !== null ? String(c.school_year_id) : '';
-                    if (cSy && cSy !== '0' && cSy !== schoolYearId) return false;
+                    if (!cSy || cSy === '0' || cSy !== schoolYearId) return false;
                     return true;
                 });
                 matchedBeforeRegisteredFilter += matchingContext.length;
@@ -1013,13 +1074,68 @@ All course types use college + program (per-program catalog).
             }
             return;
         }
-        setEnabled(courseTypeSel, true, true);
+        setEnabled(courseTypeSel, !recurringSyllabiLock, !recurringSyllabiLock);
         applyCourseTypeLayout(true);
         rebuildSemesters(true);
         rebuildSchoolYears(true);
         rebuildCourses(true);
         applyModeUI(currentMode());
+        syncRecurringSyllabiLockInputs();
     }
+
+    window.__ofiApplyRecurringSyllabiLock = function (recurSyl) {
+        if (!recurSyl || typeof recurSyl !== 'object') return;
+        recurringSyllabiLock = recurSyl;
+        if (block.hidden) {
+            window.__ofiSyncSyllabiContext();
+        }
+        if (block.hidden) return;
+        seeding = true;
+        try {
+            if (courseTypeSel && recurSyl.course_type) {
+                courseTypeSel.disabled = false;
+                courseTypeSel.value = String(recurSyl.course_type);
+            }
+            applyCourseTypeLayout(false);
+            if (collegeSel && recurSyl.college_id) {
+                collegeSel.disabled = false;
+                collegeSel.value = String(recurSyl.college_id);
+            }
+            const progIds = Array.isArray(recurSyl.program_ids)
+                ? recurSyl.program_ids.map(function (id) { return String(id); }).filter(Boolean)
+                : [];
+            selectedProgramIds = new Set(progIds);
+            rebuildPrograms(true);
+            if (programSel && progIds.length > 0) {
+                programSel.value = progIds[0];
+            }
+            syncMultiProgramUI();
+            rebuildSemesters(true);
+            if (semesterSel && recurSyl.semester_id) {
+                semesterSel.value = String(recurSyl.semester_id);
+            }
+            rebuildSchoolYears(true);
+            if (schoolYearSel && recurSyl.next_school_year_id) {
+                schoolYearSel.value = String(recurSyl.next_school_year_id);
+            }
+            rebuildCourses(false);
+            applyModeUI(currentMode());
+            syncRecurringSyllabiLockInputs();
+        } finally {
+            seeding = false;
+        }
+        titleManual = false;
+        syncTitle();
+        renderBatchDrfCards();
+        if (typeof window.__ofiRefreshDrfSignatories === 'function') {
+            window.__ofiRefreshDrfSignatories();
+        }
+    };
+
+    window.__ofiClearRecurringSyllabiLock = function () {
+        recurringSyllabiLock = null;
+        syncRecurringSyllabiLockInputs();
+    };
 
     window.__ofiResetDrfTitle = function () {
         if (seeding) return;
@@ -1163,6 +1279,7 @@ All course types use college + program (per-program catalog).
             rebuildSemesters(true);
             rebuildSchoolYears(true);
             rebuildCourses(true);
+            syncRecurringSyllabiLockInputs();
             syncTitle();
         });
     }
@@ -1170,9 +1287,10 @@ All course types use college + program (per-program catalog).
         mpClearBtn.addEventListener('click', function () {
             selectedProgramIds.clear();
             rebuildPrograms(true);
-            rebuildSemesters(false);
-            rebuildSchoolYears(false);
+            rebuildSemesters(!!recurringSyllabiLock);
+            rebuildSchoolYears(!!recurringSyllabiLock);
             rebuildCourses(false);
+            syncRecurringSyllabiLockInputs();
             syncTitle();
         });
     }
@@ -1241,9 +1359,10 @@ All course types use college + program (per-program catalog).
         }
     });
     if (programSel) programSel.addEventListener('change', function () {
-        rebuildSemesters(false);
-        rebuildSchoolYears(false);
+        rebuildSemesters(!!recurringSyllabiLock);
+        rebuildSchoolYears(!!recurringSyllabiLock);
         rebuildCourses(false);
+        syncRecurringSyllabiLockInputs();
         syncTitle();
     });
     if (semesterSel) semesterSel.addEventListener('change', function () {

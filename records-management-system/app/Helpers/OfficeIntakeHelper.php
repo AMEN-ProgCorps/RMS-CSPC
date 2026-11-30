@@ -1973,6 +1973,10 @@ class OfficeIntakeHelper
         $subName = trim((string) ($row->sub_type_name ?? ''));
         $kind = str_contains(mb_strtolower($typeName.' '.$subName), 'external') ? 'external' : 'internal';
         $requestId = (int) ($row->request_id ?? 0);
+        $recurSylForSig = ($purpose === 'recur' && self::isOfficeDrfSyllabiLike((int) ($row->sub_type_id ?? 0)))
+            ? RegisterQueryHelper::recurringSyllabiContextForRequest($requestId)
+            : null;
+        $sigCollegeId = ! empty($recurSylForSig['college_id']) ? (int) $recurSylForSig['college_id'] : null;
         $payload = [
             'document_no' => trim((string) ($row->doc_no ?? '')),
             'current_title' => trim((string) ($row->doc_title ?? '')),
@@ -1986,12 +1990,13 @@ class OfficeIntakeHelper
             'sub_type_id' => (int) ($row->sub_type_id ?? 0),
             'distribute_office_ids' => self::distributionOfficeIdsForRequest($requestId),
             'approvals' => self::approvalsForRegisteredRequest($requestId),
-            // Prefer signatories saved on the registered DRF; else Settings assignment for this type.
+            // Prefer signatories saved on the registered DRF; else Settings assignment for this type (+ college for Syllabi/TOS).
             'signatories' => self::signatoriesForRegisteredRequest($requestId)
                 ?? self::drfSignatoryPrefill(
                     $kind,
                     (int) ($row->doc_type_id ?? 0) ?: null,
-                    (int) ($row->sub_type_id ?? 0) ?: null
+                    (int) ($row->sub_type_id ?? 0) ?: null,
+                    $sigCollegeId
                 ),
             // Settings → office DCN reviewers/approvals for this catalog type.
             'dcn_signatories' => self::dcnSignatoryPrefill(
@@ -2040,6 +2045,16 @@ class OfficeIntakeHelper
                     } else {
                         $payload['open_request_message'] = 'A Document Change Notice for this document is already submitted by another office and still waiting to be registered.';
                     }
+                }
+            }
+            if ($recurSylForSig !== null) {
+                $payload['recurring_syllabi'] = $recurSylForSig;
+                if (
+                    empty($payload['open_request_message'])
+                    && ! empty($recurSylForSig['missing_next_school_year_message'])
+                ) {
+                    $payload['open_request_type'] = 'missing_school_year';
+                    $payload['open_request_message'] = (string) $recurSylForSig['missing_next_school_year_message'];
                 }
             }
         } else {
@@ -3032,6 +3047,7 @@ class OfficeIntakeHelper
             'docTypeKind' => 'required|in:internal,external,forms,logbooks',
             'docTypeId' => 'nullable|integer',
             'subTypeId' => 'nullable|integer',
+            'courseType' => 'nullable|string|max:100',
             'collegeId' => 'nullable|integer',
             'programId' => 'nullable|integer',
             'programIds' => 'nullable|array',
@@ -3178,6 +3194,56 @@ class OfficeIntakeHelper
                 throw ValidationException::withMessages([
                     'finderDocumentNo' => self::duplicateDcnBlocksRecurringMessage($openDcn),
                 ]);
+            }
+            if (! empty($syllabiCtx['is_syllabi']) && $previousRequestId > 0) {
+                $recurSyl = RegisterQueryHelper::recurringSyllabiContextForRequest($previousRequestId);
+                if ($recurSyl !== null) {
+                    if (! empty($recurSyl['missing_next_school_year_message'])) {
+                        throw ValidationException::withMessages([
+                            'schoolYearId' => (string) $recurSyl['missing_next_school_year_message'],
+                        ]);
+                    }
+                    $expectedCollegeId = (int) ($recurSyl['college_id'] ?? 0);
+                    $expectedSemesterId = (int) ($recurSyl['semester_id'] ?? 0);
+                    $expectedNextSyId = (int) ($recurSyl['next_school_year_id'] ?? 0);
+                    $expectedCourseType = trim((string) ($recurSyl['course_type'] ?? ''));
+
+                    if ($expectedCollegeId > 0 && (int) ($syllabiCtx['college_id'] ?? 0) !== $expectedCollegeId) {
+                        $cName = (string) ($recurSyl['college_name'] ?: 'the previously registered college');
+                        throw ValidationException::withMessages([
+                            'collegeId' => "Recurring Syllabi / TOS must use the same college ({$cName}).",
+                        ]);
+                    }
+                    if ($expectedSemesterId > 0 && (int) ($syllabiCtx['semester_id'] ?? 0) !== $expectedSemesterId) {
+                        $sName = (string) ($recurSyl['semester_name'] ?: 'the previously registered semester');
+                        throw ValidationException::withMessages([
+                            'semesterId' => "Recurring Syllabi / TOS must use the same semester ({$sName}).",
+                        ]);
+                    }
+                    if ($expectedNextSyId > 0 && (int) ($syllabiCtx['school_year_id'] ?? 0) !== $expectedNextSyId) {
+                        $nextLabel = (string) ($recurSyl['next_school_year'] ?: $recurSyl['expected_next_school_year'] ?: 'the next school year');
+                        throw ValidationException::withMessages([
+                            'schoolYearId' => "Recurring Syllabi / TOS must advance to the next school year (S/Y {$nextLabel}).",
+                        ]);
+                    }
+                    if ($expectedCourseType !== '' && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+                        $selectedCourseIds = array_values(array_unique(array_filter(array_map('intval', (array) ($syllabiCtx['course_ids'] ?? [])))));
+                        if ($selectedCourseIds !== []) {
+                            $wrongCourseType = DB::table('dcs_program_courses')
+                                ->whereIn('id', $selectedCourseIds)
+                                ->where(function ($q) use ($expectedCourseType) {
+                                    $q->whereNull('course_type')
+                                        ->orWhere('course_type', '!=', $expectedCourseType);
+                                })
+                                ->exists();
+                            if ($wrongCourseType) {
+                                throw ValidationException::withMessages([
+                                    'courseId' => "Recurring Syllabi / TOS must use the same course type ({$expectedCourseType}).",
+                                ]);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -3909,6 +3975,7 @@ class OfficeIntakeHelper
             'docTypeKind' => 'nullable|in:internal,external,forms,logbooks',
             'docTypeId' => 'nullable|integer',
             'subTypeId' => 'nullable|integer',
+            'courseType' => 'nullable|string|max:100',
             'collegeId' => 'nullable|integer',
             'programId' => 'nullable|integer',
             'programIds' => 'nullable|array',
@@ -6905,11 +6972,21 @@ class OfficeIntakeHelper
             }
         }
 
+        $courseCols = ['id', 'program_id', 'semester_id', 'course_name'];
+        $hasCourseSy = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        if ($hasCourseSy) {
+            $courseCols[] = 'school_year_id';
+        }
+        if ($hasCourseType) {
+            $courseCols[] = 'course_type';
+        }
         $matchedCourses = DB::table('dcs_program_courses')
             ->whereIn('id', $courseIds)
-            ->get(['id', 'program_id', 'semester_id', 'course_name'])
+            ->get($courseCols)
             ->keyBy(fn ($r) => (int) $r->id);
 
+        $postedCourseType = trim((string) ($data['courseType'] ?? ''));
         foreach ($courseIds as $cid) {
             $course = $matchedCourses->get($cid);
             if (! $course
@@ -6917,6 +6994,15 @@ class OfficeIntakeHelper
                 || (int) ($course->semester_id ?? 0) !== $semesterId
             ) {
                 throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not match the selected program(s) and semester.']);
+            }
+            if ($hasCourseSy) {
+                $courseSy = (int) ($course->school_year_id ?? 0);
+                if ($courseSy < 1 || $courseSy !== $schoolYearId) {
+                    throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not belong to the selected school year.']);
+                }
+            }
+            if ($hasCourseType && $postedCourseType !== '' && trim((string) ($course->course_type ?? '')) !== $postedCourseType) {
+                throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not match the selected course type.']);
             }
         }
 

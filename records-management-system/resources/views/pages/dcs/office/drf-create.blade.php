@@ -661,7 +661,12 @@ window.__ofiSourceConfigs = [
         const parentKind = sigMap.parentKind || {};
         const syllabiIds = sigMap.syllabiLikeDocTypeIds || [];
         const collegeSel = document.getElementById('ofiDrfCollegeId');
-        const collegeId = collegeSel && !collegeSel.disabled ? String(collegeSel.value || '') : '';
+        const lockedCollegeHidden = form.querySelector('input[type="hidden"][name="collegeId"][data-ofi-recur-syl-lock="1"]');
+        const syllabiCtxBlock = document.getElementById('ofiDrfSyllabiContext');
+        const syllabiVisible = !!(syllabiCtxBlock && !syllabiCtxBlock.hidden);
+        const collegeId = lockedCollegeHidden && String(lockedCollegeHidden.value || '').trim() !== ''
+            ? String(lockedCollegeHidden.value || '').trim()
+            : (collegeSel && (!collegeSel.disabled || syllabiVisible) ? String(collegeSel.value || '') : '');
         const drfDateInput = document.getElementById('drfDate');
         const drfDate = (drfDateInput && String(drfDateInput.value || '').trim()) || new Date().toISOString().slice(0, 10);
 

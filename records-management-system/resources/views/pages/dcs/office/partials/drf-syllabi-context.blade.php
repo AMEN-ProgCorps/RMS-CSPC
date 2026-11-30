@@ -58,6 +58,7 @@ All course types require college + program (catalog is per program).
         @endif
         <input type="hidden" id="ofiDrfSyllabiMode" name="syllabiMode" value="{{ $sylOldMode }}" @disabled(! $sylVisible)>
     </div>
+    <p id="ofiDrfRecurSyllabiHint" class="ofi-hint" hidden style="margin:0 0 10px;"></p>
 
     <div class="reg-grid-3 ofi-syllabi-grid">
         <div class="reg-field" style="margin:0;">

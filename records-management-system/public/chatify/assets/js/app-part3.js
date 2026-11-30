@@ -1131,8 +1131,28 @@
     let isUserScrollingOrTouching = false;
     window.isUserScrollingOrTouching = false;
     let userScrollTouchTimeout = null;
+    let programmaticBottomLockUntil = 0;
+
+    function resetChatScrollTouchFlags(killMomentum = false) {
+      isTouchDown = false;
+      window.isTouchDown = false;
+      isUserScrollingOrTouching = false;
+      window.isUserScrollingOrTouching = false;
+      if (userScrollTouchTimeout) {
+        clearTimeout(userScrollTouchTimeout);
+        userScrollTouchTimeout = null;
+      }
+      if (killMomentum && chatBox) {
+        const prevOv = chatBox.style.overflowY;
+        chatBox.style.overflowY = 'hidden';
+        void chatBox.offsetHeight;
+        chatBox.style.overflowY = prevOv || '';
+      }
+    }
+    window.resetChatScrollTouchFlags = resetChatScrollTouchFlags;
 
     function handleChatTouchStart() {
+      programmaticBottomLockUntil = 0;
       isTouchDown = true;
       window.isTouchDown = true;
       isUserScrollingOrTouching = true;
@@ -1181,8 +1201,12 @@
     }
 
     function markUserScrollingActive() {
+      programmaticBottomLockUntil = 0;
       isUserScrollingOrTouching = true;
       window.isUserScrollingOrTouching = true;
+      if (typeof clearFirstLoadScrollTimers === 'function') {
+        clearFirstLoadScrollTimers();
+      }
       if (userScrollTouchTimeout) clearTimeout(userScrollTouchTimeout);
       userScrollTouchTimeout = setTimeout(function() {
         if (!isTouchDown) {
@@ -1198,6 +1222,12 @@
       chatBox.addEventListener('touchend', handleChatTouchEnd, { passive: true });
       chatBox.addEventListener('touchcancel', handleChatTouchCancel, { passive: true });
       chatBox.addEventListener('wheel', markUserScrollingActive, { passive: true });
+      chatBox.addEventListener('mousedown', function(e) {
+        // Clicking the scrollbar track/thumb indicates manual user scroll
+        if (e.offsetX >= chatBox.clientWidth - 16) {
+          markUserScrollingActive();
+        }
+      }, { passive: true });
       if (window.PointerEvent) {
         chatBox.addEventListener('pointerdown', function(e) {
           if (e.pointerType === 'touch') handleChatTouchStart();
@@ -1297,10 +1327,12 @@
       // Reset scroll tracking flags
       userScrolledUp = false;
       shouldAutoScroll = true;
+      programmaticBottomLockUntil = performance.now() + 700;
       clearFirstLoadScrollTimers();
 
       // If user is already touching or holding the screen, do not force jump to bottom
       if (isTouchDown || window.isTouchDown) {
+        programmaticBottomLockUntil = 0;
         chatFullyLoaded = true;
         return;
       }
@@ -1323,7 +1355,7 @@
       });
 
       // Short safety passes for mobile sidebar transitions, font/emoji reflows, and initial image decode
-      [100, 250].forEach(function(delayMs) {
+      [80, 200, 450].forEach(function(delayMs) {
         firstLoadScrollTimers.push(setTimeout(function() {
           if (!userScrolledUp && shouldAutoScroll && !isTouchDown && !window.isTouchDown && !isUserScrollingOrTouching && !window.isUserScrollingOrTouching && !window.replyJumpActive) {
             chatBox.scrollTop = chatBox.scrollHeight;
@@ -3005,6 +3037,7 @@
     chatBox.addEventListener('scroll', function() {
       const atBottom = isAtBottom();
       const viewingOlder = (isGlobalChat ? gcViewingOlder : (activeAdminConv ? adminConvViewingOlder : dmViewingOlder)) || window.replyJumpActive;
+      const userActivelyInteracting = !!(isTouchDown || window.isTouchDown || isUserScrollingOrTouching || window.isUserScrollingOrTouching);
       
       if (atBottom && !viewingOlder) {
         shouldAutoScroll = true;
@@ -3013,6 +3046,12 @@
         if (activeDM && typeof shouldMarkReadNow === 'function' && shouldMarkReadNow()) {
           markRead(activeDM);
         }
+      } else if (!viewingOlder && !userActivelyInteracting && (performance.now() < programmaticBottomLockUntil || !chatFullyLoaded || activeScrollAnimationId !== null)) {
+        // Programmatic initial load / settle / animation — never let layout shifts flip userScrolledUp
+        if (performance.now() < programmaticBottomLockUntil && activeScrollAnimationId === null) {
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+        hideScrollIndicator();
       } else {
         shouldAutoScroll = false;
         userScrolledUp = true;
@@ -3220,9 +3259,12 @@
     // If user was viewing older history (e.g. jumped or backread), cleans up
     // stale cursor state, clears older messages, and reloads the latest batch.
     function returnToLatestChat() {
+      resetChatScrollTouchFlags(true);
+      programmaticBottomLockUntil = performance.now() + 700;
       window.replyJumpActive = false;
       shouldAutoScroll = true;
       userScrolledUp = false;
+      if (typeof hideBackreadTopLoader === 'function') hideBackreadTopLoader();
       hideScrollIndicator(true);
 
       if (isGlobalChat && gcViewingOlder) {
@@ -3238,7 +3280,7 @@
         chatBox.innerHTML = '';
         isFirstLoad = true;
         chatFullyLoaded = false;
-        loadGlobalChat(false, false);
+        loadGlobalChat(false, false, true);
         return true;
       }
       if (!isGlobalChat && activeAdminConv && adminConvViewingOlder) {
@@ -3271,13 +3313,10 @@
         return true;
       }
 
-      scrollToBottom(true, true, true);
-      hideScrollIndicator(true);
-      if (activeDM && typeof shouldMarkReadNow === 'function' && shouldMarkReadNow()) {
-        markRead(activeDM);
-      }
+      handleFirstLoadScroll();
       return false;
     }
+    window.returnToLatestChat = returnToLatestChat;
 
     // Click scroll indicator to go to bottom
     scrollIndicator.addEventListener('click', function() {
@@ -3566,6 +3605,8 @@
         if (insertedItems.length === 0) {
           gcHasMore = false;
           showNoMoreOlderNotice();
+          const restoreEmptyGcFn = (typeof restoreScrollAnchor === 'function') ? restoreScrollAnchor : (window.restoreScrollAnchor ? window.restoreScrollAnchor : null);
+          if (anchor && restoreEmptyGcFn) restoreEmptyGcFn(anchor, []);
           return;
         }
 
@@ -3610,12 +3651,12 @@
       if (typeof syncReactionsFromNewHtml === 'function') syncReactionsFromNewHtml(newMessages);
 
       if (rec.type === 'nochange') {
+        applyEmojiOnly();
         if (isFirstLoad) {
-          isFirstLoad = false;
-          handleFirstLoadScroll();
+          if (!isCachePaint) isFirstLoad = false;
+          handleFirstLoadScroll(isCachePaint);
         }
         if (gcHasMore && !document.getElementById('loadOlderBtn') && !document.getElementById('noMoreOlderNotice')) insertLoadOlderBtn();
-        applyEmojiOnly();
         return;
       }
 
@@ -3646,8 +3687,8 @@
         applyAdminBadges(); applyEmojiOnly(); attachImageLoadListeners();
         if (!gcViewingOlder) {
           if (isFirstLoad) {
-            isFirstLoad = false;
-            handleFirstLoadScroll();
+            if (!isCachePaint) isFirstLoad = false;
+            handleFirstLoadScroll(isCachePaint);
           } else if (wasAtBottom && !userScrolledUp && !isTouchDown && !isUserScrollingOrTouching && !window.replyJumpActive) {
             scrollToBottom(false, true, false);
           } else if (userScrolledUp || isTouchDown || isUserScrollingOrTouching || window.replyJumpActive) {
@@ -3695,8 +3736,8 @@
       applyAdminBadges(); attachImageLoadListeners();
 
       if (isFirstLoad) {
-        isFirstLoad = false;
-        handleFirstLoadScroll();
+        if (!isCachePaint) isFirstLoad = false;
+        handleFirstLoadScroll(isCachePaint);
       } else if (!gcViewingOlder) {
         if (wasAtBottom && !userScrolledUp && !isTouchDown && !isUserScrollingOrTouching && !window.replyJumpActive) {
           scrollToBottom(false, true, false);
@@ -4011,6 +4052,8 @@
         if (insertedItems.length === 0) {
           dmHasMore = false;
           showNoMoreOlderNotice();
+          const restoreEmptyDmFn = (typeof restoreScrollAnchor === 'function') ? restoreScrollAnchor : (window.restoreScrollAnchor ? window.restoreScrollAnchor : null);
+          if (anchor && restoreEmptyDmFn) restoreEmptyDmFn(anchor, []);
           return;
         }
 
@@ -4071,14 +4114,14 @@
       if (typeof syncReactionsFromNewHtml === 'function') syncReactionsFromNewHtml(newMessages);
 
       if (rec.type === 'nochange') {
+        applyEmojiOnly();
+        updateSeenIndicator();
         if (isFirstLoad) {
-          isFirstLoad = false;
+          if (!isCachePaint) isFirstLoad = false;
           handleFirstLoadScroll(isCachePaint);
         }
         if (!isCachePaint && activeDM && typeof shouldMarkReadNow === 'function' && shouldMarkReadNow()) markRead(activeDM);
-        updateSeenIndicator();
         if (dmHasMore && !document.getElementById('loadOlderBtn') && !document.getElementById('noMoreOlderNotice')) insertLoadOlderBtn();
-        applyEmojiOnly();
         return;
       }
 
@@ -4111,10 +4154,11 @@
           if (emptyChatEl) emptyChatEl.remove();
         }
         applyAdminBadges(); applyEmojiOnly(); attachImageLoadListeners();
+        updateSeenIndicator();
         // Only trim oldest messages from the top when the user is NOT backreading.
         if (!dmViewingOlder) {
           if (isFirstLoad) {
-            isFirstLoad = false;
+            if (!isCachePaint) isFirstLoad = false;
             handleFirstLoadScroll(isCachePaint);
           } else if (wasAtBottom && !userScrolledUp && !isTouchDown && !isUserScrollingOrTouching && !window.replyJumpActive) {
             scrollToBottom(false, true, false);
@@ -4127,7 +4171,6 @@
           }
         }
         if (!isCachePaint && activeDM && typeof shouldMarkReadNow === 'function' && shouldMarkReadNow()) markRead(activeDM);
-        updateSeenIndicator();
         if (dmHasMore && !document.getElementById('loadOlderBtn') && !document.getElementById('noMoreOlderNotice')) insertLoadOlderBtn();
         return;
       }
@@ -4163,9 +4206,10 @@
       chatBox.appendChild(fragF);
       
       applyAdminBadges(); attachImageLoadListeners();
+      updateSeenIndicator();
       
       if (isFirstLoad) {
-        isFirstLoad = false;
+        if (!isCachePaint) isFirstLoad = false;
         handleFirstLoadScroll(isCachePaint);
       } else if (!dmViewingOlder) {
         if (wasAtBottom && !userScrolledUp && !isTouchDown && !isUserScrollingOrTouching && !window.replyJumpActive) {
@@ -7025,8 +7069,8 @@
         }
         const elRect = el.getBoundingClientRect();
         const prevBottom = elRect.bottom - delta;
-        const threshold = viewingOlder ? (chatRect.height * 0.65) : 4;
-        if (prevBottom <= chatRect.top + threshold) {
+        // Only adjust scrollTop when the resized element sat strictly above the top edge of #chat-box
+        if (prevBottom <= chatRect.top + 4) {
           chatBox.scrollTop = Math.max(0, chatBox.scrollTop + delta);
         }
       });

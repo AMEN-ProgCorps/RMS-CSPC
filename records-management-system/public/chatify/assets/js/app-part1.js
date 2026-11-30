@@ -2626,6 +2626,7 @@
       if (typeof isAdminAllChatsView !== 'undefined' && isAdminAllChatsView) return;
       if (typeof activeAdminConv !== 'undefined' && activeAdminConv) return;
       if (window.replyJumpActive) return;
+      if ((typeof dmViewingOlder !== 'undefined' && dmViewingOlder) || (typeof gcViewingOlder !== 'undefined' && gcViewingOlder)) return;
 
       const nodes = chatBox.querySelectorAll('.message-container[data-msg-id]:not([data-sending-uid]):not([data-upload-uid]), .empty-chat');
       if (!nodes || nodes.length === 0) return;
@@ -4761,6 +4762,8 @@
           sidebar.classList.remove('open');
           if (backButton) backButton.style.display = 'inline-flex';
         }
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function') returnToLatestChat();
         return;
       }
       if (selectDMDebounceTimer) {
@@ -4857,6 +4860,7 @@
       isFirstLoad = true; // snap straight to bottom once the new conversation's messages arrive
       userScrolledUp = false;
       shouldAutoScroll = true;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
       chatFullyLoaded = false; // suppress scroll buttons until new chat finishes loading
       dmViewingOlder = false;
       if (hadUnread) {
@@ -4918,6 +4922,8 @@
         if (backButton) backButton.style.display = 'inline-flex';
       }
       if (isGlobalChat && window.activeChannel === 'global' && !activeDM && !activeAdminConv) {
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function') returnToLatestChat();
         return;
       }
 
@@ -4952,6 +4958,7 @@
       isFirstLoad = true;
       userScrolledUp = false;
       shouldAutoScroll = true;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
       chatFullyLoaded = false;
       window.replyJumpActive = false;
       hideScrollIndicator(true);
@@ -5041,6 +5048,8 @@
       }
 
       if (isGlobalChat && window.activeChannel === 'office' && !activeDM && !activeAdminConv) {
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function') returnToLatestChat();
         return;
       }
 
@@ -5077,6 +5086,7 @@
       isFirstLoad = true;
       userScrolledUp = false;
       shouldAutoScroll = true;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
       chatFullyLoaded = false;
       window.replyJumpActive = false;
       hideScrollIndicator(true);
@@ -5137,6 +5147,8 @@
       }
 
       if (isGlobalChat && window.activeChannel === 'gc' && window.activeCustomGc && window.activeCustomGc.gc_id === group.gc_id && !activeDM && !activeAdminConv) {
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function') returnToLatestChat();
         return;
       }
 
@@ -5225,6 +5237,7 @@
       isFirstLoad = true;
       userScrolledUp = false;
       shouldAutoScroll = true;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
       chatFullyLoaded = false;
       window.replyJumpActive = false;
       hideScrollIndicator(true);
@@ -5474,11 +5487,25 @@
         anchorInfo.msgId ? chatBox.querySelector(`.message-container[data-msg-id="${anchorInfo.msgId}"]`) : null
       );
 
+      // If scroll had hit the top wall (scrollTop <= 2) with finger released, stop residual
+      // browser momentum before unlocking scrollTop so inertia doesn't lift the viewport upward.
+      if (typeof anchorInfo.prevScrollTop === 'number' && anchorInfo.prevScrollTop <= 2 && !window.isTouchDown) {
+        const savedOv = chatBox.style.overflowY;
+        chatBox.style.overflowY = 'hidden';
+        void chatBox.offsetHeight;
+        chatBox.style.overflowY = savedOv || '';
+      }
+
       // Preferred: Pin to the exact anchor element using subpixel-accurate relative bounding rect or offsetTop
       if (anchorEl && typeof anchorInfo.prevRelTop === 'number') {
         const newRelTop = anchorEl.getBoundingClientRect().top - chatBox.getBoundingClientRect().top;
-        const delta = newRelTop - anchorInfo.prevRelTop;
+        const delta = Math.round(newRelTop - anchorInfo.prevRelTop);
         chatBox.scrollTop = Math.max(0, chatBox.scrollTop + delta);
+        const postRelTop = anchorEl.getBoundingClientRect().top - chatBox.getBoundingClientRect().top;
+        const residual = Math.round(postRelTop - anchorInfo.prevRelTop);
+        if (residual !== 0) {
+          chatBox.scrollTop = Math.max(0, chatBox.scrollTop + residual);
+        }
         restored = true;
       } else if (anchorEl && typeof anchorInfo.offsetFromTop === 'number') {
         const targetScrollTop = anchorEl.offsetTop - anchorInfo.offsetFromTop;
@@ -7373,6 +7400,8 @@
           if (insertedItems.length === 0) {
             adminConvHasMore = false;
             showNoMoreOlderNotice();
+            const restoreEmptyFn = (typeof restoreScrollAnchor === 'function') ? restoreScrollAnchor : (window.restoreScrollAnchor ? window.restoreScrollAnchor : null);
+            if (anchor && restoreEmptyFn) restoreEmptyFn(anchor, []);
             return;
           }
 
@@ -7422,12 +7451,12 @@
         syncReactionsFromNewHtml(newMessages);
 
         if (rec.type === 'nochange') {
+          applyEmojiOnly();
           if (isFirstLoad) {
             isFirstLoad = false;
             handleFirstLoadScroll();
           }
           if (adminConvHasMore && !document.getElementById('loadOlderBtn') && !document.getElementById('noMoreOlderNotice')) insertLoadOlderBtn();
-          applyEmojiOnly();
           return;
         }
 
@@ -7532,6 +7561,14 @@
           sidebar.classList.remove('open');
           if (backButton) backButton.style.display = 'inline-flex';
         }
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function' && returnToLatestChat()) {
+          return;
+        }
+        isFirstLoad = true;
+        userScrolledUp = false;
+        shouldAutoScroll = true;
+        chatFullyLoaded = false;
         if (!isLoadingAdminConv) loadAdminConv(ch.conv_id, false);
         return;
       }
@@ -7568,6 +7605,10 @@
       hideEditBanner();
       if (typeof hideReplyBanner === 'function') hideReplyBanner();
       isFirstLoad = true;
+      userScrolledUp = false;
+      shouldAutoScroll = true;
+      chatFullyLoaded = false;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
 
       if (localTypingTimeout) {
         clearTimeout(localTypingTimeout);
@@ -7612,6 +7653,14 @@
           sidebar.classList.remove('open');
           if (backButton) backButton.style.display = 'inline-flex';
         }
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
+        if (typeof returnToLatestChat === 'function' && returnToLatestChat()) {
+          return;
+        }
+        isFirstLoad = true;
+        userScrolledUp = false;
+        shouldAutoScroll = true;
+        chatFullyLoaded = false;
         if (!isLoadingAdminConv) loadAdminConv(c.convId, false);
         return;
       }
@@ -7645,6 +7694,10 @@
       hideEditBanner();
       if (typeof hideReplyBanner === 'function') hideReplyBanner();
       isFirstLoad = true;
+      userScrolledUp = false;
+      shouldAutoScroll = true;
+      chatFullyLoaded = false;
+      if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags();
 
       // Reset local typing indicator state
       if (localTypingTimeout) {

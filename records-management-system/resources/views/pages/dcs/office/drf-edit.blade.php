@@ -83,8 +83,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ? trim((string) (\Illuminate\Support\Facades\DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? ''))
             : '';
 
+        $linkedDcnId = OfficeIntakeHelper::findSourceDcnIdForOfficeDrf((int) $drf->id);
+        $canEditLinkedDcn = $linkedDcnId && OfficeIntakeHelper::canOfficeEditIntake('dcn', (int) $linkedDcnId);
+
         return [
             'drf' => $drf,
+            'linkedDcnId' => $linkedDcnId,
+            'canEditLinkedDcn' => $canEditLinkedDcn,
             'offices' => RegisterQueryHelper::jsCatalog()['offices'] ?? [],
             'clusters' => RegisterQueryHelper::jsCatalog()['clusters'] ?? [],
             'oldDistributeOfficeIds' => array_values(array_unique(array_filter(array_map(
@@ -110,9 +115,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 <div class="ofi-page">
     <div class="ofi-inner">
         <div class="ofi-toolbar">
-            <a href="{{ route('dcs.office.drf.show', $drf->id, absolute: false) }}" class="reg-btn reg-btn-cancel">
-                <i class="fa-solid fa-arrow-left"></i> Back
-            </a>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <a href="{{ route('dcs.office.drf.show', $drf->id, absolute: false) }}" class="reg-btn reg-btn-cancel">
+                    <i class="fa-solid fa-arrow-left"></i> Back
+                </a>
+                @if(!empty($linkedDcnId))
+                    @if(!empty($canEditLinkedDcn))
+                        <a href="{{ route('dcs.office.dcn.edit', $linkedDcnId, absolute: false) }}" class="reg-btn reg-btn-save">
+                            <i class="fa-solid fa-pen"></i> Edit linked DCN
+                        </a>
+                    @else
+                        <a href="{{ route('dcs.office.dcn.show', $linkedDcnId, absolute: false) }}" class="reg-btn reg-btn-cancel">
+                            <i class="fa-solid fa-file-pen"></i> View linked DCN
+                        </a>
+                    @endif
+                @endif
+            </div>
             <p class="ofi-toolbar-hint">Correct the form, then save to resubmit to RFIU. The document will lock again after save.</p>
         </div>
 
@@ -369,7 +387,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <i class="fa-solid fa-eye" aria-hidden="true"></i> Preview form
                 </button>
                 <button type="submit" id="ofiDrfSaveBtn" class="reg-btn reg-btn-save" disabled>
-                    <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                    @if(!empty($canEditLinkedDcn))
+                        <i class="fa-solid fa-arrow-right"></i> Save DRF &amp; edit linked DCN
+                    @else
+                        <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                    @endif
                 </button>
             </div>
         </form>

@@ -124,6 +124,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <thead>
                             <tr>
                                 <th>Title</th>
+                                <th>Originator</th>
                                 @if($isReviewer ?? false)
                                     <th>Office</th>
                                     <th>Submitted by</th>
@@ -131,7 +132,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <th class="ofi-status-col">Status</th>
                                 <th class="ofi-nowrap">Date</th>
                                 <th class="ofi-nowrap">Date Created</th>
-                                <th>Originator</th>
                                 <th class="ofi-actions-col">Actions</th>
                             </tr>
                         </thead>
@@ -143,6 +143,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             {{ ($row->document_title ?? '') !== '' ? $row->document_title : 'Untitled DCN' }}
                                         </a>
                                     </td>
+                                    <td class="ofi-originator-cell"><x-dcs.originator-lines :name="data_get($row, 'originator_name', '')" /></td>
                                     @if($isReviewer ?? false)
                                         <td>{{ $row->submitting_office ?? '—' }}</td>
                                         <td>{{ $row->submitter_name ?? '—' }}</td>
@@ -158,7 +159,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </td>
                                     <td class="ofi-nowrap">{{ $row->dcn_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->dcn_date) : '—' }}</td>
                                     <td class="ofi-nowrap">{{ $row->created_at ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A') : '—' }}</td>
-                                    <td><x-dcs.originator-lines :name="data_get($row, 'originator_name', '')" /></td>
                                     <td class="ofi-actions"
                                         @if(! ($isReviewer ?? false) && empty($row->is_registered) && empty($row->edit_unlocked_at))
                                             data-edit-watch

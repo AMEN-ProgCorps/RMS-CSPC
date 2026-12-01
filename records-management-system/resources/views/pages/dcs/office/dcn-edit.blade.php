@@ -46,8 +46,80 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $dept = OfficeIntakeHelper::parseDepartmentDate($dcn);
         $office = OfficeIntakeHelper::currentUserOfficeForDcn();
 
+        $lockedPrevDocNo = trim((string) ($dcn->previous_document_no ?: $dcn->document_no ?: ''));
+        $lockedDocNo = trim((string) ($dcn->document_no ?: $lockedPrevDocNo));
+        $selectedDoc = [
+            'document_no' => $lockedPrevDocNo !== '' ? $lockedPrevDocNo : '—',
+            'new_document_no' => ($lockedDocNo !== '' && strcasecmp($lockedDocNo, $lockedPrevDocNo) !== 0) ? $lockedDocNo : '',
+            'title' => trim((string) ($dcn->document_title ?? '')) ?: '—',
+            'originator' => trim((string) ($dcn->originator_name ?? '')) ?: '—',
+            'doc_type' => '—',
+            'revise_no' => null,
+            'file_url' => null,
+            'file_name' => null,
+        ];
+        if (
+            $lockedPrevDocNo !== ''
+            && \Illuminate\Support\Facades\Schema::hasTable('dcs_masterlist_registration')
+            && \Illuminate\Support\Facades\Schema::hasTable('dcs_document_requests')
+        ) {
+            $originDisplay = \App\Helpers\RegisterQueryHelper::masterlistOriginatorNameSql('ml');
+            $mlQuery = \Illuminate\Support\Facades\DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
+                ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
+                ->whereRaw('LOWER(TRIM(ml.doc_no)) = ?', [mb_strtolower($lockedPrevDocNo)]);
+            \App\Helpers\RegisterQueryHelper::applyNotDeleted($mlQuery, 'dr');
+            \App\Helpers\RegisterQueryHelper::applyExcludeDrafts($mlQuery, 'dr');
+            \App\Helpers\RegisterQueryHelper::applyExcludeOfficeIntakeRequests($mlQuery, 'dr');
+            $ml = $mlQuery
+                ->orderByDesc('ml.revise_no')
+                ->orderByDesc('ml.id')
+                ->first([
+                    'ml.doc_no',
+                    'ml.doc_title',
+                    'ml.revise_no',
+                    'ml.scanned_masterlist',
+                    \Illuminate\Support\Facades\DB::raw($originDisplay . ' as originator_label'),
+                    'dt.doc_type_name as doc_type_name',
+                    'st.doc_type_name as sub_type_name',
+                ]);
+            if ($ml) {
+                if (trim((string) ($ml->doc_title ?? '')) !== '') {
+                    $selectedDoc['title'] = trim((string) $ml->doc_title);
+                }
+                if (trim((string) ($ml->originator_label ?? '')) !== '') {
+                    $selectedDoc['originator'] = trim((string) $ml->originator_label);
+                }
+                $typeParts = array_values(array_filter([
+                    trim((string) ($ml->doc_type_name ?? '')),
+                    trim((string) ($ml->sub_type_name ?? '')),
+                ]));
+                if ($typeParts !== []) {
+                    $selectedDoc['doc_type'] = implode(' · ', $typeParts);
+                }
+                if ($ml->revise_no !== null && $ml->revise_no !== '') {
+                    $selectedDoc['revise_no'] = (int) $ml->revise_no;
+                }
+                $scanPath = trim((string) ($ml->scanned_masterlist ?? ''));
+                if ($scanPath !== '') {
+                    $scanUrl = \App\Helpers\RegisterQueryHelper::scanUrl($scanPath);
+                    if ($scanUrl) {
+                        $selectedDoc['file_url'] = $scanUrl;
+                        $selectedDoc['file_name'] = basename(str_replace('\\', '/', $scanPath));
+                    }
+                }
+            }
+        }
+
+        $linkedDrfId = OfficeIntakeHelper::findLinkedDrfIdForOfficeDcn((int) $dcn->id);
+        $canEditLinkedDrf = $linkedDrfId && OfficeIntakeHelper::canOfficeEditIntake('drf', (int) $linkedDrfId);
+
         return [
             'dcn' => $dcn,
+            'selectedDoc' => $selectedDoc,
+            'linkedDrfId' => $linkedDrfId,
+            'canEditLinkedDrf' => $canEditLinkedDrf,
             'userOfficeId' => $office['id'],
             'userOfficeCode' => $office['code'],
             'userOfficeName' => $office['name'],
@@ -61,9 +133,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 <div class="ofi-page">
     <div class="ofi-inner">
         <div class="ofi-toolbar">
-            <a href="{{ route('dcs.office.dcn.show', $dcn->id, absolute: false) }}" class="reg-btn reg-btn-cancel">
-                <i class="fa-solid fa-arrow-left"></i> Back
-            </a>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <a href="{{ route('dcs.office.dcn.show', $dcn->id, absolute: false) }}" class="reg-btn reg-btn-cancel">
+                    <i class="fa-solid fa-arrow-left"></i> Back
+                </a>
+                @if(!empty($linkedDrfId))
+                    @if(!empty($canEditLinkedDrf))
+                        <a href="{{ route('dcs.office.drf.edit', $linkedDrfId, absolute: false) }}" class="reg-btn reg-btn-save">
+                            <i class="fa-solid fa-pen"></i> Edit linked DRF
+                        </a>
+                    @else
+                        <a href="{{ route('dcs.office.drf.show', $linkedDrfId, absolute: false) }}" class="reg-btn reg-btn-cancel">
+                            <i class="fa-solid fa-file-lines"></i> View linked DRF
+                        </a>
+                    @endif
+                @endif
+            </div>
             <p class="ofi-toolbar-hint">Correct the Document Change Notice, then save to resubmit to RFIU. The document will lock again after save.</p>
         </div>
 
@@ -86,11 +171,46 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         <form method="POST" action="{{ route('dcs.office.dcn.update', $dcn->id, absolute: false) }}" id="ofiDcnForm" data-except-dcn="{{ (int) $dcn->id }}">
             @csrf
             @method('PUT')
-            @include('pages.dcs.office.partials.dcn-docno-fields', [
-                'initialDocNo' => $dcn->document_no,
-                'initialFinderNo' => $dcn->previous_document_no ?: $dcn->document_no,
-                'initialDocTitle' => $dcn->document_title,
-            ])
+            @php
+                $lockedPrevDocNo = trim((string) ($dcn->previous_document_no ?: $dcn->document_no ?: ''));
+                $lockedDocNo = trim((string) ($dcn->document_no ?: $lockedPrevDocNo));
+            @endphp
+            <input type="hidden" name="documentNo" value="{{ old('documentNo', $lockedDocNo) }}">
+            <section class="reg-card ofi-dcn-locked-doc-card">
+                <div class="reg-card-header">
+                    <span>Document being revised</span>
+                    <span class="ofi-form-code-badge"><i class="fa-solid fa-lock" aria-hidden="true"></i> Locked</span>
+                </div>
+                <div class="reg-card-body">
+                    <div class="ofi-locked-doc-simple">
+                        <div class="ofi-locked-doc-info">
+                            <div class="ofi-locked-doc-badges">
+                                <span class="ofi-locked-doc-no">{{ $selectedDoc['document_no'] }}</span>
+                                @if(($selectedDoc['new_document_no'] ?? '') !== '')
+                                    <span class="ofi-locked-doc-arrow"><i class="fa-solid fa-arrow-right"></i> {{ $selectedDoc['new_document_no'] }}</span>
+                                @endif
+                                <span class="ofi-locked-doc-rev">{{ $selectedDoc['revise_no'] !== null ? 'Rev ' . $selectedDoc['revise_no'] : 'Latest' }}</span>
+                            </div>
+                            <div class="ofi-locked-doc-title">{{ $selectedDoc['title'] }}</div>
+                            <div class="ofi-locked-doc-meta">
+                                <span>{{ $selectedDoc['originator'] }}</span>
+                                @if(($selectedDoc['doc_type'] ?? '—') !== '—')
+                                    <span>&middot;</span>
+                                    <span>{{ $selectedDoc['doc_type'] }}</span>
+                                @endif
+                            </div>
+                        </div>
+                        @if(!empty($selectedDoc['file_url']))
+                            <div class="ofi-locked-doc-actions">
+                                <a href="{{ $selectedDoc['file_url'] }}" target="_blank" rel="noopener noreferrer" class="ofi-locked-doc-pdf-btn" title="Open registered document PDF">
+                                    <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                                    <span>View PDF</span>
+                                </a>
+                            </div>
+                        @endif
+                    </div>
+                </div>
+            </section>
             <section class="reg-card ofi-dcn-card">
                 <div class="reg-card-header">
                     <span>Document Change Notice</span>
@@ -231,7 +351,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <i class="fa-solid fa-eye" aria-hidden="true"></i> Preview form
                 </button>
                 <button type="submit" id="ofiDcnSaveBtn" class="reg-btn reg-btn-save" disabled>
-                    <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                    @if(!empty($canEditLinkedDrf))
+                        <i class="fa-solid fa-arrow-right"></i> Save DCN &amp; edit linked DRF
+                    @else
+                        <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                    @endif
                 </button>
             </div>
         </form>
@@ -280,6 +404,5 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     });
 })();
 </script>
-@include('pages.dcs.office.partials.dcn-docno-script')
 @include('pages.dcs.office.partials.dcn-reviewers-script')
 @include('pages.dcs.office.partials.dcn-approvals-script')

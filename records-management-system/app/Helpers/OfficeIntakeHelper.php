@@ -4359,6 +4359,13 @@ class OfficeIntakeHelper
             (string) ($data['drfTitle'] ?? '')
         );
 
+        $linkedDcnId = self::findSourceDcnIdForOfficeDrf($id);
+        if ($linkedDcnId && self::canOfficeEditIntake('dcn', $linkedDcnId)) {
+            return redirect()
+                ->route('dcs.office.dcn.edit', $linkedDcnId)
+                ->with('success', 'Document Request Form updated. Please also review and resubmit the linked Document Change Notice.');
+        }
+
         return redirect()
             ->route('dcs.office.drf.show', $id)
             ->with('success', 'Document Request Form updated and resubmitted to RFIU. This document is locked again.')
@@ -4382,10 +4389,13 @@ class OfficeIntakeHelper
             return back()->withInput()->with('error', $rateCheck['message']);
         }
 
+        $existing = self::findOfficeDcn($id);
+        abort_unless($existing, 404, 'Document Change Notice not found.');
+
         $data = $request->validate([
-            'finderDocumentNo' => 'required|string|max:150',
-            'finderCurrentTitle' => 'required|string',
-            'finderOriginator' => 'required|string',
+            'finderDocumentNo' => 'nullable|string|max:150',
+            'finderCurrentTitle' => 'nullable|string',
+            'finderOriginator' => 'nullable|string',
             'documentNoMode' => 'nullable|in:keep,new',
             'newDocumentNo' => 'nullable|string|max:150',
             'documentNo' => 'nullable|string|max:150',
@@ -4408,10 +4418,18 @@ class OfficeIntakeHelper
 
         self::assertApprovalRowsComplete($request);
 
-        $resolved = self::resolveOfficeDcnDocument($request);
-        $docNo = $resolved['document_no'];
-        $docTitle = $resolved['document_title'];
-        $previousDocNo = $resolved['previous_document_no'];
+        if (trim((string) ($data['finderDocumentNo'] ?? '')) !== '') {
+            $resolved = self::resolveOfficeDcnDocument($request);
+            $docNo = $resolved['document_no'];
+            $docTitle = $resolved['document_title'];
+            $previousDocNo = $resolved['previous_document_no'];
+        } else {
+            $previousDocNo = trim((string) ($existing->previous_document_no ?? ''))
+                ?: trim((string) ($existing->document_no ?? ''));
+            $docNo = trim((string) ($data['documentNo'] ?? ''))
+                ?: trim((string) ($existing->document_no ?? ''));
+            $docTitle = trim((string) ($data['documentTitle'] ?? ''));
+        }
         self::assertNoOpenDuplicateDcn(
             $previousDocNo,
             trim((string) $request->input('finderCurrentTitle', '')),
@@ -4477,6 +4495,28 @@ class OfficeIntakeHelper
             self::syncDcnApprovals($id, $approvals);
         });
 
+        $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
+        $keepLinkedDrfUnlocked = false;
+        if ($linkedDrfId && ! self::isIntakeRegistered('drf', $linkedDrfId)) {
+            $linkedDrf = self::findOfficeDrf($linkedDrfId);
+            if ($linkedDrf) {
+                if (! empty($linkedDrf->edit_unlocked_at)) {
+                    $keepLinkedDrfUnlocked = true;
+                } elseif (! empty($existing->edit_unlocked_at)) {
+                    $unlockTs = strtotime((string) $existing->edit_unlocked_at) ?: 0;
+                    $drfUpdatedTs = strtotime((string) ($linkedDrf->updated_at ?? '')) ?: 0;
+                    if ($unlockTs > 0 && $drfUpdatedTs <= $unlockTs && Schema::hasColumn('dcs_office_intake_drf', 'edit_unlocked_at')) {
+                        DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
+                            'edit_unlocked_at' => $existing->edit_unlocked_at,
+                            'edit_unlocked_by' => $existing->edit_unlocked_by ?? null,
+                            'edit_unlock_reason' => $existing->edit_unlock_reason ?? null,
+                        ]);
+                        $keepLinkedDrfUnlocked = true;
+                    }
+                }
+            }
+        }
+
         DcsNotificationService::dismissOfficeIntakeNotifications('dcn', $id);
 
         // Always notify Document Controllers / RFIU review queue.
@@ -4503,6 +4543,12 @@ class OfficeIntakeHelper
             $id,
             $docTitle !== '' ? $docTitle : $docNo
         );
+
+        if ($linkedDrfId && ($keepLinkedDrfUnlocked || self::canOfficeEditIntake('drf', $linkedDrfId))) {
+            return redirect()
+                ->route('dcs.office.drf.edit', $linkedDrfId)
+                ->with('success', 'Document Change Notice updated. Please also review and resubmit the linked Document Request Form.');
+        }
 
         return redirect()
             ->route('dcs.office.dcn.show', $id)
@@ -8757,15 +8803,43 @@ class OfficeIntakeHelper
             $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
             if ($linkedDrfId) {
                 $linkedDrf = self::findOfficeDrf($linkedDrfId);
-                abort_if(! $linkedDrf || empty($linkedDrf->rfio_received_at), 422, 'Receive the linked Document Request Form before registration.');
-                abort_if(empty($linkedDrf->rfio_print_notified_at), 422, 'Notify the office for both the DCN and DRF before registration.');
+                abort_if(! $linkedDrf, 422, 'Linked Document Request Form not found.');
+                abort_if(! empty($linkedDrf->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Request Form before registration.');
+                if (empty($linkedDrf->rfio_received_at) && Schema::hasColumn('dcs_office_intake_drf', 'rfio_received_at')) {
+                    DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
+                        'rfio_received_at' => $receivedAt,
+                        'rfio_received_by' => $record->rfio_received_by ?? (auth()->id() ?: null),
+                        'updated_at' => now(),
+                    ]);
+                }
+                if (empty($linkedDrf->rfio_print_notified_at) && Schema::hasColumn('dcs_office_intake_drf', 'rfio_print_notified_at')) {
+                    DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
+                        'rfio_print_notified_at' => $printNotifiedAt,
+                        'rfio_print_notified_by' => $record->rfio_print_notified_by ?? (auth()->id() ?: null),
+                        'updated_at' => now(),
+                    ]);
+                }
             }
         } else {
             $linkedDcnId = self::findSourceDcnIdForOfficeDrf($id);
             if ($linkedDcnId) {
                 $linkedDcn = self::findOfficeDcn($linkedDcnId);
-                abort_if(! $linkedDcn || empty($linkedDcn->rfio_received_at), 422, 'Receive the linked Document Change Notice before registration.');
-                abort_if(empty($linkedDcn->rfio_print_notified_at), 422, 'Notify the office for both the DCN and DRF before registration.');
+                abort_if(! $linkedDcn, 422, 'Linked Document Change Notice not found.');
+                abort_if(! empty($linkedDcn->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Change Notice before registration.');
+                if (empty($linkedDcn->rfio_received_at) && Schema::hasColumn('dcs_office_intake_dcn', 'rfio_received_at')) {
+                    DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
+                        'rfio_received_at' => $receivedAt,
+                        'rfio_received_by' => $record->rfio_received_by ?? (auth()->id() ?: null),
+                        'updated_at' => now(),
+                    ]);
+                }
+                if (empty($linkedDcn->rfio_print_notified_at) && Schema::hasColumn('dcs_office_intake_dcn', 'rfio_print_notified_at')) {
+                    DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
+                        'rfio_print_notified_at' => $printNotifiedAt,
+                        'rfio_print_notified_by' => $record->rfio_print_notified_by ?? (auth()->id() ?: null),
+                        'updated_at' => now(),
+                    ]);
+                }
             }
         }
 
@@ -9646,18 +9720,40 @@ class OfficeIntakeHelper
 
         $now = now();
         $userId = (int) auth()->id();
-        DB::table($table)->where('id', $id)->update([
+        $unlockPayload = [
             'edit_unlocked_at' => $now,
             'edit_unlocked_by' => $userId > 0 ? $userId : null,
             'edit_unlock_reason' => mb_substr($reason, 0, 1000),
             'updated_at' => $now,
-        ]);
+        ];
+        DB::table($table)->where('id', $id)->update($unlockPayload);
+
+        // Paired DCN + DRF: always unlock both together so the office can correct both forms.
+        $peerType = $type === 'dcn' ? 'drf' : 'dcn';
+        $peerTable = $peerType === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+        $peerId = $type === 'dcn'
+            ? self::findLinkedDrfIdForOfficeDcn($id)
+            : self::findSourceDcnIdForOfficeDrf($id);
+        $peerUnlocked = false;
+        if (
+            $peerId
+            && ! self::isIntakeRegistered($peerType, $peerId)
+            && Schema::hasTable($peerTable)
+            && Schema::hasColumn($peerTable, 'edit_unlocked_at')
+        ) {
+            DB::table($peerTable)->where('id', $peerId)->update($unlockPayload);
+            $peerUnlocked = true;
+        }
         self::bumpOfficeInventoryCache();
 
-        $formLabel = $type === 'dcn' ? 'Document Change Notice' : 'Document Request Form';
+        $formLabel = $peerUnlocked
+            ? 'Document Change Notice & Document Request Form'
+            : ($type === 'dcn' ? 'Document Change Notice' : 'Document Request Form');
         $title = trim((string) ($type === 'dcn' ? ($record->document_title ?? '') : ($record->doc_title ?? '')));
         $titlePart = $title !== '' ? " \"{$title}\"" : '';
-        $message = "RFIU returned your {$formLabel}{$titlePart} for correction: {$reason}. You can edit and resubmit it now.";
+        $message = $peerUnlocked
+            ? "RFIU returned your {$formLabel}{$titlePart} for correction: {$reason}. You can edit and resubmit both forms now."
+            : "RFIU returned your {$formLabel}{$titlePart} for correction: {$reason}. You can edit and resubmit it now.";
         $url = '/dcs/office/' . $type . '/' . $id . '/edit';
 
         foreach (self::intakeOfficeCodes($type, $id, $record) as $officeCode) {
@@ -9670,6 +9766,9 @@ class OfficeIntakeHelper
             'ok' => true,
             'type' => $type,
             'id' => $id,
+            'peerUnlocked' => $peerUnlocked,
+            'peerType' => $peerUnlocked ? $peerType : null,
+            'peerId' => $peerUnlocked ? $peerId : null,
         ], self::intakeEditState($record));
     }
 
@@ -10328,6 +10427,23 @@ class OfficeIntakeHelper
             );
         }
 
+        // Paired DCN + DRF: always mark the linked peer received too so 1 action covers both.
+        $peerType = $type === 'dcn' ? 'drf' : 'dcn';
+        $peerTable = $peerType === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+        $peerId = $type === 'dcn'
+            ? self::findLinkedDrfIdForOfficeDcn($id)
+            : self::findSourceDcnIdForOfficeDrf($id);
+        if ($peerId && Schema::hasTable($peerTable) && Schema::hasColumn($peerTable, 'rfio_received_at')) {
+            $peer = $peerType === 'dcn' ? self::findOfficeDcn($peerId) : self::findOfficeDrf($peerId);
+            if ($peer && empty($peer->rfio_received_at) && empty($peer->edit_unlocked_at)) {
+                DB::table($peerTable)->where('id', $peerId)->update([
+                    'rfio_received_at' => $record->rfio_received_at ?? $now,
+                    'rfio_received_by' => $record->rfio_received_by ?? ($userId > 0 ? $userId : null),
+                    'updated_at' => $now,
+                ]);
+            }
+        }
+
         $state = self::intakeReceivedState($record);
         $canRegister = RegisterQueryHelper::canAccessDcsModule('register');
 
@@ -10363,6 +10479,19 @@ class OfficeIntakeHelper
                 'updated_at' => now(),
             ]);
             $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
+
+            $peerType = $type === 'dcn' ? 'drf' : 'dcn';
+            $peerTable = $peerType === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+            $peerId = $type === 'dcn'
+                ? self::findLinkedDrfIdForOfficeDcn($id)
+                : self::findSourceDcnIdForOfficeDrf($id);
+            if ($peerId && ! self::isIntakeRegistered($peerType, $peerId) && Schema::hasTable($peerTable) && Schema::hasColumn($peerTable, 'rfio_received_at')) {
+                DB::table($peerTable)->where('id', $peerId)->update([
+                    'rfio_received_at' => null,
+                    'rfio_received_by' => null,
+                    'updated_at' => now(),
+                ]);
+            }
 
             RegisterPersistHelper::logAdminChange(
                 'Cleared receipt on office ' . strtoupper($type) . ' #' . $id

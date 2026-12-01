@@ -830,16 +830,18 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
 }
 .ofi-approval-action-col {
-    width: 104px;
+    width: 118px;
     text-align: right;
 }
 .ofi-approval-action-cell {
     text-align: right !important;
+    white-space: nowrap;
 }
 .ofi-approval-remove {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    white-space: nowrap;
     border: 1px solid #e2e8f0;
     background: #fff;
     color: #64748b;
@@ -855,6 +857,116 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
     color: #dc2626;
     background: #fef2f2;
 }
+.ofi-locked-doc-simple {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.ofi-locked-doc-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.ofi-locked-doc-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.ofi-locked-doc-no {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: #eef2ff;
+    color: #0d2a7a;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+.ofi-locked-doc-arrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #1d4ed8;
+}
+.ofi-locked-doc-rev {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+.ofi-locked-doc-title {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.35;
+}
+.ofi-locked-doc-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+.ofi-locked-doc-actions {
+    flex-shrink: 0;
+}
+.ofi-locked-doc-pdf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #1e293b;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.ofi-locked-doc-pdf-btn i {
+    color: #dc2626;
+}
+.ofi-locked-doc-pdf-btn:hover {
+    background: #f8fafc;
+    border-color: #94a3b8;
+}
+[data-theme="dark"] .ofi-locked-doc-no {
+    background: rgba(37, 99, 235, 0.22);
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-locked-doc-rev {
+    background: #1e293b;
+    color: #cbd5e1;
+}
+[data-theme="dark"] .ofi-locked-doc-title {
+    color: #f8fafc;
+}
+[data-theme="dark"] .ofi-locked-doc-meta {
+    color: #94a3b8;
+}
+[data-theme="dark"] .ofi-locked-doc-pdf-btn {
+    background: #1e293b;
+    border-color: #334155;
+    color: #e2e8f0;
+}
+[data-theme="dark"] .ofi-locked-doc-pdf-btn:hover {
+    background: #334155;
+}
+
 .ofi-locked-type {
     margin: 0;
     padding: 8px 12px;
@@ -2057,7 +2169,6 @@ body.ofi-docno-use-open {
     width: min(460px, 100%);
     background: rgba(255, 255, 255, 0.96);
     border: 1px solid rgba(226, 232, 240, 0.95);
-    border-top: 4px solid #0d2a7a;
     border-radius: 16px;
     box-shadow:
         0 10px 30px rgba(15, 23, 42, 0.16),
@@ -5437,7 +5548,6 @@ body.ofi-modal-open {
 [data-theme="dark"] .ofi-notice-card {
     background: rgba(19, 28, 46, 0.96);
     border-color: #1e293b;
-    border-top-color: #60a5fa;
     box-shadow:
         0 10px 30px rgba(0, 0, 0, 0.35),
         0 28px 64px rgba(0, 0, 0, 0.45);

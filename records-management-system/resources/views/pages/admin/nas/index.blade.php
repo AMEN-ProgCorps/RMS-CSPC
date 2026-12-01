@@ -697,8 +697,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - NAS Datastore File Brows
             border: 1px solid #cbd5e1;
             border-top: none;
             border-radius: 0 0 10px 10px;
-            padding: 8px 14px;
-            font-size: 11.5px;
+            padding: 8px 16px;
+            font-size: 12px;
             color: #475569;
             overflow-x: auto;
             white-space: nowrap;
@@ -810,7 +810,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - NAS Datastore File Brows
         [data-theme="dark"] .miller-path-bar {
             background: #0f172a;
             border-color: #334155;
-            color: #f1f5f9;
+            color: #94a3b8;
+        }
+        [data-theme="dark"] .miller-path-tag {
+            color: #38bdf8;
         }
         [data-theme="dark"] .m-col-search {
             background: #1e293b;

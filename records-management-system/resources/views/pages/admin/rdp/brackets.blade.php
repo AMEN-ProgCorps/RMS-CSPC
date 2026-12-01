@@ -1388,11 +1388,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Record Series Brackets')
             background: #182234;
         }
         [data-theme="dark"] .m-col-header,
-        [data-theme="dark"] .miller-path-bar,
         [data-theme="dark"] .m-modal-header,
         [data-theme="dark"] .m-modal-footer {
             background: #0f172a;
             border-color: #334155;
+            color: #f1f5f9;
+        }
+        [data-theme="dark"] .miller-path-bar {
+            background: #0f172a;
+            border-color: #334155;
+            color: #94a3b8;
+        }
+        [data-theme="dark"] .miller-path-tag {
             color: #f1f5f9;
         }
         [data-theme="dark"] .miller-column.column-locked {
@@ -1911,13 +1918,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Record Series Brackets')
                 @endif
                 @if($selectedSubBracketId)
                     <span>/</span>
-                    <span class="miller-path-tag" style="color: {{ $selectedSubBracketId === 'generalized' ? '#ca8a04' : '#2563eb' }};">
+                    <span class="miller-path-tag" style="color: #0284c7;">
                         {{ $selectedSubBracketId === 'generalized' ? '[Generalized for Cluster]' : ($selectedSubObj->sub_name ?? '—') }}
                     </span>
                 @endif
                 @if($selectedOfficeCode)
                     <span>/</span>
-                    <span class="miller-path-tag" style="color: #059669;">{{ $selectedOfficeCode }}</span>
+                    <span class="miller-path-tag" style="color: #0284c7;">{{ $selectedOfficeCode }}</span>
                 @endif
                 <button type="button" wire:click="clearPath" title="Clear path selection" style="background: none; border: none; color: #94a3b8; cursor: pointer; padding: 2px 6px; font-size: 12px; margin-left: 4px;">
                     <i class="fa-solid fa-circle-xmark"></i>

@@ -34,8 +34,12 @@ class AppServiceProvider extends ServiceProvider
             config(['view.compiled' => $compiledViews]);
         }
 
-        if (!app()->runningInConsole() && request()->hasHeader('Host')) {
-            \Illuminate\Support\Facades\URL::forceRootUrl(request()->schemeAndHttpHost());
+        if (!app()->runningInConsole()) {
+            \App\Services\NetworkTimeService::apply();
+
+            if (request()->hasHeader('Host')) {
+                \Illuminate\Support\Facades\URL::forceRootUrl(request()->schemeAndHttpHost());
+            }
         }
 
         Volt::mount([

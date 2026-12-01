@@ -6432,23 +6432,20 @@ class RegisterQueryHelper
     }
 
     /**
-     * History link for Update list rows (works even when Document No. is empty / N/A).
+     * History link for Update list rows — keyed by request_id so stacked children
+     * and older revisions sharing the same Document No. open their own edit history.
      */
     public static function editHistoryUrlForRow(int $requestId, string $docNo): ?string
     {
         if ($requestId < 1) {
             return null;
         }
-        $docNo = trim($docNo);
-        if ($docNo !== '' && strcasecmp($docNo, 'N/A') !== 0) {
-            return route('dcs.register.history', $docNo);
-        }
 
         return route('dcs.register.historyByRequest', $requestId);
     }
 
     /**
-     * Field-level edit history for a registration without a usable document number.
+     * Field-level edit history for a specific registration request_id.
      * @return array{docNo:string,docTitle:string,lineageDocNos:list<string>,latestRequestId:?int,canEdit:bool,entries:list<array<string,mixed>>}
      */
     public static function editHistoryPageByRequest(int $requestId): array
@@ -6481,9 +6478,6 @@ class RegisterQueryHelper
         }
 
         $docNo = trim((string) ($ml->doc_no ?? ''));
-        if ($docNo !== '' && strcasecmp($docNo, 'N/A') !== 0) {
-            return self::editHistoryPage($docNo);
-        }
 
         $entries = self::filterEditHistoryEntries(
             RegisterEditHistoryHelper::listForRequest($requestId),

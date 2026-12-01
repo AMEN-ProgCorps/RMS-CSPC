@@ -5,19 +5,12 @@
 @import './calendar-widget.css';
 
 /* Header fallback when top tabs are disabled / empty for the current page.
-   Notification cluster is ~68px (bell + gap + urgent) starting at right:148px,
-   so its left edge is ~216px — calendar must sit left of that. */
+   Lives inside .rms-header-tools flex row so it never overlaps Page Manual or Notifications. */
 .dcs-calendar-trigger-host {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 226px;
-    height: 30px;
-    margin-top: auto;
-    margin-bottom: auto;
     display: flex;
     align-items: center;
     justify-content: center;
+    height: 34px;
     z-index: 15;
     pointer-events: none;
 }
@@ -27,30 +20,32 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    padding: 3px;
-    width: 30px;
-    height: 30px;
+    padding: 0;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     color: #ffffff;
-    transition: background-color 0.2s ease, transform 0.2s ease;
+    transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
     outline: none;
+    box-sizing: border-box;
 }
 
 .dcs-header-cal-btn:hover,
 .dcs-header-cal-btn[aria-expanded="true"] {
-    background-color: rgba(255, 255, 255, 0.1);
-    transform: scale(1.05);
+    background-color: rgba(255, 255, 255, 0.16);
+    transform: scale(1.08);
+    color: #ffffff;
 }
 
 .dcs-header-cal-btn:active {
-    transform: scale(0.95);
+    transform: scale(0.94);
 }
 
 .dcs-header-cal-btn i {
-    font-size: 1rem;
+    font-size: 1.1rem;
     line-height: 1;
     color: #ffffff;
 }
@@ -63,33 +58,6 @@ body:has(.top-nav-cal-btn) .dcs-calendar-trigger-host {
 /* Dashboard welcome date already opens the calendar. */
 body:has(.dash-welcome-calendar) .dcs-calendar-trigger-host {
     display: none;
-}
-
-/* Make room for the header calendar icon (guide sits further left). */
-body:has(.dcs-calendar-trigger-host) .guide-container {
-    right: 266px;
-}
-
-/* Host is display:none when tabs/welcome already expose a calendar — restore default guide slot. */
-body:has(.top-nav-cal-btn) .guide-container,
-body:has(.dash-welcome-calendar) .guide-container {
-    right: 226px;
-}
-
-@media (max-width: 640px) {
-    /* Keep the same clearances as desktop so icons do not stack on narrow viewports. */
-    .dcs-calendar-trigger-host {
-        right: 226px;
-    }
-
-    body:has(.dcs-calendar-trigger-host) .guide-container {
-        right: 266px;
-    }
-
-    body:has(.top-nav-cal-btn) .guide-container,
-    body:has(.dash-welcome-calendar) .guide-container {
-        right: 226px;
-    }
 }
 
 .dcs-float-cal {

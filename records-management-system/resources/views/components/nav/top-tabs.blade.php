@@ -412,7 +412,8 @@
                         'url' => route('dcs.register.update'),
                         'active' => request()->routeIs('dcs.register.update')
                             || request()->routeIs('dcs.register.edit')
-                            || request()->routeIs('dcs.register.history'),
+                            || request()->routeIs('dcs.register.history')
+                            || request()->routeIs('dcs.register.historyByRequest'),
                     ],
             ];
             if ($isIntakeReviewer) {

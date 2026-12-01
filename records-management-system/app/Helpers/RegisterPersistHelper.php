@@ -383,6 +383,7 @@ class RegisterPersistHelper
             'dcs.register.update' => 'Opened Update Documents',
             'dcs.register.edit' => 'Opened Document Editor',
             'dcs.register.history' => 'Viewed Document History',
+            'dcs.register.historyByRequest' => 'Viewed Document History',
             'dcs.recycle-bin' => 'Opened Recycle Bin (redirected to Admin)',
             'admin.recycle-bin' => 'Opened Admin Recycle Bin',
             'dcs.review' => 'Opened Document Review',
@@ -428,6 +429,11 @@ class RegisterPersistHelper
             $docNo = $request->route('docNo');
             if ($docNo) {
                 $details = ' — ' . $docNo;
+            }
+        } elseif ($routeName === 'dcs.register.historyByRequest') {
+            $id = $request->route('requestId');
+            if ($id) {
+                $details = ' #' . $id;
             }
         } elseif (in_array($routeName, [
             'dcs.office.drf.show',

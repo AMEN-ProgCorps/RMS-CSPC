@@ -1,5 +1,36 @@
 /** DCS dashboard Alpine components (clock, search, calendar, admin attention). */
 (() => {
+    const SERVER_TZ = (typeof window.__RMS_SERVER_TZ === 'string' && window.__RMS_SERVER_TZ)
+        ? window.__RMS_SERVER_TZ
+        : 'Asia/Manila';
+
+    const rmsNow = () => {
+        if (typeof window.__RMS_SERVER_NOW_MS === 'number' && typeof window.__RMS_PERF_ANCHOR === 'number') {
+            return new Date(window.__RMS_SERVER_NOW_MS + (performance.now() - window.__RMS_PERF_ANCHOR));
+        }
+        return new Date();
+    };
+
+    const rmsDateParts = (d = rmsNow()) => {
+        try {
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: SERVER_TZ,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).formatToParts(d);
+            const map = {};
+            for (const p of parts) map[p.type] = p.value;
+            return {
+                year: Number(map.year),
+                month: Number(map.month) - 1,
+                day: Number(map.day),
+            };
+        } catch (e) {
+            return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate() };
+        }
+    };
+
     const register = () => {
     Alpine.data('ofiDashboardClock', (seed = {}) => ({
         nowClock: seed.headerTime || '',
@@ -10,16 +41,17 @@
         _attentionTimer: null,
         _attentionBusy: false,
         tick() {
+            const now = rmsNow();
             try {
-                this.nowClock = new Date().toLocaleTimeString([], {
+                this.nowClock = now.toLocaleTimeString('en-US', {
+                    timeZone: SERVER_TZ,
                     hour: 'numeric',
                     minute: '2-digit',
                     second: '2-digit',
                     hour12: true,
                 });
             } catch (e) {
-                const n = new Date();
-                this.nowClock = n.toLocaleTimeString();
+                this.nowClock = now.toLocaleTimeString();
             }
         },
         attentionKindClass(kind) {
@@ -572,8 +604,8 @@
         _dragOffsetY: 0,
         _onFloatMove: null,
         _onFloatUp: null,
-        year: new Date().getFullYear(),
-        month: new Date().getMonth(),
+        year: rmsDateParts().year,
+        month: rmsDateParts().month,
         events: [],
         categories: [],
         modal: null,
@@ -610,18 +642,21 @@
             } catch (e) {}
         },
         tickClock() {
-            const now = new Date();
+            const now = rmsNow();
             try {
-                this.nowClock = now.toLocaleTimeString([], {
+                this.nowClock = now.toLocaleTimeString('en-US', {
+                    timeZone: SERVER_TZ,
                     hour: 'numeric',
                     minute: '2-digit',
                     second: '2-digit',
+                    hour12: true,
                 });
             } catch (e) {
                 this.nowClock = now.toTimeString().slice(0, 8);
             }
             try {
                 this.headerDateLabel = now.toLocaleDateString('en-US', {
+                    timeZone: SERVER_TZ,
                     weekday: 'long',
                     month: 'long',
                     day: 'numeric',
@@ -713,7 +748,7 @@
             this.jumpOpen = !this.jumpOpen;
         },
         get yearOptions() {
-            const current = new Date().getFullYear();
+            const current = rmsDateParts().year;
             const start = Math.min(this.year, current) - 15;
             const end = Math.max(this.year, current) + 15;
             const out = [];
@@ -735,9 +770,9 @@
             this.openDay(raw);
         },
         goToday() {
-            const t = new Date();
-            this.year = t.getFullYear();
-            this.month = t.getMonth();
+            const t = rmsDateParts();
+            this.year = t.year;
+            this.month = t.month;
             this.jumpOpen = false;
         },
         async init() {
@@ -843,8 +878,8 @@
         get title() { return this.months[this.month] + ' ' + this.year; },
         pad(n) { return String(n).padStart(2, '0'); },
         todayIso() {
-            const t = new Date();
-            return `${t.getFullYear()}-${this.pad(t.getMonth() + 1)}-${this.pad(t.getDate())}`;
+            const t = rmsDateParts();
+            return `${t.year}-${this.pad(t.month + 1)}-${this.pad(t.day)}`;
         },
         toIso(y, m, d) { return `${y}-${this.pad(m + 1)}-${this.pad(d)}`; },
         occursOn(ev, iso) { return String(ev.date || '').slice(0, 10) === iso; },

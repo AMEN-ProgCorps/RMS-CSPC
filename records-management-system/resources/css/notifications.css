@@ -2,12 +2,48 @@
     display: none !important;
 }
 
+/* Unified flex group for header icon buttons (Page Manual, Calendar, Notifications, Urgent) */
+.rms-header-tools {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 148px;
+    height: 34px;
+    margin-top: auto;
+    margin-bottom: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    z-index: 15;
+    pointer-events: none;
+}
+
+.rms-header-tools .guide-container,
+.rms-header-tools .dcs-calendar-trigger-host,
+.rms-header-tools .notification-container {
+    position: static;
+    top: auto;
+    bottom: auto;
+    right: auto !important;
+    height: 34px;
+    margin: 0;
+}
+
+.rms-header-tools .guide-container:not(:has(.guide-wrapper)) {
+    display: none;
+}
+
+.rms-header-tools .notification-container {
+    gap: 4px;
+}
+
 .guide-container {
     position: absolute;
     top: 0;
     bottom: 0;
-    right: 188px; /* Clean 10px spacing from notification bell (148px + 30px) when urgent notice is hidden */
-    height: 30px;
+    right: 186px; /* Clean 4px spacing from notification bell (148px + 34px) when urgent notice is hidden */
+    height: 34px;
     margin-top: auto;
     margin-bottom: auto;
     display: flex;
@@ -24,7 +60,7 @@ body:has(.urgent-wrapper.urgent-active) .guide-container,
 body:has(.urgent-wrapper[data-has-urgent="1"]) .guide-container,
 header.rms-app-header:has(.urgent-wrapper.urgent-active) .guide-container,
 header.rms-app-header:has(.urgent-wrapper:not([style*="display: none"]):not([style*="display:none"])) .guide-container {
-    right: 226px;
+    right: 224px;
 }
 
 /* When the floating guide is open, lift the header stacking context so the
@@ -33,6 +69,7 @@ header.rms-app-header:has(.urgent-wrapper:not([style*="display: none"]):not([sty
 body.manual-widget-open header.rms-app-header {
     z-index: 1000020;
 }
+body.manual-widget-open .rms-header-tools,
 body.manual-widget-open .guide-container {
     z-index: 1000020;
 }
@@ -53,22 +90,23 @@ body.manual-widget-open .guide-container {
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 0.2s ease, transform 0.2s ease, color 0.2s ease;
+    transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
     outline: none;
     color: #ffffff;
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     box-sizing: border-box;
 }
 
-.header-guide-btn:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-    transform: scale(1.05);
+.header-guide-btn:hover,
+.header-guide-btn.is-open {
+    background-color: rgba(255, 255, 255, 0.16);
+    transform: scale(1.08);
     color: #ffffff;
 }
 
 .header-guide-btn:active {
-    transform: scale(0.95);
+    transform: scale(0.94);
 }
 
 .notification-container {
@@ -76,13 +114,13 @@ body.manual-widget-open .guide-container {
     top: 0;
     bottom: 0;
     right: 148px; /* Placed immediately to the left of the ACTIONS button (width: 123px) */
-    height: 30px; /* Matches the ACTIONS button height */
+    height: 34px;
     margin-top: auto;
     margin-bottom: auto;
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px; /* Spaces notification bell and urgent notice icon */
+    gap: 4px; /* Uniform spacing between notification bell and urgent notice icon */
     z-index: 15;
     pointer-events: none; /* Let clicks pass through container boundary to avoid blocking the action bar */
 }
@@ -103,25 +141,26 @@ body.manual-widget-open .guide-container {
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 0.2s ease, transform 0.2s ease;
+    transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
     outline: none;
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     box-sizing: border-box;
 }
 
-.notif-bell-btn:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    transform: scale(1.05);
+.notif-bell-btn:hover,
+.notif-bell-btn[aria-expanded="true"] {
+    background-color: rgba(255, 255, 255, 0.16);
+    transform: scale(1.08);
 }
 
 .notif-bell-btn:active {
-    transform: scale(0.95);
+    transform: scale(0.94);
 }
 
 .notif-bell-svg {
-    width: 22px;
-    height: 22px;
+    width: 21px;
+    height: 21px;
     stroke: #ffffff;
     fill: none;
     transition: stroke 0.2s ease;
@@ -129,8 +168,8 @@ body.manual-widget-open .guide-container {
 
 .notif-badge {
     position: absolute;
-    top: -5px;
-    right: -6px;
+    top: -3px;
+    right: -4px;
     min-width: 18px;
     height: 18px;
     padding: 0 4px;

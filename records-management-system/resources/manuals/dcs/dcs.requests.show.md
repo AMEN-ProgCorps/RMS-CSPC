@@ -3,7 +3,8 @@ Review one office DRF or DCN, unlock print/sign, receive the signed hard copy, t
 
 ## Layout
 - **Back to Request**
-- Print preview iframe (and tabs when both DRF/DCN previews apply)
+- Print preview iframe (supports multi-form previews for **Batch DRF** submissions, and tabs when both DRF/DCN previews apply)
+- **Document link for review** (when the requesting office attached an optional Google Docs / Drive link for pre-registration review)
 - Title of the submission as the page heading
 
 ## RFIU action steps (in order)

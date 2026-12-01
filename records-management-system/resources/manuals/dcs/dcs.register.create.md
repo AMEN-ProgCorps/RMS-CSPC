@@ -9,8 +9,8 @@ Encode a new, revised, or recurring controlled document into the DCS masterlist 
 Not every card is always visible. Depending on type/version you may see:
 - **Document to be Superseded**
 - **Document Change Notice** (revision table, justification, DCN fields)
-- **Syllabi** wizard (college/program/semester/course → DRF steps)
-- **Document Request Form** (when coming from office intake)
+- **Syllabi** wizard (college/program/semester/course → DRF steps, including shared GE syllabi and **Batch** syllabi/TOS intake handoffs)
+- **Document Request Form** (when coming from office intake — single or batch)
 - **Approval** (Applicable / Not Applicable) + approval details
 - **Masterlist Registration** — doc no., dates, time spent, scan PDF, keywords, related docs, **Compare Revisions (DRR)**
 - **Document Retrieval**

@@ -1129,11 +1129,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             background: #182234;
         }
         [data-theme="dark"] .m-col-header,
-        [data-theme="dark"] .miller-path-bar,
         [data-theme="dark"] .m-col-pagination {
             background: #0f172a;
             border-color: #334155;
             color: #f1f5f9;
+        }
+        [data-theme="dark"] .miller-path-bar {
+            background: #0f172a;
+            border-color: #334155;
+            color: #94a3b8;
         }
         [data-theme="dark"] .m-top-title h1 {
             color: #f8fafc;

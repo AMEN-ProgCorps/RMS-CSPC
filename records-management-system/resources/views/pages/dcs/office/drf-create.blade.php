@@ -313,7 +313,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @endphp
                         @include('pages.dcs.office.partials.drf-syllabi-context', [
                             'syllabiContextVisible' => $syllabiContextVisible,
-                            'allowBatchMode' => ! ($isRecurring ?? false) && (($fromDcnId ?? 0) < 1),
+                            'allowBatchMode' => ($fromDcnId ?? 0) < 1,
                             'oldSyllabiMode' => old('syllabiMode', 'single'),
                             'oldCourseType' => old('courseType', ''),
                             'oldCollegeId' => old('collegeId', ''),
@@ -661,7 +661,12 @@ window.__ofiSourceConfigs = [
         const parentKind = sigMap.parentKind || {};
         const syllabiIds = sigMap.syllabiLikeDocTypeIds || [];
         const collegeSel = document.getElementById('ofiDrfCollegeId');
-        const collegeId = collegeSel && !collegeSel.disabled ? String(collegeSel.value || '') : '';
+        const lockedCollegeHidden = form.querySelector('input[type="hidden"][name="collegeId"][data-ofi-recur-syl-lock="1"]');
+        const syllabiCtxBlock = document.getElementById('ofiDrfSyllabiContext');
+        const syllabiVisible = !!(syllabiCtxBlock && !syllabiCtxBlock.hidden);
+        const collegeId = lockedCollegeHidden && String(lockedCollegeHidden.value || '').trim() !== ''
+            ? String(lockedCollegeHidden.value || '').trim()
+            : (collegeSel && (!collegeSel.disabled || syllabiVisible) ? String(collegeSel.value || '') : '');
         const drfDateInput = document.getElementById('drfDate');
         const drfDate = (drfDateInput && String(drfDateInput.value || '').trim()) || new Date().toISOString().slice(0, 10);
 

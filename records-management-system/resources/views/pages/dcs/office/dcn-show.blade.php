@@ -85,9 +85,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <a href="{{ ($isIntakeReviewer ?? false) ? route('dcs', absolute: false) : route('dcs.office.dcn.index', absolute: false) }}" class="reg-btn reg-btn-cancel">
                 <i class="fa-solid fa-arrow-left"></i> {{ ($isIntakeReviewer ?? false) ? 'Back to DCS' : 'Back to list' }}
             </a>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div id="ofiShowActions" style="display:flex;gap:8px;flex-wrap:wrap;"
+                data-intake-id="{{ $dcn->id }}"
+                data-status-url="{{ route('dcs.api.office-intake.print-ready', ['type' => 'dcn', 'ids' => $dcn->id], false) }}"
+                data-edit-locked="{{ (! ($canEdit ?? false) && ! ($isRegistered ?? false) && ! ($isIntakeReviewer ?? false)) ? '1' : '0' }}"
+                data-edit-url="{{ route('dcs.office.dcn.edit', $dcn->id, false) }}">
                 @if($canEdit ?? false)
-                    <a href="{{ route('dcs.office.dcn.edit', $dcn->id, absolute: false) }}" class="reg-btn reg-btn-save">
+                    <a id="ofiEditControl" href="{{ route('dcs.office.dcn.edit', $dcn->id, absolute: false) }}" class="reg-btn reg-btn-save">
                         <i class="fa-solid fa-pen"></i> Edit form
                     </a>
                 @endif
@@ -139,7 +143,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endunless
 
-        <div class="ofi-lock-banner {{ ($isRegistered ?? false) ? 'is-registered' : (($canEdit ?? false) ? 'is-edit' : '') }}" role="status">
+        <div id="ofiLockBanner" class="ofi-lock-banner {{ ($isRegistered ?? false) ? 'is-registered' : (($canEdit ?? false) ? 'is-edit' : '') }}" role="status">
             @if($isRegistered ?? false)
                 <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
                 <div class="ofi-lock-banner-body">

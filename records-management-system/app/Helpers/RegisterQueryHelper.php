@@ -373,15 +373,15 @@ class RegisterQueryHelper
      */
     public static function inventoryStackKey(array $row): string
     {
-        $stackGroup = trim((string) ($row['stack_group'] ?? ''));
         $type = (int) ($row['doc_type_id'] ?? 0) . '||' . (int) ($row['sub_type_id'] ?? 0);
-        if ($stackGroup !== '') {
-            return 'rel||' . $stackGroup . '||' . $type;
-        }
-
         $syllabi = trim((string) ($row['syllabi_stack'] ?? ''));
         if ($syllabi !== '') {
             return 'syl||' . $syllabi . '||' . $type;
+        }
+
+        $stackGroup = trim((string) ($row['stack_group'] ?? ''));
+        if ($stackGroup !== '') {
+            return 'rel||' . $stackGroup . '||' . $type;
         }
 
         $allowsRevision = array_key_exists('allows_revision', $row)
@@ -432,7 +432,7 @@ class RegisterQueryHelper
             }
             $matchIndexes = [];
             foreach ($families as $index => $family) {
-                if (self::groupsShareTitle($family, $orphan)) {
+                if (self::groupsShareSyllabiStack($family, $orphan) || self::groupsShareTitle($family, $orphan)) {
                     $matchIndexes[] = $index;
                 }
             }
@@ -464,6 +464,10 @@ class RegisterQueryHelper
      */
     public static function familyGroupsMatch(array $left, array $right): bool
     {
+        if (self::groupsShareSyllabiStack($left, $right)) {
+            return true;
+        }
+
         $leftStack = self::firstStack($left);
         $rightStack = self::firstStack($right);
         if ($leftStack !== '' && $rightStack !== '' && strcasecmp($leftStack, $rightStack) === 0) {
@@ -475,6 +479,32 @@ class RegisterQueryHelper
         }
 
         return self::groupsShareTitle($left, $right);
+    }
+
+    /**
+     * Checks whether two groups belong to the same recurring Syllabi / TOS stack
+     * (same college, semester, course type, and document/sub-type).
+     */
+    private static function groupsShareSyllabiStack(array $left, array $right): bool
+    {
+        $leftSyl = self::firstSyllabiStack($left);
+        $rightSyl = self::firstSyllabiStack($right);
+
+        return $leftSyl !== '' && $rightSyl !== '' && strcasecmp($leftSyl, $rightSyl) === 0;
+    }
+
+    private static function firstSyllabiStack(array $group): string
+    {
+        foreach (array_merge([$group['parent'] ?? []], $group['children'] ?? []) as $row) {
+            $syl = trim((string) ($row['syllabi_stack'] ?? ''));
+            if ($syl !== '') {
+                $type = (int) ($row['doc_type_id'] ?? 0) . '||' . (int) ($row['sub_type_id'] ?? 0);
+
+                return $syl . '||' . $type;
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -672,7 +702,8 @@ class RegisterQueryHelper
     }
 
     /**
-     * college|program|course type for each syllabi registration.
+     * college|semester|course type for each syllabi registration so recurring
+     * school years (e.g. S/Y 2025-2026 → S/Y 2026-2027) stack under the latest copy.
      * @param  list<int>  $requestIds
      * @return array<int, string>
      */
@@ -683,7 +714,7 @@ class RegisterQueryHelper
             return [];
         }
 
-        $select = ['s.request_id', 's.college_id', 's.program_id'];
+        $select = ['s.request_id', 's.college_id', 's.semester_id'];
         $hasType = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'course_type');
         if ($hasType) {
             $select[] = 'pc.course_type';
@@ -702,11 +733,253 @@ class RegisterQueryHelper
                 continue;
             }
             $out[$rid] = (int) ($row->college_id ?? 0)
-                . '|' . (int) ($row->program_id ?? 0)
+                . '|' . (int) ($row->semester_id ?? 0)
                 . '|' . mb_strtolower(trim((string) ($row->course_type ?? '')));
         }
 
         return $out;
+    }
+
+    /**
+     * Parses a school year label like "2025-2026" or "S/Y 2025 – 2026" into [startYear, endYear].
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    public static function parseSchoolYearRange(string $label): ?array
+    {
+        if (preg_match('/(\d{4})\s*[-–—]\s*(\d{4})/u', trim($label), $m)) {
+            $start = (int) $m[1];
+            $end = (int) $m[2];
+            if ($start > 1900 && $end >= $start) {
+                return [$start, $end];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolves the immediate next school year (e.g. 2025 – 2026 → 2026 – 2027) from Settings.
+     *
+     * @return array{
+     *   source_school_year_id: int,
+     *   source_school_year: string,
+     *   expected_label: ?string,
+     *   next_school_year_id: ?int,
+     *   next_school_year: ?string,
+     *   missing_message: ?string
+     * }
+     */
+    public static function nextSchoolYearFor(int $schoolYearId): array
+    {
+        $base = [
+            'source_school_year_id' => $schoolYearId,
+            'source_school_year' => '',
+            'expected_label' => null,
+            'next_school_year_id' => null,
+            'next_school_year' => null,
+            'missing_message' => null,
+        ];
+        if ($schoolYearId < 1 || ! Schema::hasTable('dcs_school_years')) {
+            return $base;
+        }
+
+        $sourceLabel = trim((string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? ''));
+        $base['source_school_year'] = $sourceLabel;
+        $range = self::parseSchoolYearRange($sourceLabel);
+        if ($range === null) {
+            return $base;
+        }
+
+        [$start, $end] = $range;
+        $nextStart = $start + 1;
+        $nextEnd = $end + 1;
+        $expectedLabel = $nextStart . ' – ' . $nextEnd;
+        $base['expected_label'] = $expectedLabel;
+
+        $q = DB::table('dcs_school_years')->orderBy('school_year');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_school_years');
+        $rows = $q->get(['id', 'school_year']);
+        foreach ($rows as $row) {
+            $rowRange = self::parseSchoolYearRange((string) ($row->school_year ?? ''));
+            if ($rowRange !== null && $rowRange[0] === $nextStart && $rowRange[1] === $nextEnd) {
+                $base['next_school_year_id'] = (int) $row->id;
+                $base['next_school_year'] = trim((string) ($row->school_year ?? ''));
+
+                return $base;
+            }
+        }
+
+        $base['missing_message'] = "The next school year (S/Y {$expectedLabel}) is not yet configured in Settings. Please ask the administrator to add S/Y {$expectedLabel} in Settings before creating this recurring registration.";
+
+        return $base;
+    }
+
+    /**
+     * Loads the Syllabi / TOS context from a registered request and computes its required
+     * next school year for recurring registration (same college, course type, semester → next S/Y).
+     *
+     * @return array{
+     *   request_id: int,
+     *   college_id: int,
+     *   college_name: string,
+     *   course_type: string,
+     *   semester_id: int,
+     *   semester_name: string,
+     *   school_year_id: int,
+     *   school_year: string,
+     *   program_ids: list<int>,
+     *   next_school_year_id: ?int,
+     *   next_school_year: ?string,
+     *   expected_next_school_year: ?string,
+     *   missing_next_school_year_message: ?string
+     * }|null
+     */
+    public static function recurringSyllabiContextForRequest(int $requestId): ?array
+    {
+        if ($requestId < 1 || ! Schema::hasTable('dcs_syllabi')) {
+            return null;
+        }
+
+        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $select = [
+            's.college_id',
+            's.program_id',
+            's.semester_id',
+            's.school_year_id',
+        ];
+        if ($hasCourseType) {
+            $select[] = 'pc.course_type';
+        }
+
+        $rows = DB::table('dcs_syllabi as s')
+            ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+            ->where('s.request_id', $requestId)
+            ->orderBy('s.id')
+            ->get($select);
+
+        if ($rows->isEmpty()) {
+            return null;
+        }
+
+        $first = $rows->first();
+        $collegeId = (int) ($first->college_id ?? 0);
+        $semesterId = (int) ($first->semester_id ?? 0);
+        $schoolYearId = (int) ($first->school_year_id ?? 0);
+        if ($collegeId < 1 || $semesterId < 1 || $schoolYearId < 1) {
+            return null;
+        }
+
+        $courseType = '';
+        if ($hasCourseType) {
+            foreach ($rows as $r) {
+                $ct = trim((string) ($r->course_type ?? ''));
+                if ($ct !== '') {
+                    $courseType = $ct;
+                    break;
+                }
+            }
+        }
+
+        $programIds = $rows
+            ->pluck('program_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $collegeName = Schema::hasTable('dcs_colleges')
+            ? trim((string) (DB::table('dcs_colleges')->where('id', $collegeId)->value('college_name') ?? ''))
+            : '';
+        $semesterName = Schema::hasTable('dcs_semesters')
+            ? trim((string) (DB::table('dcs_semesters')->where('id', $semesterId)->value('semester_name') ?? ''))
+            : '';
+        $nextSy = self::nextSchoolYearFor($schoolYearId);
+
+        return [
+            'request_id' => $requestId,
+            'college_id' => $collegeId,
+            'college_name' => $collegeName,
+            'course_type' => $courseType,
+            'semester_id' => $semesterId,
+            'semester_name' => $semesterName,
+            'school_year_id' => $schoolYearId,
+            'school_year' => $nextSy['source_school_year'],
+            'program_ids' => $programIds,
+            'next_school_year_id' => $nextSy['next_school_year_id'],
+            'next_school_year' => $nextSy['next_school_year'],
+            'expected_next_school_year' => $nextSy['expected_label'],
+            'missing_next_school_year_message' => $nextSy['missing_message'],
+        ];
+    }
+
+    /**
+     * Checks whether the next school year for a recurring Syllabi / TOS source request
+     * still has remaining (unregistered / unrequested) courses in Settings.
+     *
+     * @return array{total: int, done: int, remaining: int, all_completed: bool}
+     */
+    public static function recurringSyllabiNextYearCompletion(int $sourceRequestId, int $subTypeId): array
+    {
+        $open = ['total' => 0, 'done' => 0, 'remaining' => 1, 'all_completed' => false];
+        if ($sourceRequestId < 1 || $subTypeId < 1 || ! Schema::hasTable('dcs_program_courses')) {
+            return $open;
+        }
+        $ctx = self::recurringSyllabiContextForRequest($sourceRequestId);
+        if ($ctx === null || empty($ctx['next_school_year_id'])) {
+            return $open;
+        }
+
+        $collegeId = (int) ($ctx['college_id'] ?? 0);
+        $semesterId = (int) ($ctx['semester_id'] ?? 0);
+        $nextSyId = (int) ($ctx['next_school_year_id'] ?? 0);
+        $courseType = trim((string) ($ctx['course_type'] ?? ''));
+        if ($collegeId < 1 || $semesterId < 1 || $nextSyId < 1) {
+            return $open;
+        }
+
+        $q = DB::table('dcs_program_courses as pc')
+            ->join('dcs_programs as p', 'p.id', '=', 'pc.program_id')
+            ->where('p.college_id', $collegeId)
+            ->where('pc.semester_id', $semesterId);
+        if (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            $q->where('pc.school_year_id', $nextSyId);
+        }
+        if ($courseType !== '' && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+            $q->where('pc.course_type', $courseType);
+        }
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses', 'pc');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_programs', 'p');
+
+        $courses = $q->get(['pc.id', 'pc.program_id']);
+        $total = $courses->count();
+        if ($total === 0) {
+            return $open;
+        }
+
+        $registered = OfficeIntakeHelper::officeDrfSyllabiRegisteredSchoolYearsByCourse();
+        $taken = OfficeIntakeHelper::officeDrfSyllabiTakenSchoolYearsByCourse();
+        $done = 0;
+        foreach ($courses as $c) {
+            $cid = (int) ($c->id ?? 0);
+            $pid = (int) ($c->program_id ?? 0);
+            $key = $collegeId . ':' . $pid . ':' . $semesterId . ':' . $cid . ':' . $subTypeId;
+            if (
+                in_array($nextSyId, $registered[$key] ?? [], true)
+                || in_array($nextSyId, $taken[$key] ?? [], true)
+            ) {
+                $done++;
+            }
+        }
+        $remaining = max(0, $total - $done);
+
+        return [
+            'total' => $total,
+            'done' => $done,
+            'remaining' => $remaining,
+            'all_completed' => $remaining === 0,
+        ];
     }
 
     /**
@@ -4180,11 +4453,13 @@ class RegisterQueryHelper
         };
 
         $rows = $documents->map($mapRow);
-        $syllabiIds = $rows
-            ->filter(fn (array $row) => self::isSyllabiLikeName($row['doc_type'] ?? null))
+        $allRequestIds = $rows
             ->pluck('request_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->values()
             ->all();
-        $stacks = self::syllabiStackByRequest($syllabiIds);
+        $stacks = self::syllabiStackByRequest($allRequestIds);
         $rows = $rows->map(function (array $row) use ($stacks) {
             $row['syllabi_stack'] = $stacks[(int) $row['request_id']] ?? '';
 
@@ -8943,6 +9218,7 @@ class RegisterQueryHelper
                 'latest_approval_body_id' => null,
                 'latest_approval_no' => null,
                 'masterlist_id' => (int) $latest->id,
+                'recurring_syllabi' => self::recurringSyllabiContextForRequest((int) $latest->request_id),
             ];
         }
 
@@ -9191,6 +9467,17 @@ class RegisterQueryHelper
                     'latest_approval_status' => $prevApprovalStatus,
                     'latest_approval_body_id' => $prevApproval?->approval_body_id ?? null,
                     'latest_approval_no' => $prevApproval?->approval_no ?? null,
+                    'recurring_syllabi' => (function () use ($request, $latest) {
+                        $pickedReqId = (int) $request->input('request_id', 0);
+                        if ($pickedReqId < 1) {
+                            $pickedMlId = (int) $request->input('masterlist_id', 0);
+                            if ($pickedMlId > 0) {
+                                $pickedReqId = (int) (DB::table('dcs_masterlist_registration')->where('id', $pickedMlId)->value('request_id') ?? 0);
+                            }
+                        }
+
+                        return self::recurringSyllabiContextForRequest($pickedReqId > 0 ? $pickedReqId : (int) $latest->request_id);
+                    })(),
                 ];
             }
         }

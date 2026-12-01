@@ -194,7 +194,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
 
     <header class="rpt-hdr">
         <div>
-            <div class="rpt-crumb">Document Control System / {{ $isMonitoring ? 'Monitoring' : 'Generate Report' }} /<span> {{ $pageTitle }}</span></div>
+            <div class="rpt-crumb">Document Control System / {{ $isMonitoring ? 'Monitoring' : 'Generate Report' }} / <span>{{ $pageTitle }}</span></div>
             <h1>{{ $pageTitle }}</h1>
         </div>
     </header>

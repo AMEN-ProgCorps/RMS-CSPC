@@ -6,6 +6,7 @@ Distributions sent to your office that are not yet received, plus rows that are 
 
 ## On this page
 - Office header: Names your office and links to Masterlist.
+- Search bar: Filter incoming documents by document no., title, or type.
 - Type filters (when top tabs are off): All / Internal / Internal Forms / External / Forms / Logbooks — same grouping pattern as Masterlist.
 - Table columns: Document No., Rev., Document Title, Effectivity Date, Pages, Action.
 - Pagination: Appears at the bottom when there are many rows.
@@ -21,4 +22,4 @@ Distributions sent to your office that are not yet received, plus rows that are 
 - Masterlist: Once appraised, the copy leaves Incoming and appears on Masterlist.
 
 > [!TIP]
-> This page has no document PDF viewer, search box, or export. Use Mark as received first, then Appraisal if shown.
+> This page has no document PDF viewer or export. Use Mark as received first, then Appraisal if shown.

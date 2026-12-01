@@ -72,6 +72,10 @@
     --dcs-toast-in: 0.35s ease;
     --dcs-title-size: 1.6rem;
     --dcs-crumb-size: 0.78rem;
+    --dcs-crumb-color: var(--dcs-text-subtle);
+    --dcs-crumb-active: var(--dcs-text-secondary);
+    --dcs-crumb-link: var(--dcs-text-secondary);
+    --dcs-crumb-link-hover: var(--dcs-accent);
     --dcs-body-size: 0.85rem;
 
     /* Chrome */
@@ -326,6 +330,10 @@
     --dcs-text-sec: #cbd5e1;
     --dcs-text-muted: #94a3b8;
     --dcs-text-subtle: #94a3b8;
+    --dcs-crumb-color: #94a3b8;
+    --dcs-crumb-active: #e2e8f0;
+    --dcs-crumb-link: #cbd5e1;
+    --dcs-crumb-link-hover: var(--dcs-accent-light);
     --dcs-tab-inactive: #cbd5e1;
     --set-tab-inactive: #cbd5e1;
 
@@ -370,6 +378,7 @@
     --accent-subtle: rgba(37, 99, 235, 0.22);
 }
 
+.dcs-breadcrumb,
 .reg-breadcrumb,
 .upd-breadcrumb,
 .settings-breadcrumb,
@@ -377,13 +386,18 @@
 .st-breadcrumb,
 .rpt-crumb,
 .drr-breadcrumb,
+.mf-breadcrumb,
+.rc-breadcrumb,
 .rb-container .upd-breadcrumb {
     font-size: var(--dcs-crumb-size);
-    color: var(--dcs-text-subtle);
+    line-height: 1.35;
+    letter-spacing: 0;
+    color: var(--dcs-crumb-color);
     font-weight: 400;
-    margin-bottom: 4px;
+    margin: 0 0 4px;
 }
 
+.dcs-breadcrumb span,
 .reg-breadcrumb span,
 .upd-breadcrumb span,
 .settings-breadcrumb span,
@@ -391,9 +405,62 @@
 .st-breadcrumb span,
 .rpt-crumb span,
 .drr-breadcrumb span,
+.mf-breadcrumb span,
+.rc-breadcrumb span,
 .rb-container .upd-breadcrumb span {
     font-weight: 600;
-    color: var(--dcs-text-secondary);
+    color: var(--dcs-crumb-active);
+}
+
+.dcs-crumb-link,
+.rc-crumb-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--dcs-crumb-link);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+    transition: color var(--dcs-ease-fast);
+}
+
+.dcs-crumb-link:hover,
+.rc-crumb-link:hover {
+    color: var(--dcs-crumb-link-hover);
+    text-decoration: underline;
+}
+
+@media (max-width: 768px) {
+    .dcs-breadcrumb,
+    .reg-breadcrumb,
+    .upd-breadcrumb,
+    .settings-breadcrumb,
+    .db-breadcrumb,
+    .st-breadcrumb,
+    .rpt-crumb,
+    .drr-breadcrumb,
+    .mf-breadcrumb,
+    .rc-breadcrumb,
+    .rb-container .upd-breadcrumb {
+        font-size: 0.72rem;
+    }
+}
+
+@media (max-width: 640px) {
+    .dcs-breadcrumb,
+    .reg-breadcrumb,
+    .upd-breadcrumb,
+    .settings-breadcrumb,
+    .db-breadcrumb,
+    .st-breadcrumb,
+    .rpt-crumb,
+    .drr-breadcrumb,
+    .mf-breadcrumb,
+    .rc-breadcrumb,
+    .rb-container .upd-breadcrumb {
+        font-size: 0.68rem;
+    }
 }
 
 @keyframes fadeInUp {

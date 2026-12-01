@@ -3,7 +3,7 @@ Correct a DRF only when RFIU enabled office editing.
 
 ## On this page
 - RFIU asked for corrections: Alert with the reason when provided.
-- Same fields as create: Originator, Source unit, Date, Document Title, Description / reason, Distribute document to, Signatories.
+- Same fields as create: Originator, Source unit, Date, Document Title, Description / reason, Distribute document to, Signatories, and optional **Document link for review** (plus per-course items when editing a Batch DRF).
 - Locked type: Document type / sub-type (and syllabi context when present) stay locked on edit.
 - Preview form: Review the printable layout (Enter does not submit).
 - Save & resubmit to RFIU: Enabled after the confirm checkbox.

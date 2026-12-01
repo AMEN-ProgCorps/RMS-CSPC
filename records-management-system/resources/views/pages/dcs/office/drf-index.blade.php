@@ -153,7 +153,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <th>Office</th>
                                     <th>Submitted by</th>
                                 @endif
-                                <th>Status</th>
+                                <th class="ofi-status-col">Status</th>
                                 <th class="ofi-nowrap">Date</th>
                                 <th class="ofi-nowrap">Date Created</th>
                                 <th class="ofi-actions-col">Actions</th>
@@ -172,19 +172,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         <td>{{ $row->submitting_office ?? '—' }}</td>
                                         <td>{{ $row->submitter_name ?? '—' }}</td>
                                     @endif
-                                    <td>
+                                    <td class="ofi-status-col">
                                         @if(!empty($row->is_registered))
                                             <span class="ofi-status-pill is-registered">Registered</span>
+                                        @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
+                                            <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
                                         @else
-                                            <span class="ofi-status-pill is-pending">Submitted</span>
+                                            <span class="ofi-status-pill is-pending" data-status-pill>Submitted</span>
                                         @endif
                                     </td>
                                     <td class="ofi-nowrap">{{ $row->drf_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->drf_date) : '—' }}</td>
                                     <td class="ofi-nowrap">{{ $row->created_at ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A') : '—' }}</td>
-                                    <td class="ofi-actions">
+                                    <td class="ofi-actions"
+                                        @if(! ($isReviewer ?? false) && empty($row->is_registered) && empty($row->edit_unlocked_at))
+                                            data-edit-watch
+                                            data-intake-type="drf"
+                                            data-intake-id="{{ $row->id }}"
+                                            data-edit-url="{{ route('dcs.office.drf.edit', $row->id, false) }}"
+                                        @endif>
                                         <a href="{{ route('dcs.office.drf.show', $row->id, absolute: false) }}" class="ofi-icon-action" title="View">
                                             <i class="fa-solid fa-eye"></i><span>View</span>
                                         </a>
+                                        @if(! ($isReviewer ?? false) && empty($row->is_registered) && ! empty($row->edit_unlocked_at))
+                                            <a href="{{ route('dcs.office.drf.edit', $row->id, absolute: false) }}" class="ofi-icon-action is-accent" data-edit-link title="Edit form">
+                                                <i class="fa-solid fa-pen"></i><span>Edit</span>
+                                            </a>
+                                        @endif
                                         @if(($isReviewer ?? false) || ! empty($row->rfio_print_notified_at))
                                             <a href="{{ route('dcs.office.drf.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}">
                                                 <i class="fa-solid fa-print"></i><span>Print</span>

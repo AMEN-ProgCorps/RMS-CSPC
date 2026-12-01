@@ -1135,6 +1135,7 @@ All course types use college + program (per-program catalog).
         block.classList.toggle('is-ofi-hidden', !on);
         if (modeInput) modeInput.disabled = !on;
         if (!on) {
+            if (modeInput) modeInput.value = 'single';
             toggleSingleOnlyFields(true);
             setEnabled(courseTypeSel, false, false);
             setEnabled(collegeSel, false, false);

@@ -1230,7 +1230,7 @@ Route::middleware(['auth'])
             Volt::route('/office/drf', 'pages.dcs.office.drf-index')->name('office.drf.index');
             Volt::route('/office/drf/create', 'pages.dcs.office.drf-create')->name('office.drf.create');
             Route::post('/office/drf', fn (Request $request) => OfficeIntakeHelper::storeDrf($request))->name('office.drf.store');
-            Route::post('/office/drf/preview', fn (Request $request) => OfficeIntakeHelper::previewDrf($request))
+            Route::match(['post', 'put', 'patch'], '/office/drf/preview', fn (Request $request) => OfficeIntakeHelper::previewDrf($request))
                 ->name('office.drf.preview');
             Volt::route('/office/drf/{id}/edit', 'pages.dcs.office.drf-edit')->name('office.drf.edit');
             Volt::route('/office/drf/{id}', 'pages.dcs.office.drf-show')->name('office.drf.show');
@@ -1253,7 +1253,7 @@ Route::middleware(['auth'])
                 $printLockMessage = 'Print unlocks after RFIU confirms this form and notifies you to print and sign.';
                 $blocks = \App\Helpers\DcsPrintTemplateHelper::layoutBlocks($tpl);
                 $distributeOffices = OfficeIntakeHelper::drfDistributeOffices($drf);
-                $batchItems = OfficeIntakeHelper::drfBatchItems($id);
+                $batchItems = OfficeIntakeHelper::drfBatchItems($id, $drf);
 
                 $renderSingle = function (object $targetDrf, bool $embedFlag, bool $previewFlag, bool $halfFlag) use (
                     $blocks, $tpl, $identity, $logoSrc, $sourceOffices, $distributeOffices,
@@ -1363,12 +1363,12 @@ Route::middleware(['auth'])
             })->name('office.drf.print');
             Route::match(['put', 'patch', 'post'], '/office/drf/{id}', function (Request $request, int $id) {
                 return OfficeIntakeHelper::updateDrf($request, $id);
-            })->name('office.drf.update');
+            })->whereNumber('id')->name('office.drf.update');
 
             Volt::route('/office/dcn', 'pages.dcs.office.dcn-index')->name('office.dcn.index');
             Volt::route('/office/dcn/create', 'pages.dcs.office.dcn-create')->name('office.dcn.create');
             Route::post('/office/dcn', fn (Request $request) => OfficeIntakeHelper::storeDcn($request))->name('office.dcn.store');
-            Route::post('/office/dcn/preview', fn (Request $request) => OfficeIntakeHelper::previewDcn($request))
+            Route::match(['post', 'put', 'patch'], '/office/dcn/preview', fn (Request $request) => OfficeIntakeHelper::previewDcn($request))
                 ->name('office.dcn.preview');
             Volt::route('/office/dcn/{id}/edit', 'pages.dcs.office.dcn-edit')->name('office.dcn.edit');
             Volt::route('/office/dcn/{id}', 'pages.dcs.office.dcn-show')->name('office.dcn.show');
@@ -1416,7 +1416,7 @@ Route::middleware(['auth'])
             })->name('office.dcn.print');
             Route::match(['put', 'patch', 'post'], '/office/dcn/{id}', function (Request $request, int $id) {
                 return OfficeIntakeHelper::updateDcn($request, $id);
-            })->name('office.dcn.update');
+            })->whereNumber('id')->name('office.dcn.update');
 
             // Document lookup for office DCN (and full Register) — available to all DCS users
             Route::get('/api/documents/search', fn (Request $request) => RegisterQueryHelper::searchDocuments($request));

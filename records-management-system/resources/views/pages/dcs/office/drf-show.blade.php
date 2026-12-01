@@ -70,7 +70,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $sourceOffice = (string) ($meta['office'] ?? '');
         }
 
-        $batchItems = OfficeIntakeHelper::drfBatchItems((int) $drf->id);
+        $batchItems = OfficeIntakeHelper::drfBatchItems((int) $drf->id, $drf);
         if (count($batchItems) > 1 && \Illuminate\Support\Facades\Schema::hasTable('dcs_program_courses')) {
             $cIds = array_values(array_unique(array_filter(array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $batchItems))));
             $courseMap = $cIds !== []
@@ -140,9 +140,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <a href="{{ ($isIntakeReviewer ?? false) ? route('dcs', absolute: false) : route('dcs.office.drf.index', absolute: false) }}" class="reg-btn reg-btn-cancel">
                 <i class="fa-solid fa-arrow-left"></i> {{ ($isIntakeReviewer ?? false) ? 'Back to DCS' : 'Back to list' }}
             </a>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div id="ofiShowActions" style="display:flex;gap:8px;flex-wrap:wrap;"
+                data-intake-id="{{ $drf->id }}"
+                data-status-url="{{ route('dcs.api.office-intake.print-ready', ['type' => 'drf', 'ids' => $drf->id], false) }}"
+                data-edit-locked="{{ (! ($canEdit ?? false) && ! ($isRegistered ?? false) && ! ($isIntakeReviewer ?? false)) ? '1' : '0' }}"
+                data-edit-url="{{ route('dcs.office.drf.edit', $drf->id, false) }}">
                 @if($canEdit ?? false)
-                    <a href="{{ route('dcs.office.drf.edit', $drf->id, absolute: false) }}" class="reg-btn reg-btn-save">
+                    <a id="ofiEditControl" href="{{ route('dcs.office.drf.edit', $drf->id, absolute: false) }}" class="reg-btn reg-btn-save">
                         <i class="fa-solid fa-pen"></i> Edit form
                     </a>
                 @endif
@@ -183,7 +187,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endunless
 
-        <div class="ofi-lock-banner {{ ($isRegistered ?? false) ? 'is-registered' : (($canEdit ?? false) ? 'is-edit' : '') }}" role="status">
+        <div id="ofiLockBanner" class="ofi-lock-banner {{ ($isRegistered ?? false) ? 'is-registered' : (($canEdit ?? false) ? 'is-edit' : '') }}" role="status">
             @if($isRegistered ?? false)
                 <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
                 <div class="ofi-lock-banner-body">

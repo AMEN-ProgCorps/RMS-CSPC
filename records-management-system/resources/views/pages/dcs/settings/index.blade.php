@@ -127,6 +127,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $sigApprovedByDesignation = '';
     /** Recent list filter: all | parent:{id} | kind */
     public string $sigHistoryTab = 'all';
+    /** Independent DRF / DCN chip filter for Recent signatories panel */
+    public string $sigHistoryForm = 'drf';
     /** When editing a saved signatory timeline in place (e.g. fixing typos or dates). */
     public ?int $sigEditingId = null;
     public string $sigEditingDateRange = '';
@@ -150,6 +152,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigHistoryTab = $tab !== '' ? $tab : 'all';
     }
 
+    public function setSigHistoryForm(string $form): void
+    {
+        $form = strtolower(trim($form)) === 'dcn' ? 'dcn' : 'drf';
+        $this->sigHistoryForm = $form;
+        $this->sigHistoryTab = 'all';
+    }
+
     /**
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
@@ -167,6 +176,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->sigEditingId = null;
         $this->sigEditingDateRange = '';
+        $this->sigHistoryForm = $this->sigFormKind === 'dcn' ? 'dcn' : 'drf';
         $this->sigHistoryTab = 'all';
         $this->sigClusterCode = '';
         $this->sigOfficeId = '';
@@ -4663,6 +4673,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         $sigHistoryTabs = [];
         $signatoryAssignmentGroups = [];
+        $sigHistoryDrfCount = 0;
+        $sigHistoryDcnCount = 0;
         $sigHasActiveAssignment = false;
         $sigInheritanceHint = '';
         $sigTimelineConflict = null;
@@ -4677,9 +4689,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $sigOfficeOptions = $liveCluster !== null
                 ? $sigAllOfficeOptions->filter(fn ($o) => OfficeIntakeHelper::normalizeClusterCode((string) ($o->cluster ?? '')) === $liveCluster)->values()
                 : $sigAllOfficeOptions;
-            $sigHistoryTabs = OfficeIntakeHelper::signatoryHistoryDocTypeTabs($this->sigFormKind, $docTypeParents);
+            $historyForm = $this->sigHistoryForm === 'dcn' ? 'dcn' : 'drf';
+            $drfTabsAll = OfficeIntakeHelper::signatoryHistoryDocTypeTabs('drf', $docTypeParents);
+            $dcnTabsAll = OfficeIntakeHelper::signatoryHistoryDocTypeTabs('dcn', $docTypeParents);
+            $sigHistoryDrfCount = (int) ($drfTabsAll[0]['count'] ?? 0);
+            $sigHistoryDcnCount = (int) ($dcnTabsAll[0]['count'] ?? 0);
+            $sigHistoryTabs = $historyForm === 'dcn' ? $dcnTabsAll : $drfTabsAll;
             $signatoryAssignmentGroups = OfficeIntakeHelper::groupedSignatoryAssignments(
-                $this->sigFormKind,
+                $historyForm,
                 'all'
             );
             $sigHasActiveAssignment = OfficeIntakeHelper::hasActiveSignatoryAssignment(
@@ -4791,6 +4808,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'programCourses' => $programCourses,
             'signatoryTemplatesReady' => Schema::hasTable('dcs_signatory_templates'),
             'sigHistoryTabs' => $sigHistoryTabs,
+            'sigHistoryForm' => $this->sigHistoryForm,
+            'sigHistoryDrfCount' => $sigHistoryDrfCount,
+            'sigHistoryDcnCount' => $sigHistoryDcnCount,
             'signatoryAssignmentGroups' => $signatoryAssignmentGroups,
             // Catalog parents only (Forms/Logbooks stay out of this dropdown until Admin enables them).
             'sigParentOptions' => $docTypeParents->filter(function ($type) {
@@ -5567,7 +5587,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <aside
                     class="sig-history"
                     aria-label="Recent signatories"
-                    wire:key="sig-history-{{ $sigFormKind }}"
+                    wire:key="sig-history-{{ $sigHistoryForm }}"
                     x-data="{
                         histTab: @js($sigHistoryTab !== '' ? $sigHistoryTab : 'all'),
                         tabs: @js($sigHistoryTabs ?? []),
@@ -5584,6 +5604,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <h3 class="sig-section-title">Recent signatories</h3>
                         <span class="sig-history-count" x-text="activeTabObj().count"></span>
                     </div>
+                    <div class="sig-history-tabs" role="tablist" aria-label="Form filter" style="margin-bottom: 8px;">
+                        <button
+                            type="button"
+                            role="tab"
+                            class="sig-history-tab {{ ($sigHistoryForm ?? 'drf') === 'drf' ? 'is-active' : '' }}"
+                            aria-selected="{{ ($sigHistoryForm ?? 'drf') === 'drf' ? 'true' : 'false' }}"
+                            wire:click="setSigHistoryForm('drf')"
+                        >
+                            DRF <span>{{ (int) ($sigHistoryDrfCount ?? 0) }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="sig-history-tab {{ ($sigHistoryForm ?? 'drf') === 'dcn' ? 'is-active' : '' }}"
+                            aria-selected="{{ ($sigHistoryForm ?? 'drf') === 'dcn' ? 'true' : 'false' }}"
+                            wire:click="setSigHistoryForm('dcn')"
+                        >
+                            DCN <span>{{ (int) ($sigHistoryDcnCount ?? 0) }}</span>
+                        </button>
+                    </div>
                     <div class="sig-history-tabs" role="tablist" aria-label="Document types">
                         @foreach(($sigHistoryTabs ?? []) as $tab)
                             <button
@@ -5598,7 +5638,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </button>
                         @endforeach
                     </div>
-                    <p class="sig-history-sub">Showing {{ strtoupper($sigFormKind) }} · <span x-text="activeTabObj().label"></span>. Click <strong>Edit</strong> on any signatory period to fix typos or update dates.</p>
+                    <p class="sig-history-sub">Showing {{ strtoupper($sigHistoryForm ?? 'drf') }} · <span x-text="activeTabObj().label"></span>. Click <strong>Edit</strong> on any signatory period to fix typos or update dates.</p>
                     <div class="sig-history-list">
                         @forelse($signatoryAssignmentGroups as $parentGroup)
                             <div
@@ -5793,7 +5833,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @empty
                             <div class="sig-history-empty">
                                 <i class="fa-regular fa-clock"></i>
-                                <span>No {{ strtoupper($sigFormKind) }} signatories for {{ $activeHistTab['label'] ?? 'this type' }}.</span>
+                                <span>No {{ strtoupper($sigHistoryForm ?? 'drf') }} signatories for {{ $activeHistTab['label'] ?? 'this type' }}.</span>
                             </div>
                         @endforelse
                     </div>

@@ -124,11 +124,11 @@ class OfficeIntakeHelper
     }
 
     /**
-     * Returns which intake form ids are unlocked for printing (used by live print-unlock polling).
+     * Returns which intake form ids are unlocked for printing and/or editing (used by live unlock polling).
      *
-     * DEBUG: print-unlock polling never unlocks → print-ready API + this method.
+     * DEBUG: print/edit-unlock polling never unlocks → print-ready API + this method.
      * @param  list<int>  $ids
-     * @return array{ready: list<int>}
+     * @return array{ready: list<int>, edit_ready: list<int>, edit_reasons: array<string, array{reason: string, html: string}>}
      */
     public static function officeIntakePrintReadyIds(string $type, array $ids): array
     {
@@ -137,17 +137,37 @@ class OfficeIntakeHelper
         self::assertCanAccessIntake();
 
         $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', $ids)))), 0, 50);
+        $empty = ['ready' => [], 'edit_ready' => [], 'edit_reasons' => []];
         if ($ids === []) {
-            return ['ready' => []];
+            return $empty;
         }
 
         $table = $type === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
-        if (! Schema::hasTable($table) || ! Schema::hasColumn($table, 'rfio_print_notified_at')) {
-            return ['ready' => []];
+        if (! Schema::hasTable($table)) {
+            return $empty;
         }
 
-        $query = DB::table($table)->whereIn('id', $ids)->whereNotNull('rfio_print_notified_at');
-        if (! RegisterQueryHelper::canBrowseAllOfficeIntake()) {
+        $hasPrintCol = Schema::hasColumn($table, 'rfio_print_notified_at');
+        $hasEditCol = Schema::hasColumn($table, 'edit_unlocked_at');
+        $hasReasonCol = Schema::hasColumn($table, 'edit_unlock_reason');
+        if (! $hasPrintCol && ! $hasEditCol) {
+            return $empty;
+        }
+
+        $select = ['id'];
+        if ($hasPrintCol) {
+            $select[] = 'rfio_print_notified_at';
+        }
+        if ($hasEditCol) {
+            $select[] = 'edit_unlocked_at';
+        }
+        if ($hasReasonCol) {
+            $select[] = 'edit_unlock_reason';
+        }
+
+        $isReviewer = RegisterQueryHelper::canBrowseAllOfficeIntake();
+        $query = DB::table($table)->whereIn('id', $ids);
+        if (! $isReviewer) {
             $userId = (int) auth()->id();
             $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
             $query->where(function ($q) use ($userId, $officeId, $table) {
@@ -166,8 +186,30 @@ class OfficeIntakeHelper
             });
         }
 
+        $ready = [];
+        $editReady = [];
+        $editReasons = [];
+        foreach ($query->get($select) as $row) {
+            $rowId = (int) $row->id;
+            if ($hasPrintCol && ! empty($row->rfio_print_notified_at)) {
+                $ready[] = $rowId;
+            }
+            if (! $isReviewer && $hasEditCol && ! empty($row->edit_unlocked_at) && ! self::isIntakeRegistered($type, $rowId)) {
+                $editReady[] = $rowId;
+                $reason = $hasReasonCol ? trim((string) ($row->edit_unlock_reason ?? '')) : '';
+                if ($reason !== '') {
+                    $editReasons[(string) $rowId] = [
+                        'reason' => $reason,
+                        'html' => self::linkifyHtml($reason),
+                    ];
+                }
+            }
+        }
+
         return [
-            'ready' => $query->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+            'ready' => $ready,
+            'edit_ready' => $editReady,
+            'edit_reasons' => $editReasons,
         ];
     }
 
@@ -1103,14 +1145,50 @@ class OfficeIntakeHelper
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
 
         $typeFilter = strtolower(trim((string) $typeFilter));
-        $items = collect();
+        $drfRows = self::pendingIntakeQueue('drf');
+        $dcnRows = self::pendingIntakeQueue('dcn');
 
-        if ($typeFilter === '' || $typeFilter === 'all' || $typeFilter === 'drf') {
-            $items = $items->concat(self::pendingIntakeQueue('drf'));
+        $dcnById = $dcnRows->keyBy(fn ($row) => (int) $row->id);
+        $pairedDrfIds = [];
+
+        foreach ($drfRows as $drf) {
+            $sourceDcnId = (int) ($drf->source_office_dcn_id ?? 0);
+            if ($sourceDcnId > 0 && $dcnById->has($sourceDcnId)) {
+                $dcn = $dcnById->get($sourceDcnId);
+                $dcn->paired = true;
+                $dcn->linked_drf_id = (int) $drf->id;
+                $dcn->types = ['dcn', 'drf'];
+                $dcn->received = ! empty($dcn->received) && ! empty($drf->received);
+                $drfTs = strtotime((string) ($drf->created_at ?? '')) ?: 0;
+                $dcnTs = strtotime((string) ($dcn->created_at ?? '')) ?: 0;
+                if ($drfTs > $dcnTs) {
+                    $dcn->created_at = $drf->created_at;
+                }
+                $pairedDrfIds[(int) $drf->id] = true;
+            }
         }
 
-        if ($typeFilter === '' || $typeFilter === 'all' || $typeFilter === 'dcn') {
-            $items = $items->concat(self::pendingIntakeQueue('dcn'));
+        $items = collect();
+        foreach ($dcnRows as $dcn) {
+            if (! isset($dcn->paired)) {
+                $dcn->paired = false;
+                $dcn->linked_drf_id = null;
+                $dcn->types = ['dcn'];
+            }
+            $items->push($dcn);
+        }
+        foreach ($drfRows as $drf) {
+            if (isset($pairedDrfIds[(int) $drf->id])) {
+                continue;
+            }
+            $drf->paired = false;
+            $drf->linked_drf_id = null;
+            $drf->types = ['drf'];
+            $items->push($drf);
+        }
+
+        if ($typeFilter === 'drf' || $typeFilter === 'dcn') {
+            $items = $items->filter(fn ($row) => in_array($typeFilter, (array) ($row->types ?? [$row->type]), true))->values();
         }
 
         return $items->sortByDesc(function ($row) {
@@ -1159,6 +1237,9 @@ class OfficeIntakeHelper
         ];
         if (Schema::hasColumn($table, 'rfio_received_at')) {
             $select[] = $alias.'.rfio_received_at';
+        }
+        if ($isDrf && Schema::hasColumn($table, 'source_office_dcn_id')) {
+            $select[] = $alias.'.source_office_dcn_id';
         }
 
         $rows = $query->orderByDesc($alias.'.id')->get($select);
@@ -1220,6 +1301,7 @@ class OfficeIntakeHelper
                 'submitting_office' => $office !== '' ? $office : 'Unknown office',
                 'submitter_name' => $submitter !== '' ? $submitter : 'Unknown submitter',
                 'received' => ! empty($row->rfio_received_at ?? null),
+                'source_office_dcn_id' => (int) ($row->source_office_dcn_id ?? 0),
             ];
         })->values();
     }
@@ -2404,8 +2486,44 @@ class OfficeIntakeHelper
     public static function pendingOfficeRequestTotal(): int
     {
         $counts = self::pendingOfficeRequestCounts();
+        $paired = self::countOpenPairedDrfs();
 
-        return (int) ($counts['drf'] ?? 0) + (int) ($counts['dcn'] ?? 0);
+        return max(0, (int) ($counts['drf'] ?? 0) + (int) ($counts['dcn'] ?? 0) - $paired);
+    }
+
+    /**
+     * Counts open DRFs linked to an open DCN (shown combined as a single paired request row).
+     */
+    private static function countOpenPairedDrfs(): int
+    {
+        if (
+            ! Schema::hasTable('dcs_office_intake_drf')
+            || ! Schema::hasTable('dcs_office_intake_dcn')
+            || ! Schema::hasColumn('dcs_office_intake_drf', 'source_office_dcn_id')
+        ) {
+            return 0;
+        }
+
+        $query = DB::table('dcs_office_intake_drf as drf')
+            ->join('dcs_office_intake_dcn as dcn', 'dcn.id', '=', 'drf.source_office_dcn_id')
+            ->whereNotNull('drf.source_office_dcn_id')
+            ->where('drf.source_office_dcn_id', '>', 0);
+
+        foreach (['drf' => 'dcs_office_intake_drf', 'dcn' => 'dcs_office_intake_dcn'] as $alias => $table) {
+            if (Schema::hasColumn($table, 'rfio_registered_at')) {
+                $query->whereNull($alias.'.rfio_registered_at');
+            }
+            if (Schema::hasColumn($table, 'registered_request_id')) {
+                $query->where(function ($sub) use ($alias) {
+                    $sub->whereNull($alias.'.registered_request_id')->orWhere($alias.'.registered_request_id', 0);
+                });
+            }
+            if (Schema::hasColumn($table, 'rfio_claimed_at')) {
+                $query->whereNull($alias.'.rfio_claimed_at');
+            }
+        }
+
+        return (int) $query->count();
     }
 
     /**
@@ -3095,7 +3213,13 @@ class OfficeIntakeHelper
 
         self::mergeDistributeOfficeBackup($request);
 
-        $isBatchRequest = strtolower(trim((string) $request->input('syllabiMode', 'single'))) === 'batch'
+        $postedKindPre = strtolower(trim((string) $request->input('docTypeKind', '')));
+        $postedSubTypeIdPre = (int) $request->input('subTypeId', 0);
+        $isSyllabiSubTypePre = $postedKindPre === 'internal'
+            && self::isOfficeDrfSyllabiLike($postedSubTypeIdPre > 0 ? $postedSubTypeIdPre : null);
+
+        $isBatchRequest = $isSyllabiSubTypePre
+            && strtolower(trim((string) $request->input('syllabiMode', 'single'))) === 'batch'
             && (int) $request->input('from_dcn', 0) < 1;
 
         $data = $request->validate([
@@ -3581,7 +3705,8 @@ class OfficeIntakeHelper
                 }
 
                 $drfId = DB::table('dcs_office_intake_drf')->insertGetId($row);
-                self::saveDrfBatchCourseIds((int) $drfId, (array) ($syllabiCtx['course_ids'] ?? []));
+                self::saveDrfBatchCourseIds((int) $drfId, ! empty($syllabiCtx['is_syllabi']) ? (array) ($syllabiCtx['course_ids'] ?? []) : []);
+                self::saveDrfBatchItems((int) $drfId, []);
                 self::syncIntakeOriginators('dcs_office_drf_originators', 'office_intake_drf_id', $drfId, $data['originatorName'] ?? null);
                 self::syncDistributeOffices($drfId, $data['distributeToOffice'] ?? []);
 
@@ -3701,7 +3826,11 @@ class OfficeIntakeHelper
             ])->render();
         };
 
-        $isBatch = strtolower(trim((string) $request->input('syllabiMode', 'single'))) === 'batch';
+        $previewKind = strtolower(trim((string) $request->input('docTypeKind', '')));
+        $previewSubTypeId = (int) $request->input('subTypeId', 0);
+        $isBatch = $previewKind === 'internal'
+            && self::isOfficeDrfSyllabiLike($previewSubTypeId > 0 ? $previewSubTypeId : null)
+            && strtolower(trim((string) $request->input('syllabiMode', 'single'))) === 'batch';
         $batchItems = is_array($request->input('batchItems')) ? array_values($request->input('batchItems')) : [];
         if ($isBatch && $batchItems !== []) {
             $batchItemsValues = [];
@@ -4198,7 +4327,10 @@ class OfficeIntakeHelper
                 ->where('id', $id)
                 ->update($row);
             abort_if($affected < 1, 404, 'Document Request Form not found.');
-            self::saveDrfBatchCourseIds($id, (array) ($syllabiCtx['course_ids'] ?? []));
+            self::saveDrfBatchCourseIds($id, ! empty($syllabiCtx['is_syllabi']) ? (array) ($syllabiCtx['course_ids'] ?? []) : []);
+            if (empty($syllabiCtx['is_syllabi'])) {
+                self::saveDrfBatchItems($id, []);
+            }
             self::syncIntakeOriginators('dcs_office_drf_originators', 'office_intake_drf_id', $id, $data['originatorName'] ?? null);
         });
 
@@ -6189,6 +6321,26 @@ class OfficeIntakeHelper
     }
 
     /**
+     * Tells whether a saved office DRF row is a Syllabi or TOS/Rubrics request.
+     *
+     * External, Forms, Logbooks, and non-Syllabi/TOS Internal subtypes (e.g. PMP, Curriculum)
+     * must never be treated as Syllabi/TOS or carry course batch items.
+     */
+    public static function isDrfRowSyllabiLike(?object $drf): bool
+    {
+        if (! $drf) {
+            return false;
+        }
+        $kind = strtolower(trim((string) ($drf->doc_type_kind ?? '')));
+        if ($kind !== '' && $kind !== 'internal') {
+            return false;
+        }
+        $subTypeId = (int) ($drf->sub_type_id ?? 0);
+
+        return self::isOfficeDrfSyllabiLike($subTypeId > 0 ? $subTypeId : null);
+    }
+
+    /**
      * Compact catalog for office DRF syllabi context pickers.
      *
      * @return array{
@@ -6528,13 +6680,17 @@ class OfficeIntakeHelper
     }
 
     /**
-     * Returns all course IDs attached to a Batch-mode Syllabi/TOS DRF (empty if single-course).
+     * Returns all course IDs attached to a Batch-mode Syllabi/TOS DRF (empty if single-course or non-Syllabi/TOS).
      *
      * @return list<int>
      */
-    public static function drfBatchCourseIds(int $drfId): array
+    public static function drfBatchCourseIds(int $drfId, ?object $drf = null): array
     {
         if ($drfId < 1) {
+            return [];
+        }
+        $row = $drf ?? self::findOfficeDrf($drfId);
+        if (! self::isDrfRowSyllabiLike($row)) {
             return [];
         }
         if (Schema::hasTable('dcs_office_drf_batch_items')) {
@@ -6622,6 +6778,19 @@ class OfficeIntakeHelper
                     ]);
                 }
             }
+            // Also prune any stale legacy JSON entry for this DRF ID.
+            $legacyPath = self::drfBatchItemsPath();
+            if (is_file($legacyPath)) {
+                $legacyMap = self::readDrfBatchItemsMap();
+                $legacyKey = (string) $drfId;
+                if (array_key_exists($legacyKey, $legacyMap)) {
+                    unset($legacyMap[$legacyKey]);
+                    $json = json_encode($legacyMap, JSON_PRETTY_PRINT);
+                    if ($json !== false) {
+                        @file_put_contents($legacyPath, $json, LOCK_EX);
+                    }
+                }
+            }
 
             return;
         }
@@ -6640,13 +6809,17 @@ class OfficeIntakeHelper
     }
 
     /**
-     * Returns per-course DRF items for a saved Batch DRF request (empty if single-course).
+     * Returns per-course DRF items for a saved Batch Syllabi/TOS DRF request (empty if single-course or non-Syllabi/TOS).
      *
      * @return list<array{course_id:int,drfTitle:string,originatorName:string,descriptionReason:string}>
      */
-    public static function drfBatchItems(int $drfId): array
+    public static function drfBatchItems(int $drfId, ?object $drf = null): array
     {
         if ($drfId < 1) {
+            return [];
+        }
+        $row = $drf ?? self::findOfficeDrf($drfId);
+        if (! self::isDrfRowSyllabiLike($row)) {
             return [];
         }
         if (Schema::hasTable('dcs_office_drf_batch_items')) {
@@ -7338,7 +7511,7 @@ class OfficeIntakeHelper
     public static function officeDrfSyllabiContextFromRow(?object $drf): array
     {
         $subTypeId = (int) ($drf->sub_type_id ?? 0);
-        $isSyllabi = self::isOfficeDrfSyllabiLike($subTypeId > 0 ? $subTypeId : null);
+        $isSyllabi = self::isDrfRowSyllabiLike($drf);
         $collegeId = (int) ($drf->college_id ?? 0);
         $programId = (int) ($drf->program_id ?? 0);
         $courseId = (int) ($drf->course_id ?? 0);
@@ -7523,7 +7696,7 @@ class OfficeIntakeHelper
         $kind = in_array($docTypeKind, ['internal', 'external'], true) ? $docTypeKind : 'internal';
         $resolvedOfficeId = ($officeId && $officeId > 0)
             ? $officeId
-            : ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null);
+            : (RegisterQueryHelper::currentOfficeId() ?: ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null));
         $resolvedCluster = self::resolveOfficeClusterCode($resolvedOfficeId);
 
         if ($kind === 'external' && (! $docTypeId || $docTypeId < 1) && (! $subTypeId || $subTypeId < 1)) {
@@ -7596,7 +7769,7 @@ class OfficeIntakeHelper
         $kind = in_array($docTypeKind, ['internal', 'external'], true) ? $docTypeKind : 'internal';
         $resolvedOfficeId = ($officeId && $officeId > 0)
             ? $officeId
-            : ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null);
+            : (RegisterQueryHelper::currentOfficeId() ?: ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null));
         $resolvedCluster = self::resolveOfficeClusterCode($resolvedOfficeId);
 
         // External has no catalog pickers — use the External catalog parent assignment.
@@ -7702,7 +7875,8 @@ class OfficeIntakeHelper
         $hasCollegeCol = Schema::hasColumn('dcs_signatory_templates', 'college_id');
         $hasClusterCol = Schema::hasColumn('dcs_signatory_templates', 'cluster_code');
         $hasOfficeCol = Schema::hasColumn('dcs_signatory_templates', 'office_id');
-        $viewerOfficeId = (int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null;
+        $viewerOfficeId = RegisterQueryHelper::currentOfficeId()
+            ?: ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null);
         $viewerCluster = self::resolveOfficeClusterCode($viewerOfficeId);
 
         $allQuery = DB::table('dcs_signatory_templates')
@@ -8198,10 +8372,18 @@ class OfficeIntakeHelper
 
         $count = max(count($positions), count($names));
         $errors = [];
+        $completeCount = 0;
         for ($i = 0; $i < $count; $i++) {
             $position = trim((string) ($positions[$i] ?? ''));
             $name = trim((string) ($names[$i] ?? ''));
-            if ($i === 0 && $position === '' && $name === '') {
+            if ($position === '' && $name === '') {
+                if ($i === 0) {
+                    $errors['approvalPosition.0'] = 'At least one approval (position and name) is required.';
+                    $errors['approvalName.0'] = 'At least one approval (position and name) is required.';
+                } else {
+                    $errors['approvalPosition.'.$i] = 'Approval '.($i + 1).' needs a position. Remove an approval you are not using.';
+                    $errors['approvalName.'.$i] = 'Approval '.($i + 1).' needs a name. Remove an approval you are not using.';
+                }
                 continue;
             }
             if ($position === '') {
@@ -8210,6 +8392,13 @@ class OfficeIntakeHelper
             if ($name === '') {
                 $errors['approvalName.'.$i] = 'Approval '.($i + 1).' needs a name. Remove an approval you are not using.';
             }
+            if ($position !== '' && $name !== '') {
+                $completeCount++;
+            }
+        }
+        if ($completeCount < 1 && $errors === []) {
+            $errors['approvalPosition.0'] = 'At least one approval (position and name) is required.';
+            $errors['approvalName.0'] = 'At least one approval (position and name) is required.';
         }
 
         if ($errors !== []) {
@@ -10297,8 +10486,8 @@ class OfficeIntakeHelper
             'isSyllabiLike' => ! empty($syllabi['is_syllabi']),
             'peerIntakeIds' => $peerMerge['peer_intake_ids'],
             'syllabi' => ! empty($syllabi['is_syllabi']) ? (function () use ($drf, $syllabi, $drfDate, $peerMerge) {
-                $batchIds = self::drfBatchCourseIds((int) ($drf->id ?? 0));
-                $batchItems = self::drfBatchItems((int) ($drf->id ?? 0));
+                $batchIds = self::drfBatchCourseIds((int) ($drf->id ?? 0), $drf);
+                $batchItems = self::drfBatchItems((int) ($drf->id ?? 0), $drf);
                 $courseOriginators = [];
                 foreach ($batchItems as $bItem) {
                     $bCid = (int) ($bItem['course_id'] ?? 0);

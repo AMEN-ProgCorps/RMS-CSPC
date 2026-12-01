@@ -217,7 +217,6 @@ export function boxFromPdfItem(item, viewportOrWidth, legacyHeight = 0) {
 
     const a = Number(item.transform[0]) || 0;
     const b = Number(item.transform[1]) || 0;
-    const c = Number(item.transform[2]) || 0;
     const d = Number(item.transform[3]) || 0;
     const e = Number(item.transform[4]) || 0;
     const f = Number(item.transform[5]) || 0;

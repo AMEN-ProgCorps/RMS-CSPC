@@ -83,7 +83,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all');
         $filtered = $this->filter === 'all'
             ? $allRows
-            : $allRows->where('type', $this->filter)->values();
+            : $allRows->filter(fn ($row) => in_array($this->filter, (array) ($row->types ?? [$row->type]), true))->values();
         if ($this->status === 'received') {
             $filtered = $filtered->where('received', true)->values();
         } elseif ($this->status === 'pending') {
@@ -98,6 +98,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     (string) ($row->submitter_name ?? ''),
                     (string) ($row->submitting_office ?? ''),
                     (string) ($row->type ?? ''),
+                    implode(' ', (array) ($row->types ?? [])),
                 ];
                 foreach ($haystacks as $hay) {
                     if ($hay !== '' && mb_stripos($hay, $needle) !== false) {
@@ -122,8 +123,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'lastPage' => $lastPage,
             'filteredTotal' => $total,
             'totalCount' => $allRows->count(),
-            'drfCount' => $allRows->where('type', 'drf')->count(),
-            'dcnCount' => $allRows->where('type', 'dcn')->count(),
+            'drfCount' => $allRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
+            'dcnCount' => $allRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
             'pendingCount' => $allRows->where('received', false)->count(),
             'receivedCount' => $allRows->where('received', true)->count(),
         ];
@@ -240,7 +241,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <th>Requestor</th>
                         <th>Title</th>
                         <th>Form Date</th>
-                        <th>Status</th>
+                        <th class="ofi-status-col">Status</th>
                         <th>Submitted</th>
                         <th style="width:130px;">Actions</th>
                     </tr>
@@ -249,7 +250,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @forelse($rows as $row)
                         <tr>
                             <td>
-                                <span class="ofi-type-pill is-{{ $row->type }}">{{ strtoupper($row->type) }}</span>
+                                <div class="ofi-type-pill-group">
+                                    @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
+                                        <span class="ofi-type-pill is-{{ $badgeType }}">{{ strtoupper($badgeType) }}</span>
+                                    @endforeach
+                                </div>
                             </td>
                             <td class="ofi-requestor">
                                 <div class="ofi-requestor-name">{{ $row->submitter_name }}</div>
@@ -261,7 +266,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 </a>
                             </td>
                             <td>{{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}</td>
-                            <td>
+                            <td class="ofi-status-col">
                                 @if(!empty($row->received))
                                     <span class="ofi-status-pill is-received">Received</span>
                                 @else

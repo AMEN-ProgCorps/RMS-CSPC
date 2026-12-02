@@ -44,10 +44,6 @@ body {
     border-bottom: 1px solid var(--st-border);
 }
 
-.st-breadcrumb {
-    letter-spacing: 0.01em;
-}
-
 .st-title {
     font-size: var(--dcs-title-size);
     font-weight: 800;

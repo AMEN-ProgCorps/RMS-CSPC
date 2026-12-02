@@ -3179,16 +3179,22 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DTS Transaction Flows')]
         /* Footer Path Bar */
         .miller-path-bar {
             background: #f8fafc;
-            border: 1px solid #e2e8f0;
+            border: 1px solid #cbd5e1;
             border-top: none;
             border-radius: 0 0 10px 10px;
-            padding: 8px 14px;
-            font-size: 11px;
-            color: #64748b;
+            padding: 8px 16px;
+            font-size: 12px;
+            color: #475569;
             display: flex;
             align-items: center;
             justify-content: space-between;
             flex-shrink: 0;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+        .miller-path-tag {
+            font-weight: 700;
+            color: #0f172a;
         }
 
         /* Switches & Badges */
@@ -3528,8 +3534,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DTS Transaction Flows')]
 
         [data-theme="dark"] .miller-container .miller-path-bar {
             background: #0f172a !important;
-            border-color: #1e293b !important;
+            border-color: #334155 !important;
             color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .miller-container .miller-path-tag {
+            color: #f1f5f9 !important;
         }
 
         [data-theme="dark"] .miller-container .m-empty-state {

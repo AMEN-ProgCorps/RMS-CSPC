@@ -14,8 +14,7 @@ import { hashFile, hashString } from './pdf-compare-cache.js';
 function stopAllActiveCompares(silent = true) {
     const mainRoot = document.getElementById('drr-pdf-compare');
     if (mainRoot) cancelPdfCompare(mainRoot, { silent });
-    const adhocRoot = document.getElementById('drr-adhoc-pdf-compare');
-    if (adhocRoot) cancelPdfCompare(adhocRoot, { silent });
+    resetAdhocCompare({ cancel: true, silent });
 }
 
 /**
@@ -154,6 +153,26 @@ function scheduleCompare() {
 
 let adhocLeftUrl = '';
 let adhocRightUrl = '';
+let adhocRunSeq = 0;
+const adhocState = {
+    status: 'idle', // 'idle' | 'running' | 'done'
+    signature: '',
+    leftName: '',
+    rightName: '',
+    noticeVisible: false,
+    noticeMessage: '',
+};
+
+/**
+ * Build a lightweight signature for two locally chosen File objects.
+ * @param {File|null} leftFile
+ * @param {File|null} rightFile
+ * @returns {string}
+ */
+function filePairSignature(leftFile, rightFile) {
+    if (!leftFile || !rightFile) return '';
+    return `${leftFile.name}:${leftFile.size}:${leftFile.lastModified}||${rightFile.name}:${rightFile.size}:${rightFile.lastModified}`;
+}
 
 /**
  * Validate whether a File object is a PDF by MIME type or `.pdf` extension.
@@ -183,7 +202,7 @@ function setAdhocError(msg) {
 }
 
 /**
- * Sync Quick Compare dropzone labels, active styles, and Compare button enabled state with the file inputs.
+ * Sync Quick Compare dropzone labels, active styles, Compare button state, and completion notice.
  */
 function refreshAdhocRunState() {
     const left = document.getElementById('drrAdhocLeftFile')?.files?.[0] || null;
@@ -193,11 +212,49 @@ function refreshAdhocRunState() {
     const rightName = document.getElementById('drrAdhocRightName');
     const leftDrop = document.getElementById('drrAdhocLeftDrop');
     const rightDrop = document.getElementById('drrAdhocRightDrop');
-    if (leftName) leftName.textContent = left ? left.name : 'No file chosen';
-    if (rightName) rightName.textContent = right ? right.name : 'No file chosen';
-    leftDrop?.classList.toggle('has-file', Boolean(left));
-    rightDrop?.classList.toggle('has-file', Boolean(right));
-    if (btn) btn.disabled = !(left && right);
+    const notice = document.getElementById('drrAdhocNotice');
+    const noticeText = document.getElementById('drrAdhocNoticeText');
+
+    const hasBackgroundPair = adhocState.status !== 'idle';
+    const displayLeftName = left ? left.name : (hasBackgroundPair && adhocState.leftName ? adhocState.leftName : '');
+    const displayRightName = right ? right.name : (hasBackgroundPair && adhocState.rightName ? adhocState.rightName : '');
+
+    if (leftName) leftName.textContent = displayLeftName || 'No file chosen';
+    if (rightName) rightName.textContent = displayRightName || 'No file chosen';
+    leftDrop?.classList.toggle('has-file', Boolean(displayLeftName));
+    rightDrop?.classList.toggle('has-file', Boolean(displayRightName));
+
+    const currentSig = filePairSignature(left, right);
+    const matchesActivePair = hasBackgroundPair && (!currentSig || currentSig === adhocState.signature);
+
+    if (btn) {
+        if (adhocState.status === 'running' && matchesActivePair) {
+            btn.disabled = false;
+            btn.classList.add('is-comparing');
+            btn.classList.remove('is-ready');
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Comparing…';
+            btn.title = 'Comparison running in background — click to view progress';
+        } else if (adhocState.status === 'done' && matchesActivePair) {
+            btn.disabled = false;
+            btn.classList.remove('is-comparing');
+            btn.classList.add('is-ready');
+            btn.innerHTML = '<i class="fa-solid fa-code-compare" aria-hidden="true"></i> View comparison';
+            btn.title = 'Comparison complete — click to view results';
+        } else {
+            btn.disabled = !(left && right);
+            btn.classList.remove('is-comparing', 'is-ready');
+            btn.innerHTML = '<i class="fa-solid fa-code-compare" aria-hidden="true"></i> Compare files';
+            btn.title = '';
+        }
+    }
+
+    if (notice) {
+        const showNotice = adhocState.status === 'done' && matchesActivePair && adhocState.noticeVisible;
+        notice.hidden = !showNotice;
+        if (showNotice && noticeText) {
+            noticeText.textContent = adhocState.noticeMessage || 'Quick Compare is complete. Your side-by-side results are ready.';
+        }
+    }
 }
 
 /**
@@ -267,25 +324,16 @@ function revokeAdhocUrls() {
 }
 
 /**
- * Open the ad-hoc Quick Compare modal and lock body scroll.
+ * Cancel any in-flight ad-hoc comparison, clear modal stages/state, and revoke blob URLs.
+ * @param {{ cancel?: boolean, silent?: boolean }} [opts]
  */
-function openAdhocModal() {
-    const modal = document.getElementById('drrAdhocModal');
-    if (!modal) return;
-    modal.hidden = false;
-    modal.setAttribute('aria-hidden', 'false');
-    document.body.style.overflow = 'hidden';
-}
-
-/**
- * Cancel any active ad-hoc comparison, reset modal DOM/state, revoke blob URLs, and restore body scroll.
- */
-function closeAdhocModal() {
-    const modal = document.getElementById('drrAdhocModal');
-    if (!modal) return;
+function resetAdhocCompare({ cancel = true, silent = true } = {}) {
+    adhocRunSeq += 1;
     const root = document.getElementById('drr-adhoc-pdf-compare');
     if (root) {
-        cancelPdfCompare(root, { silent: true });
+        if (cancel) {
+            cancelPdfCompare(root, { silent });
+        }
         root.querySelectorAll('[data-review-side]').forEach((stage) => {
             stage.innerHTML = '';
         });
@@ -297,26 +345,79 @@ function closeAdhocModal() {
         delete root.dataset.compareFailed;
         delete root.dataset.cacheRestored;
     }
-    modal.hidden = true;
-    modal.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = '';
     revokeAdhocUrls();
-    const runBtn = document.getElementById('drrAdhocRun');
-    if (runBtn) {
-        runBtn.disabled = false;
-        runBtn.innerHTML = '<i class="fa-solid fa-code-compare"></i> Compare files';
+    adhocState.status = 'idle';
+    adhocState.signature = '';
+    adhocState.leftName = '';
+    adhocState.rightName = '';
+    adhocState.noticeVisible = false;
+    adhocState.noticeMessage = '';
+    refreshAdhocRunState();
+}
+
+/**
+ * Open the ad-hoc Quick Compare modal and lock body scroll.
+ */
+function openAdhocModal() {
+    const modal = document.getElementById('drrAdhocModal');
+    if (!modal) return;
+    modal.hidden = false;
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    if (adhocState.status === 'done' && adhocState.noticeVisible) {
+        adhocState.noticeVisible = false;
         refreshAdhocRunState();
     }
 }
 
 /**
+ * Hide the ad-hoc Quick Compare modal WITHOUT stopping any background comparison.
+ */
+function closeAdhocModal() {
+    const modal = document.getElementById('drrAdhocModal');
+    if (!modal) return;
+    modal.hidden = true;
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    refreshAdhocRunState();
+}
+
+/**
+ * Notify the user when a background Quick Compare finishes or fails while the modal is closed.
+ * @param {string} message
+ * @param {'success'|'error'} type
+ * @param {string} title
+ */
+function notifyAdhocBackgroundResult(message, type, title) {
+    if (typeof window.dcsShowToast === 'function') {
+        window.dcsShowToast(message, type, title);
+    }
+}
+
+/**
  * Validate the two locally chosen PDFs, create blob URLs, open the modal, and run the PDF diff.
+ * If the same pair is already comparing or finished in the background, simply re-open the modal.
  */
 async function runAdhocCompare() {
     const leftFile = document.getElementById('drrAdhocLeftFile')?.files?.[0] || null;
     const rightFile = document.getElementById('drrAdhocRightFile')?.files?.[0] || null;
-    const runBtn = document.getElementById('drrAdhocRun');
+    const root = document.getElementById('drr-adhoc-pdf-compare');
     setAdhocError('');
+
+    const currentSig = filePairSignature(leftFile, rightFile);
+    const matchesActivePair = adhocState.status !== 'idle' && (!currentSig || currentSig === adhocState.signature);
+
+    // If the same pair is already running in the background, just reopen the modal to view progress.
+    if (adhocState.status === 'running' && matchesActivePair) {
+        openAdhocModal();
+        return;
+    }
+
+    // If the same pair already finished in the background, reopen the modal with the rendered results.
+    if (adhocState.status === 'done' && matchesActivePair && root && hasCompareContent(root)) {
+        openAdhocModal();
+        return;
+    }
 
     if (!leftFile || !rightFile) {
         setAdhocError('Choose both PDF files to compare.');
@@ -326,31 +427,36 @@ async function runAdhocCompare() {
         setAdhocError('Both files must be PDFs.');
         return;
     }
+    if (!root) return;
 
-    revokeAdhocUrls();
+    resetAdhocCompare({ cancel: true, silent: true });
+
+    const runId = ++adhocRunSeq;
     adhocLeftUrl = URL.createObjectURL(leftFile);
     adhocRightUrl = URL.createObjectURL(rightFile);
+
+    adhocState.status = 'running';
+    adhocState.signature = currentSig;
+    adhocState.leftName = leftFile.name;
+    adhocState.rightName = rightFile.name;
+    adhocState.noticeVisible = false;
+    adhocState.noticeMessage = '';
 
     const leftLabel = document.getElementById('drrAdhocLeftLabel');
     const rightLabel = document.getElementById('drrAdhocRightLabel');
     setScanLabel(leftLabel, 'Older / original', leftFile.name);
     setScanLabel(rightLabel, 'Newer / revised', rightFile.name);
 
+    refreshAdhocRunState();
     openAdhocModal();
-
-    const root = document.getElementById('drr-adhoc-pdf-compare');
-    if (!root) return;
-
-    if (runBtn) {
-        runBtn.disabled = true;
-        runBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Comparing…';
-    }
 
     try {
         const cacheKey = await buildCompareCacheKey(
             await hashFile(leftFile),
             await hashFile(rightFile)
         );
+        if (runId !== adhocRunSeq) return;
+
         root.dataset.cacheKey = cacheKey;
         root.dataset.activeCompareKey = cacheKey;
         delete root.dataset.compareFailed;
@@ -363,21 +469,67 @@ async function runAdhocCompare() {
             rightFile,
             cacheKey,
         });
-    } catch (err) {
-        console.error('Ad-hoc DRR compare failed', err);
-        setAdhocError('Comparison failed. Please try again with different PDFs.');
-        closeAdhocModal();
-    } finally {
-        if (runBtn) {
-            runBtn.disabled = false;
-            runBtn.innerHTML = '<i class="fa-solid fa-code-compare"></i> Compare files';
+        if (runId !== adhocRunSeq) return;
+
+        const modal = document.getElementById('drrAdhocModal');
+        const isModalClosed = !modal || modal.hidden;
+
+        if (root.__drrAbort) {
+            adhocState.status = 'idle';
+            adhocState.noticeVisible = false;
             refreshAdhocRunState();
+            return;
+        }
+
+        if (root.classList.contains('has-compare-error') || !hasCompareContent(root)) {
+            adhocState.status = 'idle';
+            adhocState.noticeVisible = false;
+            refreshAdhocRunState();
+            if (isModalClosed) {
+                setAdhocError('Comparison failed. Please try again with different PDFs.');
+                notifyAdhocBackgroundResult(
+                    'Quick Compare failed. Please try again with different PDFs.',
+                    'error',
+                    'Comparison Failed'
+                );
+            }
+            return;
+        }
+
+        adhocState.status = 'done';
+        if (isModalClosed) {
+            adhocState.noticeVisible = true;
+            adhocState.noticeMessage = `Comparison complete for "${adhocState.leftName}" and "${adhocState.rightName}".`;
+            notifyAdhocBackgroundResult(
+                'Quick Compare is complete. Click "View comparison" to see the results.',
+                'success',
+                'Comparison Complete'
+            );
+        } else {
+            adhocState.noticeVisible = false;
+        }
+        refreshAdhocRunState();
+    } catch (err) {
+        if (runId !== adhocRunSeq) return;
+        console.error('Ad-hoc DRR compare failed', err);
+        const modal = document.getElementById('drrAdhocModal');
+        const isModalClosed = !modal || modal.hidden;
+        resetAdhocCompare({ cancel: false });
+        setAdhocError('Comparison failed. Please try again with different PDFs.');
+        if (isModalClosed) {
+            notifyAdhocBackgroundResult(
+                'Quick Compare failed. Please try again with different PDFs.',
+                'error',
+                'Comparison Failed'
+            );
+        } else {
+            closeAdhocModal();
         }
     }
 }
 
 /**
- * Bind Quick Compare file inputs, dropzones, run button, and modal close handlers (idempotent across Livewire navigations).
+ * Bind Quick Compare file inputs, dropzones, run button, notice actions, and modal close handlers (idempotent across Livewire navigations).
  */
 function bindAdhocCompare() {
     const leftInput = document.getElementById('drrAdhocLeftFile');
@@ -387,10 +539,24 @@ function bindAdhocCompare() {
     const modal = document.getElementById('drrAdhocModal');
     const leftDrop = document.getElementById('drrAdhocLeftDrop');
     const rightDrop = document.getElementById('drrAdhocRightDrop');
+    const noticeOpenBtn = document.getElementById('drrAdhocNoticeOpen');
+    const noticeDismissBtn = document.getElementById('drrAdhocNoticeDismiss');
 
     if (!leftInput || !rightInput || !runBtn) {
         return;
     }
+
+    if (closeBtn && closeBtn.dataset.adhocCloseBound !== '1') {
+        closeBtn.dataset.adhocCloseBound = '1';
+        closeBtn.addEventListener('click', closeAdhocModal);
+    }
+    if (modal && modal.dataset.adhocBackdropBound !== '1') {
+        modal.dataset.adhocBackdropBound = '1';
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) closeAdhocModal();
+        });
+    }
+
     if (runBtn.dataset.adhocBound === '1') {
         refreshAdhocRunState();
         return;
@@ -400,21 +566,27 @@ function bindAdhocCompare() {
     bindDropZone(leftDrop, leftInput);
     bindDropZone(rightDrop, rightInput);
 
-    leftInput.addEventListener('change', () => {
+    const onFileSelectionChange = () => {
         setAdhocError('');
+        const nextSig = filePairSignature(leftInput.files?.[0] || null, rightInput.files?.[0] || null);
+        if (adhocState.status !== 'idle' && nextSig !== adhocState.signature) {
+            resetAdhocCompare({ cancel: true, silent: true });
+            return;
+        }
         refreshAdhocRunState();
-    });
-    rightInput.addEventListener('change', () => {
-        setAdhocError('');
-        refreshAdhocRunState();
-    });
+    };
+
+    leftInput.addEventListener('change', onFileSelectionChange);
+    rightInput.addEventListener('change', onFileSelectionChange);
     runBtn.addEventListener('click', () => {
         runAdhocCompare().catch((err) => console.error(err));
     });
-
-    closeBtn?.addEventListener('click', closeAdhocModal);
-    modal?.addEventListener('click', (e) => {
-        if (e.target === modal) closeAdhocModal();
+    noticeOpenBtn?.addEventListener('click', () => {
+        openAdhocModal();
+    });
+    noticeDismissBtn?.addEventListener('click', () => {
+        adhocState.noticeVisible = false;
+        refreshAdhocRunState();
     });
 
     refreshAdhocRunState();
@@ -432,7 +604,8 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('click', (e) => {
     if (e.target.closest('[data-drr-stop-all="1"]')) {
-        stopAllActiveCompares(true);
+        const mainRoot = document.getElementById('drr-pdf-compare');
+        if (mainRoot) cancelPdfCompare(mainRoot, { silent: true });
     }
 });
 

@@ -2,8 +2,9 @@
 List of DRFs created by your office (form CSPC-F-DCC-06).
 
 ## On this page
-- New DRF: Start a new document request.
-- Recurring DRF: Start a request for a yearly document that is already registered.
+- New DRF: Start a new document request (supports Single or Batch mode for Syllabi / TOS-Rubrics).
+- Recurring DRF: Start a request for a yearly document that is already registered (supports Single or Batch mode for Syllabi / TOS-Rubrics).
+- Search bar: Filter your office DRFs by title, originator, or status.
 - Table columns: Title, Originator, Status, Date, Date Created, Actions.
 - Status: Simplified to Registered or Submitted on this list. Richer badges appear on Home under Recent DRF.
 - View: Open the saved form.

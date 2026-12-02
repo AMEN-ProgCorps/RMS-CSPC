@@ -48,17 +48,6 @@
     line-height: 1.5;
 }
 
-.mf-breadcrumb {
-    font-size: var(--dcs-crumb-size);
-    color: var(--dcs-text-subtle);
-    margin-bottom: 4px;
-}
-
-.mf-breadcrumb span {
-    font-weight: 600;
-    color: var(--dcs-text-secondary);
-}
-
 .mf-count-badge {
     font-size: 12px;
     font-weight: 600;
@@ -1713,16 +1702,22 @@
     background: none;
     border: 0;
     padding: 0;
-    color: #64748b;
-    font-size: 13px;
+    color: var(--dcs-crumb-color);
+    font-size: var(--dcs-crumb-size);
+    line-height: 1.35;
 }
 
 .mf-crumb {
     cursor: pointer;
-    font-weight: 600;
+    color: var(--dcs-crumb-link);
+    font-weight: 500;
+    transition: color var(--dcs-ease-fast);
 }
 
-.mf-crumb:hover { color: #0d2a7a; }
+.mf-crumb:hover {
+    color: var(--dcs-crumb-link-hover);
+    text-decoration: underline;
+}
 
 .mf-folder-grid {
     display: grid;
@@ -1873,8 +1868,13 @@
 
 .mf-crumb-current {
     cursor: default;
-    font-weight: 700;
-    color: #0f172a;
+    font-weight: 600;
+    color: var(--dcs-crumb-active);
+}
+
+.mf-crumb-current:hover {
+    color: var(--dcs-crumb-active);
+    text-decoration: none;
 }
 
 .mf-drive-icon {

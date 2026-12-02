@@ -357,6 +357,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </button>
             </div>
             <p class="drr-adhoc-error" id="drrAdhocError" hidden role="alert"></p>
+            <div class="drr-adhoc-notice" id="drrAdhocNotice" hidden role="status" aria-live="polite">
+                <span class="drr-adhoc-notice-icon" aria-hidden="true">
+                    <i class="fa-solid fa-circle-check"></i>
+                </span>
+                <span class="drr-adhoc-notice-text" id="drrAdhocNoticeText">Comparison complete. Your results are ready.</span>
+                <button type="button" class="drr-adhoc-notice-open" id="drrAdhocNoticeOpen">
+                    <i class="fa-solid fa-eye" aria-hidden="true"></i> View comparison
+                </button>
+                <button type="button" class="drr-adhoc-notice-dismiss" id="drrAdhocNoticeDismiss" aria-label="Dismiss notice">
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </div>
         </section>
 
         <section class="drr-list-block" aria-labelledby="drrListHeading"
@@ -772,11 +784,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 </div>
 
 {{-- Ad-hoc compare: two local PDFs, no registration required --}}
-<div class="drr-adhoc-overlay" id="drrAdhocModal" aria-hidden="true" hidden>
+<div class="drr-adhoc-overlay" id="drrAdhocModal" aria-hidden="true" hidden wire:ignore>
     <div class="drr-adhoc-modal" role="dialog" aria-modal="true" aria-labelledby="drrAdhocModalTitle">
         <div class="drr-adhoc-modal-head">
             <h3 id="drrAdhocModalTitle"><i class="fa-solid fa-code-compare"></i> Compare two files</h3>
-            <button type="button" class="drr-adhoc-modal-close" id="drrAdhocClose" aria-label="Stop and close comparison">
+            <button type="button" class="drr-adhoc-modal-close" id="drrAdhocClose" aria-label="Close comparison window">
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                 <span>Close</span>
             </button>

@@ -834,10 +834,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                         return sprintf('%d-%010d-%010d', $latestRank, (int) ($r['rev_no'] ?? 0), (int) ($r['request_id'] ?? 0));
                     })->values()
-                    : $rows->sortByDesc(fn ($r) => sprintf('%s|%010d', (string) ($r['effectivity_sort'] ?? ''), (int) ($r['request_id'] ?? 0)))->values();
-                $parent = $allowsRevision
-                    ? ($sorted->first(fn ($r) => in_array(strtolower(trim((string) ($r['status'] ?? $r['revision_status'] ?? ''))), ['', 'latest'], true)) ?? $sorted->first())
-                    : $sorted->first();
+                    : $rows->sortByDesc(function ($r) {
+                        $status = strtolower(trim((string) ($r['status'] ?? $r['revision_status'] ?? 'latest')));
+                        $latestRank = ($status === 'latest' || $status === '') ? 1 : 0;
+
+                        return sprintf('%d|%s|%010d', $latestRank, (string) ($r['effectivity_sort'] ?? ''), (int) ($r['request_id'] ?? 0));
+                    })->values();
+                $parent = $sorted->first(fn ($r) => in_array(strtolower(trim((string) ($r['status'] ?? $r['revision_status'] ?? ''))), ['', 'latest'], true)) ?? $sorted->first();
                 $children = $rows
                     ->filter(fn ($r) => $r['request_id'] !== $parent['request_id'])
                     ->sortByDesc($allowsRevision ? 'rev_no' : 'request_id')
@@ -1161,16 +1164,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ->unique('request_id')
             ->values();
 
-        $syllabiIds = $docs
-            ->filter(function ($doc) {
-                $name = mb_strtolower((string) ($doc->doc_type_name ?? ''));
-
-                return str_contains($name, 'syllab') || str_contains($name, 'rubric') || str_contains($name, 'tos');
-            })
+        $allRequestIds = $docs
             ->pluck('request_id')
             ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->values()
             ->all();
-        $stacks = RegisterQueryHelper::syllabiStackByRequest($syllabiIds);
+        $stacks = RegisterQueryHelper::syllabiStackByRequest($allRequestIds);
 
         return $docs->map(function ($doc) use ($stacks, $hasAllows, $hasStack, $hasRevisedFrom, $receivedOfficeId) {
             $status = strtolower(trim((string) ($doc->revision_status ?? '')));
@@ -1265,7 +1265,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $syllabiStack = '';
         if ($hasSyllabi && $firstSyl) {
             $syllabiStack = (int) ($firstSyl->college_id ?? 0)
-                . '|' . (int) ($firstSyl->program_id ?? 0)
+                . '|' . (int) ($firstSyl->semester_id ?? 0)
                 . '|' . mb_strtolower($syllabiCourseType);
         }
         $drf = ($doc->documentRequestForm && ! $hasSyllabi) ? $doc->documentRequestForm : null;
@@ -2840,7 +2840,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <th rowspan="3">EFFECTIVITY DATE</th>
                         <th rowspan="3">ORIGINATOR</th>
                         <th rowspan="3">PAGES</th>
-                        <th rowspan="3">STATUS</th>
+                        <th rowspan="3" class="db-status-col">STATUS</th>
                         <th rowspan="3">PDF FILE</th>
                         <th rowspan="3" class="db-offices-col db-source-unit-col">SOURCE UNIT</th>
                         <th rowspan="3" class="db-related-col">RELATED DOCS</th>

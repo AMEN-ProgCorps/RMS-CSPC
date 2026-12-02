@@ -40,7 +40,7 @@ Column expand/collapse is driven by [data-dcs-db-root][data-open-*] CSS (not per
 <td>{{ $r['effectivity'] }}</td>
 <td class="rpt-originator"><x-dcs.originator-lines :name="$r['originator'] ?? ''" /></td>
 <td style="text-align:center">{{ $r['pages'] }}</td>
-<td style="text-align:center"><span class="db-status db-status-{{ strtolower($r['status'] ?? 'latest') }}">{{ $r['status'] }}</span></td>
+<td class="db-status-col" style="text-align:center"><span class="db-status db-status-{{ strtolower($r['status'] ?? 'latest') }}">{{ $r['status'] }}</span></td>
 <td style="text-align:center">
     @include('pages.dcs.database._scan', ['url' => $r['pdf_path'] ?? null])
 </td>

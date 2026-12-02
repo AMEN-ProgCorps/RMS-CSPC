@@ -1356,7 +1356,7 @@ class RandomCheckHelper
 
         return DcsNotificationService::createNotification(
             $code,
-            "Document Control will conduct {$label} {$year} in your office on {$when}. Please prepare your controlled copies. The finalized report will be sent to your office.",
+            "Document Control will conduct {$label} {$year} in your office on {$when}. Please prepare your controlled copies. After the random check, your office may request a copy of the finalized report if needed.",
             '/dcs'
         );
     }

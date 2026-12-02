@@ -842,20 +842,46 @@
 
       if (!loadedFiles.size && !lazyFiles.size) return;
 
+      const payloadObj = {
+        loaded: Array.from(loadedFiles),
+        lazy: Array.from(lazyFiles),
+        files: Array.from(new Set([...loadedFiles, ...lazyFiles]))
+      };
+
+      // Primary path: send over WebSocket (zero HTTP polling noise in Network tab)
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        isVerifyingImages = true;
+        try {
+          ws.send(JSON.stringify(Object.assign({ type: 'check_media' }, payloadObj)));
+          // Safety reset in case WS drops mid-flight before check_media_response arrives
+          setTimeout(function() { isVerifyingImages = false; }, 5000);
+          return;
+        } catch (e) {
+          isVerifyingImages = false;
+        }
+      }
+
+      // Fallback path ONLY when WebSocket is disconnected
       isVerifyingImages = true;
       fetch('check_media.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          loaded: Array.from(loadedFiles),
-          lazy: Array.from(lazyFiles),
-          files: Array.from(new Set([...loadedFiles, ...lazyFiles]))
-        })
+        body: JSON.stringify(payloadObj)
       })
       .then(function(r) { return r.json(); })
       .then(function(data) {
         isVerifyingImages = false;
-        if (data && data.success && Array.isArray(data.deleted) && data.deleted.length > 0) {
+        applyCheckMediaResult(data);
+      })
+      .catch(function() {
+        isVerifyingImages = false;
+      });
+    }
+
+    function applyCheckMediaResult(data) {
+      isVerifyingImages = false;
+      if (!chatBox || !data) return;
+      if (data.success && Array.isArray(data.deleted) && data.deleted.length > 0) {
           const delSet = new Set();
           data.deleted.forEach(function(delFn) {
             const cleanBase = delFn.replace(/_thumb\.webp$/, '.webp').toLowerCase().trim();
@@ -945,23 +971,24 @@
             handleMediaExpired(expFn);
           });
         }
-      })
-      .catch(function() {
-        isVerifyingImages = false;
-      });
     }
+    window.applyCheckMediaResult = applyCheckMediaResult;
 
-    function startRealtimeImageVerifier() {
-      if (imageVerifyTimer) return;
-      imageVerifyTimer = setInterval(verifyChatImages, 2500);
-    }
-    startRealtimeImageVerifier();
-
-    document.addEventListener('visibilitychange', function() {
-      if (!document.hidden) {
+    let _verifyImagesDebounceTimer = null;
+    function scheduleVerifyChatImages(delayMs = 800) {
+      if (_verifyImagesDebounceTimer) clearTimeout(_verifyImagesDebounceTimer);
+      _verifyImagesDebounceTimer = setTimeout(function() {
+        _verifyImagesDebounceTimer = null;
         verifyChatImages();
-      }
-    });
+      }, delayMs);
+    }
+    window.scheduleVerifyChatImages = scheduleVerifyChatImages;
+
+    // Event/WebSocket-driven media verifier (replaces the old noisy 2.5s setInterval poll).
+    // Media deletions/expirations are pushed over WS ('media_deleted' / 'media_expired') and
+    // verified once over WS when media messages render in a conversation.
+    function startRealtimeImageVerifier() {}
+    startRealtimeImageVerifier();
 
     // Close: X button or Escape key.
     if (imageViewerCloseBtn) {
@@ -7104,6 +7131,13 @@
       if (typeof applyKnownUnavailableImages === 'function') {
         applyKnownUnavailableImages();
       }
+      // Verify newly rendered media once over WebSocket (debounced, only if media exists)
+      if (chatBox.querySelector('.chat-viewable-image:not([data-ws-verified]), .chat-image-lazy-load:not([data-ws-verified])')) {
+        chatBox.querySelectorAll('.chat-viewable-image:not([data-ws-verified]), .chat-image-lazy-load:not([data-ws-verified])').forEach(el => {
+          el.setAttribute('data-ws-verified', '1');
+        });
+        scheduleVerifyChatImages(600);
+      }
     }
 
     // ── Core upload handler ───────────────────────────────────────────────────
@@ -7638,50 +7672,58 @@
       // startNotificationPoll()'s own comment in app-part1.js for why.
       if (typeof startNotificationPoll === 'function') {
         startNotificationPoll();
-        catchUpMissedNotifications(); // also run once right away, don't wait 10s for the first check
+        // auth_success on WebSocket fetches missed notifications over WS immediately;
+        // only fall back to HTTP if WebSocket hasn't connected within 3 seconds.
+        setTimeout(function() {
+          if (!(ws && ws.readyState === WebSocket.OPEN) && typeof catchUpMissedNotifications === 'function') {
+            catchUpMissedNotifications();
+          }
+        }, 3000);
       }
 
-      // ── Adaptive sidebar polling ──────────────────────────────────────────────
-      // • Poll every 3 s  when WebSocket is disconnected (fallback mode).
-      // • Poll every 60 s when WebSocket is live — real-time refreshes now
-      //   come from the 'message'/'chat_cleared'/'all_cleared'/'users_changed'
-      //   WS pushes; this tick is just a rarely-needed safety net, not the
-      //   primary path, so it doesn't need to run every few seconds anymore.
-      // • Skip the tick entirely while the tab is hidden to save CPU/battery.
+      // ── Fallback-only sidebar polling (silent when WebSocket is connected) ──
       let sidebarPollInterval = null;
       function startSidebarPoll() {
-        if (sidebarPollInterval) clearInterval(sidebarPollInterval);
+        if (sidebarPollInterval) {
+          clearInterval(sidebarPollInterval);
+          sidebarPollInterval = null;
+        }
         const wsAlive = ws && ws.readyState === WebSocket.OPEN;
-        const delay   = wsAlive ? 60000 : 3000;
+        if (wsAlive) return; // WebSocket pushes all sidebar updates in real time
+
         sidebarPollInterval = setInterval(function() {
           if (document.hidden) return;
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            clearInterval(sidebarPollInterval);
+            sidebarPollInterval = null;
+            return;
+          }
           fetchUsers();
-          // Fallback safety net: keep admin spy-mode message counts fresh even
-          // if a WebSocket push was missed (e.g. brief reconnect gap).
           if (isAdminAllChatsView && adminSpyType === 'conversations' && adminSpyTargetUser) {
             fetchAdminConvs('', 0, false, adminSpyTargetUser.account_id);
           }
-          // Re-evaluate interval length each tick so it adapts when WS state changes
-          const nowAlive = ws && ws.readyState === WebSocket.OPEN;
-          if (nowAlive !== wsAlive) startSidebarPoll(); // restart with new delay
-        }, delay);
+        }, 5000);
       }
-      // Expose so connectWebSocket / visibilitychange can re-trigger the interval
+      // Expose so connectWebSocket / ws.onclose / visibilitychange can re-trigger the interval
       window._startSidebarPoll = startSidebarPoll;
       startSidebarPoll();
       fetchUsers();
       if (typeof loadCustomGcs === 'function') loadCustomGcs();
-
-      // One-shot catch-up for any notify/mention toasts that arrived while we
-      // were offline (e.g. a missed WS push before this tab connected). Live
-      // delivery from here on is the server's 'notify' WS push (see
-      // ws.onmessage above) — no more blind 4s polling.
     });
     
     // Handle page visibility change
     document.addEventListener('visibilitychange', function() {
       if (!document.hidden) {
-        // ── Tab became visible ────────────────────────────────────────────────
+        const wsStayedAlive = Boolean(ws && ws.readyState === WebSocket.OPEN && !window._wsDroppedWhileHidden);
+        if (wsStayedAlive) {
+          // Socket stayed open the entire time — zero missed events, no HTTP storm needed
+          if (activeDM && typeof shouldMarkReadNow === 'function' && shouldMarkReadNow()) {
+            markRead(activeDM);
+          }
+          return;
+        }
+        window._wsDroppedWhileHidden = false;
+
         // 1. Reconnect WebSocket if it dropped while we were away
         if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
           if (wsReconnectTimer) {

@@ -679,7 +679,7 @@ Route::middleware(['auth'])
         Volt::route('/admin/dts/action-options', 'pages.admin.dts.action-options')->name('admin.dts.action-options');
         Volt::route('/admin/dts/transaction-flows', 'pages.admin.dts.transaction-flows')->name('admin.dts.transaction-flows');
 
-        Route::redirect('/admin/rdp', '/admin/rdp/records-logs')->name('admin.rdp.index');
+        Route::redirect('/admin/rdp', '/admin/activity/rdp/records-logs')->name('admin.rdp.index');
         Volt::route('/admin/rdp/conversions', 'pages.admin.rdp.conversions')->name('admin.rdp.conversions');
         Volt::route('/admin/rdp/record-series', 'pages.admin.rdp.record-series')->name('admin.rdp.record-series');
         Volt::route('/admin/rdp/brackets', 'pages.admin.rdp.brackets')->name('admin.rdp.brackets');
@@ -754,7 +754,10 @@ Route::middleware(['auth'])
         Volt::route('/admin/settings', 'pages.admin.settings.index')->name('admin.settings.index');
         Volt::route('/admin/backup', 'pages.admin.backup.index')->name('admin.backup.index');
         Route::get('/admin/backup/download/{filename}', function ($filename) {
+            abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Only Super Administrators may download database backups.');
+
             $filename = basename($filename);
+            $safeFilename = preg_replace('/["\r\n\\\\]/', '_', $filename);
             $localPath = "backups/{$filename}";
             $googlePath = "backup/{$filename}";
             $contentType = str_ends_with(strtolower($filename), '.zip')
@@ -762,7 +765,7 @@ Route::middleware(['auth'])
                 : 'application/json';
 
             if (\Illuminate\Support\Facades\Storage::disk('local')->exists($localPath)) {
-                return \Illuminate\Support\Facades\Storage::disk('local')->download($localPath, $filename, [
+                return \Illuminate\Support\Facades\Storage::disk('local')->download($localPath, $safeFilename, [
                     'Content-Type' => $contentType,
                 ]);
             }
@@ -777,7 +780,7 @@ Route::middleware(['auth'])
                         }
                     }, 200, [
                         'Content-Type' => $contentType,
-                        'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+                        'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
                     ]);
                 }
             } catch (\Throwable) {}
@@ -791,7 +794,7 @@ Route::middleware(['auth'])
                     }
                 }, 200, [
                     'Content-Type' => $contentType,
-                    'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+                    'Content-Disposition' => 'attachment; filename="' . $safeFilename . '"',
                 ]);
             }
 
@@ -811,7 +814,6 @@ Route::middleware(['auth'])
         Route::redirect('/server-settings/adds-on-servers', '/admin/server-settings/current-server');
         Route::redirect('/server-settings/multi-server', '/admin/server-settings/current-server');
         Route::redirect('/admin/server-settings/site-diagnostic', '/admin/server-settings/server-diagnostic');
-        Route::redirect('/server-settings/site-diagnostic', '/admin/server-settings/server-diagnostic');
         Route::redirect('/server-settings/server-diagnostic', '/admin/server-settings/server-diagnostic');
         Route::redirect('/server-settings/terminal', '/admin/server-settings/terminal');
         Route::redirect('/admin/server-settings/adds-on-servers', '/admin/server-settings/current-server')->name('admin.server-settings.addons');
@@ -846,24 +848,33 @@ Route::middleware(['auth'])
                 $path = \Illuminate\Support\Facades\DB::table($docTbl)->where('document_id', $docId)->value('document_path');
             }
 
-            if (!$path) {
+            if (!$path || !is_string($path)) {
                 abort(404, 'File path not specified.');
             }
 
+            $normalizedPath = ltrim(str_replace('\\', '/', $path), '/');
             abort_if(
-                \App\Services\DocumentStorageService::isDcsStoragePath($path),
+                str_contains($normalizedPath, '..')
+                || str_contains($normalizedPath, "\0")
+                || preg_match('#^(backups?|livewire-tmp|private|framework|logs|google-drive|\.)#i', $normalizedPath),
+                403,
+                'Access to this file path is prohibited.'
+            );
+
+            abort_if(
+                \App\Services\DocumentStorageService::isDcsStoragePath($normalizedPath),
                 403,
                 'Document Control System files can only be opened in DCS.'
             );
 
-            $content = \App\Services\DocumentStorageService::getFileContent($path);
+            $content = \App\Services\DocumentStorageService::getFileContent($normalizedPath);
 
             if (!$content) {
-                $cleanPath = ltrim(str_replace(['\\'], '/', $path), '/');
-                if (\Illuminate\Support\Facades\Storage::disk('local')->exists($cleanPath)) {
-                    $content = \Illuminate\Support\Facades\Storage::disk('local')->get($cleanPath);
-                } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($cleanPath)) {
-                    $content = \Illuminate\Support\Facades\Storage::disk('public')->get($cleanPath);
+                $uploadPath = str_starts_with($normalizedPath, 'uploads/') ? $normalizedPath : 'uploads/' . $normalizedPath;
+                if (\Illuminate\Support\Facades\Storage::disk('local')->exists($uploadPath)) {
+                    $content = \Illuminate\Support\Facades\Storage::disk('local')->get($uploadPath);
+                } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($normalizedPath)) {
+                    $content = \Illuminate\Support\Facades\Storage::disk('public')->get($normalizedPath);
                 }
             }
 
@@ -871,7 +882,7 @@ Route::middleware(['auth'])
                 abort(404, 'Document file not found.');
             }
 
-            $filename = basename($path);
+            $filename = preg_replace('/["\r\n\\\\]/', '_', basename($normalizedPath));
             $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
 
             $mimeType = match ($ext) {
@@ -916,10 +927,22 @@ Route::middleware(['auth'])
         Volt::route('/rdp/draft/records-and-disposition-schedule', 'pages.rdp.draft.records-and-disposition-schedule')->name('rdp.draft.records-and-disposition-schedule');
     });
 
-    // RDP API Endpoints (accessible across all subsystems by authenticated users)
+    // RDP API Endpoints (requires RDP, DTS, DCS, or Super Admin clearance)
     Route::middleware(['auth'])->prefix('rdp/api')->group(function () {
+        $ensureRdpApiAccess = function () {
+            $perms = auth()->user()?->permissions;
+            $allowed = $perms && (
+                $perms->is_sadm
+                || $perms->can_access_rdp
+                || $perms->can_access_dts
+                || $perms->can_access_dcs
+            );
+            abort_unless($allowed, 403, 'Insufficient subsystem clearance for RDP API.');
+        };
+
         // Send / Intake Document to RDP
-        Route::post('/intake', function (\Illuminate\Http\Request $request) {
+        Route::post('/intake', function (\Illuminate\Http\Request $request) use ($ensureRdpApiAccess) {
+            $ensureRdpApiAccess();
             $validated = $request->validate([
                 'source_subsystem'    => 'required|string|in:DTS,DCS,OTHER',
                 'document_code'       => 'required|string|max:100',
@@ -947,7 +970,8 @@ Route::middleware(['auth'])
         })->name('rdp.api.intake');
 
         // Check Document Status in RDP
-        Route::get('/status/{code}', function (\Illuminate\Http\Request $request, string $code) {
+        Route::get('/status/{code}', function (\Illuminate\Http\Request $request, string $code) use ($ensureRdpApiAccess) {
+            $ensureRdpApiAccess();
             $statusQuery = \Illuminate\Support\Facades\DB::table('rdp_received_documents')
                 ->where('document_code', $code);
             if ($request->filled('source_subsystem')) {
@@ -980,7 +1004,8 @@ Route::middleware(['auth'])
         })->name('rdp.api.status');
 
         // List / Query Received Documents
-        Route::get('/documents', function (\Illuminate\Http\Request $request) {
+        Route::get('/documents', function (\Illuminate\Http\Request $request) use ($ensureRdpApiAccess) {
+            $ensureRdpApiAccess();
             $query = \Illuminate\Support\Facades\DB::table('rdp_received_documents');
 
             if ($request->filled('source')) {
@@ -1099,17 +1124,26 @@ Route::middleware(['auth'])
 
         Route::get('/dts/view-document', function (\Illuminate\Http\Request $request) {
             $path = $request->query('path');
-            if (!$path) {
+            if (!$path || !is_string($path)) {
                 abort(404);
             }
 
+            $normalizedPath = ltrim(str_replace('\\', '/', $path), '/');
             abort_if(
-                \App\Services\DocumentStorageService::isDcsStoragePath($path),
+                str_contains($normalizedPath, '..')
+                || str_contains($normalizedPath, "\0")
+                || preg_match('#^(backups?|livewire-tmp|private|framework|logs|google-drive|\.)#i', $normalizedPath),
+                403,
+                'Access to this file path is prohibited.'
+            );
+
+            abort_if(
+                \App\Services\DocumentStorageService::isDcsStoragePath($normalizedPath),
                 403,
                 'Document Control System files can only be opened in DCS.'
             );
 
-            $content = \App\Services\DocumentStorageService::getFileContent($path);
+            $content = \App\Services\DocumentStorageService::getFileContent($normalizedPath);
             if (!$content) {
                 abort(404, 'Document file not found.');
             }
@@ -1120,7 +1154,7 @@ Route::middleware(['auth'])
                 'Only a valid PDF document can be opened.'
             );
 
-            $filename = basename($path);
+            $filename = preg_replace('/["\r\n\\\\]/', '_', basename($normalizedPath));
             return response($content, 200)
                 ->header('Content-Type', 'application/pdf')
                 ->header('X-Content-Type-Options', 'nosniff')

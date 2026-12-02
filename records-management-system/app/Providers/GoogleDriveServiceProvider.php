@@ -49,9 +49,9 @@ class GoogleDriveServiceProvider extends ServiceProvider
 
                 $verifySsl = ($dbVerifySsl !== null)
                     ? filter_var($dbVerifySsl, FILTER_VALIDATE_BOOLEAN)
-                    : filter_var(env('GOOGLE_DRIVE_VERIFY_SSL', false), FILTER_VALIDATE_BOOLEAN);
-                $driveTimeout = (int) env('GOOGLE_DRIVE_TIMEOUT', 180);
-                $driveConnectTimeout = (int) env('GOOGLE_DRIVE_CONNECT_TIMEOUT', 20);
+                    : filter_var($config['verify_ssl'] ?? config('filesystems.disks.google.verify_ssl', true), FILTER_VALIDATE_BOOLEAN);
+                $driveTimeout = (int) ($config['timeout'] ?? config('filesystems.disks.google.timeout', 180));
+                $driveConnectTimeout = (int) ($config['connect_timeout'] ?? config('filesystems.disks.google.connect_timeout', 20));
                 $guzzleClient = new \GuzzleHttp\Client([
                     'verify' => $verifySsl,
                     'timeout' => $driveTimeout,

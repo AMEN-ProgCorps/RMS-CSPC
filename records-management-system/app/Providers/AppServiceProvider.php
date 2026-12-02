@@ -29,12 +29,9 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        $compiledViews = env('VIEW_COMPILED_PATH');
-        if (is_string($compiledViews) && $compiledViews !== '') {
-            config(['view.compiled' => $compiledViews]);
-        }
-
-        if (!app()->runningInConsole() && request()->hasHeader('Host')) {
+        if (app()->isProduction() && str_starts_with((string) config('app.url', ''), 'https://')) {
+            \Illuminate\Support\Facades\URL::forceScheme('https');
+        } elseif (!app()->isProduction() && !app()->runningInConsole() && request()->hasHeader('Host')) {
             \Illuminate\Support\Facades\URL::forceRootUrl(request()->schemeAndHttpHost());
         }
 

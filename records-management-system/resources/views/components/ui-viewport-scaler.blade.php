@@ -1,0 +1,105 @@
+@php
+    $rmsUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
+@endphp
+<style>
+    @media print {
+        :root {
+            zoom: 1 !important;
+        }
+    }
+</style>
+<script>
+    (function () {
+        var BASE_WIDTH = 1920;
+        var MIN_SCALE = 0.72;
+        var MAX_SCALE = 1;
+        var MIN_DESKTOP_WIDTH = 769;
+
+        var enabled = {{ $rmsUiScalingEnabled ? 'true' : 'false' }};
+        var isApplying = false;
+        var resizeRaf = null;
+        var lastScale = null;
+
+        function computeAndApply(force) {
+            if (isApplying) return;
+            isApplying = true;
+
+            try {
+                var root = document.documentElement;
+                root.setAttribute('data-rms-scaling', enabled ? 'on' : 'off');
+
+                if (!enabled) {
+                    root.style.zoom = '';
+                    root.style.setProperty('--rms-ui-scale', '1');
+                    lastScale = 1;
+                    return;
+                }
+
+                // Read native unzoomed viewport width in a single synchronous tick
+                // to avoid Chromium's zoom-induced innerWidth feedback loop.
+                var prevZoom = root.style.zoom;
+                root.style.zoom = '';
+                var viewportWidth = window.innerWidth || root.clientWidth || BASE_WIDTH;
+
+                if (viewportWidth < MIN_DESKTOP_WIDTH) {
+                    root.style.zoom = '';
+                    root.style.setProperty('--rms-ui-scale', '1');
+                    lastScale = 1;
+                    return;
+                }
+
+                var rawScale = viewportWidth / BASE_WIDTH;
+                var clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, rawScale));
+                var scale = Math.round(clamped * 10000) / 10000;
+
+                if (!force && lastScale !== null && Math.abs(scale - lastScale) < 0.001 && prevZoom) {
+                    root.style.zoom = prevZoom;
+                    return;
+                }
+
+                root.style.zoom = scale < 1 ? String(scale) : '';
+                root.style.setProperty('--rms-ui-scale', String(scale));
+                lastScale = scale;
+            } finally {
+                isApplying = false;
+            }
+        }
+
+        window.RMS_SET_VIEWPORT_SCALING = function (nextEnabled) {
+            enabled = !!nextEnabled;
+            lastScale = null;
+            computeAndApply(true);
+        };
+
+        computeAndApply(true);
+
+        window.addEventListener('resize', function () {
+            if (!enabled || isApplying) return;
+            if (resizeRaf !== null) {
+                cancelAnimationFrame(resizeRaf);
+            }
+            resizeRaf = requestAnimationFrame(function () {
+                resizeRaf = null;
+                computeAndApply(false);
+            });
+        }, { passive: true });
+
+        window.addEventListener('beforeprint', function () {
+            document.documentElement.style.zoom = '';
+        });
+
+        window.addEventListener('afterprint', function () {
+            computeAndApply(true);
+        });
+
+        window.addEventListener('rms-viewport-scale-toggled', function (event) {
+            var detail = event && event.detail ? event.detail : {};
+            if (Array.isArray(detail)) {
+                detail = detail[0] || {};
+            }
+            if (typeof detail.enabled !== 'undefined') {
+                window.RMS_SET_VIEWPORT_SCALING(detail.enabled);
+            }
+        });
+    })();
+</script>

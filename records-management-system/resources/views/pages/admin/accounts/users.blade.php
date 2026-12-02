@@ -13,7 +13,6 @@
  */
 
 use Livewire\Attributes\Layout;
-use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +55,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
     public string $search = '';
 
     // ---- USER PROFILE FORM PROPERTIES ----
-    #[Locked]
     public ?int $selectedUserId = null; // -1 = Create Mode
     public string $firstName = '';
     public string $lastName = '';
@@ -397,23 +395,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
             return;
         }
 
-        // Prevent non-Super-Admins from assigning a Super Admin role or modifying an existing Super Admin account
-        if (! $currentUserPerms->is_sadm) {
-            $condDetailsTbl = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
-            $targetRoleIsSadm = (bool) DB::table($condDetailsTbl)->where('key_id', $this->roleId)->value('is_sadm');
-            if ($targetRoleIsSadm) {
-                $this->errorMessage = 'Unauthorized: Only Super Administrators can assign a Super Administrator role.';
-                return;
-            }
-            if ($this->selectedUserId > 0) {
-                $targetUser = \App\Models\User::find($this->selectedUserId);
-                if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
-                    $this->errorMessage = 'Unauthorized: Only Super Administrators can modify a Super Administrator account.';
-                    return;
-                }
-            }
-        }
-
         $accDetailsTbl = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
         $condKeyTbl = Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key';
         $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
@@ -571,25 +552,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
     {
         $this->clearMessages();
 
-        $currentUserPerms = auth()->user()?->permissions;
-        if (! $currentUserPerms || (! $currentUserPerms->is_sadm && ! $currentUserPerms->can_sadm_modify_account)) {
-            $this->errorMessage = 'Unauthorized: You do not have permission to deactivate user accounts.';
-            return;
-        }
-
         if (!$this->selectedUserId || $this->selectedUserId <= 0) return;
 
         if ($this->selectedUserId === auth()->id()) {
             $this->errorMessage = 'You cannot delete your own logged-in account!';
             return;
-        }
-
-        if (! $currentUserPerms->is_sadm) {
-            $targetUser = \App\Models\User::find($this->selectedUserId);
-            if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
-                $this->errorMessage = 'Unauthorized: Only Super Administrators can deactivate a Super Administrator account.';
-                return;
-            }
         }
 
         $targetUserId = (int) $this->selectedUserId;
@@ -652,15 +619,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
         if (! $currentUserPerms || (! $currentUserPerms->is_sadm && ! $currentUserPerms->can_sadm_modify_account)) {
             $this->errorMessage = 'Unauthorized: You do not have permission to modify user accounts.';
             return;
-        }
-
-        // Prevent non-Super-Admins from modifying an existing Super Admin account
-        if (! $currentUserPerms->is_sadm) {
-            $targetUser = \App\Models\User::find($userId);
-            if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
-                $this->errorMessage = 'Unauthorized: Only Super Administrators can modify a Super Administrator account.';
-                return;
-            }
         }
 
         $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';

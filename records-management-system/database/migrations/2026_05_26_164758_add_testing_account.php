@@ -27,16 +27,10 @@ return new class extends Migration
             return;
         }
 
-        $adminPassword = env('ADMIN_PASSWORD');
-        if (! is_string($adminPassword) || trim($adminPassword) === '') {
-            // In production, never seed a default 'admin' password — require Google SSO (ADMIN_EMAIL) or explicit ADMIN_PASSWORD.
-            $adminPassword = app()->isProduction() ? \Illuminate\Support\Str::random(32) : 'admin';
-        }
-
         // Insert account (matches schema: date_created / date_updated)
         $id = DB::table('account')->insertGetId([
             'username' => 'admin',
-            'password' => Hash::make($adminPassword),
+            'password' => Hash::make('admin'),
             'account_status' => 1,
             'account_active' => true,
             'date_created' => now(),

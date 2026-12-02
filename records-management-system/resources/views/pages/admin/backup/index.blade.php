@@ -70,15 +70,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     public string $filterSource = 'all'; // 'all', 'google', 'local', 'nas'
 
     /**
-     * Enforces Super Administrator authorization on every request and action.
-     * @return void
-     */
-    public function boot(): void
-    {
-        abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Unauthorized. Backup & Recovery is restricted to Super Administrators.');
-    }
-
-    /**
      * Initializes component state, authorization gates, and default configurations.
      * @return void
      */

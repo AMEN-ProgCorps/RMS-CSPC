@@ -8,7 +8,7 @@ services:
     container_name: rms_app
     restart: unless-stopped
     ports:
-      - "${HTTP_PORT:-8164}:80"
+      - "${HTTP_PORT:-42069}:80"
     env_file:
       - .env.docker
     environment:
@@ -90,8 +90,7 @@ services:
     working_dir: /app/public/chatify/ws-server
     restart: unless-stopped
     environment:
-      # Internal container port must stay 8080 to match nginx proxy_pass (http://websocket:8080) and WS_INTERNAL_PUSH_URL
-      PORT: "8080"
+      PORT: "${WS_PORT:-8080}"
       PHP_APP_BASE_URL: "http://app"
     volumes:
       - .:/app
@@ -108,7 +107,7 @@ services:
     restart: unless-stopped
     ports:
       - "${S3_API_PORT:-9100}:9000"
-      - "${S3_CONSOLE_PORT:-8662}:9001"
+      - "${S3_CONSOLE_PORT:-9101}:9001"
     environment:
       MINIO_ROOT_USER: "${S3_ROOT_USER:-admin}"
       MINIO_ROOT_PASSWORD: "${S3_ROOT_PASSWORD:-adminpassword}"

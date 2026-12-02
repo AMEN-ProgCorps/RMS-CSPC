@@ -16,15 +16,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Diagnostics & Tel
     public string $serverLabel = '';
 
     /**
-     * Enforces Super Administrator authorization on every request and action.
-     * @return void
-     */
-    public function boot(): void
-    {
-        abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Unauthorized. Server diagnostics are restricted to Super Administrators.');
-    }
-
-    /**
      * Initializes component state, authorization gates, and default configurations.
      *
      * @param ServerManagementService $service

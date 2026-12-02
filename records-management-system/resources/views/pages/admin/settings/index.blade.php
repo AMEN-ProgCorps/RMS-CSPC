@@ -3300,14 +3300,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         <span>{{ $showNasEditForm ? 'Close Editor' : 'Edit NAS Configuration' }}</span>
                     </button>
 
-                    @php
-                        $s3ConsolePort = config('filesystems.disks.s3.console_port', 8662);
-                        $s3ConsoleHost = request()->getHost() ?: 'localhost';
-                        $s3ConsoleScheme = request()->getScheme() ?: 'http';
-                    @endphp
-                    <a href="{{ $s3ConsoleScheme }}://{{ $s3ConsoleHost }}:{{ $s3ConsolePort }}" target="_blank" rel="noopener noreferrer" style="background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
+                    <a href="http://localhost:{{ env('S3_CONSOLE_PORT', 9101) }}" target="_blank" rel="noopener noreferrer" style="background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
                         <i class="fa-solid fa-arrow-up-right-from-square" style="color: #64748b;"></i>
-                        <span>Open Pigsty S3 Console (Port {{ $s3ConsolePort }})</span>
+                        <span>Open Pigsty S3 Console (Port {{ env('S3_CONSOLE_PORT', 9101) }})</span>
                     </a>
                 </div>
 

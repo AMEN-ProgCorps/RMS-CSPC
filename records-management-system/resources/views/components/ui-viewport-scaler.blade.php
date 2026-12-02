@@ -13,12 +13,18 @@
         var BASE_WIDTH = 1920;
         var MIN_SCALE = 0.72;
         var MAX_SCALE = 1;
-        var MIN_DESKTOP_WIDTH = 769;
+        var MIN_DESKTOP_WIDTH = 1024;
 
         var enabled = {{ $rmsUiScalingEnabled ? 'true' : 'false' }};
         var isApplying = false;
         var resizeRaf = null;
         var lastScale = null;
+
+        function isTouchPrimaryDevice() {
+            if (!window.matchMedia) return false;
+            return window.matchMedia('(pointer: coarse)').matches
+                || window.matchMedia('(hover: none)').matches;
+        }
 
         function computeAndApply(force) {
             if (isApplying) return;
@@ -28,7 +34,7 @@
                 var root = document.documentElement;
                 root.setAttribute('data-rms-scaling', enabled ? 'on' : 'off');
 
-                if (!enabled) {
+                if (!enabled || isTouchPrimaryDevice()) {
                     root.style.zoom = '';
                     root.style.setProperty('--rms-ui-scale', '1');
                     lastScale = 1;

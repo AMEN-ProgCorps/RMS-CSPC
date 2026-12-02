@@ -59,6 +59,8 @@ class UiResponsiveScalingTest extends TestCase
         $htmlEnabled = Blade::render('<x-ui-viewport-scaler />');
         $this->assertStringContainsString('var enabled = true;', $htmlEnabled);
         $this->assertStringContainsString('RMS_SET_VIEWPORT_SCALING', $htmlEnabled);
+        $this->assertStringContainsString('MIN_DESKTOP_WIDTH = 1024', $htmlEnabled);
+        $this->assertStringContainsString('pointer: coarse', $htmlEnabled);
 
         DB::table($this->sysTable)->updateOrInsert(
             ['key' => UiScalingHelper::SETTING_KEY],

@@ -2608,7 +2608,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     <div class="setting-item">
                         <div class="setting-details">
                             <span class="setting-title">Responsive Viewport Auto-Scaling</span>
-                            <span class="setting-desc">Automatically adjusts desktop interface and font scaling on smaller screens (e.g., 1366×768, 1440×900) to match the 1920×1080 layout. Automatically disabled on mobile screens and print views.</span>
+                            <span class="setting-desc">Automatically adjusts desktop interface and font scaling on smaller laptop/desktop screens (e.g., 1366×768, 1440×900) to match the 1920×1080 layout. Automatically disabled on phones, tablets, and print views.</span>
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="uiResponsiveScalingEnabled">

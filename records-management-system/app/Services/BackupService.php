@@ -318,7 +318,7 @@ class BackupService
         if (!$jsonContent) {
             try {
                 $s3Path = "backups/{$filename}";
-                if (Storage::disk('s3')->exists($s3Path)) {
+                if (config('filesystems.disks.s3.bucket') && Storage::disk('s3')->exists($s3Path)) {
                     $jsonContent = Storage::disk('s3')->get($s3Path);
                     try {
                         Storage::disk('local')->put($localPath, $jsonContent);

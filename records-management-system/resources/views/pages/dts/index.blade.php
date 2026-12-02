@@ -1,5 +1,6 @@
 <?php
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\On;
 use Livewire\Volt\Component;
@@ -41,6 +42,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
 
     // Modal state properties
     public string $attachedDocName = '';
+    #[Locked]
     public string $selectedTransactionId = '';
     public int $modalOpenNonce = 0;
     public $selectedTransaction = null;
@@ -2319,22 +2321,31 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
 
     public function deleteTransaction(): void
     {
-        if (!$this->selectedTransactionId || !$this->selectedTransaction) {
+        if (!$this->selectedTransactionId) {
             return;
         }
 
-        $isCreator = ($this->selectedTransaction->created_by === auth()->id());
-        $canDeleteState = in_array($this->selectedTransaction->status, ['drafted', 'completed', 'cancelled']) 
-                       || !is_null($this->selectedTransaction->append_transaction);
+        $tx = DB::table('dts_transactions')
+            ->where('transaction_id', $this->selectedTransactionId)
+            ->first();
+
+        if (!$tx) {
+            return;
+        }
+
+        $isCreator = ($tx->created_by === auth()->id());
+        $canDeleteState = in_array($tx->status, ['drafted', 'completed', 'cancelled'])
+                       || !is_null($tx->append_transaction);
 
         if (!$isCreator || !$canDeleteState) {
             return;
         }
 
-        if ($this->selectedTransactionId) {
-            DB::table('dts_transactions')->where('transaction_id', $this->selectedTransactionId)->delete();
-            $this->closeTransaction();
-        }
+        DB::table('dts_transactions')
+            ->where('transaction_id', $this->selectedTransactionId)
+            ->where('created_by', auth()->id())
+            ->delete();
+        $this->closeTransaction();
     }
 
     /**

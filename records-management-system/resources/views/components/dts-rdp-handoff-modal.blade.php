@@ -1,5 +1,6 @@
 <?php
 
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Volt\Component;
 use Illuminate\Support\Facades\DB;
@@ -9,6 +10,7 @@ use App\Services\DtsRdpIntakeService;
 
 new class extends Component {
     public bool $isOpen = false;
+    #[Locked]
     public mixed $transactionId = null;
     public string $controlNumber = '';
     public string $subject = '';
@@ -103,9 +105,19 @@ new class extends Component {
         }
     }
 
+    protected function ensureAuthorized(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        return (bool) ($perms && ($perms->is_sadm || $perms->can_access_dts || $perms->can_access_rdp));
+    }
+
     #[On('open-dts-rdp-handoff')]
     public function openHandoff($transactionId = null, ...$rest): void
     {
+        if (!$this->ensureAuthorized()) {
+            abort(403, 'Unauthorized for DTS-RDP handoff.');
+        }
+
         $this->resetForm();
         $this->loadReferenceData();
 
@@ -251,6 +263,10 @@ new class extends Component {
 
     public function submitDirectToNap(): void
     {
+        if (!$this->ensureAuthorized()) {
+            abort(403, 'Unauthorized for DTS-RDP handoff.');
+        }
+
         $this->validationError = '';
 
         $missing = [];
@@ -300,6 +316,10 @@ new class extends Component {
 
     public function submitIncomplete(): void
     {
+        if (!$this->ensureAuthorized()) {
+            abort(403, 'Unauthorized for DTS-RDP handoff.');
+        }
+
         $this->validationError = '';
         $amt = trim((string)($this->volume_amount ?? ''));
         $formattedVolume = !empty($amt) ? trim($amt . ' ' . ($this->volume_unit ?: 'Folder')) : null;

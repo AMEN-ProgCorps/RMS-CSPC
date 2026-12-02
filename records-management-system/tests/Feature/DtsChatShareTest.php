@@ -71,6 +71,40 @@ class DtsChatShareTest extends TestCase
         }
     }
 
+    public function test_includes_user_office_gc_and_delivers_link_to_channel(): void
+    {
+        $detailsTbl = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+        $row = DB::table($detailsTbl)->whereNotNull('office_id')->where('office_id', '>', 0)->first();
+        $this->assertNotNull($row, 'Expected at least one user with an office_id');
+
+        $senderId = (int) $row->account_id;
+        $officeId = (int) $row->office_id;
+        $expectedConvId = 'office_' . $officeId;
+
+        $recipients = DtsChatShareService::getRecipients($senderId, '', 10);
+        $this->assertArrayHasKey('items', $recipients);
+        $this->assertArrayHasKey('groups', $recipients);
+        $this->assertLessThanOrEqual(10, count($recipients['items']));
+        $convIds = array_column($recipients['groups'], 'conv_id');
+        $this->assertContains($expectedConvId, $convIds);
+        $officeGroup = collect($recipients['groups'])->firstWhere('conv_id', $expectedConvId);
+        $this->assertStringContainsString('cspc.webp', (string) ($officeGroup['avatar'] ?? ''));
+
+        // Invalid channel is rejected
+        $bad = DtsChatShareService::sendTransactionLinkToChannel($senderId, 'global', 'TXN-GC-1', false);
+        $this->assertFalse($bad['success']);
+
+        // Valid Office GC delivery succeeds
+        $sent = DtsChatShareService::sendTransactionLinkToChannel($senderId, $expectedConvId, 'TXN-GC-TEST-77', false);
+        $this->assertTrue($sent['success'], $sent['error'] ?? 'Expected Office GC send to succeed');
+        $this->assertSame($expectedConvId, $sent['conv_id'] ?? null);
+        $this->assertStringEndsWith('/dts?open=TXN-GC-TEST-77', $sent['url'] ?? '');
+
+        if (! empty($sent['message_id']) && Schema::hasTable('messify_chat_messages')) {
+            DB::table('messify_chat_messages')->where('msg_uuid', $sent['message_id'])->delete();
+        }
+    }
+
     public function test_share_modal_volt_component_opens_and_closes(): void
     {
         $user = User::first();

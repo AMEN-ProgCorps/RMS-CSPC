@@ -13,11 +13,14 @@ new class extends Component {
     public string $search = '';
     public string $sectionTitle = 'Recent';
 
-    /** @var array<int, array<string, mixed>> */
-    public array $recipients = [];
+    /** @var array<int, array<string, mixed>> Unified list of Recent / Search items (GCs + People) */
+    public array $items = [];
 
     /** @var array<int, bool> Map of recipient account_id => true once sent */
     public array $sentUserIds = [];
+
+    /** @var array<string, bool> Map of channel conv_id (office_X / gc_X) => true once sent */
+    public array $sentChannels = [];
 
     public ?string $errorMessage = null;
 
@@ -28,6 +31,7 @@ new class extends Component {
         $this->subject = trim($subject);
         $this->search = '';
         $this->sentUserIds = [];
+        $this->sentChannels = [];
         $this->errorMessage = null;
         $this->isOpen = true;
 
@@ -52,13 +56,39 @@ new class extends Component {
     {
         $userId = (int) (Auth::id() ?? 0);
         if ($userId <= 0) {
-            $this->recipients = [];
+            $this->items = [];
             return;
         }
 
         $result = DtsChatShareService::getRecipients($userId, $this->search, 18);
         $this->sectionTitle = $result['section'];
-        $this->recipients = $result['users'];
+        $this->items = $result['items'] ?? [];
+    }
+
+    public function sendToChannel(string $convId): void
+    {
+        $this->errorMessage = null;
+        $convId = trim($convId);
+
+        if ($convId === '' || ! empty($this->sentChannels[$convId])) {
+            return;
+        }
+
+        $user = Auth::user();
+        $senderId = (int) ($user?->id ?? 0);
+        if ($senderId <= 0) {
+            $this->errorMessage = 'You must be signed in to share transactions.';
+            return;
+        }
+
+        $isSuperAdmin = (bool) ($user?->permissions?->is_sadm ?? false);
+        $result = DtsChatShareService::sendTransactionLinkToChannel($senderId, $convId, $this->transactionId, $isSuperAdmin);
+
+        if (! empty($result['success'])) {
+            $this->sentChannels[$convId] = true;
+        } else {
+            $this->errorMessage = $result['error'] ?? 'Could not send transaction link to group chat.';
+        }
     }
 
     public function sendTo(int $targetUserId): void
@@ -87,119 +117,150 @@ new class extends Component {
 ?>
 
 <div
-    x-data
-    x-on:open-dts-share-modal.window="
-        const d = $event.detail || {};
-        $wire.openModal(d.transactionId || '', d.controlNumber || '', d.subject || '');
-    "
-    x-on:keydown.escape.window="if ($wire.isOpen) { $event.stopPropagation(); $wire.closeModal(); }"
+    x-data="{
+        open: @entangle('isOpen'),
+        loadingList: false,
+        txCtrl: '',
+        txSubj: '',
+        openInstant(d) {
+            this.txCtrl = d.controlNumber || '';
+            this.txSubj = d.subject || '';
+            this.open = true;
+            this.loadingList = true;
+            $wire.openModal(d.transactionId || '', this.txCtrl, this.txSubj).then(() => {
+                this.loadingList = false;
+            });
+        },
+        closeInstant() {
+            this.open = false;
+            this.loadingList = false;
+            $wire.closeModal();
+        }
+    }"
+    x-on:open-dts-share-modal.window="openInstant($event.detail || {})"
+    x-on:keydown.escape.window="if (open) { $event.stopPropagation(); closeInstant(); }"
 >
-    @if ($isOpen)
-        <div
-            class="dts-share-backdrop"
-            x-on:click.self="$wire.closeModal()"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="dts-share-modal-title"
-        >
-            <div class="dts-share-card" x-on:click.stop>
-                {{-- Header (Messenger Forward style) --}}
-                <div class="dts-share-header">
-                    <h3 id="dts-share-modal-title" class="dts-share-title">Share</h3>
-                    <button
-                        type="button"
-                        class="dts-share-close-btn"
-                        wire:click="closeModal"
-                        aria-label="Close share modal"
-                    >
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+    <div
+        x-show="open"
+        x-cloak
+        class="dts-share-backdrop"
+        x-on:click.self="closeInstant()"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dts-share-modal-title"
+        style="display: none;"
+    >
+        <div class="dts-share-card" x-on:click.stop>
+            {{-- Header (Messenger Forward style) --}}
+            <div class="dts-share-header">
+                <h3 id="dts-share-modal-title" class="dts-share-title">Share</h3>
+                <button
+                    type="button"
+                    class="dts-share-close-btn"
+                    x-on:click="closeInstant()"
+                    aria-label="Close share modal"
+                >
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            {{-- Body --}}
+            <div class="dts-share-body">
+                {{-- Transaction Context Pill --}}
+                <div class="dts-share-tx-pill" x-show="txCtrl || txSubj || {{ ($controlNumber !== '' || $subject !== '') ? 'true' : 'false' }}">
+                    <i class="fa-solid fa-file-lines"></i>
+                    <div class="dts-share-tx-meta">
+                        <span class="dts-share-tx-ctrl" x-text="txCtrl || @js($controlNumber)"></span>
+                        <span class="dts-share-tx-subj" x-text="txSubj || @js(\Illuminate\Support\Str::limit($subject, 70))"></span>
+                    </div>
                 </div>
 
-                {{-- Body --}}
-                <div class="dts-share-body">
-                    {{-- Transaction Context Pill --}}
-                    @if ($controlNumber !== '' || $subject !== '')
-                        <div class="dts-share-tx-pill">
-                            <i class="fa-solid fa-file-lines"></i>
-                            <div class="dts-share-tx-meta">
-                                @if ($controlNumber !== '')
-                                    <span class="dts-share-tx-ctrl">{{ $controlNumber }}</span>
-                                @endif
-                                @if ($subject !== '')
-                                    <span class="dts-share-tx-subj">{{ \Illuminate\Support\Str::limit($subject, 70) }}</span>
-                                @endif
-                            </div>
-                        </div>
+                {{-- Search Input --}}
+                <div class="dts-share-search-wrap">
+                    <i class="fa-solid fa-magnifying-glass dts-share-search-icon"></i>
+                    <input
+                        type="text"
+                        class="dts-share-search-input"
+                        wire:model.live.debounce.250ms="search"
+                        placeholder="Search for people and groups"
+                        autocomplete="off"
+                    />
+                    @if ($search !== '')
+                        <button
+                            type="button"
+                            class="dts-share-search-clear"
+                            wire:click="$set('search', '')"
+                            aria-label="Clear search"
+                        >
+                            <i class="fa-solid fa-circle-xmark"></i>
+                        </button>
                     @endif
+                </div>
 
-                    {{-- Search Input --}}
-                    <div class="dts-share-search-wrap">
-                        <i class="fa-solid fa-magnifying-glass dts-share-search-icon"></i>
-                        <input
-                            type="text"
-                            class="dts-share-search-input"
-                            wire:model.live.debounce.250ms="search"
-                            placeholder="Search for people or offices"
-                            autocomplete="off"
-                            autofocus
-                        />
-                        @if ($search !== '')
-                            <button
-                                type="button"
-                                class="dts-share-search-clear"
-                                wire:click="$set('search', '')"
-                                aria-label="Clear search"
-                            >
-                                <i class="fa-solid fa-circle-xmark"></i>
-                            </button>
-                        @endif
+                @if ($errorMessage)
+                    <div class="dts-share-error">
+                        <i class="fa-solid fa-circle-exclamation"></i>
+                        <span>{{ $errorMessage }}</span>
                     </div>
+                @endif
 
-                    @if ($errorMessage)
-                        <div class="dts-share-error">
-                            <i class="fa-solid fa-circle-exclamation"></i>
-                            <span>{{ $errorMessage }}</span>
+                {{-- Section Label --}}
+                <div class="dts-share-section-label">{{ $sectionTitle }}</div>
+
+                {{-- Instant Skeleton while initial list loads --}}
+                <div x-show="loadingList && {{ empty($items) ? 'true' : 'false' }}" class="dts-share-list">
+                    @for ($s = 0; $s < 4; $s++)
+                        <div class="dts-share-row">
+                            <div class="dts-share-user">
+                                <div class="dts-share-skel-circle"></div>
+                                <div style="flex: 1; display: flex; flex-direction: column; gap: 6px;">
+                                    <div class="dts-share-skel-line" style="width: 55%;"></div>
+                                    <div class="dts-share-skel-line" style="width: 38%; height: 10px;"></div>
+                                </div>
+                            </div>
+                            <div class="dts-share-skel-btn"></div>
                         </div>
-                    @endif
+                    @endfor
+                </div>
 
-                    {{-- Section Label --}}
-                    <div class="dts-share-section-label">{{ $sectionTitle }}</div>
-
-                    {{-- Recipient List --}}
-                    <div class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
-                        @forelse ($recipients as $person)
+                {{-- Unified Scrollable List (GCs + People sorted by recency) --}}
+                <div x-show="!loadingList || {{ !empty($items) ? 'true' : 'false' }}" class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
+                        @forelse ($items as $item)
                             @php
-                                $uid = (int) $person['id'];
-                                $isSent = ! empty($sentUserIds[$uid]);
+                                $kind = (string) ($item['kind'] ?? 'dm');
+                                $isChannel = $kind === 'office_gc' || $kind === 'custom_gc';
+                                $rowKey = (string) ($item['key'] ?? ($isChannel ? ('channel:' . ($item['conv_id'] ?? '')) : ('dm:' . ($item['id'] ?? 0))));
+                                $isSent = $isChannel
+                                    ? ! empty($sentChannels[(string) ($item['conv_id'] ?? '')])
+                                    : ! empty($sentUserIds[(int) ($item['id'] ?? 0)]);
                             @endphp
-                            <div class="dts-share-row" wire:key="dts-share-user-{{ $uid }}">
+                            <div class="dts-share-row" wire:key="dts-share-item-{{ $rowKey }}">
                                 <div class="dts-share-user">
-                                    @if (! empty($person['avatar']))
+                                    @if (! empty($item['avatar']))
                                         <img
-                                            src="{{ $person['avatar'] }}"
-                                            alt="{{ $person['name'] }}"
+                                            src="{{ $item['avatar'] }}"
+                                            alt="{{ $item['name'] }}"
                                             class="dts-share-avatar"
                                             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
                                         />
                                         <div class="dts-share-avatar-fallback" style="display: none;">
-                                            {{ $person['initials'] }}
+                                            {{ $item['initials'] ?? 'GC' }}
                                         </div>
                                     @else
                                         <div class="dts-share-avatar-fallback">
-                                            {{ $person['initials'] }}
+                                            {{ $item['initials'] ?? 'U' }}
                                         </div>
                                     @endif
 
                                     <div class="dts-share-user-info">
-                                        <div class="dts-share-user-name">{{ $person['name'] }}</div>
-                                        @if (! empty($person['office']) || ! empty($person['email']))
+                                        <div class="dts-share-user-name">{{ $item['name'] }}</div>
+                                        @if (! empty($item['badge']) || ! empty($item['subtitle']))
                                             <div class="dts-share-user-sub">
-                                                @if (! empty($person['office']))
-                                                    <span class="dts-share-office-tag">{{ $person['office'] }}</span>
+                                                @if (! empty($item['badge']))
+                                                    <span class="dts-share-office-tag">{{ $item['badge'] }}</span>
                                                 @endif
-                                                @if (! empty($person['email']))
-                                                    <span>{{ $person['email'] }}</span>
+                                                @if (! empty($item['subtitle']))
+                                                    <span>{{ $item['subtitle'] }}</span>
                                                 @endif
                                             </div>
                                         @endif
@@ -211,7 +272,22 @@ new class extends Component {
                                         <i class="fa-solid fa-check"></i>
                                         <span>Sent</span>
                                     </button>
+                                @elseif ($isChannel)
+                                    @php $gcConvId = (string) ($item['conv_id'] ?? ''); @endphp
+                                    <button
+                                        type="button"
+                                        class="dts-share-send-btn"
+                                        wire:click="sendToChannel('{{ $gcConvId }}')"
+                                        wire:loading.attr="disabled"
+                                        wire:target="sendToChannel('{{ $gcConvId }}')"
+                                    >
+                                        <span wire:loading.remove wire:target="sendToChannel('{{ $gcConvId }}')">Send</span>
+                                        <span wire:loading wire:target="sendToChannel('{{ $gcConvId }}')">
+                                            <i class="fa-solid fa-spinner fa-spin"></i>
+                                        </span>
+                                    </button>
                                 @else
+                                    @php $uid = (int) ($item['id'] ?? 0); @endphp
                                     <button
                                         type="button"
                                         class="dts-share-send-btn"
@@ -229,16 +305,46 @@ new class extends Component {
                         @empty
                             <div class="dts-share-empty">
                                 <i class="fa-regular fa-user"></i>
-                                <span>No matching accounts found.</span>
+                                <span>No matching people or group chats found.</span>
                             </div>
                         @endforelse
                     </div>
                 </div>
             </div>
         </div>
-    @endif
 
     <style>
+        .dts-share-skel-circle {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: #e2e8f0;
+            flex-shrink: 0;
+            animation: dtsSharePulse 1.2s ease-in-out infinite;
+        }
+        .dts-share-skel-line {
+            height: 12px;
+            border-radius: 6px;
+            background: #e2e8f0;
+            animation: dtsSharePulse 1.2s ease-in-out infinite;
+        }
+        .dts-share-skel-btn {
+            width: 74px;
+            height: 32px;
+            border-radius: 8px;
+            background: #e2e8f0;
+            flex-shrink: 0;
+            animation: dtsSharePulse 1.2s ease-in-out infinite;
+        }
+        @keyframes dtsSharePulse {
+            0%, 100% { opacity: 0.55; }
+            50% { opacity: 1; }
+        }
+        [data-theme="dark"] .dts-share-skel-circle,
+        [data-theme="dark"] .dts-share-skel-line,
+        [data-theme="dark"] .dts-share-skel-btn {
+            background: #334155;
+        }
         .dts-share-backdrop {
             position: fixed;
             inset: 0;
@@ -443,6 +549,14 @@ new class extends Component {
             font-size: 13.5px;
             font-weight: 700;
             letter-spacing: 0.3px;
+        }
+        .dts-share-avatar-office {
+            background: linear-gradient(135deg, #0ea5e9, #0284c7);
+            font-size: 15px;
+        }
+        .dts-share-avatar-gc {
+            background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+            font-size: 15px;
         }
         .dts-share-user-info {
             min-width: 0;

@@ -161,6 +161,7 @@
     <x-dts.scanner-widget />
     <livewire:components.scanner-modal />
     <livewire:components.dts-rdp-handoff-modal />
+    <livewire:components.dts-share-transaction-modal />
     @auth
     <livewire:components.session-guard />
     @endauth

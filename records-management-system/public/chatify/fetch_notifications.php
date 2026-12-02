@@ -20,13 +20,15 @@
 
 require_once __DIR__ . '/bootstrap.php';
 
-session_start();
-Auth::require();
-session_write_close();
-
 header('Content-Type: application/json');
 
-$myAccountId = Auth::accountId();
+$myAccountId = 0;
+if (!Auth::isTrustedInternalCall($myAccountId)) {
+    session_start();
+    Auth::require();
+    session_write_close();
+    $myAccountId = Auth::accountId();
+}
 
 try {
     $pdo = Database::getConnection();

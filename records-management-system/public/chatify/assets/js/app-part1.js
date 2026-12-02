@@ -563,18 +563,17 @@
         }
 
         if (data.type === 'auth_success') {
-          window._wsDroppedWhileHidden = false;
           stopPollingFallback();
           if (typeof window._startSidebarPoll === 'function') window._startSidebarPoll();
+          // The socket is now actually authenticated as us, so any 'notify'
+          // WS push from this point on will reach us live. But a mention
+          // that landed WHILE we were offline/reconnecting only exists as
+          // an unseen row in chat_notifications — nothing re-sends it over
+          // WS once we're back, so pull it once here. This is the missing
+          // half of "notify toasts show up" — without it, a mention sent
+          // while your tab was closed/backgrounded/reconnecting never
+          // shows a toast at all.
           catchUpMissedNotifications();
-        } else if (data.type === 'notifications_response') {
-          applyNotificationsPayload(data.data || {}, !!data.bell_only);
-        } else if (data.type === 'notifications_error') {
-          fetchNotificationsHttpFallback(!!data.bell_only);
-        } else if (data.type === 'check_media_response') {
-          if (typeof window.applyCheckMediaResult === 'function') {
-            window.applyCheckMediaResult(data.data || {});
-          }
         } else if (data.type === 'users_dm_response') {
           processUsersDmPayload(data.data || {});
         } else if (data.type === 'messages_response') {
@@ -660,9 +659,7 @@
             handleMediaExpired(data.file);
           }
         } else if (data.type === 'media_deleted') {
-          if (Array.isArray(data.deleted) && data.deleted.length > 0 && typeof window.applyCheckMediaResult === 'function') {
-            window.applyCheckMediaResult({ success: true, deleted: data.deleted });
-          } else if (data.file && typeof markImageUnavailable === 'function') {
+          if (data.file && typeof markImageUnavailable === 'function') {
             markImageUnavailable(null, data.file);
           }
         } else if (data.type === 'message') {
@@ -1252,7 +1249,6 @@
               window.parent.postMessage({ type: 'MESSIFY_NEW_MESSAGE', notify_id: data.id }, '*');
             } catch (e) {}
           }
-          if (data && data.id) toastedMentionIds.add(data.id);
           showNotifyToast(data);
           if (data && data.id && !bellNotifications.some(function(x) { return x.id === data.id; })) {
             // Mark GC-related notifications so we don't show "mentioned you"
@@ -1770,10 +1766,8 @@
 
       ws.onclose = function(event) {
         console.warn('WebSocket connection lost.', event ? event.code : '');
-        if (document.hidden) window._wsDroppedWhileHidden = true;
         showTypingIndicator('', false);
         ws = null;
-        if (typeof window._startSidebarPoll === 'function') window._startSidebarPoll();
 
         if (window.sessionKicked || (typeof sessionKicked !== 'undefined' && sessionKicked) || (event && (event.code === 4002 || event.code === 4003))) {
           window.sessionKicked = true;
@@ -2701,6 +2695,30 @@
       if (cardElement) cardElement.dataset.preloaded = 'true';
 
       prefetchDmSnapshot(user);
+
+      // Register Speculation Rules API rule dynamically for Chrome's speculative engine
+      if (typeof HTMLScriptElement !== 'undefined' && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
+        const url = 'load_dm.php?target_id=' + encodeURIComponent(accId) +
+                    '&target_user=' + encodeURIComponent(user.username || '') + '&before_uuid=&limit=' + INITIAL_LOAD;
+        const ruleId = 'speculation-rule-conv-' + (accId > 0 ? ('acc-' + accId) : String(user.username || '').replace(/[^a-zA-Z0-9_-]/g, ''));
+        if (!document.getElementById(ruleId)) {
+          try {
+            const ruleScript = document.createElement('script');
+            ruleScript.id = ruleId;
+            ruleScript.type = 'speculationrules';
+            ruleScript.textContent = JSON.stringify({
+              "prefetch": [
+                {
+                  "source": "list",
+                  "urls": [url],
+                  "eagerness": "immediate"
+                }
+              ]
+            });
+            document.head.appendChild(ruleScript);
+          } catch (e) {}
+        }
+      }
     }
 
     const channelPrefetchInFlight = new Set();
@@ -2770,6 +2788,29 @@
       if (cardElement) cardElement.dataset.preloaded = 'true';
 
       prefetchChannelSnapshot(convId);
+
+      // Register Speculation Rules API rule dynamically for browser engine prefetch
+      if (typeof HTMLScriptElement !== 'undefined' && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
+        const url = 'load.php?conv_id=' + encodeURIComponent(convId) + '&before_uuid=&limit=' + INITIAL_LOAD;
+        const ruleId = 'speculation-rule-chan-' + String(convId).replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!document.getElementById(ruleId)) {
+          try {
+            const ruleScript = document.createElement('script');
+            ruleScript.id = ruleId;
+            ruleScript.type = 'speculationrules';
+            ruleScript.textContent = JSON.stringify({
+              "prefetch": [
+                {
+                  "source": "list",
+                  "urls": [url],
+                  "eagerness": "immediate"
+                }
+              ]
+            });
+            document.head.appendChild(ruleScript);
+          } catch (e) {}
+        }
+      }
     }
     window.speculateChannelCard = speculateChannelCard;
 
@@ -2821,7 +2862,43 @@
     // warmup is what guarantees instant 0ms taps on the top conversations!
     let _prefetchTopTimer = null;
     function prefetchTopConversations() {
-      // Disabled eager 12-conversation background HTTP storm on sidebar load to keep server & network quiet.
+      if (_prefetchTopTimer) clearTimeout(_prefetchTopTimer);
+      _prefetchTopTimer = setTimeout(() => {
+        const runWarmup = () => {
+          // 1. Warm up Global Chat
+          speculateChannelCard('global', document.getElementById('globalChatItem'));
+
+          // 2. Warm up Office GC if available
+          if (window.currentOfficeInfo && (window.currentOfficeInfo.conv_id || window.currentOfficeInfo.office_id)) {
+            const ocId = window.currentOfficeInfo.conv_id || ('office_' + window.currentOfficeInfo.office_id);
+            speculateChannelCard(ocId, document.getElementById('officeChatItem'));
+          }
+
+          // 3. Warm up visible conversations (Custom GCs and recent DMs)
+          if (Array.isArray(allUsersData) && allUsersData.length > 0) {
+            const topSlice = allUsersData.slice(0, 10);
+            topSlice.forEach((u, i) => {
+              setTimeout(() => {
+                if (u.is_custom_gc) {
+                  const gcId = u.conv_id || ('gc_' + u.gc_id);
+                  speculateChannelCard(gcId, null);
+                } else if (u.is_office_gc) {
+                  const offId = u.conv_id || ('office_' + u.office_id);
+                  speculateChannelCard(offId, null);
+                } else if (u.account_id || u.username) {
+                  speculateConversationCard(u, null);
+                }
+              }, i * 70);
+            });
+          }
+        };
+
+        if ('requestIdleCallback' in window) {
+          window.requestIdleCallback(runWarmup, { timeout: 500 });
+        } else {
+          setTimeout(runWarmup, 40);
+        }
+      }, 80);
     }
     window.prefetchTopConversations = prefetchTopConversations;
 
@@ -3113,18 +3190,18 @@
         if (u.is_office_gc) {
           const offConvId = u.conv_id || ('office_' + (u.office_id || ''));
           item.onclick = () => selectOfficeChat(u);
-          item.onmouseenter = null;
+          item.onmouseenter = () => speculateChannelCard(offConvId, item);
           item.onpointerdown = () => speculateChannelCard(offConvId, item);
           item.ontouchstart = () => speculateChannelCard(offConvId, item);
         } else if (u.is_custom_gc) {
           const gcConvId = u.conv_id || ('gc_' + (u.gc_id || ''));
           item.onclick = () => selectCustomGc(u);
-          item.onmouseenter = null;
+          item.onmouseenter = () => speculateChannelCard(gcConvId, item);
           item.onpointerdown = () => speculateChannelCard(gcConvId, item);
           item.ontouchstart = () => speculateChannelCard(gcConvId, item);
         } else {
           item.onclick = () => selectDM(u);
-          item.onmouseenter = null;
+          item.onmouseenter = () => speculateConversationCard(u, item);
           item.onpointerdown = () => speculateConversationCard(u, item);
           item.ontouchstart = () => speculateConversationCard(u, item);
         }
@@ -3429,56 +3506,34 @@
     // which is the desired "you missed this" behavior.
     const toastedMentionIds = new Set();
 
-    function applyNotificationsPayload(res, bellOnly = false) {
-      if (!res) return;
-      const list = res.notifications || [];
-      if (!bellOnly) {
-        list.forEach(function(n) {
-          if (toastedMentionIds.has(n.id)) return;
-          toastedMentionIds.add(n.id);
-          showNotifyToast(n);
-        });
-      }
-      const _gcPats = ['added to the group', 'removed from the group', 'disbanded by the admin', 'has been disbanded', 'admin of the group'];
-      list.forEach(function(n) {
-        if (_gcPats.some(p => (n.message || '').toLowerCase().includes(p))) {
-          n.is_gc_event = true;
-        }
-      });
-      bellNotifications = list.slice().reverse();
-      updateBellBadge();
-      renderBellList();
-    }
-
-    function fetchNotificationsHttpFallback(bellOnly = false) {
+    function catchUpMissedNotifications() {
       const xhr = new XMLHttpRequest();
       xhr.open('GET', 'fetch_notifications.php', true);
       xhr.onload = function() {
         if (this.status !== 200) return;
         try {
-          applyNotificationsPayload(JSON.parse(this.responseText), bellOnly);
+          const res = JSON.parse(this.responseText);
+          const list = res.notifications || [];
+          list.forEach(function(n) {
+            if (toastedMentionIds.has(n.id)) return;
+            toastedMentionIds.add(n.id);
+            showNotifyToast(n);
+          });
+          // Server response is the full, authoritative set of this user's
+          // currently-unseen mentions — replace the bell's cache with it
+          // (newest first for display) rather than merging.
+          const _gcPats = ['added to the group', 'removed from the group', 'disbanded by the admin', 'has been disbanded', 'admin of the group'];
+          list.forEach(function(n) {
+            if (_gcPats.some(p => (n.message || '').toLowerCase().includes(p))) {
+              n.is_gc_event = true;
+            }
+          });
+          bellNotifications = list.slice().reverse();
+          updateBellBadge();
+          renderBellList();
         } catch (e) { /* ignore malformed response */ }
       };
       xhr.send();
-    }
-
-    let _wsNotifDebounceTimer = null;
-    function catchUpMissedNotifications() {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        if (_wsNotifDebounceTimer) clearTimeout(_wsNotifDebounceTimer);
-        _wsNotifDebounceTimer = setTimeout(function() {
-          _wsNotifDebounceTimer = null;
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send(JSON.stringify({ type: 'fetch_notifications', bell_only: false }));
-              return;
-            } catch (e) {}
-          }
-          fetchNotificationsHttpFallback(false);
-        }, 120);
-        return;
-      }
-      fetchNotificationsHttpFallback(false);
     }
 
     // ── WS-independent notification poll ────────────────────────────────
@@ -3753,13 +3808,18 @@
     // "still unseen". Used on open so the list is correct even if another
     // tab/device already opened one of these mentions.
     function refreshBellNotifications() {
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', 'fetch_notifications.php', true);
+      xhr.onload = function() {
+        if (this.status !== 200) return;
         try {
-          ws.send(JSON.stringify({ type: 'fetch_notifications', bell_only: true }));
-          return;
-        } catch (e) {}
-      }
-      fetchNotificationsHttpFallback(true);
+          const res = JSON.parse(this.responseText);
+          bellNotifications = (res.notifications || []).slice().reverse();
+          updateBellBadge();
+          renderBellList();
+        } catch (e) { /* ignore malformed response */ }
+      };
+      xhr.send();
     }
 
     function openNotificationBellModal() {
@@ -6634,17 +6694,13 @@
       if (officeMembersPollTimer) clearInterval(officeMembersPollTimer);
       officeMembersPollTimer = setInterval(() => {
         const m = document.getElementById('officeMembersModal');
-        if (!m || !m.classList.contains('active')) {
+        if (m && m.classList.contains('active')) {
+          reloadOfficeMembersList(true);
+        } else {
           clearInterval(officeMembersPollTimer);
           officeMembersPollTimer = null;
-          return;
         }
-        // Only fallback-poll over HTTP when WebSocket is disconnected
-        const wsAlive = ws && ws.readyState === WebSocket.OPEN;
-        if (!wsAlive) {
-          reloadOfficeMembersList(true);
-        }
-      }, 6000);
+      }, 3000);
     }
     window.openOfficeMembersModal = openOfficeMembersModal;
 

@@ -4,13 +4,9 @@
 // =============================================================================
 require_once __DIR__ . '/bootstrap.php';
 
-$myAccountId = 0;
-$isInternalCall = Auth::isTrustedInternalCall($myAccountId);
-if (!$isInternalCall) {
-    session_start();
-    Auth::require();
-    session_write_close();
-}
+session_start();
+Auth::require();
+session_write_close();
 
 header('Content-Type: application/json');
 
@@ -170,19 +166,8 @@ if ($driveFiles !== null) {
     }
 }
 
-$uniqueDeleted = array_values(array_unique($deleted));
-$uniqueExpired = array_values(array_unique($expired));
-
 echo json_encode([
     'success' => true,
-    'deleted' => $uniqueDeleted,
-    'expired' => $uniqueExpired,
+    'deleted' => array_values(array_unique($deleted)),
+    'expired' => array_values(array_unique($expired)),
 ]);
-
-if (!$isInternalCall && !empty($uniqueDeleted)) {
-    WsPush::flushResponseThenRun(function () use ($uniqueDeleted) {
-        try {
-            WsPush::broadcast('media_deleted', ['deleted' => $uniqueDeleted]);
-        } catch (\Throwable $e) {}
-    });
-}

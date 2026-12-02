@@ -95,34 +95,32 @@ php artisan storage:link --force 2>/dev/null || true
 
 # ── Optimize / Clear Cache ───────────────────────────────────────────────────
 if [ "$APP_ENV" = "production" ]; then
-    echo "[4/5] Caching config, routes, and views for production..."
+    echo "[4/5] Caching config and routes for production..."
     php artisan config:cache
     php artisan route:cache
-    php artisan view:cache
 else
     echo "[4/5] Clearing stale caches for development..."
     php artisan optimize:clear
 fi
 
 # Artisan/migrate run as root and may create storage files the FPM pool cannot write.
-chmod -R 777 storage bootstrap/cache public/messify/uploads public/messify/storage
+chmod -R 775 storage bootstrap/cache public/messify/uploads public/messify/storage 2>/dev/null || chmod -R 777 storage bootstrap/cache public/messify/uploads public/messify/storage
 
-# Compiled Blade views: artisan (root) can leave root-owned files in VIEW_COMPILED_PATH.
-# chmod 777 is not enough — PHP-FPM (appuser) can overwrite them but utime() still
-# fails with "touch(): Utime failed: Operation not permitted".
-# Wipe compiled files so the first request recreates them owned by appuser.
+# Compiled Blade views: clear any root-owned stale files, hand ownership to appuser,
+# then pre-compile views as appuser in production so utime() succeeds.
 if [ -d "$VIEW_COMPILED_PATH" ]; then
     find "$VIEW_COMPILED_PATH" -type f -delete 2>/dev/null || true
 fi
 mkdir -p "$VIEW_COMPILED_PATH"
-chmod 777 "$VIEW_COMPILED_PATH" || true
 if [ -d storage/framework/views ]; then
     find storage/framework/views -type f -name '*.php' -delete 2>/dev/null || true
-    chmod -R 777 storage/framework/views || true
 fi
 if id appuser >/dev/null 2>&1; then
-    usermod -aG root appuser 2>/dev/null || true
     chown -R appuser:appuser "$VIEW_COMPILED_PATH" storage bootstrap/cache 2>/dev/null || true
+    if [ "$APP_ENV" = "production" ]; then
+        echo "  Pre-compiling Blade views as appuser..."
+        su -s /bin/bash appuser -c "php artisan view:cache" || true
+    fi
 fi
 if [ -S /var/run/docker.sock ]; then
     chmod 666 /var/run/docker.sock 2>/dev/null || true

@@ -34,6 +34,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
     /** @var bool Personal preference for DTS and RDP top navigation tabs */
     public bool $enableTopTabs = true;
 
+    /** @var bool Personal preference for responsive desktop viewport auto-scaling */
+    public bool $uiResponsiveScaling = true;
+
+    /** @var bool Whether responsive viewport auto-scaling is enabled system-wide by admin */
+    public bool $systemUiScalingEnabled = true;
+
     /** @var string Personal theme preference ('light' or 'dark') */
     public string $theme = 'light';
 
@@ -92,6 +98,8 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
             $this->urgentSoundTone = $user->urgentSoundTone();
             $this->enablePopoutNotifications = $user->popoutNotifications();
             $this->enableTopTabs = $user->enableTopTabs();
+            $this->uiResponsiveScaling = $user->uiResponsiveScaling();
+            $this->systemUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
             $this->theme = $user->theme();
             $this->modalCloseKey = $user->modalCloseKey();
             $this->sidebarToggleKey = $user->sidebarToggleKey();
@@ -254,6 +262,29 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
             $this->enableTopTabs = (bool) $setting->enable_top_tabs;
             $this->feedbackMessage = 'Preference updated: Top Navigation Tabs ' . ($this->enableTopTabs ? 'enabled' : 'disabled') . '.';
             $this->dispatch('rms-settings-changed', type: 'profile_preference', message: 'Admin, DTS, RDP & DCS Top Navigation Tabs preference updated.');
+        }
+    }
+
+    /**
+     * Toggles personal responsive desktop viewport auto-scaling preference.
+     * @return void
+     */
+    public function toggleUiResponsiveScaling(): void
+    {
+        $user = Auth::user();
+        if ($user) {
+            $setting = PersonalSetting::firstOrCreate(
+                ['user' => $user->id],
+                ['auto_open_chat' => true, 'notification_sound_alert' => true, 'enable_top_tabs' => true, 'ui_responsive_scaling' => true, 'theme' => 'light', 'modal_close_key' => 'Escape']
+            );
+            $setting->ui_responsive_scaling = !((bool)($setting->ui_responsive_scaling ?? true));
+            $setting->save();
+            $this->uiResponsiveScaling = (bool) $setting->ui_responsive_scaling;
+            $this->systemUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
+            $effective = ($this->systemUiScalingEnabled && $this->uiResponsiveScaling) ? 'true' : 'false';
+            $this->feedbackMessage = 'Preference updated: Responsive Viewport Auto-Scaling ' . ($this->uiResponsiveScaling ? 'enabled' : 'disabled') . '.';
+            $this->js("window.dispatchEvent(new CustomEvent('rms-viewport-scale-toggled', { detail: { enabled: {$effective} } }));");
+            $this->dispatch('rms-settings-changed', type: 'profile_preference', message: 'Responsive viewport auto-scaling preference updated.');
         }
     }
 
@@ -1191,6 +1222,31 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     <i class="fa-solid fa-circle-info" style="color: #2563eb; margin-top: 2px;"></i>
                     <span><strong>Clarification:</strong> Top Navigation Tabs are currently supported across <strong>Admin Console</strong>, <strong>Document Tracking System (DTS)</strong>, <strong>Records Disposition Program (RDP)</strong>, and <strong>Document Control System (DCS)</strong>.</span>
                 </div>
+            </div>
+
+            <!-- Responsive Viewport Auto-Scaling -->
+            <div class="settings-block-row">
+                <div class="settings-row-header">
+                    <span class="settings-info-title">
+                        <i class="fa-solid fa-up-right-and-down-left-from-center" style="color: #2563eb; margin-right: 8px; font-size: 14px;"></i>
+                        Responsive Viewport Auto-Scaling
+                    </span>
+                    <button type="button" wire:click="toggleUiResponsiveScaling" role="switch"
+                        @disabled(!$systemUiScalingEnabled)
+                        aria-checked="{{ ($systemUiScalingEnabled && $uiResponsiveScaling) ? 'true' : 'false' }}"
+                        style="position: relative; display: inline-flex; width: 48px; height: 26px; border: none; cursor: {{ $systemUiScalingEnabled ? 'pointer' : 'not-allowed' }}; opacity: {{ $systemUiScalingEnabled ? '1' : '0.55' }}; background-color: {{ ($systemUiScalingEnabled && $uiResponsiveScaling) ? '#2563eb' : '#cbd5e1' }}; transition: background-color 0.25s ease; border-radius: 26px; padding: 0; outline: none; flex-shrink: 0;">
+                        <span style="position: absolute; top: 3px; left: {{ ($systemUiScalingEnabled && $uiResponsiveScaling) ? '25px' : '3px' }}; width: 20px; height: 20px; background-color: #ffffff; border-radius: 50%; transition: left 0.25s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.2);"></span>
+                    </button>
+                </div>
+                <span class="settings-info-desc">
+                    Automatically adjusts desktop interface and font scaling on smaller laptop/desktop screens (e.g., 1366×768, 1440×900) to match the 1920×1080 layout. Turn off if you prefer larger native 100% text. Automatically disabled on phones, tablets, and print views.
+                </span>
+                @if(!$systemUiScalingEnabled)
+                    <div class="settings-clarification-badge">
+                        <i class="fa-solid fa-circle-info" style="color: #d97706; margin-top: 2px;"></i>
+                        <span><strong>System Policy:</strong> Responsive Viewport Auto-Scaling is currently disabled system-wide by the administrator in System Settings.</span>
+                    </div>
+                @endif
             </div>
 
             <!-- Theme Appearance (Light / Dark) -->

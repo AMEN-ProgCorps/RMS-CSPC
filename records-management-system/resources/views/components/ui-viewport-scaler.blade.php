@@ -1,5 +1,5 @@
 @php
-    $rmsUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
+    $rmsUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabledForUser(auth()->user());
 @endphp
 <style>
     @media print {

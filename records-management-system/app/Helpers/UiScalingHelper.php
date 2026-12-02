@@ -43,6 +43,24 @@ class UiScalingHelper
     }
 
     /**
+     * Whether responsive viewport auto-scaling is active for a specific user.
+     * Admin System Settings acts as the master switch; when enabled, each user
+     * can still disable it in their Personal Preferences (/profile/settings).
+     */
+    public static function isEnabledForUser(?\App\Models\User $user = null): bool
+    {
+        if (! self::isEnabled()) {
+            return false;
+        }
+
+        if ($user) {
+            return $user->uiResponsiveScaling();
+        }
+
+        return true;
+    }
+
+    /**
      * Clear the cached responsive scaling setting after an admin update.
      */
     public static function clearCache(): void

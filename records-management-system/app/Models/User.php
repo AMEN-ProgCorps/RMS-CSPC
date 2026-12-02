@@ -156,6 +156,12 @@ class User extends Authenticatable
         return $setting ? (bool)($setting->enable_top_tabs ?? true) : true;
     }
 
+    public function uiResponsiveScaling(): bool
+    {
+        $setting = $this->personalSetting;
+        return $setting ? (bool)($setting->ui_responsive_scaling ?? true) : true;
+    }
+
     public function theme(): string
     {
         $setting = $this->personalSetting;

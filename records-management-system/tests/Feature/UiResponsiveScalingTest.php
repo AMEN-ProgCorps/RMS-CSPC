@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Helpers\UiScalingHelper;
+use App\Models\PersonalSetting;
+use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
@@ -69,6 +71,39 @@ class UiResponsiveScalingTest extends TestCase
         UiScalingHelper::clearCache();
         $htmlDisabled = Blade::render('<x-ui-viewport-scaler />');
         $this->assertStringContainsString('var enabled = false;', $htmlDisabled);
+    }
+
+    public function test_user_can_disable_scaling_personally_and_admin_master_switch_overrides(): void
+    {
+        $user = User::first();
+        $this->assertNotNull($user, 'Expected at least one user in database');
+
+        // System enabled + user has no explicit opt-out -> enabled
+        DB::table($this->sysTable)->updateOrInsert(
+            ['key' => UiScalingHelper::SETTING_KEY],
+            ['value' => 'true']
+        );
+        UiScalingHelper::clearCache();
+
+        $setting = PersonalSetting::firstOrCreate(['user' => $user->id]);
+        $setting->ui_responsive_scaling = true;
+        $setting->save();
+        $this->assertTrue(UiScalingHelper::isEnabledForUser($user->fresh()));
+
+        // System enabled + user disables personally -> disabled for this user
+        $setting->ui_responsive_scaling = false;
+        $setting->save();
+        $this->assertFalse(UiScalingHelper::isEnabledForUser($user->fresh()));
+
+        // System disabled + user has it enabled -> still disabled (admin master switch wins)
+        $setting->ui_responsive_scaling = true;
+        $setting->save();
+        DB::table($this->sysTable)->updateOrInsert(
+            ['key' => UiScalingHelper::SETTING_KEY],
+            ['value' => 'false']
+        );
+        UiScalingHelper::clearCache();
+        $this->assertFalse(UiScalingHelper::isEnabledForUser($user->fresh()));
     }
 
     public function test_desktop_layouts_use_viewport_scaler_without_invalid_css_zoom(): void

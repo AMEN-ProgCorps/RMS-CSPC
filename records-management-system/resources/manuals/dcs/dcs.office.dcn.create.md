@@ -15,7 +15,6 @@ Create form CSPC-F-DCC-01 to revise an existing controlled document.
 - Date: Form date.
 - Reviewers: Add or remove reviewers (up to 9). Tab in an empty name can reuse your last DCN reviewers.
 - Approvals: Position and name rows (also up to 9). Tab in an empty Position can reuse your last DCN approvals.
-- Document link for review (optional): Share a Google Docs / Drive URL if you want Records to review and comment on the main document before registration.
 
 ## Save options
 - Confirm checkbox: I am confirming all the inputted data are correct.

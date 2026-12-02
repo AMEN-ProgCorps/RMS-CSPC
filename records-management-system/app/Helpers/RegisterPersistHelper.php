@@ -1720,14 +1720,12 @@ class RegisterPersistHelper
             ]);
         }
 
-        $recurSourceRequestId = 0;
         if ($mode === 'recurring') {
             $picked = self::findLatestMasterlistForRecur($request);
             if ($picked === null) {
                 return back()->withInput()
                     ->with('error', 'This document is not in the system. Recur can only continue a document that is already registered.');
             }
-            $recurSourceRequestId = (int) ($picked->request_id ?? 0);
             $typedNo = trim((string) $request->input('masterlistDocNo', ''));
             $pickedNo = trim((string) ($picked->doc_no ?? ''));
             $recurMerge = [
@@ -1870,38 +1868,6 @@ class RegisterPersistHelper
         }
         if ($mode === 'recurring') {
             $allowsRevision = true;
-        }
-
-        if ($mode === 'recurring' && $isSyllabi && ! $saveAsDraft && $recurSourceRequestId > 0) {
-            $recurSyl = RegisterQueryHelper::recurringSyllabiContextForRequest($recurSourceRequestId);
-            if ($recurSyl !== null) {
-                if (! empty($recurSyl['missing_next_school_year_message'])) {
-                    return back()->withInput()->with('error', (string) $recurSyl['missing_next_school_year_message']);
-                }
-                $expectedCollegeId = (int) ($recurSyl['college_id'] ?? 0);
-                $expectedCourseType = trim((string) ($recurSyl['course_type'] ?? ''));
-                $expectedSemesterId = (int) ($recurSyl['semester_id'] ?? 0);
-                $expectedNextSyId = (int) ($recurSyl['next_school_year_id'] ?? 0);
-
-                if ($expectedCollegeId > 0 && (int) $request->input('college_id', 0) !== $expectedCollegeId) {
-                    $cName = (string) ($recurSyl['college_name'] ?: 'the previously registered college');
-
-                    return back()->withInput()->with('error', "Recurring Syllabi / TOS must use the same college ({$cName}).");
-                }
-                if ($expectedCourseType !== '' && trim((string) $request->input('course_type', '')) !== $expectedCourseType) {
-                    return back()->withInput()->with('error', "Recurring Syllabi / TOS must use the same course type ({$expectedCourseType}).");
-                }
-                if ($expectedSemesterId > 0 && (int) $request->input('semester_id', 0) !== $expectedSemesterId) {
-                    $sName = (string) ($recurSyl['semester_name'] ?: 'the previously registered semester');
-
-                    return back()->withInput()->with('error', "Recurring Syllabi / TOS must use the same semester ({$sName}).");
-                }
-                if ($expectedNextSyId > 0 && (int) $request->input('school_year_id', 0) !== $expectedNextSyId) {
-                    $nextLabel = (string) ($recurSyl['next_school_year'] ?: $recurSyl['expected_next_school_year'] ?: 'the next school year');
-
-                    return back()->withInput()->with('error', "Recurring Syllabi / TOS must advance to the next school year (S/Y {$nextLabel}).");
-                }
-            }
         }
 
         if ($redirect = self::rejectDuplicateSyllabiContext($request)) {

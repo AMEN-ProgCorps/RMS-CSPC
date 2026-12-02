@@ -1,9 +1,9 @@
 # Backup & Recovery
-Automated database backups, manual dumps, **DCS files `.zip` backups**, and restoration.
+Automated database backups, manual dumps, and restoration.
 
 ## How to use
-- Create or download database backups and **DCS files `.zip` archives** before risky changes.
-- Verify the last successful backup and test restore procedures in a safe window.
+- Verify last successful backup before risky changes.
+- Test restore procedures in a safe window.
 
 > [!NOTE]
 > Access requires the matching account permissions.

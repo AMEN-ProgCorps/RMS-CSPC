@@ -1571,7 +1571,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             border: 1px solid #cbd5e1;
             border-top: none;
             border-radius: 0 0 10px 10px;
-            padding: 8px 16px;
+            padding: 9px 16px;
             font-size: 12px;
             color: #475569;
             overflow-x: auto;
@@ -1613,9 +1613,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         [data-theme="dark"] .miller-path-bar {
             background: #0f172a;
             border-color: #334155;
-            color: #94a3b8;
-        }
-        [data-theme="dark"] .miller-path-tag {
             color: #f1f5f9;
         }
         [data-theme="dark"] .m-col-search {

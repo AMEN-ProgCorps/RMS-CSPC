@@ -9,7 +9,7 @@ Find registered (and draft) documents to edit, view history, or move to Recycle 
 
 ## Delete
 - Requires a reason (≥5 characters)
-- Button label: **Move to Recycle Bin** (deleted documents appear in Admin Console → Recycle Bin for HEAD review/restore)
+- Button label: **Move to Recycle Bin** (HEAD review messaging)
 
 > [!NOTE]
 > This list does not edit fields inline—use **Edit** to open the registration form.

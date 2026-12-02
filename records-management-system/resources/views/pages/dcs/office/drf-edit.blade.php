@@ -224,7 +224,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     ->where('id', $drf->course_id)
                                     ->value('course_type') ?? '');
                             }
-                            $savedBatchIds = \App\Helpers\OfficeIntakeHelper::drfBatchCourseIds((int) ($drf->id ?? 0), $drf);
+                            $savedBatchIds = \App\Helpers\OfficeIntakeHelper::drfBatchCourseIds((int) ($drf->id ?? 0));
                             $editSyllabiMode = old('syllabiMode', count($savedBatchIds) > 1 ? 'batch' : 'single');
                             $editCourseIds = old('courseIds', $savedBatchIds);
                         @endphp

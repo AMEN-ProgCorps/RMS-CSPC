@@ -4,45 +4,47 @@
   DEBUG: OfficeIntakeHelper + office-intake.js / office-intake.css
 --}}
 {{--
-DCS file: Polls dcs.api.office-intake.print-ready and unlocks Print and/or Edit in real time.
+DCS file: Polls dcs.api.office-intake.print-ready and replaces the locked Print control.
 Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist.
 --}}
-@php
-    $watchPrint = ! ($canPrint ?? false);
-    $watchEdit = ! ($canEdit ?? false) && ! ($isRegistered ?? false) && ! ($isIntakeReviewer ?? false);
-@endphp
-@if($watchPrint || $watchEdit)
+@if(! ($canPrint ?? false))
 <script>
 (function () {
     var timer = null;
     var activeMs = 1500;
     var hiddenMs = 15000;
 
-    function printControl() {
+    /**
+     * Controls action.
+     */
+    function control() {
         return document.getElementById('ofiPrintControl');
     }
-    function actionsContainer() {
-        return document.getElementById('ofiShowActions');
-    }
-    function isPrintLocked() {
-        var node = printControl();
-        return !!(node && node.getAttribute('data-locked') === '1');
-    }
-    function isEditLocked() {
-        var box = actionsContainer();
-        return !!(box && box.getAttribute('data-edit-locked') === '1');
-    }
+    /**
+     * Clears and resets timer.
+     */
     function clearTimer() {
         if (timer) {
             clearInterval(timer);
             timer = null;
         }
     }
+    /**
+     * Schedules action.
+     *
+     * @param {*} ms
+     */
     function schedule(ms) {
         clearTimer();
         timer = setInterval(tick, ms);
     }
-    function unlockPrint(node) {
+    /**
+     * Unlocks action.
+     *
+     * @param {*} node
+     */
+    function unlock(node) {
+        clearTimer();
         var printUrl = node.getAttribute('data-print-url');
         if (!printUrl) return;
         var link = document.createElement('a');
@@ -54,56 +56,18 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
         var hint = document.getElementById('ofiPrintHint');
         if (hint) hint.remove();
     }
-    function unlockEdit(box, reasonInfo) {
-        box.setAttribute('data-edit-locked', '0');
-        var editUrl = box.getAttribute('data-edit-url');
-        if (editUrl && !document.getElementById('ofiEditControl')) {
-            var link = document.createElement('a');
-            link.id = 'ofiEditControl';
-            link.href = editUrl;
-            link.className = 'reg-btn reg-btn-save';
-            link.innerHTML = '<i class="fa-solid fa-pen"></i> Edit form';
-            box.insertBefore(link, box.firstChild);
-        }
-        var banner = document.getElementById('ofiLockBanner');
-        if (banner && !banner.classList.contains('is-registered')) {
-            banner.classList.add('is-edit');
-            banner.innerHTML = ''
-                + '<i class="fa-solid fa-unlock" aria-hidden="true"></i>'
-                + '<div class="ofi-lock-banner-body">'
-                + '<strong>Editing enabled</strong>'
-                + '<span>RFIU enabled editing so you can correct and resubmit this form.</span>'
-                + '</div>';
-        }
-        if (reasonInfo && reasonInfo.html && !document.querySelector('.ofi-correction-alert')) {
-            var alertEl = document.createElement('div');
-            alertEl.className = 'ofi-alert err ofi-correction-alert';
-            alertEl.setAttribute('role', 'status');
-            alertEl.innerHTML = ''
-                + '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'
-                + '<div class="ofi-alert-body">'
-                + '<strong>RFIU asked for corrections</strong>'
-                + '<span>' + reasonInfo.html + '</span>'
-                + '</div>';
-            var anchor = document.getElementById('ofiPrintHint') || banner;
-            if (anchor && anchor.parentNode) {
-                anchor.parentNode.insertBefore(alertEl, anchor);
-            }
-        }
-    }
+    /**
+     * Ticks action.
+     */
     async function tick() {
         if (typeof document !== 'undefined' && document.hidden) return;
-        var needPrint = isPrintLocked();
-        var needEdit = isEditLocked();
-        if (!needPrint && !needEdit) {
+        var node = control();
+        if (!node || node.getAttribute('data-locked') !== '1') {
             clearTimer();
             return;
         }
-        var pNode = printControl();
-        var aBox = actionsContainer();
-        var statusUrl = (aBox && aBox.getAttribute('data-status-url')) || (pNode && pNode.getAttribute('data-status-url'));
-        var intakeId = String((aBox && aBox.getAttribute('data-intake-id')) || (pNode && pNode.getAttribute('data-intake-id')) || '');
-        if (!statusUrl || !intakeId) return;
+        var statusUrl = node.getAttribute('data-status-url');
+        if (!statusUrl) return;
         try {
             var sep = statusUrl.indexOf('?') === -1 ? '?' : '&';
             var res = await fetch(statusUrl + sep + '_t=' + Date.now(), {
@@ -114,26 +78,11 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
             if (!res.ok) return;
             var data = await res.json();
             var ready = data && Array.isArray(data.ready) ? data.ready.map(String) : [];
-            var editReady = data && Array.isArray(data.edit_ready) ? data.edit_ready.map(String) : [];
-            var editReasons = (data && data.edit_reasons && typeof data.edit_reasons === 'object') ? data.edit_reasons : {};
-
-            if (needPrint && pNode && ready.indexOf(intakeId) !== -1) {
-                unlockPrint(pNode);
-            }
-            if (needEdit && aBox && editReady.indexOf(intakeId) !== -1) {
-                unlockEdit(aBox, editReasons[intakeId] || null);
-            }
-            if (!isPrintLocked() && !isEditLocked()) {
-                clearTimer();
-            }
+            if (ready.indexOf(String(node.getAttribute('data-intake-id'))) !== -1) unlock(node);
         } catch (e) {}
     }
 
     document.addEventListener('visibilitychange', function () {
-        if (!isPrintLocked() && !isEditLocked()) {
-            clearTimer();
-            return;
-        }
         if (document.hidden) {
             schedule(hiddenMs);
             return;

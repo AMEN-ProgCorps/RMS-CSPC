@@ -1089,44 +1089,6 @@ tr.st-course-data.is-selected td {
     width: min(920px, 96vw);
 }
 
-.modal.modal--courses-bulk,
-.modal.modal--courses-copy {
-    max-height: min(90vh, 100dvh - 32px);
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-}
-
-.modal.modal--courses-bulk > .st-modal,
-.modal.modal--courses-copy > .st-modal {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden;
-}
-
-.modal.modal--courses-bulk .st-bulk-table-wrap {
-    flex: 1 1 auto;
-    min-height: 160px;
-    max-height: none;
-    overflow: auto;
-}
-
-.modal.modal--courses-copy .st-copy-preview-box {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 180px;
-    overflow: hidden;
-}
-
-.modal.modal--courses-copy .st-copy-preview-scroll {
-    flex: 1 1 auto;
-    min-height: 140px;
-    overflow-y: auto;
-}
-
 .st-doc-type-sub-rows .st-doc-type-sub-row,
 .st-doc-type-sub-rows .st-doc-type-sub-head {
     grid-template-columns: minmax(0, 1fr) 36px;

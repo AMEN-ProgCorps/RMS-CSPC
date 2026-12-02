@@ -3642,10 +3642,15 @@
 }
 
 [data-theme="dark"] .rc-subtitle,
+[data-theme="dark"] .rc-breadcrumb,
 [data-theme="dark"] .rc-office-selected-label,
 [data-theme="dark"] .rc-dropdown-empty,
 [data-theme="dark"] .rc-panel-sub {
     color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .rc-breadcrumb span {
+    color: #cbd5e1 !important;
 }
 
 [data-theme="dark"] .rc-count-badge {

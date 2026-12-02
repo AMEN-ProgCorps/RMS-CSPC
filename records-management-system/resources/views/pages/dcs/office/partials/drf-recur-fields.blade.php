@@ -57,15 +57,10 @@ document number + current title + originator. Only the latest revision can be re
             </p>
         </div>
         <div id="drfDocNoSuggestions" class="ofi-suggest" hidden></div>
-        <div id="drfSelectedDocument" class="ofi-dcn-selected ofi-recur-selected-card" @if(! $confirmed) hidden @endif>
-            <div class="ofi-dcn-selected-head ofi-recur-selected-head">
-                <div class="ofi-recur-selected-badge">
-                    <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                    <span>Selected document</span>
-                </div>
-                <button type="button" class="ofi-dcn-reselect" id="drfDocNoReselect">
-                    <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Select a different document
-                </button>
+        <div id="drfSelectedDocument" class="ofi-dcn-selected" @if(! $confirmed) hidden @endif>
+            <div class="ofi-dcn-selected-head">
+                <span>Selected document</span>
+                <button type="button" class="ofi-dcn-reselect" id="drfDocNoReselect">Select a different document</button>
             </div>
             <div id="drfSelectedDuplicate" class="ofi-alert err ofi-recur-blocked" hidden>
                 <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
@@ -75,24 +70,24 @@ document number + current title + originator. Only the latest revision can be re
                     <a id="drfSelectedDuplicateLink" class="ofi-recur-blocked-link" hidden href="#">Open Recurring DRF</a>
                 </div>
             </div>
-            <div class="ofi-recur-selected-title-row">
-                <span class="ofi-recur-meta-label">Document title</span>
-                <div id="drfSelectedTitle" class="ofi-recur-selected-title">{{ $finderTitle !== '' ? $finderTitle : '—' }}</div>
-            </div>
-            <dl class="ofi-dcn-selected-meta ofi-recur-selected-grid">
-                <div class="ofi-recur-meta-cell">
+            <dl class="ofi-dcn-selected-meta">
+                <div>
                     <dt>Document no.</dt>
                     <dd id="drfSelectedNo">{{ $storedNo !== '' ? $storedNo : $finderNo }}</dd>
                 </div>
-                <div class="ofi-recur-meta-cell">
-                    <dt>Originator</dt>
-                    <dd id="drfSelectedOriginator">{{ $finderOriginator !== '' ? $finderOriginator : '—' }}</dd>
+                <div>
+                    <dt>Title</dt>
+                    <dd id="drfSelectedTitle">{{ $finderTitle }}</dd>
                 </div>
-                <div class="ofi-recur-meta-cell">
+                <div>
+                    <dt>Originator</dt>
+                    <dd id="drfSelectedOriginator">{{ $finderOriginator }}</dd>
+                </div>
+                <div>
                     <dt>Type</dt>
                     <dd id="drfSelectedType">{{ $docType !== '' ? $docType : '—' }}</dd>
                 </div>
-                <div class="ofi-recur-meta-cell">
+                <div>
                     <dt>Revision</dt>
                     <dd id="drfSelectedRev">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev '.$reviseNo : 'Latest' }}</dd>
                 </div>

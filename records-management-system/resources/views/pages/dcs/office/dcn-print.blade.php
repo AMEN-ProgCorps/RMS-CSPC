@@ -285,30 +285,16 @@ DCS file: CSPC-F-DCC-01 print. Originator stays on the single signature line, co
             text-decoration: none;
         }
         .r1-title-hang .r1-title-val {
-            display: inline-block;
-            flex: 0 1 auto;
-            min-width: 3.1in;
-            max-width: 100%;
-            min-height: 0.16in;
+            flex: 1 1 auto;
+            min-width: 0;
             font-weight: 400;
             font-size: 10pt;
             line-height: 1.15;
-            padding: 0 2px 1px;
-            text-decoration: none;
-            border-bottom: 1px solid #000;
-        }
-        /* Multi-line long Title: extend across full box width and underline every wrapped line */
-        .r1-title-hang .r1-title-val.is-multiline {
-            display: block;
-            flex: 1 1 auto;
-            min-width: 0;
-            padding: 0 2px;
-            border-bottom: none;
             text-decoration: underline;
             text-underline-offset: 2px;
             text-decoration-thickness: 1px;
         }
-        /* Empty Title: medium official write-in rule */
+        /* Empty Title: full write-in rule (official blank form) */
         .r1-title-hang .r1-title-val.is-blank {
             min-height: 0.16in;
             text-decoration: none;
@@ -996,20 +982,9 @@ function ofiPrintClean() {
                     <div class="r1-title-area" @if($docTitleStyle !== '') style="{{ $docTitleStyle }}" @endif>
                         <div class="r1-title-hang">
                             <span class="lbl-10">{{ $lblDocTitle }}</span>
-                            <span class="r1-title-val{{ trim((string) $docTitle) === '' ? ' is-blank' : (mb_strlen(trim((string) $docTitle)) > 68 ? ' is-multiline' : '') }}" id="dcnPrintTitleVal">{{ trim((string) $docTitle) !== '' ? $docTitle : '' }}</span>
+                            <span class="r1-title-val{{ trim((string) $docTitle) === '' ? ' is-blank' : '' }}">{{ trim((string) $docTitle) !== '' ? $docTitle : '' }}</span>
                         </div>
                     </div>
-                    <script>
-                        (function () {
-                            var el = document.getElementById('dcnPrintTitleVal');
-                            if (!el || el.classList.contains('is-blank') || el.classList.contains('is-multiline')) return;
-                            var cs = window.getComputedStyle(el);
-                            var lh = parseFloat(cs.lineHeight) || 16;
-                            if (el.getBoundingClientRect().height > lh * 1.5) {
-                                el.classList.add('is-multiline');
-                            }
-                        })();
-                    </script>
                 </div>
             </td>
         </tr>

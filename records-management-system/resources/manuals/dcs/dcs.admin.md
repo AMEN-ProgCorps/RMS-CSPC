@@ -17,12 +17,11 @@ Admin / full DCS home for registrations, inventory lookups, office request atten
 - **Register Revised Document**
 - **Update Document**
 
-## Needs attention & Distribution / Retrieval
+## Needs attention
 - Pending office **DRF / DCN** items → **Open Request queue**.
-- **Distribution & Retrieval** widget — review documents with pending office receipts or old-copy retrievals; open a revision to **Mark Distributed** or **Mark Retrieved** (single or batch) with an action date.
 
-## Today & floating calendar
-- Peek at today’s events or open the floating calendar panel to browse the month.
+## Today & calendar
+- Peek at today’s events; open the calendar panel to browse the month.
 - **+ Add Event** and category edits require the **Settings** module.
 - **Continue draft** cards resume unfinished registrations.
 

@@ -58,16 +58,6 @@ All course types require college + program (catalog is per program).
         @endif
         <input type="hidden" id="ofiDrfSyllabiMode" name="syllabiMode" value="{{ $sylOldMode }}" @disabled(! $sylVisible)>
     </div>
-    <p id="ofiDrfRecurSyllabiHint" class="ofi-hint" hidden style="margin:0 0 10px;"></p>
-    <div id="ofiDrfNewSylGuard" class="ofi-alert err" hidden style="margin:0 0 12px;align-items:flex-start;justify-content:space-between;gap:12px;">
-        <div>
-            <strong id="ofiDrfNewSylGuardTitle">Use Recurring DRF instead</strong>
-            <p id="ofiDrfNewSylGuardText" style="margin:4px 0 0;"></p>
-        </div>
-        <a id="ofiDrfNewSylGuardLink" href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], false) }}" class="reg-btn reg-btn-save" style="white-space:nowrap;flex-shrink:0;">
-            <i class="fa-solid fa-rotate" aria-hidden="true"></i> Switch to Recurring DRF
-        </a>
-    </div>
 
     <div class="reg-grid-3 ofi-syllabi-grid">
         <div class="reg-field" style="margin:0;">

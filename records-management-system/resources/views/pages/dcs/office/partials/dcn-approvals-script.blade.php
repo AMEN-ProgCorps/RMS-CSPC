@@ -34,7 +34,8 @@ DCS file: Adds and removes approver rows on the office DCN.
             const remove = row.querySelector('[data-approval-remove]');
             if (remove) remove.hidden = items.length < 2;
             const inputs = Array.from(row.querySelectorAll('input[name="approvalPosition[]"], input[name="approvalName[]"]'));
-            const required = true;
+            const anyFilled = inputs.some(function (input) { return input.value.trim() !== ''; });
+            const required = i > 0 || anyFilled;
             inputs.forEach(function (input) {
                 input.required = required;
             });

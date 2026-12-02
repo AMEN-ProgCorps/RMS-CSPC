@@ -1034,15 +1034,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     @if($screen === 'work')
         <section class="rc-meta-bar">
             <label>
-                <span class="rc-meta-label">Visit date</span>
+                Visit date
                 <input type="date" wire:model="checkDate" @disabled($locked)>
             </label>
             <label>
-                <span class="rc-meta-label">Conducted by</span>
+                Conducted by
                 <input type="text" wire:model.blur="conductedBy" placeholder="Who conducted" @disabled($locked)>
             </label>
             <label>
-                <span class="rc-meta-label">Tested by <span class="rc-required" title="Required">*</span></span>
+                Tested by <span class="rc-required" title="Required">*</span>
                 <input type="text" wire:model.blur="testedBy" placeholder="Office counterpart" required @disabled($locked)>
             </label>
             <div class="rc-meta-actions">

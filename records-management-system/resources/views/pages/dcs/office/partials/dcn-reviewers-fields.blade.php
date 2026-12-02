@@ -14,10 +14,6 @@ DCS file: Repeatable reviewer name rows on the office DCN.
     $prevReviewerPlaceholder = trim((string) ($prevReviewerPlaceholder ?? ''));
 @endphp
 <div class="ofi-reviewers" id="ofiReviewers" data-max="9">
-    <div class="ofi-approvals-head">
-        <label class="ofi-dcn-section-label">Reviewed by <span class="ofi-req">*</span></label>
-        <p class="ofi-approvals-hint">At least one reviewer is required. Date stays blank for wet-ink on the printed form.</p>
-    </div>
     <div class="ofi-reviewers-list" id="ofiReviewersList">
         @foreach($reviewerRows as $i => $rev)
             <div class="ofi-reviewer-card" data-reviewer-row>
@@ -28,9 +24,9 @@ DCS file: Repeatable reviewer name rows on the office DCN.
                     </button>
                 </div>
                 <div class="reg-field">
-                    <label>Name <span class="ofi-req">*</span></label>
+                    <label>Name @if($i === 0)<span class="ofi-req">*</span>@endif</label>
                     <input type="text" name="reviewedByName[]" value="{{ $rev['name'] ?? '' }}"
-                        required
+                        @if($i === 0) required @endif
                         maxlength="255"
                         placeholder="{{ ($i === 0 && $prevReviewerPlaceholder !== '') ? $prevReviewerPlaceholder : 'Reviewer name' }}"
                         autocomplete="name">

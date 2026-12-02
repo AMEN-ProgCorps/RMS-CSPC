@@ -1,19 +1,15 @@
-# Register Document
-Encode a new, revised, or recurring controlled document into the DCS masterlist (RFIU / Document Controllers).
+# Register Masterlist
 
-## Top of form
-- **Version Type**, **Document Type**, **Sub-Type** (when the type has children)
-- Dynamic **checklist** checkboxes from the catalog for that type
+> Purpose: Institutional controlled documents register and upload
 
-## Key sections
-- **Document to be Superseded** / **Document Change Notice** (for revisions)
-- **Syllabi** wizard (including shared GE syllabi and Batch syllabi/TOS intake handoffs)
-- **Document Request Form** (single or batch intake context), **Approval**, **Masterlist Registration**, **Document Retrieval**, and **Document Distribution**
+## Step 1: Getting Started
+- **Review Guidelines**: Read through the required parameters before proceeding.
+- **Verify Data**: Ensure all mandatory fields and attachments are verified.
 
-## Footer actions
-- **Save Draft** to resume later under **Draft Documents**
-- **Save and Appraise** to confirm registration and continue to **RDP Inventory & Appraisal**
-- **Generate** for the distribution template after saving
+## Step 2: Processing & Actions
+- **Select Action**: Choose the corresponding action from the available controls.
+- **Confirm Submit**: Review entered details and click submit to proceed.
 
-> [!NOTE]
-> Use **Request Queue** → **Proceed to Registration** when registering an office DRF or DCN so intake context stays linked.
+> [!TIP] Use keyboard shortcuts for rapid navigation.
+
+> [!NOTE] All transitions are recorded in the central audit history.

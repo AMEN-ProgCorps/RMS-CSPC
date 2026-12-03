@@ -25,6 +25,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
     public string $cf_search = '';
 
     public array $offices = [];
+    public array $officeClusters = [];
     public array $flows = [];
 
     // Flow Diagram modal states
@@ -270,6 +271,39 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
             ->get()
             ->map(fn($o) => (array)$o)
             ->toArray();
+
+        $clusterTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_cluster')
+            ? 'sys_cluster'
+            : (\Illuminate\Support\Facades\Schema::hasTable('cluster') ? 'cluster' : null);
+
+        if ($clusterTbl) {
+            $officesByCluster = [];
+            foreach ($this->offices as $off) {
+                $cc = trim((string) ($off['cluster'] ?? ''));
+                if ($cc !== '') {
+                    $officesByCluster[$cc][] = [
+                        'office_code' => $off['office_code'],
+                        'office_name' => $off['office_name'],
+                    ];
+                }
+            }
+
+            $this->officeClusters = DB::table($clusterTbl)
+                ->where('is_active', true)
+                ->orderBy('cluster_name')
+                ->get()
+                ->map(function ($c) use ($officesByCluster) {
+                    $code = (string) ($c->cluster_code ?? '');
+                    return [
+                        'cluster_code' => $code,
+                        'cluster_name' => (string) ($c->cluster_name ?? $code),
+                        'offices'      => $officesByCluster[$code] ?? [],
+                    ];
+                })
+                ->filter(fn($c) => count($c['offices']) > 0)
+                ->values()
+                ->toArray();
+        }
 
         $userOfficeId = auth()->user()?->details?->office_id;
         $this->flows = DB::table('dts_transaction_flow')
@@ -590,6 +624,48 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
             $this->insert_office_code = '';
             $this->insert_office_search = '';
         }
+    }
+
+    /**
+     * Appends a selected office to the flow from the top Add bar.
+     */
+    public function addOfficeToFlow(): void
+    {
+        if (empty($this->insert_office_code) && !empty($this->insert_office_search)) {
+            $search = trim($this->insert_office_search);
+            $matched = collect($this->offices)->first(function ($off) use ($search) {
+                return strcasecmp($off['office_code'], $search) === 0
+                    || strcasecmp($off['office_name'], $search) === 0
+                    || strcasecmp($off['office_name'] . ' (' . $off['office_code'] . ')', $search) === 0;
+            });
+            if ($matched) {
+                $this->insert_office_code = $matched['office_code'];
+            }
+        }
+
+        if (!empty($this->insert_office_code)) {
+            $this->flow_offices[] = $this->insert_office_code;
+            $this->flow_offices = array_values($this->flow_offices);
+            $this->insert_office_code = '';
+            $this->insert_office_search = '';
+            $this->selected_gap_index = null;
+        }
+    }
+
+    /**
+     * Reorders an office node in the flow via drag-and-drop.
+     */
+    public function reorderFlowOffice(int $fromIndex, int $toIndex): void
+    {
+        $count = count($this->flow_offices);
+        if ($fromIndex < 0 || $fromIndex >= $count || $toIndex < 0 || $toIndex >= $count || $fromIndex === $toIndex) {
+            return;
+        }
+
+        $moved = array_splice($this->flow_offices, $fromIndex, 1);
+        array_splice($this->flow_offices, $toIndex, 0, $moved);
+        $this->flow_offices = array_values($this->flow_offices);
+        $this->selected_gap_index = null;
     }
 
     /**
@@ -1472,257 +1548,1192 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                     </div>
                 @endif
 
-                <!-- Unit/College field -->
-                @if(auth()->user()?->permissions?->is_sadm)
-                <div class="form-row">
-                    <div class="form-col medium-input">
-                        <label class="input-label">Originating Unit/College</label>
-                        <select wire:model="unit_college" class="select-input">
-                            <option value="">Select Unit/College</option>
-                            @foreach($offices as $office)
-                                <option value="{{ $office['office_code'] }}">{{ $office['office_name'] }} ({{ $office['office_code'] }})</option>
-                            @endforeach
-                        </select>
-                        @error('unit_college')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                    </div>
-                </div>
-                @endif
-
-                <!-- Name of Requestor field -->
-                <div class="form-row">
-                    <div class="form-col small-input" style="position: relative;">
-                        @php
-                            $userOfficeCodeForReq = $this->unit_college ?: (auth()->user()?->details?->office?->office_code);
-                            $isSuperAdminForReq = auth()->user()?->permissions?->is_sadm ?? false;
-                            $selectedReqRec = (!empty($requestor_name) && !empty($unit_college))
-                                ? \DB::table('dts_requestor_history')->where('office', $unit_college)->where('requestor_name', $requestor_name)->first()
-                                : null;
-                            $canEditSelectedReq = $selectedReqRec && ($isSuperAdminForReq || $selectedReqRec->office === $userOfficeCodeForReq);
-                        @endphp
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <label class="input-label" style="margin: 0;">Name of Requestor</label>
-                            @if($canEditSelectedReq)
-                                <button type="button" wire:click="startEditRequestor({{ $selectedReqRec->id }})" style="background: none; border: none; font-size: 11.5px; color: #0284c7; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0; display: inline-flex; align-items: center; gap: 3px;">
-                                    <i class="fa-solid fa-pen-to-square"></i> Edit Selected Requestor
-                                </button>
-                            @endif
-                        </div>
-                        <div style="position: relative;" wire:click.outside="$set('showRequestorDropdown', false)">
-                            <input type="text" wire:model.live="requestor_name" wire:focus="$set('showRequestorDropdown', true)" class="text-input" placeholder="Type or select Requestor Name" autocomplete="off" style="padding-right: 32px;">
-                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #94a3b8; font-size: 10px;">▼</span>
-                            @if($showRequestorDropdown)
-                                <div class="dts-custom-dropdown">
-                                    @php
-                                        $targetOffice = $unit_college;
-                                        $existingRequestors = \DB::table('dts_requestor_history')
-                                            ->where('office', $targetOffice)
-                                            ->where('is_active', true)
-                                            ->when(!empty($requestor_name), function($q) use ($requestor_name) {
-                                                $q->where('requestor_name', 'like', '%' . $requestor_name . '%');
-                                            })
-                                            ->orderBy('requestor_name')
-                                            ->get();
-                                    @endphp
-                                    @forelse($existingRequestors as $req)
-                                        @php
-                                            $canEditReqThis = $isSuperAdminForReq || ($req->office === $userOfficeCodeForReq);
-                                        @endphp
-                                        <div class="dts-dropdown-item" wire:click="selectRequestor('{{ addslashes($req->requestor_name) }}', '{{ addslashes($req->requestor_position) }}')">
-                                            <div>
-                                                <div style="font-weight: 600;">{{ $req->requestor_name }}</div>
-                                                @if(!empty($req->requestor_position))
-                                                    <div style="font-size: 11px; color: #64748b;">{{ $req->requestor_position }}</div>
-                                                @endif
-                                            </div>
-                                            @if($canEditReqThis)
-                                                <button type="button" wire:click.stop="startEditRequestor({{ $req->id }})" title="Edit requestor details" style="background: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; flex-shrink: 0;" onmouseover="this.style.backgroundColor='#0284c7'; this.style.color='#ffffff';" onmouseout="this.style.backgroundColor='#e0f2fe'; this.style.color='#0284c7';">
-                                                    <i class="fa-solid fa-pen-to-square"></i> Edit
-                                                </button>
-                                            @endif
-                                        </div>
-                                    @empty
-                                        <div class="dts-dropdown-empty" style="font-style: italic;">
-                                            No existing requestor found. Typing a new requestor...
-                                        </div>
-                                    @endforelse
-                                </div>
-                            @endif
-                        </div>
-                        @error('requestor_name')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                    </div>
-                </div>
-
-                <!-- Requestor Job Position field -->
-                <div class="form-row">
-                    <div class="form-col small-input">
-                        <label class="input-label">Requestor Job Position <span style="font-size: 11px; color: #94a3b8; font-weight: normal;">(Optional)</span></label>
-                        <input type="text" wire:model="requestor_position" class="text-input" placeholder="e.g. Dean, Faculty, Staff">
-                        @error('requestor_position')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                    </div>
-                </div>
-                <!-- Subject field with label and textarea -->
-                <div class="form-row">
-                    <div class="form-col subject-wrapper">
-                        <label class="input-label">Subject:</label>
-                        <textarea wire:model="subject" class="textarea-input subject-area" placeholder="Enter subject..." rows="4" maxlength="500"></textarea>
-                        @error('subject')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                    </div>
-                </div>
-
-                <!-- Type of Document field -->
-                <div class="form-row">
-                    <div class="form-col small-input" style="position: relative; max-width: 540px;">
-                        <label class="input-label">Type of Document</label>
-                        <div style="display: flex; gap: 8px; align-items: center;">
-                        <div style="position: relative; flex: 1;" wire:click.outside="$set('showDocTypeDropdown', false)">
-                            <input type="text" wire:model.live="type_of_document" wire:focus="$set('showDocTypeDropdown', true)" class="text-input" placeholder="Type of Document" autocomplete="off" style="padding-right: 32px;">
-                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #94a3b8; font-size: 10px;">▼</span>
-                            @if($showDocTypeDropdown)
-                                <div class="dts-custom-dropdown">
-                                    @php
-                                        $searchTerm = strtolower($type_of_document);
-                                        $filteredFlows = array_filter($flows, fn($f) => empty($searchTerm) || str_contains(strtolower($f['flow_name']), $searchTerm));
-                                        $predefinedFlows = array_filter($filteredFlows, fn($f) => !str_starts_with($f['flow_code'], 'FLOW-CUSTOM-'));
-                                        $customFlows = array_filter($filteredFlows, fn($f) => str_starts_with($f['flow_code'], 'FLOW-CUSTOM-'));
-                                    @endphp
-                                    
-                                    @if(count($predefinedFlows) > 0)
-                                        <div class="dts-dropdown-header">Predefined Flows</div>
-                                        @foreach($predefinedFlows as $flow)
-                                            <div class="dts-dropdown-item" wire:click="selectDocumentType('{{ addslashes($flow['flow_name']) }}', '{{ $flow['flow_code'] }}')">
-                                                <span>{{ $flow['flow_name'] }} <span style="color: #94a3b8; font-size: 10px;">({{ $flow['flow_code'] }})</span></span>
-                                            </div>
-                                        @endforeach
-                                    @endif
-
-                                    @if(count($customFlows) > 0)
-                                        <div class="dts-dropdown-header" @if(count($predefinedFlows) > 0) style="border-top: 1px solid #e2e8f0;" @endif>Custom Flows</div>
-                                        @foreach($customFlows as $flow)
-                                            <div class="dts-dropdown-item" wire:click="selectDocumentType('{{ addslashes($flow['flow_name']) }}', '{{ $flow['flow_code'] }}')">
-                                                <span>{{ $flow['flow_name'] }} <span style="color: #94a3b8; font-size: 10px;">({{ $flow['flow_code'] }})</span></span>
-                                            </div>
-                                        @endforeach
-                                    @endif
-
-                                    @if(count($predefinedFlows) === 0 && count($customFlows) === 0)
-                                        <div class="dts-dropdown-empty">No matching documents found</div>
-                                    @endif
-                                </div>
-                            @endif
-                        </div>
-                            <button type="button" wire:click="openFlowDiagram" class="btn-primary" style="padding: 0 16px; height: 40px; font-size: 12px; font-weight: 600; background-color: #4b5563; border-radius: 4px; white-space: nowrap; flex-shrink: 0;" {{ empty($transaction_flow) ? 'disabled' : '' }}>
-                                View Flow Diagram
-                            </button>
-                        </div>
-                        @error('type_of_document')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                        @error('transaction_flow')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                        @if(empty($transaction_flow))
-                            <a href="#" wire:click.prevent="openCustomFlowCreator" style="font-size: 11.5px; color: #2563eb; text-decoration: none; font-weight: 600; margin-top: 6px; display: inline-block;">Flow Can't be found?</a>
-                        @endif
-                    </div>
-                </div>
-
-                <!-- Copy Furnished Selector Box -->
-                <div class="form-row">
-                    <div class="form-col" style="max-width: 500px; padding: 16px; border: 1px solid #cbd5e1; border-radius: 6px; background-color: #f8fafc; margin-bottom: 12px;">
-                        <label class="input-label" style="margin-bottom: 8px;">Copy Furnished Offices</label>
-                        
-                        @if(count($cf_selected_offices) > 0)
-                            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-                                @foreach($cf_selected_offices as $index => $code)
-                                    @php
-                                        $cfList = array_merge([
-                                            ['office_code' => 'ALL', 'office_name' => 'All Office']
-                                        ], $offices);
-                                        $officeName = collect($cfList)->firstWhere('office_code', $code)['office_name'] ?? $code;
-                                    @endphp
-                                    <span class="badge" style="display: inline-flex; align-items: center; gap: 4px; background-color: #e2e8f0; color: #334155; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;">
-                                        {{ $officeName }}
-                                        <button type="button" wire:click="removeCfOffice({{ $index }})" style="border: none; background: none; color: #64748b; cursor: pointer; font-weight: bold; font-size: 12px; padding: 0 2px;">&times;</button>
-                                    </span>
+                <!-- 2-Column Renovated Internal Transaction Layout -->
+                <div class="dts-create-grid">
+                    <!-- LEFT COLUMN: Transaction Details -->
+                    <div class="dts-create-col-left">
+                        <!-- Unit/College field -->
+                        @if(auth()->user()?->permissions?->is_sadm)
+                        <div class="dts-field-group">
+                            <label class="input-label">Originating Unit/College</label>
+                            <select wire:model="unit_college" class="select-input dts-full-input">
+                                <option value="">Select Unit/College</option>
+                                @foreach($offices as $office)
+                                    <option value="{{ $office['office_code'] }}">{{ $office['office_name'] }} ({{ $office['office_code'] }})</option>
                                 @endforeach
-                            </div>
+                            </select>
+                            @error('unit_college')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                        </div>
                         @endif
 
-                        <div style="position: relative;">
-                            <input type="text" 
-                                wire:model.live="cf_search" 
-                                class="text-input" 
-                                placeholder="Search office code or name..." 
-                                style="width: 100%; font-size: 12.5px; padding: 6px 10px; border-radius: 4px; border: 1px solid #cbd5e1;"
-                            >
-                            
-                            <!-- Dropdown results list -->
-                            @if(!empty($cf_search))
+                        <!-- Name of Requestor + Requestor Job Position (Side-by-Side) -->
+                        <div class="dts-field-pair">
+                            <!-- Name of Requestor field -->
+                            <div class="dts-field-group" style="position: relative;">
                                 @php
-                                    $cfList = array_merge([
-                                        ['office_code' => 'ALL', 'office_name' => 'All Office']
-                                    ], $offices);
-
-                                    $filteredOffices = array_filter($cfList, function($office) use ($cf_selected_offices, $unit_college) {
-                                        return !in_array($office['office_code'], $cf_selected_offices) && $office['office_code'] !== $unit_college;
-                                    });
-                                    
-                                    $searchLower = strtolower($cf_search);
-                                    $filteredOffices = array_filter($filteredOffices, function($office) use ($searchLower) {
-                                        return str_contains(strtolower($office['office_code']), $searchLower) ||
-                                               str_contains(strtolower($office['office_name']), $searchLower);
-                                    });
+                                    $userOfficeCodeForReq = $this->unit_college ?: (auth()->user()?->details?->office?->office_code);
+                                    $isSuperAdminForReq = auth()->user()?->permissions?->is_sadm ?? false;
+                                    $selectedReqRec = (!empty($requestor_name) && !empty($unit_college))
+                                        ? \DB::table('dts_requestor_history')->where('office', $unit_college)->where('requestor_name', $requestor_name)->first()
+                                        : null;
+                                    $canEditSelectedReq = $selectedReqRec && ($isSuperAdminForReq || $selectedReqRec->office === $userOfficeCodeForReq);
                                 @endphp
-
-                                <div class="dts-custom-dropdown" style="top: 38px;">
-                                    @if(count($filteredOffices) > 0)
-                                        @foreach($filteredOffices as $office)
-                                            <button type="button" 
-                                                class="dts-dropdown-item"
-                                                wire:click="selectCfOffice('{{ $office['office_code'] }}')" 
-                                                style="width: 100%; text-align: left; border: none; background: none; font-size: 12px; display: block;"
-                                            >
-                                                <strong>{{ $office['office_code'] }}</strong> - {{ $office['office_name'] }}
-                                            </button>
-                                        @endforeach
-                                    @else
-                                        <div class="dts-dropdown-empty" style="padding: 8px 12px; font-size: 12px;">
-                                            No matching offices found.
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px;">
+                                    <label class="input-label" style="margin: 0;">Name of Requestor</label>
+                                    @if($canEditSelectedReq)
+                                        <button type="button" wire:click="startEditRequestor({{ $selectedReqRec->id }})" style="background: none; border: none; font-size: 11px; color: #0284c7; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;">
+                                            <i class="fa-solid fa-pen-to-square"></i> Edit
+                                        </button>
+                                    @endif
+                                </div>
+                                <div style="position: relative;" wire:click.outside="$set('showRequestorDropdown', false)">
+                                    <input type="text" wire:model.live="requestor_name" wire:focus="$set('showRequestorDropdown', true)" class="text-input dts-full-input" placeholder="Type or select Requestor Name" autocomplete="off" style="padding-right: 32px;">
+                                    <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #94a3b8; font-size: 10px;">▼</span>
+                                    @if($showRequestorDropdown)
+                                        <div class="dts-custom-dropdown">
+                                            @php
+                                                $targetOffice = $unit_college;
+                                                $existingRequestors = \DB::table('dts_requestor_history')
+                                                    ->where('office', $targetOffice)
+                                                    ->where('is_active', true)
+                                                    ->when(!empty($requestor_name), function($q) use ($requestor_name) {
+                                                        $q->where('requestor_name', 'like', '%' . $requestor_name . '%');
+                                                    })
+                                                    ->orderBy('requestor_name')
+                                                    ->get();
+                                            @endphp
+                                            @forelse($existingRequestors as $req)
+                                                @php
+                                                    $canEditReqThis = $isSuperAdminForReq || ($req->office === $userOfficeCodeForReq);
+                                                @endphp
+                                                <div class="dts-dropdown-item" wire:click="selectRequestor('{{ addslashes($req->requestor_name) }}', '{{ addslashes($req->requestor_position) }}')">
+                                                    <div>
+                                                        <div style="font-weight: 600;">{{ $req->requestor_name }}</div>
+                                                        @if(!empty($req->requestor_position))
+                                                            <div style="font-size: 11px; color: #64748b;">{{ $req->requestor_position }}</div>
+                                                        @endif
+                                                    </div>
+                                                    @if($canEditReqThis)
+                                                        <button type="button" wire:click.stop="startEditRequestor({{ $req->id }})" title="Edit requestor details" style="background: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; flex-shrink: 0;" onmouseover="this.style.backgroundColor='#0284c7'; this.style.color='#ffffff';" onmouseout="this.style.backgroundColor='#e0f2fe'; this.style.color='#0284c7';">
+                                                            <i class="fa-solid fa-pen-to-square"></i> Edit
+                                                        </button>
+                                                    @endif
+                                                </div>
+                                            @empty
+                                                <div class="dts-dropdown-empty" style="font-style: italic;">
+                                                    No existing requestor found. Typing a new requestor...
+                                                </div>
+                                            @endforelse
                                         </div>
                                     @endif
                                 </div>
-                            @endif
+                                @error('requestor_name')
+                                    <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                                @enderror
+                            </div>
+
+                            <!-- Requestor Job Position field -->
+                            <div class="dts-field-group">
+                                <label class="input-label">Requestor Job Position <span style="font-size: 11px; color: #94a3b8; font-weight: normal;">(Optional)</span></label>
+                                <input type="text" wire:model="requestor_position" class="text-input dts-full-input" placeholder="e.g. Dean, Faculty, Staff">
+                                @error('requestor_position')
+                                    <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                                @enderror
+                            </div>
                         </div>
-                        @error('cf_selected_offices')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
+
+                        <!-- Subject field with label and textarea -->
+                        <div class="dts-field-group">
+                            <label class="input-label">Subject:</label>
+                            <textarea wire:model="subject" class="textarea-input subject-area dts-full-input" placeholder="Enter subject..." rows="5" maxlength="500"></textarea>
+                            @error('subject')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                        </div>
+
+                        <!-- Copy Furnished Selector Box (Client-Side Instant Offices + Collapsible Office Clusters) -->
+                        <div
+                            class="dts-cf-box"
+                            x-data="{
+                                selected: @entangle('cf_selected_offices'),
+                                originOffice: @entangle('unit_college'),
+                                allOffices: @js(array_merge([['office_code' => 'ALL', 'office_name' => 'All Office']], $offices)),
+                                clusters: @js($officeClusters),
+                                activeClusters: [],
+                                openClusters: {},
+                                search: '',
+                                dropdownOpen: false,
+                                officeName(code) {
+                                    const found = this.allOffices.find(o => o.office_code === code);
+                                    return found ? found.office_name : code;
+                                },
+                                clusterMemberCodes(cluster) {
+                                    return (cluster.offices || [])
+                                        .map(o => o.office_code)
+                                        .filter(c => c !== this.originOffice);
+                                },
+                                selectedMembersOf(clusterCode) {
+                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
+                                    if (!cl) return [];
+                                    const sel = this.selected || [];
+                                    return (cl.offices || []).filter(o => sel.includes(o.office_code));
+                                },
+                                get activeClusterObjects() {
+                                    return this.activeClusters
+                                        .map(cc => this.clusters.find(c => c.cluster_code === cc))
+                                        .filter(cl => cl && this.selectedMembersOf(cl.cluster_code).length > 0);
+                                },
+                                get standaloneOffices() {
+                                    const clusteredCodes = new Set();
+                                    this.activeClusterObjects.forEach(cl => {
+                                        this.selectedMembersOf(cl.cluster_code).forEach(o => clusteredCodes.add(o.office_code));
+                                    });
+                                    return (this.selected || []).filter(code => !clusteredCodes.has(code));
+                                },
+                                get filteredClusters() {
+                                    const q = this.search.trim().toLowerCase();
+                                    return this.clusters.filter(cl => {
+                                        if (this.activeClusters.includes(cl.cluster_code) && this.selectedMembersOf(cl.cluster_code).length > 0) {
+                                            return false;
+                                        }
+                                        if (this.clusterMemberCodes(cl).length === 0) return false;
+                                        if (!q) return true;
+                                        return (cl.cluster_name || '').toLowerCase().includes(q)
+                                            || (cl.cluster_code || '').toLowerCase().includes(q)
+                                            || 'cluster'.includes(q);
+                                    });
+                                },
+                                get filteredOffices() {
+                                    const sel = this.selected || [];
+                                    const q = this.search.trim().toLowerCase();
+                                    return this.allOffices.filter(o => {
+                                        if (sel.includes(o.office_code) || o.office_code === this.originOffice) return false;
+                                        if (!q) return true;
+                                        return (o.office_code || '').toLowerCase().includes(q)
+                                            || (o.office_name || '').toLowerCase().includes(q);
+                                    });
+                                },
+                                selectCluster(cl) {
+                                    const codes = this.clusterMemberCodes(cl);
+                                    if (codes.length === 0) return;
+                                    const merged = Array.from(new Set([...(this.selected || []), ...codes]));
+                                    this.selected = merged;
+                                    if (!this.activeClusters.includes(cl.cluster_code)) {
+                                        this.activeClusters = [...this.activeClusters, cl.cluster_code];
+                                    }
+                                    this.openClusters = { ...this.openClusters, [cl.cluster_code]: false };
+                                    this.search = '';
+                                    this.dropdownOpen = false;
+                                },
+                                toggleClusterOpen(clusterCode) {
+                                    this.openClusters = {
+                                        ...this.openClusters,
+                                        [clusterCode]: !this.openClusters[clusterCode]
+                                    };
+                                },
+                                removeCluster(clusterCode) {
+                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
+                                    const toRemove = new Set((cl ? cl.offices : []).map(o => o.office_code));
+                                    this.activeClusters = this.activeClusters.filter(cc => cc !== clusterCode);
+                                    // Keep any office that still belongs to another remaining active cluster
+                                    const keepCodes = new Set();
+                                    this.activeClusters.forEach(cc => {
+                                        const other = this.clusters.find(c => c.cluster_code === cc);
+                                        if (other) (other.offices || []).forEach(o => keepCodes.add(o.office_code));
+                                    });
+                                    this.selected = (this.selected || []).filter(code => !toRemove.has(code) || keepCodes.has(code));
+                                },
+                                selectOffice(code) {
+                                    if (!code || (this.selected || []).includes(code)) return;
+                                    this.selected = [...(this.selected || []), code];
+                                    this.search = '';
+                                    this.dropdownOpen = false;
+                                },
+                                removeOffice(code) {
+                                    this.selected = (this.selected || []).filter(c => c !== code);
+                                    this.activeClusters = this.activeClusters.filter(cc => this.selectedMembersOf(cc).length > 0);
+                                }
+                            }"
+                        >
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
+                                <label class="input-label" style="margin: 0;">Copy Furnished Offices</label>
+                                <span x-show="(selected || []).length > 0" class="dts-cf-count-pill" x-text="(selected || []).length + ((selected || []).length === 1 ? ' office' : ' offices')" style="display: none;"></span>
+                            </div>
+
+                            <!-- Search Input + Unified Clusters & Offices Dropdown (First) -->
+                            <div style="position: relative;" @click.outside="dropdownOpen = false">
+                                <input type="text"
+                                    x-model="search"
+                                    x-on:focus="dropdownOpen = true"
+                                    x-on:input="dropdownOpen = true"
+                                    class="text-input dts-full-input"
+                                    placeholder="Search office, cluster, or code..."
+                                    autocomplete="off"
+                                    style="font-size: 12.5px; padding: 7px 10px;"
+                                >
+
+                                <div x-show="dropdownOpen" class="dts-custom-dropdown" style="top: 38px; max-height: 220px; display: none;">
+                                    <!-- Office Clusters Section -->
+                                    <template x-if="filteredClusters.length > 0">
+                                        <div>
+                                            <div class="dts-dropdown-header">Office Clusters</div>
+                                            <template x-for="cl in filteredClusters" :key="'cl-' + cl.cluster_code">
+                                                <button type="button"
+                                                    class="dts-dropdown-item"
+                                                    x-on:click="selectCluster(cl)"
+                                                    style="width: 100%; text-align: left; border: none; background: none; font-size: 12px;"
+                                                >
+                                                    <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
+                                                        <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11px; flex-shrink: 0;"></i>
+                                                        <strong x-text="cl.cluster_name" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></strong>
+                                                    </span>
+                                                    <span class="dts-cf-dd-pill" x-text="clusterMemberCodes(cl).length + ' offices'"></span>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </template>
+
+                                    <!-- Individual Offices Section -->
+                                    <template x-if="filteredOffices.length > 0">
+                                        <div>
+                                            <div class="dts-dropdown-header" :style="filteredClusters.length > 0 ? 'border-top: 1px solid #e2e8f0;' : ''">Offices</div>
+                                            <template x-for="off in filteredOffices" :key="'off-' + off.office_code">
+                                                <button type="button"
+                                                    class="dts-dropdown-item"
+                                                    x-on:click="selectOffice(off.office_code)"
+                                                    style="width: 100%; text-align: left; border: none; background: none; font-size: 12px; display: block;"
+                                                >
+                                                    <strong x-text="off.office_code"></strong> - <span x-text="off.office_name"></span>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </template>
+
+                                    <div x-show="filteredClusters.length === 0 && filteredOffices.length === 0" class="dts-dropdown-empty" style="padding: 8px 12px; font-size: 12px;">
+                                        No matching offices or clusters found.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Selected Clusters (Expandable Dropdown Labels, Below Search) -->
+                            <div x-show="activeClusterObjects.length > 0" class="dts-cf-cluster-list" style="display: none; margin-top: 10px; margin-bottom: 0;">
+                                <template x-for="cl in activeClusterObjects" :key="cl.cluster_code">
+                                    <div class="dts-cf-cluster-card">
+                                        <div class="dts-cf-cluster-header">
+                                            <button type="button" class="dts-cf-cluster-toggle" x-on:click="toggleClusterOpen(cl.cluster_code)">
+                                                <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11.5px;"></i>
+                                                <span class="dts-cf-cluster-name" x-text="cl.cluster_name"></span>
+                                                <span class="dts-cf-cluster-count" x-text="selectedMembersOf(cl.cluster_code).length + ' ' + (selectedMembersOf(cl.cluster_code).length === 1 ? 'office' : 'offices')"></span>
+                                                <i class="fa-solid fa-chevron-down dts-cf-cluster-chevron" :class="{ 'is-open': openClusters[cl.cluster_code] }"></i>
+                                            </button>
+                                            <button type="button" class="dts-cf-cluster-remove" x-on:click="removeCluster(cl.cluster_code)" title="Remove cluster">&times;</button>
+                                        </div>
+
+                                        <!-- Expanded Member Offices List -->
+                                        <div x-show="openClusters[cl.cluster_code]" class="dts-cf-cluster-members" style="display: none;">
+                                            <template x-for="off in selectedMembersOf(cl.cluster_code)" :key="off.office_code">
+                                                <div class="dts-cf-cluster-member-row">
+                                                    <div style="min-width: 0; display: flex; align-items: center; gap: 6px;">
+                                                        <span class="dts-cf-member-code" x-text="off.office_code"></span>
+                                                        <span class="dts-cf-member-name" x-text="off.office_name"></span>
+                                                    </div>
+                                                    <button type="button" class="dts-cf-member-del" x-on:click="removeOffice(off.office_code)" title="Exclude this office">&times;</button>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Selected Standalone Offices (Below Search) -->
+                            <div x-show="standaloneOffices.length > 0" style="display: none; flex-wrap: wrap; gap: 6px; margin-top: 10px;" :style="standaloneOffices.length > 0 ? 'display: flex;' : 'display: none;'">
+                                <template x-for="code in standaloneOffices" :key="code">
+                                    <span class="badge dts-cf-badge">
+                                        <span x-text="officeName(code)"></span>
+                                        <button type="button" x-on:click="removeOffice(code)" style="border: none; background: none; color: inherit; cursor: pointer; font-weight: bold; font-size: 13px; padding: 0 2px; line-height: 1;">&times;</button>
+                                    </span>
+                                </template>
+                            </div>
+                            @error('cf_selected_offices')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                        </div>
+                    </div>
+
+                    <!-- RIGHT COLUMN: Action Needed, Type of Document & Live Flow Display -->
+                    <div class="dts-create-col-right">
+                        <!-- Action Needed dropdown (Top-Right) -->
+                        <div class="dts-field-group">
+                            <label class="input-label">Action Needed</label>
+                            <select wire:model="action_needed" class="select-input dts-full-input">
+                                <option value="">Select action</option>
+                                <option value="For Information">For Information</option>
+                                <option value="For Signature">For Signature</option>
+                                <option value="For Approval">For Approval</option>
+                                <option value="For Action">For Action</option>
+                            </select>
+                            @error('action_needed')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                        </div>
+
+                        <!-- Type of Document field (Right below Action Needed) -->
+                        <div class="dts-field-group" style="position: relative;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 8px;">
+                                <label class="input-label" style="margin: 0;">Type of Document</label>
+                                @if(empty($transaction_flow))
+                                    <a href="#" wire:click.prevent="openCustomFlowCreator" style="font-size: 11.5px; color: #2563eb; text-decoration: none; font-weight: 600;">Flow Can't be found?</a>
+                                @endif
+                            </div>
+                            <div style="position: relative;" wire:click.outside="$set('showDocTypeDropdown', false)">
+                                <input type="text" wire:model.live="type_of_document" wire:focus="$set('showDocTypeDropdown', true)" class="text-input dts-full-input" placeholder="Type of Document" autocomplete="off" style="padding-right: 32px;">
+                                <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #94a3b8; font-size: 10px;">▼</span>
+                                @if($showDocTypeDropdown)
+                                    <div class="dts-custom-dropdown">
+                                        @php
+                                            $searchTerm = strtolower($type_of_document);
+                                            $filteredFlows = array_filter($flows, fn($f) => empty($searchTerm) || str_contains(strtolower($f['flow_name']), $searchTerm));
+                                            $predefinedFlows = array_filter($filteredFlows, fn($f) => !str_starts_with($f['flow_code'], 'FLOW-CUSTOM-'));
+                                            $customFlows = array_filter($filteredFlows, fn($f) => str_starts_with($f['flow_code'], 'FLOW-CUSTOM-'));
+                                        @endphp
+
+                                        @if(count($predefinedFlows) > 0)
+                                            <div class="dts-dropdown-header">Predefined Flows</div>
+                                            @foreach($predefinedFlows as $flow)
+                                                <div class="dts-dropdown-item" wire:click="selectDocumentType('{{ addslashes($flow['flow_name']) }}', '{{ $flow['flow_code'] }}')">
+                                                    <span>{{ $flow['flow_name'] }} <span style="color: #94a3b8; font-size: 10px;">({{ $flow['flow_code'] }})</span></span>
+                                                </div>
+                                            @endforeach
+                                        @endif
+
+                                        @if(count($customFlows) > 0)
+                                            <div class="dts-dropdown-header" @if(count($predefinedFlows) > 0) style="border-top: 1px solid #e2e8f0;" @endif>Custom Flows</div>
+                                            @foreach($customFlows as $flow)
+                                                <div class="dts-dropdown-item" wire:click="selectDocumentType('{{ addslashes($flow['flow_name']) }}', '{{ $flow['flow_code'] }}')">
+                                                    <span>{{ $flow['flow_name'] }} <span style="color: #94a3b8; font-size: 10px;">({{ $flow['flow_code'] }})</span></span>
+                                                </div>
+                                            @endforeach
+                                        @endif
+
+                                        @if(count($predefinedFlows) === 0 && count($customFlows) === 0)
+                                            <div class="dts-dropdown-empty">No matching documents found</div>
+                                        @endif
+                                    </div>
+                                @endif
+                            </div>
+                            @error('type_of_document')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                            @error('transaction_flow')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
+                        </div>
+
+                        <!-- Live Inline Flow Diagram Display Panel (100% Client-Side Instant Editing) -->
+                        <div
+                            x-data="{
+                                steps: @entangle('flow_offices'),
+                                allOffices: @js($offices),
+                                addSearch: '',
+                                addCode: '',
+                                addOpen: false,
+                                expanded: false,
+                                draggingIdx: null,
+                                dropSlot: null,
+                                get filteredOffices() {
+                                    const q = this.addSearch.trim().toLowerCase();
+                                    if (!q) return this.allOffices;
+                                    return this.allOffices.filter(o =>
+                                        (o.office_name || '').toLowerCase().includes(q) ||
+                                        (o.office_code || '').toLowerCase().includes(q)
+                                    );
+                                },
+                                officeName(code) {
+                                    const found = this.allOffices.find(o => o.office_code === code);
+                                    return found ? found.office_name : code;
+                                },
+                                pickOffice(off) {
+                                    this.addCode = off.office_code;
+                                    this.addSearch = off.office_name + ' (' + off.office_code + ')';
+                                    this.addOpen = false;
+                                },
+                                addStep() {
+                                    let code = this.addCode;
+                                    if (!code && this.addSearch.trim()) {
+                                        const q = this.addSearch.trim().toLowerCase();
+                                        const match = this.allOffices.find(o =>
+                                            (o.office_code || '').toLowerCase() === q ||
+                                            (o.office_name || '').toLowerCase() === q ||
+                                            ((o.office_name || '') + ' (' + (o.office_code || '') + ')').toLowerCase() === q
+                                        );
+                                        if (match) code = match.office_code;
+                                    }
+                                    if (!code) return;
+                                    this.steps = [...(this.steps || []), code];
+                                    this.addCode = '';
+                                    this.addSearch = '';
+                                    this.addOpen = false;
+                                },
+                                removeStep(idx) {
+                                    if (!this.steps || this.steps.length <= 1) return;
+                                    const next = [...this.steps];
+                                    next.splice(idx, 1);
+                                    this.steps = next;
+                                },
+                                onCardDragOver(idx, ev) {
+                                    if (this.draggingIdx === null) return;
+                                    const rect = ev.currentTarget.getBoundingClientRect();
+                                    const before = ev.clientY < (rect.top + rect.height / 2);
+                                    this.dropSlot = before ? idx : idx + 1;
+                                },
+                                shouldShowGap(slot) {
+                                    return this.draggingIdx !== null
+                                        && this.dropSlot === slot
+                                        && slot !== this.draggingIdx
+                                        && slot !== this.draggingIdx + 1;
+                                },
+                                commitDrop() {
+                                    if (this.draggingIdx !== null && this.dropSlot !== null && Array.isArray(this.steps)) {
+                                        const from = this.draggingIdx;
+                                        const to = this.dropSlot > from ? this.dropSlot - 1 : this.dropSlot;
+                                        if (to !== from && from >= 0 && from < this.steps.length && to >= 0 && to < this.steps.length) {
+                                            const next = [...this.steps];
+                                            const [moved] = next.splice(from, 1);
+                                            next.splice(to, 0, moved);
+                                            this.steps = next;
+                                        }
+                                    }
+                                    this.draggingIdx = null;
+                                    this.dropSlot = null;
+                                }
+                            }"
+                            x-on:keydown.escape.window="if (expanded) { expanded = false; }"
+                            :class="{ 'dts-flow-expanded-backdrop': expanded }"
+                            x-on:click.self="if (expanded) { expanded = false; }"
+                        >
+                        <div class="dts-flow-display-panel" :class="{ 'dts-flow-display-panel--expanded': expanded }">
+                            <div class="dts-flow-display-header">
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <i class="fa-solid fa-diagram-project" style="color: #2563eb; font-size: 13px;"></i>
+                                    <span class="dts-flow-display-title">Flow Diagram</span>
+                                    @if(!empty($transaction_flow))
+                                        <span class="dts-flow-step-pill" x-show="steps && steps.length > 0" x-text="(steps ? steps.length : 0) + ((steps && steps.length === 1) ? ' step' : ' steps')"></span>
+                                    @endif
+                                </div>
+                                @if(!empty($transaction_flow))
+                                    <div style="display: flex; align-items: center; gap: 6px;">
+                                        <button type="button" wire:click="resetFlowToDefault" class="dts-flow-mini-btn" title="Reset flow to default">
+                                            <i class="fa-solid fa-rotate-left"></i> Reset
+                                        </button>
+                                        <button type="button" x-on:click="expanded = !expanded" class="dts-flow-mini-btn" :title="expanded ? 'Collapse flow view' : 'Expand flow view'">
+                                            <i class="fa-solid" :class="expanded ? 'fa-down-left-and-up-right-to-center' : 'fa-up-right-and-down-left-from-center'"></i>
+                                            <span x-text="expanded ? 'Collapse' : 'Expand'">Expand</span>
+                                        </button>
+                                    </div>
+                                @endif
+                            </div>
+
+                            <div class="dts-flow-display-body">
+                                @if(empty($transaction_flow))
+                                    <div class="dts-flow-empty">
+                                        <div class="dts-flow-empty-icon">
+                                            <i class="fa-solid fa-route"></i>
+                                        </div>
+                                        <div class="dts-flow-empty-title">No Routing Flow Selected</div>
+                                        <div class="dts-flow-empty-sub">Select a <strong>Type of Document</strong> above to preview and customize the routing sequence live here.</div>
+                                    </div>
+                                @else
+                                    <!-- Top Add Office Bar (0ms Client-Side Search & Add) -->
+                                    <div class="dts-flow-add-bar">
+                                        <span class="dts-flow-add-label">
+                                            <i class="fa-solid fa-building-circle-arrow-right"></i>
+                                            <span>Add Office</span>
+                                        </span>
+                                        <div @click.outside="addOpen = false" style="position: relative; flex: 1; min-width: 0;">
+                                            <input type="text"
+                                                   class="dts-flow-add-input"
+                                                   placeholder="Search office to add..."
+                                                   x-model="addSearch"
+                                                   x-on:input="addCode = ''; addOpen = true"
+                                                   x-on:focus="addOpen = true"
+                                                   x-on:keydown.enter.prevent="addStep()"
+                                                   autocomplete="off">
+                                            <div x-show="addOpen" class="dts-custom-dropdown" style="top: 34px; max-height: 170px; display: none;">
+                                                <template x-for="off in filteredOffices" :key="off.office_code">
+                                                    <div x-on:click="pickOffice(off)" class="dts-dropdown-item" style="font-size: 11.5px;">
+                                                        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" x-text="off.office_name"></span>
+                                                        <span style="color: #64748b; font-weight: 600; flex-shrink: 0;" x-text="off.office_code"></span>
+                                                    </div>
+                                                </template>
+                                                <div x-show="filteredOffices.length === 0" class="dts-dropdown-empty" style="font-size: 11.5px;">
+                                                    No offices found
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <button type="button"
+                                                x-on:click="addStep()"
+                                                class="dts-flow-add-btn"
+                                                :disabled="!addCode && !addSearch.trim()"
+                                                title="Add office to routing flow">
+                                            <i class="fa-solid fa-plus"></i> Add
+                                        </button>
+                                    </div>
+
+                                    <div class="dts-flow-drag-hint">
+                                        <i class="fa-solid fa-grip-vertical"></i> Drag any office card to reorder steps
+                                    </div>
+
+                                    <!-- Draggable Flow Step Nodes (0ms Client-Side Reorder & Remove) -->
+                                    <div
+                                        class="dts-flow-nodes"
+                                        x-on:dragover.prevent
+                                        x-on:drop.prevent="commitDrop()"
+                                    >
+                                        <template x-for="(code, idx) in (steps || [])" :key="idx + '-' + code">
+                                            <div style="display: flex; flex-direction: column; gap: 6px;">
+                                                <!-- Dynamic Drop Gap Before Step -->
+                                                <div
+                                                    class="dts-flow-drop-gap"
+                                                    x-show="shouldShowGap(idx)"
+                                                    x-on:dragover.prevent="dropSlot = idx"
+                                                    x-on:drop.prevent.stop="commitDrop()"
+                                                    style="display: none;"
+                                                >
+                                                    <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                                                    <span>Drop here</span>
+                                                </div>
+
+                                                <div
+                                                    class="dts-flow-node-card"
+                                                    draggable="true"
+                                                    x-on:dragstart="draggingIdx = idx; dropSlot = null; $event.dataTransfer.effectAllowed = 'move'; $event.dataTransfer.setData('text/plain', String(idx));"
+                                                    x-on:dragover.prevent="onCardDragOver(idx, $event); $event.dataTransfer.dropEffect = 'move';"
+                                                    x-on:drop.prevent.stop="commitDrop()"
+                                                    x-on:dragend="draggingIdx = null; dropSlot = null;"
+                                                    :class="{ 'dts-flow-node-dragging': draggingIdx === idx }"
+                                                >
+                                                    <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;">
+                                                        <span class="dts-flow-drag-handle" title="Drag to reorder">
+                                                            <i class="fa-solid fa-grip-vertical"></i>
+                                                        </span>
+                                                        <span class="dts-flow-node-num" x-text="idx + 1"></span>
+                                                        <div class="dts-flow-node-text">
+                                                            <span class="dts-flow-node-name" :title="officeName(code)" x-text="officeName(code)"></span>
+                                                            <span class="dts-flow-node-code-pill" x-text="code"></span>
+                                                        </div>
+                                                    </div>
+                                                    <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                                                        <span x-show="idx === 0" class="dts-flow-tag dts-flow-tag--start">START</span>
+                                                        <span x-show="idx > 0 && idx === (steps.length - 1)" class="dts-flow-tag dts-flow-tag--end">END</span>
+                                                        <button
+                                                            type="button"
+                                                            x-show="steps.length > 1"
+                                                            x-on:click.stop="removeStep(idx)"
+                                                            class="dts-flow-node-del"
+                                                            title="Remove office from flow"
+                                                        >&times;</button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </template>
+
+                                        <!-- Dynamic Drop Gap After Last Step -->
+                                        <div
+                                            class="dts-flow-drop-gap"
+                                            x-show="shouldShowGap((steps || []).length)"
+                                            x-on:dragover.prevent="dropSlot = (steps || []).length"
+                                            x-on:drop.prevent.stop="commitDrop()"
+                                            style="display: none;"
+                                        >
+                                            <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                                            <span>Drop here</span>
+                                        </div>
+                                    </div>
+                                @endif
+                            </div>
+                        </div>
+                        </div>
                     </div>
                 </div>
 
-                <!-- Action Needed dropdown -->
-                <div class="form-row">
-                    <div class="form-col small-input">
-                        <label class="input-label">Action Needed</label>
-                        <select wire:model="action_needed" class="select-input">
-                            <option value="">Select action</option>
-                            <option value="For Information">For Information</option>
-                            <option value="For Signature">For Signature</option>
-                            <option value="For Approval">For Approval</option>
-                            <option value="For Action">For Action</option>
-                        </select>
-                        @error('action_needed')
-                            <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                        @enderror
-                    </div>
-                </div>
+                <style>
+                    .dts-create-grid {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+                        gap: 24px;
+                        align-items: start;
+                    }
+                    .dts-create-col-left,
+                    .dts-create-col-right {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 16px;
+                        min-width: 0;
+                    }
+                    .dts-field-pair {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                        gap: 14px;
+                        align-items: start;
+                    }
+                    .dts-field-group {
+                        display: flex;
+                        flex-direction: column;
+                        min-width: 0;
+                    }
+                    .dts-full-input {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        box-sizing: border-box;
+                    }
+                    .dts-cf-box {
+                        padding: 14px 16px;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 8px;
+                        background: #f8fafc;
+                    }
+                    .dts-cf-badge {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        background: #e2e8f0;
+                        color: #334155;
+                        padding: 4px 9px;
+                        border-radius: 6px;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                    }
+                    .dts-cf-count-pill {
+                        font-size: 11px;
+                        font-weight: 600;
+                        padding: 2px 8px;
+                        border-radius: 999px;
+                        background: #dbeafe;
+                        color: #1d4ed8;
+                    }
+                    .dts-cf-cluster-list {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 6px;
+                        margin-bottom: 8px;
+                    }
+                    .dts-cf-cluster-card {
+                        border: 1px solid #bfdbfe;
+                        background: #eff6ff;
+                        border-radius: 7px;
+                        overflow: hidden;
+                    }
+                    .dts-cf-cluster-header {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 6px;
+                        padding: 6px 8px 6px 10px;
+                    }
+                    .dts-cf-cluster-toggle {
+                        flex: 1;
+                        min-width: 0;
+                        border: none;
+                        background: transparent;
+                        padding: 0;
+                        cursor: pointer;
+                        display: flex;
+                        align-items: center;
+                        gap: 7px;
+                        text-align: left;
+                    }
+                    .dts-cf-cluster-name {
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: #1e3a8a;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .dts-cf-cluster-count {
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        padding: 1px 6px;
+                        border-radius: 999px;
+                        background: #dbeafe;
+                        color: #1d4ed8;
+                        flex-shrink: 0;
+                    }
+                    .dts-cf-cluster-chevron {
+                        font-size: 10px;
+                        color: #3b82f6;
+                        margin-left: auto;
+                        transition: transform 0.16s ease;
+                    }
+                    .dts-cf-cluster-chevron.is-open {
+                        transform: rotate(180deg);
+                    }
+                    .dts-cf-cluster-remove {
+                        border: none;
+                        background: transparent;
+                        color: #64748b;
+                        font-size: 15px;
+                        font-weight: 700;
+                        line-height: 1;
+                        cursor: pointer;
+                        padding: 2px 5px;
+                        border-radius: 4px;
+                    }
+                    .dts-cf-cluster-remove:hover {
+                        background: #fee2e2;
+                        color: #dc2626;
+                    }
+                    .dts-cf-cluster-members {
+                        border-top: 1px solid #dbeafe;
+                        background: #ffffff;
+                        padding: 6px 10px;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 4px;
+                        max-height: 150px;
+                        overflow-y: auto;
+                    }
+                    .dts-cf-cluster-member-row {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        font-size: 11.5px;
+                        padding: 3px 4px;
+                        border-radius: 4px;
+                    }
+                    .dts-cf-cluster-member-row:hover {
+                        background: #f8fafc;
+                    }
+                    .dts-cf-member-code {
+                        font-weight: 700;
+                        color: #1e40af;
+                        font-size: 10.5px;
+                        background: #eff6ff;
+                        padding: 1px 5px;
+                        border-radius: 4px;
+                        flex-shrink: 0;
+                    }
+                    .dts-cf-member-name {
+                        color: #334155;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .dts-cf-member-del {
+                        border: none;
+                        background: transparent;
+                        color: #94a3b8;
+                        font-size: 14px;
+                        line-height: 1;
+                        cursor: pointer;
+                        padding: 0 4px;
+                        border-radius: 4px;
+                    }
+                    .dts-cf-member-del:hover {
+                        background: #fee2e2;
+                        color: #dc2626;
+                    }
+                    .dts-cf-dd-pill {
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        padding: 1px 6px;
+                        border-radius: 999px;
+                        background: #eff6ff;
+                        color: #2563eb;
+                        flex-shrink: 0;
+                    }
+                    [data-theme="dark"] .dts-cf-cluster-card {
+                        background: rgba(37, 99, 235, 0.14);
+                        border-color: rgba(59, 130, 246, 0.35);
+                    }
+                    [data-theme="dark"] .dts-cf-cluster-name {
+                        color: #93c5fd;
+                    }
+                    [data-theme="dark"] .dts-cf-cluster-members {
+                        background: #1e293b;
+                        border-top-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-cf-cluster-member-row:hover {
+                        background: #0f172a;
+                    }
+                    [data-theme="dark"] .dts-cf-member-name {
+                        color: #e2e8f0;
+                    }
+                    [data-theme="dark"] .dts-cf-member-code {
+                        background: #0f172a;
+                        color: #93c5fd;
+                    }
+                    .dts-flow-display-panel {
+                        border: 1.5px solid #cbd5e1;
+                        border-radius: 10px;
+                        background: #f8fafc;
+                        display: flex;
+                        flex-direction: column;
+                        overflow: hidden;
+                        min-height: 290px;
+                    }
+                    .dts-flow-expanded-backdrop {
+                        position: fixed;
+                        inset: 0;
+                        z-index: 10040;
+                        background: rgba(15, 23, 42, 0.55);
+                        backdrop-filter: blur(3px);
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 20px;
+                    }
+                    .dts-flow-display-panel--expanded {
+                        width: 100%;
+                        max-width: 680px;
+                        max-height: 84vh;
+                        box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.35);
+                    }
+                    .dts-flow-display-panel--expanded .dts-flow-display-body {
+                        max-height: calc(84vh - 54px);
+                    }
+                    .dts-flow-display-header {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        padding: 11px 14px;
+                        background: #ffffff;
+                        border-bottom: 1px solid #e2e8f0;
+                    }
+                    .dts-flow-display-title {
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: #1e3a8a;
+                        letter-spacing: 0.01em;
+                    }
+                    .dts-flow-step-pill {
+                        font-size: 11px;
+                        font-weight: 600;
+                        padding: 2px 8px;
+                        border-radius: 999px;
+                        background: #dbeafe;
+                        color: #1d4ed8;
+                    }
+                    .dts-flow-mini-btn {
+                        border: 1px solid #cbd5e1;
+                        background: #ffffff;
+                        color: #475569;
+                        font-size: 11px;
+                        font-weight: 600;
+                        padding: 4px 8px;
+                        border-radius: 6px;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        transition: all 0.15s ease;
+                    }
+                    .dts-flow-mini-btn:hover {
+                        background: #eff6ff;
+                        border-color: #93c5fd;
+                        color: #1d4ed8;
+                    }
+                    .dts-flow-display-body {
+                        padding: 14px;
+                        flex: 1;
+                        max-height: 360px;
+                        overflow-y: auto;
+                    }
+                    .dts-flow-empty {
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        text-align: center;
+                        min-height: 220px;
+                        padding: 16px;
+                        color: #64748b;
+                    }
+                    .dts-flow-empty-icon {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 12px;
+                        background: #e2e8f0;
+                        color: #64748b;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 18px;
+                        margin-bottom: 10px;
+                    }
+                    .dts-flow-empty-title {
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: #334155;
+                        margin-bottom: 4px;
+                    }
+                    .dts-flow-empty-sub {
+                        font-size: 12px;
+                        line-height: 1.45;
+                        max-width: 280px;
+                    }
+                    .dts-flow-add-bar {
+                        display: flex;
+                        align-items: center;
+                        gap: 8px;
+                        padding: 8px 10px;
+                        margin-bottom: 8px;
+                        background: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 8px;
+                    }
+                    .dts-flow-add-label {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        color: #1e3a8a;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                    }
+                    .dts-flow-add-input {
+                        width: 100%;
+                        height: 30px;
+                        padding: 4px 10px;
+                        font-size: 12px;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 6px;
+                        background: #f8fafc;
+                        color: #0f172a;
+                        box-sizing: border-box;
+                        outline: none;
+                    }
+                    .dts-flow-add-input:focus {
+                        background: #ffffff;
+                        border-color: #2563eb;
+                    }
+                    .dts-flow-add-btn {
+                        height: 30px;
+                        padding: 0 12px;
+                        border: none;
+                        border-radius: 6px;
+                        background: #2563eb;
+                        color: #ffffff;
+                        font-size: 12px;
+                        font-weight: 600;
+                        cursor: pointer;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                        transition: background 0.15s ease;
+                    }
+                    .dts-flow-add-btn:hover:not(:disabled) {
+                        background: #1d4ed8;
+                    }
+                    .dts-flow-add-btn:disabled {
+                        opacity: 0.45;
+                        cursor: not-allowed;
+                    }
+                    .dts-flow-drag-hint {
+                        font-size: 11px;
+                        color: #64748b;
+                        margin-bottom: 8px;
+                        display: flex;
+                        align-items: center;
+                        gap: 5px;
+                    }
+                    .dts-flow-nodes {
+                        display: flex;
+                        flex-direction: column;
+                        gap: 6px;
+                    }
+                    .dts-flow-node-card {
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 8px;
+                        padding: 8px 10px;
+                        background: #ffffff;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 8px;
+                        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+                        cursor: grab;
+                        transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+                        user-select: none;
+                    }
+                    .dts-flow-node-card:hover {
+                        border-color: #93c5fd;
+                        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.08);
+                    }
+                    .dts-flow-node-card:active {
+                        cursor: grabbing;
+                    }
+                    .dts-flow-node-dragging {
+                        opacity: 0.45;
+                        border-style: dashed;
+                    }
+                    .dts-flow-drop-gap {
+                        height: 36px;
+                        border: 2px dashed #2563eb;
+                        border-radius: 8px;
+                        background: #eff6ff;
+                        color: #1d4ed8;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 6px;
+                        animation: dtsDropGapIn 0.12s ease-out;
+                    }
+                    @keyframes dtsDropGapIn {
+                        from { opacity: 0; transform: scaleY(0.6); }
+                        to { opacity: 1; transform: scaleY(1); }
+                    }
+                    [data-theme="dark"] .dts-flow-drop-gap {
+                        background: rgba(37, 99, 235, 0.16);
+                        border-color: #60a5fa;
+                        color: #93c5fd;
+                    }
+                    .dts-flow-drag-handle {
+                        color: #94a3b8;
+                        font-size: 12px;
+                        padding: 0 2px;
+                        flex-shrink: 0;
+                    }
+                    .dts-flow-node-card:hover .dts-flow-drag-handle {
+                        color: #2563eb;
+                    }
+                    .dts-flow-node-num {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 50%;
+                        background: #2563eb;
+                        color: #ffffff;
+                        font-size: 11px;
+                        font-weight: 700;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                    }
+                    .dts-flow-node-text {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        min-width: 0;
+                        flex: 1;
+                    }
+                    .dts-flow-node-name {
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: #0f172a;
+                        white-space: nowrap;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                    }
+                    .dts-flow-node-code-pill {
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        color: #475569;
+                        background: #f1f5f9;
+                        border: 1px solid #e2e8f0;
+                        padding: 1px 6px;
+                        border-radius: 4px;
+                        white-space: nowrap;
+                        flex-shrink: 0;
+                    }
+                    .dts-flow-tag {
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.04em;
+                        padding: 2px 6px;
+                        border-radius: 4px;
+                    }
+                    .dts-flow-tag--start {
+                        background: #dcfce7;
+                        color: #15803d;
+                    }
+                    .dts-flow-tag--end {
+                        background: #dbeafe;
+                        color: #1d4ed8;
+                    }
+                    .dts-flow-node-del {
+                        background: none;
+                        border: none;
+                        color: #ef4444;
+                        font-size: 16px;
+                        line-height: 1;
+                        cursor: pointer;
+                        padding: 2px 5px;
+                        border-radius: 4px;
+                    }
+                    .dts-flow-node-del:hover {
+                        background: #fee2e2;
+                    }
+
+                    /* Dark Mode */
+                    [data-theme="dark"] .dts-cf-box,
+                    [data-theme="dark"] .dts-flow-display-panel {
+                        background: #0f172a;
+                        border-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-flow-display-header,
+                    [data-theme="dark"] .dts-flow-add-bar,
+                    [data-theme="dark"] .dts-flow-node-card {
+                        background: #1e293b;
+                        border-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-flow-add-input {
+                        background: #0f172a;
+                        border-color: #334155;
+                        color: #f8fafc;
+                    }
+                    [data-theme="dark"] .dts-flow-display-title,
+                    [data-theme="dark"] .dts-flow-add-label {
+                        color: #93c5fd;
+                    }
+                    [data-theme="dark"] .dts-flow-node-name,
+                    [data-theme="dark"] .dts-flow-empty-title {
+                        color: #f8fafc;
+                    }
+                    [data-theme="dark"] .dts-flow-node-code-pill {
+                        background: #0f172a;
+                        border-color: #334155;
+                        color: #cbd5e1;
+                    }
+                    [data-theme="dark"] .dts-flow-drag-hint,
+                    [data-theme="dark"] .dts-flow-empty {
+                        color: #94a3b8;
+                    }
+                    [data-theme="dark"] .dts-flow-empty-icon,
+                    [data-theme="dark"] .dts-cf-badge {
+                        background: #334155;
+                        color: #cbd5e1;
+                    }
+                    [data-theme="dark"] .dts-flow-mini-btn {
+                        background: #0f172a;
+                        border-color: #334155;
+                        color: #cbd5e1;
+                    }
+                    [data-theme="dark"] .dts-flow-mini-btn:hover {
+                        background: #334155;
+                        color: #ffffff;
+                    }
+
+                    @media (max-width: 1024px) {
+                        .dts-create-grid {
+                            grid-template-columns: 1fr;
+                        }
+                    }
+                    @media (max-width: 640px) {
+                        .dts-field-pair {
+                            grid-template-columns: 1fr;
+                        }
+                    }
+                </style>
 
             </div>
 

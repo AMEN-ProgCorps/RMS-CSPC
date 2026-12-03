@@ -118,7 +118,7 @@ new class extends Component {
 
 <div
     x-data="{
-        open: @entangle('isOpen'),
+        open: false,
         loadingList: false,
         txCtrl: '',
         txSubj: '',
@@ -127,9 +127,10 @@ new class extends Component {
             this.txSubj = d.subject || '';
             this.open = true;
             this.loadingList = true;
-            $wire.openModal(d.transactionId || '', this.txCtrl, this.txSubj).then(() => {
-                this.loadingList = false;
-            });
+            $wire.openModal(d.transactionId || '', this.txCtrl, this.txSubj)
+                .finally(() => {
+                    this.loadingList = false;
+                });
         },
         closeInstant() {
             this.open = false;
@@ -208,7 +209,7 @@ new class extends Component {
                 <div class="dts-share-section-label">{{ $sectionTitle }}</div>
 
                 {{-- Instant Skeleton while initial list loads --}}
-                <div x-show="loadingList && {{ empty($items) ? 'true' : 'false' }}" class="dts-share-list">
+                <div x-show="loadingList" class="dts-share-list">
                     @for ($s = 0; $s < 4; $s++)
                         <div class="dts-share-row">
                             <div class="dts-share-user">
@@ -224,7 +225,7 @@ new class extends Component {
                 </div>
 
                 {{-- Unified Scrollable List (GCs + People sorted by recency) --}}
-                <div x-show="!loadingList || {{ !empty($items) ? 'true' : 'false' }}" class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
+                <div x-show="!loadingList" class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
                         @forelse ($items as $item)
                             @php
                                 $kind = (string) ($item['kind'] ?? 'dm');

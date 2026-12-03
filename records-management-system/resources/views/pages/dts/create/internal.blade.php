@@ -48,6 +48,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
     // Email Access & Password management fields
     public bool $showEmailAccessModal = false;
     public string $email_access_input = '';
+    public array $authorized_emails = [];
     public string $document_password_input = '';
 
     // Edit Requestor properties
@@ -168,7 +169,46 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
      */
     public function toggleEmailAccessModal(): void
     {
+        if ($this->showEmailAccessModal && trim($this->email_access_input) !== '') {
+            $this->addAuthorizedEmail();
+            if ($this->getErrorBag()->has('email_access_input')) {
+                return;
+            }
+        }
         $this->showEmailAccessModal = !$this->showEmailAccessModal;
+    }
+
+    /**
+     * Adds one or more email addresses from the input box into $authorized_emails.
+     */
+    public function addAuthorizedEmail(): void
+    {
+        $this->resetErrorBag('email_access_input');
+        $raw = trim($this->email_access_input);
+        if ($raw === '') {
+            return;
+        }
+
+        $parsed = \App\Services\DtsEmailAccessService::parseEmails($raw);
+        if (!empty($parsed['invalid'])) {
+            $this->addError('email_access_input', 'Invalid email address: ' . implode(', ', $parsed['invalid']));
+            return;
+        }
+
+        $merged = array_values(array_unique(array_merge($this->authorized_emails, $parsed['valid'])));
+        $this->authorized_emails = $merged;
+        $this->email_access_input = '';
+    }
+
+    /**
+     * Removes an authorized email chip by index.
+     */
+    public function removeAuthorizedEmail(int $index): void
+    {
+        if (isset($this->authorized_emails[$index])) {
+            unset($this->authorized_emails[$index]);
+            $this->authorized_emails = array_values($this->authorized_emails);
+        }
     }
 
     /**
@@ -1065,22 +1105,33 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
         }
 
         $isRequired = DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings')->where('key', 'dts_email_access_required_internal')->value('value') === 'true';
+
+        $combinedEmailParse = \App\Services\DtsEmailAccessService::parseEmails(
+            array_merge($this->authorized_emails, trim($this->email_access_input) !== '' ? [$this->email_access_input] : [])
+        );
+
+        if (!empty($combinedEmailParse['invalid'])) {
+            $this->addError('email_access_input', 'The Authorized Email must be a valid email address.');
+            return;
+        }
+
+        $allAuthorizedEmails = $combinedEmailParse['valid'];
+
         if ($isRequired) {
+            if (empty($allAuthorizedEmails)) {
+                $this->addError('email_access_input', 'The Authorized Email Address is required.');
+                return;
+            }
             $this->validate([
-                'email_access_input' => 'required|email',
                 'document_password_input' => 'required|string|min:4',
             ], [
-                'email_access_input.required' => 'The Authorized Email Address is required.',
-                'email_access_input.email' => 'The Authorized Email must be a valid email address.',
                 'document_password_input.required' => 'The Document Password is required.',
                 'document_password_input.min' => 'The Document Password must be at least 4 characters.',
             ]);
         } else {
             $this->validate([
-                'email_access_input' => 'nullable|email',
                 'document_password_input' => 'nullable|string|min:4',
             ], [
-                'email_access_input.email' => 'The Authorized Email must be a valid email address.',
                 'document_password_input.min' => 'The Document Password must be at least 4 characters.',
             ]);
         }
@@ -1353,19 +1404,10 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                 }
             }
 
-            $emailAccessId = null;
-            if (!empty($this->email_access_input)) {
-                $existingEmail = DB::table('dts_email_access')->where('email', $this->email_access_input)->first();
-                if ($existingEmail) {
-                    $emailAccessId = $existingEmail->id;
-                } else {
-                    $emailAccessId = DB::table('dts_email_access')->insertGetId([
-                        'email' => $this->email_access_input,
-                        'is_active' => true,
-                        'date_created' => now(),
-                    ]);
-                }
-            }
+            $emailAccessId = \App\Services\DtsEmailAccessService::syncEmailsForTransaction(
+                $transactionId,
+                $allAuthorizedEmails
+            );
 
             // Insert into dts_transaction_details with requestor_id and source_office = null
             DB::table('dts_transaction_details')->insert([
@@ -1486,8 +1528,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
 <div class="rms-container">
 
     <!-- Header Section -->
-    <div class="rms-header">
+    <div class="rms-header dts-cspc-banner-header">
         <h2>Internal Transaction</h2>
+        <div class="dts-cspc-banner-ribbon" aria-hidden="true"></div>
     </div>
 
     @if(\App\Services\DtsWorkingHoursService::isEnabled() && !\App\Services\DtsWorkingHoursService::isWithinWorkingHours())
@@ -1848,7 +1891,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                             </div>
 
                             <!-- Selected Standalone Offices (Below Search) -->
-                            <div x-show="standaloneOffices.length > 0" style="display: none; flex-wrap: wrap; gap: 6px; margin-top: 10px;" :style="standaloneOffices.length > 0 ? 'display: flex;' : 'display: none;'">
+                            <div x-show="standaloneOffices.length > 0" class="dts-cf-standalone-list" style="display: none;">
                                 <template x-for="code in standaloneOffices" :key="code">
                                     <span class="badge dts-cf-badge">
                                         <span x-text="officeName(code)"></span>
@@ -2159,6 +2202,61 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                 </div>
 
                 <style>
+                    .dts-cspc-banner-header {
+                        position: relative;
+                        overflow: hidden;
+                        background: linear-gradient(180deg, #e5eff9 0%, #f1f7fd 100%) !important;
+                        border: 1px solid #dbeafe !important;
+                        border-bottom: 1px solid #dbeafe !important;
+                        border-radius: 10px;
+                        padding: 16px 220px 16px 22px !important;
+                        margin-bottom: 22px !important;
+                        display: flex;
+                        align-items: center;
+                        min-height: 58px;
+                        box-sizing: border-box;
+                    }
+                    .dts-cspc-banner-header h2 {
+                        margin: 0 !important;
+                        position: relative;
+                        z-index: 1;
+                        color: #003594 !important;
+                        letter-spacing: 0.03em;
+                    }
+                    .dts-cspc-banner-ribbon {
+                        position: absolute;
+                        top: 0;
+                        right: 0;
+                        bottom: 0;
+                        width: 240px;
+                        pointer-events: none;
+                        background: linear-gradient(
+                            135deg,
+                            transparent 0%,
+                            transparent 44%,
+                            #6294d4 44%,
+                            #6294d4 51%,
+                            #f5a600 51%,
+                            #f5a600 58%,
+                            #003594 58%,
+                            #003594 100%
+                        );
+                    }
+                    [data-theme="dark"] .dts-cspc-banner-header {
+                        background: linear-gradient(180deg, #172554 0%, #1e293b 100%) !important;
+                        border-color: #334155 !important;
+                    }
+                    [data-theme="dark"] .dts-cspc-banner-header h2 {
+                        color: #93c5fd !important;
+                    }
+                    @media (max-width: 640px) {
+                        .dts-cspc-banner-header {
+                            padding-right: 110px !important;
+                        }
+                        .dts-cspc-banner-ribbon {
+                            width: 130px;
+                        }
+                    }
                     .dts-create-grid {
                         display: grid;
                         grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
@@ -2204,6 +2302,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                         border-radius: 6px;
                         font-size: 11.5px;
                         font-weight: 600;
+                    }
+                    .dts-cf-standalone-list {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 6px;
+                        margin-top: 10px;
                     }
                     .dts-cf-count-pill {
                         font-size: 11px;
@@ -2744,22 +2848,32 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                 @endif
                 @php
                     $emailAccessRequired = DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings')->where('key', 'dts_email_access_required_internal')->value('value') === 'true';
-                    $hasEmailInput = !empty($email_access_input);
-                    $hasPasswordInput = !empty($document_password_input);
-                    $hasAnyInput = $hasEmailInput || $hasPasswordInput;
-                    $isValidEmail = $hasEmailInput && filter_var($email_access_input, FILTER_VALIDATE_EMAIL) !== false;
-                    $isConfigured = $isValidEmail && $hasPasswordInput;
-                    $hasInvalidAttempt = $hasAnyInput && !$isConfigured;
-                    $isRed = $isConfigured ? false : ($emailAccessRequired || $hasInvalidAttempt);
-
-                    $btnBg = $isConfigured ? '#10b981' : ($isRed ? '#ef4444' : '#3b82f6');
-                    $btnHoverBg = $isConfigured ? '#059669' : ($isRed ? '#dc2626' : '#2563eb');
-                    $btnShadow = $isConfigured ? 'rgba(16, 185, 129, 0.2)' : ($isRed ? 'rgba(239, 68, 68, 0.2)' : 'rgba(59, 130, 246, 0.2)');
-                    $btnIcon = $isConfigured ? 'fa-circle-check' : ($isRed ? 'fa-triangle-exclamation' : 'fa-envelope');
                 @endphp
-                <button type="button" wire:click="toggleEmailAccessModal" class="btn-primary" style="background-color: {{ $btnBg }}; border-radius: 4px; padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 4px {{ $btnShadow }}; transition: background-color 0.15s;" onmouseover="this.style.backgroundColor='{{ $btnHoverBg }}'" onmouseout="this.style.backgroundColor='{{ $btnBg }}'">
-                    <i class="fa-solid {{ $btnIcon }}"></i> Manage Email Access
-                </button>
+                <div
+                    x-data="{
+                        emails: @entangle('authorized_emails'),
+                        pwd: @entangle('document_password_input'),
+                        required: {{ $emailAccessRequired ? 'true' : 'false' }},
+                        get emailCount() { return Array.isArray(this.emails) ? this.emails.length : 0; },
+                        get hasPwd() { return (this.pwd || '').trim().length >= 4; },
+                        get isConfigured() { return this.emailCount > 0 && this.hasPwd; },
+                        get hasAny() { return this.emailCount > 0 || (this.pwd || '').trim().length > 0; },
+                        get isRed() { return !this.isConfigured && (this.required || this.hasAny); },
+                        get btnBg() { return this.isConfigured ? '#10b981' : (this.isRed ? '#ef4444' : '#3b82f6'); },
+                        get btnIcon() { return this.isConfigured ? 'fa-circle-check' : (this.isRed ? 'fa-triangle-exclamation' : 'fa-envelope'); }
+                    }"
+                    style="display: inline-flex;"
+                >
+                    <button
+                        type="button"
+                        x-on:click="$dispatch('open-dts-email-access-modal')"
+                        class="btn-primary"
+                        :style="'background-color: ' + btnBg + '; border-radius: 4px; padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: background-color 0.15s;'"
+                    >
+                        <i class="fa-solid" :class="btnIcon"></i>
+                        <span x-text="'Manage Email Access' + (emailCount > 0 ? ' (' + emailCount + ')' : '')">Manage Email Access</span>
+                    </button>
+                </div>
                 <button type="submit" class="btn-primary" style="background-color: #3b82f6; border-radius: 4px; padding: 10px 24px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 4px rgba(59, 130, 246, 0.2);">
                     <i class="fa-solid fa-plus"></i> CREATE TRANSACTION
                 </button>
@@ -3032,11 +3146,109 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
             }
         </style>
     @endif
-    <!-- Email Access & Password Modal -->
-    @if($showEmailAccessModal)
-        <div style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 10000; font-family: 'Inter', sans-serif;">
-            <div style="background: #ffffff; border-radius: 16px; width: 100%; max-width: 440px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04); display: flex; flex-direction: column; overflow: hidden; animation: modalEnter 0.25s cubic-bezier(0.16, 1, 0.3, 1);">
-                
+    <style>
+        .dts-email-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(4px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 10050;
+            font-family: 'Inter', sans-serif;
+        }
+        .dts-email-chips-box {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 4px;
+            max-height: 130px;
+            overflow-y: auto;
+            padding: 8px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            box-sizing: border-box;
+        }
+        .dts-email-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            max-width: 100%;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            color: #1e40af;
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 11.5px;
+            font-weight: 600;
+            box-sizing: border-box;
+        }
+        .dts-email-chip-text {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        @keyframes modalEnter {
+            from { transform: scale(0.95); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+    </style>
+    <!-- Email Access & Password Modal (100% Client-Side Instant Alpine.js) -->
+    <div
+        x-data="{
+            open: false,
+            emails: @entangle('authorized_emails'),
+            pwd: @entangle('document_password_input'),
+            draftEmail: '',
+            emailError: '',
+            isValidEmail(v) {
+                return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+            },
+            addEmails() {
+                this.emailError = '';
+                const raw = (this.draftEmail || '').trim();
+                if (!raw) return true;
+                const parts = raw.split(/[\s,;]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+                const invalid = parts.filter(p => !this.isValidEmail(p));
+                if (invalid.length > 0) {
+                    this.emailError = 'Invalid email address: ' + invalid.join(', ');
+                    return false;
+                }
+                const current = Array.isArray(this.emails) ? this.emails : [];
+                this.emails = Array.from(new Set([...current, ...parts]));
+                this.draftEmail = '';
+                return true;
+            },
+            removeEmail(idx) {
+                if (!Array.isArray(this.emails)) return;
+                const next = [...this.emails];
+                next.splice(idx, 1);
+                this.emails = next;
+            },
+            saveAndClose() {
+                if (!this.addEmails()) return;
+                this.open = false;
+            },
+            closeModal() {
+                this.emailError = '';
+                this.open = false;
+            }
+        }"
+        x-on:open-dts-email-access-modal.window="open = true; emailError = '';"
+        x-on:keydown.escape.window="if (open) { $event.stopPropagation(); closeModal(); }"
+    >
+        <div
+            x-show="open"
+            x-cloak
+            x-on:click.self="closeModal()"
+            class="dts-email-modal-backdrop"
+            style="display: none;"
+        >
+            <div x-on:click.stop class="dts-email-modal-card" style="background: #ffffff; border-radius: 16px; width: 100%; max-width: 460px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04); display: flex; flex-direction: column; overflow: hidden; animation: modalEnter 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+
                 <!-- Header -->
                 <div style="padding: 20px 24px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; justify-content: space-between;">
                     <div style="display: flex; align-items: center; gap: 10px;">
@@ -3048,26 +3260,71 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
                             <span style="font-size: 11px; color: #64748b; font-weight: 500;">Restrict document tracking permissions</span>
                         </div>
                     </div>
-                    <button type="button" wire:click="toggleEmailAccessModal" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='transparent'">&times;</button>
+                    <button type="button" x-on:click="closeModal()" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='transparent'">&times;</button>
                 </div>
 
                 <!-- Body -->
                 <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px;">
-                    <!-- Authorized Email input -->
+                    <!-- Authorized Emails input (0ms Client-Side Multiple) -->
                     <div style="display: flex; flex-direction: column; gap: 6px;">
-                        <label style="font-size: 12px; font-weight: 600; color: #334155;">Authorized Email Address</label>
-                        <input type="email" wire:model.live="email_access_input" placeholder="e.g. user@gmail.com" style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; transition: border-color 0.15s; font-family: 'Inter', sans-serif;" onfocus="this.style.borderColor='#3b82f6'" onblur="this.style.borderColor='#cbd5e1'">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label style="font-size: 12px; font-weight: 600; color: #334155;">Authorized Email Addresses</label>
+                            <span
+                                x-show="(emails || []).length > 0"
+                                x-text="(emails || []).length + ' added'"
+                                style="display: none; font-size: 11px; font-weight: 600; color: #2563eb; background: #eff6ff; padding: 2px 8px; border-radius: 999px;"
+                            ></span>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <input
+                                type="email"
+                                x-model="draftEmail"
+                                x-on:input="emailError = ''"
+                                x-on:keydown.enter.prevent="addEmails()"
+                                placeholder="e.g. user@gmail.com (press Enter or Add)"
+                                style="flex: 1; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; transition: border-color 0.15s; font-family: 'Inter', sans-serif;"
+                                onfocus="this.style.borderColor='#3b82f6'"
+                                onblur="this.style.borderColor='#cbd5e1'"
+                            >
+                            <button
+                                type="button"
+                                x-on:click="addEmails()"
+                                style="background: #2563eb; color: #ffffff; border: none; border-radius: 8px; padding: 10px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;"
+                            >
+                                <i class="fa-solid fa-plus"></i> Add
+                            </button>
+                        </div>
+                        <span x-show="emailError" x-text="emailError" style="display: none; font-size: 11.5px; color: #ef4444; font-weight: 500;"></span>
                         @error('email_access_input') <span style="font-size: 11.5px; color: #ef4444; font-weight: 500;">{{ $message }}</span> @enderror
-                        @if(!empty($email_access_input) && filter_var($email_access_input, FILTER_VALIDATE_EMAIL) === false)
-                            <span style="font-size: 11.5px; color: #ef4444; font-weight: 600; display: block; margin-top: 2px;">Invalid email address format (e.g. user@gmail.com)</span>
-                        @endif
-                        <p style="margin: 0; font-size: 11px; color: #64748b; line-height: 1.4;">Only this email address will be permitted to verify and track this document's lifecycle on the public portal.</p>
+
+                        <div
+                            x-show="(emails || []).length > 0"
+                            class="dts-email-chips-box"
+                            style="display: none;"
+                        >
+                            <template x-for="(authEmail, idx) in (emails || [])" :key="authEmail">
+                                <span class="dts-email-chip">
+                                    <i class="fa-solid fa-envelope" style="font-size: 10px; color: #3b82f6; flex-shrink: 0;"></i>
+                                    <span class="dts-email-chip-text" x-text="authEmail" :title="authEmail"></span>
+                                    <button type="button" x-on:click="removeEmail(idx)" style="border: none; background: transparent; color: #64748b; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; flex-shrink: 0;" title="Remove email">&times;</button>
+                                </span>
+                            </template>
+                        </div>
+
+                        <p style="margin: 0; font-size: 11px; color: #64748b; line-height: 1.4;">Add one or more email addresses permitted to verify and track this document on the public portal. You can also paste comma-separated emails.</p>
                     </div>
 
                     <!-- Password input -->
                     <div style="display: flex; flex-direction: column; gap: 6px;">
                         <label style="font-size: 12px; font-weight: 600; color: #334155;">Document Password</label>
-                        <input type="text" wire:model.live="document_password_input" placeholder="Enter secure password" style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; transition: border-color 0.15s; font-family: 'Inter', sans-serif;" onfocus="this.style.borderColor='#3b82f6'" onblur="this.style.borderColor='#cbd5e1'">
+                        <input
+                            type="text"
+                            x-model="pwd"
+                            placeholder="Enter secure password (min. 4 chars)"
+                            style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; outline: none; transition: border-color 0.15s; font-family: 'Inter', sans-serif;"
+                            onfocus="this.style.borderColor='#3b82f6'"
+                            onblur="this.style.borderColor='#cbd5e1'"
+                        >
                         @error('document_password_input') <span style="font-size: 11.5px; color: #ef4444; font-weight: 500;">{{ $message }}</span> @enderror
                         <p style="margin: 0; font-size: 11px; color: #64748b; line-height: 1.4;">Required for non-CSPC email addresses to view document tracking updates.</p>
                     </div>
@@ -3075,12 +3332,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Internal
 
                 <!-- Footer -->
                 <div style="padding: 16px 24px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 12px; background: #fafafa;">
-                    <button type="button" wire:click="toggleEmailAccessModal" style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#ffffff'">Cancel</button>
-                    <button type="button" wire:click="toggleEmailAccessModal" style="background: #3b82f6; border: none; color: #ffffff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.backgroundColor='#2563eb'" onmouseout="this.style.backgroundColor='#3b82f6'">Save & Close</button>
+                    <button type="button" x-on:click="closeModal()" style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#ffffff'">Cancel</button>
+                    <button type="button" x-on:click="saveAndClose()" style="background: #3b82f6; border: none; color: #ffffff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.backgroundColor='#2563eb'" onmouseout="this.style.backgroundColor='#3b82f6'">Save & Close</button>
                 </div>
             </div>
         </div>
-    @endif
+    </div>
 
     <!-- Toast Alert message -->
     @if(!empty($toastMessage))

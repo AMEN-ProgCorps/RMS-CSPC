@@ -184,11 +184,20 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
                     $q->where('dt.qr_code', $code)
                       ->orWhere('dtd.control_number', $code);
                 })
-                ->select('dea.email as allowed_email', 'dea.is_active as is_email_active', 'dtd.document_password')
+                ->select('dt.transaction_id', 'dtd.email_access as email_access_id', 'dea.email as allowed_email', 'dea.is_active as is_email_active', 'dtd.document_password')
                 ->first();
 
-            if ($transactionDetails && !empty($transactionDetails->allowed_email)) {
-                if (strtolower(trim($this->email)) !== strtolower(trim($transactionDetails->allowed_email))) {
+            if ($transactionDetails) {
+                $allowedEmails = \App\Services\DtsEmailAccessService::getEmailsForTransaction(
+                    (string) $transactionDetails->transaction_id,
+                    $transactionDetails->email_access_id ? (int) $transactionDetails->email_access_id : null
+                );
+
+                if (!empty($allowedEmails) && !\App\Services\DtsEmailAccessService::isEmailAuthorized(
+                    (string) $transactionDetails->transaction_id,
+                    (string) $this->email,
+                    $transactionDetails->email_access_id ? (int) $transactionDetails->email_access_id : null
+                )) {
                     $this->emailErrorMessage = "The email '{$this->email}' is not authorized to track this document.";
                     $this->isUnauthorizedEmail = true;
                     $this->showEmailErrorModal = true;

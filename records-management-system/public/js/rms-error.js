@@ -302,18 +302,20 @@
         if (!existing) {
             existing = document.createElement('div');
             existing.id = 'rmsSlowInternet';
-            existing.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;font-family:Inter,system-ui,sans-serif;';
+            existing.setAttribute('role', 'alert');
+            existing.setAttribute('aria-live', 'assertive');
+            existing.style.cssText = 'position:fixed;top:84px;right:20px;z-index:2147483647;width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);font-family:Inter,system-ui,sans-serif;pointer-events:auto;transition:opacity 0.2s ease,transform 0.2s ease;';
             existing.innerHTML =
-                '<main id="rmsErrorCard" style="position:relative;width:min(520px,calc(100% - 32px));background:#fff;border-radius:12px;padding:24px;color:#0f172a;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1),0 8px 10px -6px rgba(0,0,0,0.1);">' +
-                    '<button type="button" id="rmsErrorDismiss" title="Close" style="position:absolute;top:14px;right:16px;border:none;background:transparent;font-size:1.4rem;line-height:1;color:#94a3b8;cursor:pointer;padding:4px 8px;border-radius:6px;">&times;</button>' +
-                    '<p id="rmsErrorStatus" style="margin:0;font-size:0.8rem;font-weight:700;letter-spacing:0.04em;"></p>' +
-                    '<strong id="rmsErrorTitle" style="display:block;margin-top:6px;font-size:1.15rem;"></strong>' +
-                    '<p id="rmsErrorMessage" style="margin:8px 0 0;color:#475569;line-height:1.5;"></p>' +
-                    '<p id="rmsErrorFile" style="margin-top:14px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;color:#334155;font-size:0.85rem;line-height:1.45;word-break:break-word;"></p>' +
-                    '<p id="rmsErrorRef" style="display:none;margin-top:10px;font-size:0.8rem;font-weight:600;color:#64748b;font-family:monospace;"></p>' +
-                    '<div id="rmsErrorActions" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px;">' +
-                        '<a href="#" id="rmsSlowInternetBack" style="display:inline-block;font-weight:600;text-decoration:none;">Back to the system</a>' +
-                        '<button type="button" id="rmsErrorReportBtn" style="display:inline-block;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:8px 12px;font:600 0.85rem Inter,system-ui,sans-serif;cursor:pointer;">Report this error</button>' +
+                '<main id="rmsErrorCard" style="position:relative;width:100%;box-sizing:border-box;background:#fff;border-radius:12px;padding:16px 18px;color:#0f172a;box-shadow:0 16px 32px -8px rgba(15,23,42,0.22),0 4px 12px -2px rgba(15,23,42,0.1);">' +
+                    '<button type="button" id="rmsErrorDismiss" title="Close" aria-label="Close error popout" style="position:absolute;top:10px;right:10px;border:none;background:transparent;font-size:1.3rem;line-height:1;color:#94a3b8;cursor:pointer;padding:4px 8px;border-radius:6px;">&times;</button>' +
+                    '<p id="rmsErrorStatus" style="margin:0;padding-right:28px;font-size:0.75rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;"></p>' +
+                    '<strong id="rmsErrorTitle" style="display:block;margin-top:4px;padding-right:24px;font-size:1rem;line-height:1.35;"></strong>' +
+                    '<p id="rmsErrorMessage" style="margin:6px 0 0;color:#475569;font-size:0.875rem;line-height:1.45;"></p>' +
+                    '<p id="rmsErrorFile" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;color:#334155;font-size:0.8rem;line-height:1.4;word-break:break-word;"></p>' +
+                    '<p id="rmsErrorRef" style="display:none;margin-top:8px;font-size:0.75rem;font-weight:600;color:#64748b;font-family:monospace;"></p>' +
+                    '<div id="rmsErrorActions" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;">' +
+                        '<a href="#" id="rmsSlowInternetBack" style="display:inline-block;font-size:0.85rem;font-weight:600;text-decoration:none;">Back to the system</a>' +
+                        '<button type="button" id="rmsErrorReportBtn" style="display:inline-block;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 11px;font:600 0.8rem Inter,system-ui,sans-serif;cursor:pointer;">Report this error</button>' +
                     '</div>' +
                 '</main>';
             document.body.appendChild(existing);
@@ -344,12 +346,30 @@
                 });
             }
         }
+        // Position cleanly just below the page header in the top-right corner
+        var topOffset = 84;
+        try {
+            var headerEl = document.querySelector('header.rms-app-header, header');
+            if (headerEl) {
+                var rect = headerEl.getBoundingClientRect();
+                if (rect && rect.bottom > 0 && rect.bottom < 200) {
+                    topOffset = Math.round(rect.bottom + 12);
+                }
+            }
+        } catch (e) {}
+        existing.style.top = topOffset + 'px';
+        existing.style.right = '20px';
         existing.hidden = false;
-        existing.style.display = 'grid';
-        existing.style.background = 'color-mix(in srgb, ' + color + ' 8%, #f8fafc)';
+        existing.style.display = 'block';
+        existing.style.background = 'transparent';
+        var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         var card = document.getElementById('rmsErrorCard');
         if (card) {
-            card.style.border = '1px solid color-mix(in srgb, ' + color + ' 35%, #e2e8f0)';
+            card.style.background = isDark ? '#1e293b' : '#ffffff';
+            card.style.color = isDark ? '#f8fafc' : '#0f172a';
+            card.style.border = isDark
+                ? '1px solid rgba(148, 163, 184, 0.22)'
+                : '1px solid color-mix(in srgb, ' + color + ' 35%, #e2e8f0)';
             card.style.borderTop = '4px solid ' + color;
         }
         var statusEl = document.getElementById('rmsErrorStatus');
@@ -364,15 +384,22 @@
         }
         if (backEl) backEl.style.color = color;
         if (titleEl) titleEl.textContent = title;
-        if (messageEl) messageEl.textContent = message;
+        if (messageEl) {
+            messageEl.textContent = message;
+            messageEl.style.color = isDark ? '#cbd5e1' : '#475569';
+        }
         if (fileEl) {
             fileEl.hidden = !file;
             fileEl.textContent = file ? ('File: ' + file + (line ? ' on line ' + line : '')) : '';
+            fileEl.style.background = isDark ? '#0f172a' : '#f8fafc';
+            fileEl.style.borderColor = isDark ? '#334155' : '#e2e8f0';
+            fileEl.style.color = isDark ? '#cbd5e1' : '#334155';
         }
         if (refEl) {
             if (detail.reference) {
                 refEl.textContent = 'Reference: ' + detail.reference;
                 refEl.style.display = 'block';
+                refEl.style.color = isDark ? '#94a3b8' : '#64748b';
             } else {
                 refEl.style.display = 'none';
             }
@@ -386,6 +413,7 @@
         var reportBtn = document.getElementById('rmsErrorReportBtn');
         if (reportBtn) {
             reportBtn.style.display = 'inline-block';
+            reportBtn.style.background = isDark ? '#0f172a' : '#ffffff';
             reportBtn.style.color = color;
             reportBtn.style.borderColor = color;
         }

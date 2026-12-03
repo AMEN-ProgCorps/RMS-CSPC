@@ -120,21 +120,34 @@ new class extends Component {
     x-data="{
         open: false,
         loadingList: false,
+        loadFailed: false,
+        lastPayload: null,
         txCtrl: '',
         txSubj: '',
         openInstant(d) {
-            this.txCtrl = d.controlNumber || '';
-            this.txSubj = d.subject || '';
+            this.lastPayload = d || {};
+            this.txCtrl = this.lastPayload.controlNumber || '';
+            this.txSubj = this.lastPayload.subject || '';
             this.open = true;
             this.loadingList = true;
-            $wire.openModal(d.transactionId || '', this.txCtrl, this.txSubj)
+            this.loadFailed = false;
+            $wire.openModal(this.lastPayload.transactionId || '', this.txCtrl, this.txSubj)
+                .catch(() => {
+                    this.loadFailed = true;
+                })
                 .finally(() => {
                     this.loadingList = false;
                 });
         },
+        retryLoad() {
+            if (this.lastPayload) {
+                this.openInstant(this.lastPayload);
+            }
+        },
         closeInstant() {
             this.open = false;
             this.loadingList = false;
+            this.loadFailed = false;
             $wire.closeModal();
         }
     }"
@@ -224,8 +237,17 @@ new class extends Component {
                     @endfor
                 </div>
 
+                {{-- Load Error Fallback --}}
+                <div x-show="!loadingList && loadFailed" class="dts-share-empty" style="display: none;">
+                    <i class="fa-solid fa-triangle-exclamation" style="color: #dc2626;"></i>
+                    <span>Could not load accounts. Please try again.</span>
+                    <button type="button" class="dts-share-send-btn" x-on:click="retryLoad()" style="margin-top: 6px;">
+                        Retry
+                    </button>
+                </div>
+
                 {{-- Unified Scrollable List (GCs + People sorted by recency) --}}
-                <div x-show="!loadingList" class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
+                <div x-show="!loadingList && !loadFailed" class="dts-share-list" wire:loading.class="dts-share-list-loading" wire:target="search">
                         @forelse ($items as $item)
                             @php
                                 $kind = (string) ($item['kind'] ?? 'dm');

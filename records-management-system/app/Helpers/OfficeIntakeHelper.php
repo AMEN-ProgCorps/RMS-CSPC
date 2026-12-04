@@ -11152,12 +11152,22 @@ class OfficeIntakeHelper
     {
         $officeId = $officeId ?? RegisterQueryHelper::currentOfficeId();
 
+        $cacheKey = 'incoming.attention.v2.'.(int) ($officeId ?? 0);
         if ($forceFresh) {
-            self::bumpOfficeInventoryCache();
+            // Only clear this office's own key instead of bumping the global version for all 100+ users.
+            try {
+                $curOffice = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+                $rdp = auth()->user()?->permissions?->can_access_rdp ? '1' : '0';
+                \Illuminate\Support\Facades\Cache::forget(
+                    'dcs.ofi.inv.'.self::officeInventoryCacheVersion().'.'.$curOffice.'.'.$rdp.'.'.$cacheKey
+                );
+            } catch (\Throwable) {
+                // Non-fatal.
+            }
         }
 
         return self::rememberOfficeInventory(
-            'incoming.attention.v2.'.(int) ($officeId ?? 0),
+            $cacheKey,
             function () use ($officeId) {
         $pending = self::officeDocumentTotal($officeId, 'pending');
                 $appraisable = 0;
@@ -11647,18 +11657,19 @@ class OfficeIntakeHelper
      */
     protected static function applyPendingAppraisalExists($q, string $officeCode): void
     {
-            $q->select(DB::raw(1))
-                ->from('rdp_received_documents as rdp_hold')
-                ->where('rdp_hold.source_subsystem', 'DCS')
-                ->where('rdp_hold.status', 'pending')
+        $q->select(DB::raw(1))
+            ->from('rdp_received_documents as rdp_hold')
+            ->where('rdp_hold.source_subsystem', 'DCS')
+            ->where('rdp_hold.status', 'pending')
             ->whereRaw('LOWER(rdp_hold.target_office) = ?', [strtolower($officeCode)])
-                ->where(function ($match) {
-                    $match->whereColumn('rdp_hold.document_code', 'ml.doc_no')
-                        ->orWhereRaw("COALESCE(rdp_hold.metadata->>'dcs_request_id', '') = ml.request_id::text")
-                        ->orWhereRaw(
-                            "rdp_hold.document_code = CONCAT('DCS-REQ-', ml.request_id::text)"
-                        );
-        });
+            ->where(function ($match) {
+                $match->whereRaw("COALESCE(rdp_hold.metadata->>'dcs_request_id', '') = ml.request_id::text")
+                    ->orWhereRaw("rdp_hold.document_code = CONCAT('DCS-REQ-', ml.request_id::text)")
+                    ->orWhere(function ($legacy) {
+                        $legacy->whereRaw("COALESCE(rdp_hold.metadata->>'dcs_request_id', '') = ''")
+                            ->whereColumn('rdp_hold.document_code', 'ml.doc_no');
+                    });
+            });
     }
 
     /**

@@ -40,14 +40,29 @@ class RdpIntakeService
             $target = strtoupper($target);
         }
 
-        $existing = self::findExisting($source, $code, $target);
-        if (! $existing && $source === 'DCS') {
-            $requestId = (int) (is_array($validated['metadata'] ?? null)
+        $requestId = $source === 'DCS'
+            ? (int) (is_array($validated['metadata'] ?? null)
                 ? ($validated['metadata']['dcs_request_id'] ?? 0)
-                : 0);
-            if ($requestId > 0 && $target !== '') {
-                $existing = self::findExistingByRequest($requestId, $target);
+                : 0)
+            : 0;
+
+        $existing = null;
+        if ($source === 'DCS' && $requestId > 0 && $target !== '') {
+            // Match strictly by request_id first so revised versions of a previously appraised
+            // document number always get their own appraisal row instead of reusing the old revision.
+            $existing = self::findExistingByRequest($requestId, $target);
+            if (! $existing) {
+                $byCode = self::findExisting($source, $code, $target);
+                if ($byCode) {
+                    $meta = json_decode((string) ($byCode->metadata ?? ''), true);
+                    $existingReqId = is_array($meta) ? (int) ($meta['dcs_request_id'] ?? 0) : 0;
+                    if ($existingReqId === 0 || $existingReqId === $requestId) {
+                        $existing = $byCode;
+                    }
+                }
             }
+        } else {
+            $existing = self::findExisting($source, $code, $target);
         }
 
         $landingUrl = $source === 'DCS'
@@ -547,8 +562,19 @@ class RdpIntakeService
             $docTitle = $code;
         }
 
-        $existing = self::findExisting('DCS', $code, $officeCode)
-            ?: self::findExistingByRequest($requestId, $officeCode);
+        // Match this exact registration request_id first so a revised document (same doc_no,
+        // new request_id) is never treated as already appraised from an earlier revision.
+        $existing = self::findExistingByRequest($requestId, $officeCode);
+        if (! $existing) {
+            $byCode = self::findExisting('DCS', $code, $officeCode);
+            if ($byCode) {
+                $meta = json_decode((string) ($byCode->metadata ?? ''), true);
+                $existingReqId = is_array($meta) ? (int) ($meta['dcs_request_id'] ?? 0) : 0;
+                if ($existingReqId === 0 || $existingReqId === $requestId) {
+                    $existing = $byCode;
+                }
+            }
+        }
         if ($existing) {
             if (strtolower((string) ($existing->status ?? '')) === 'appraised') {
                 return null;

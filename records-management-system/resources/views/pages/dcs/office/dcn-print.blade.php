@@ -701,7 +701,7 @@ DCS file: CSPC-F-DCC-01 print. Originator stays on the single signature line, co
     $printReadyUrl = $printReadyId > 0
         ? route('dcs.api.office-intake.print-ready', ['type' => 'dcn', 'ids' => $printReadyId], false)
         : '';
-    $markPrintedUrl = ($printReadyId > 0 && $allowPrint && ! $viewerMode)
+    $markPrintedUrl = ($printReadyId > 0 && ! $viewerMode)
         ? route('dcs.api.office-intake.printed', ['type' => 'dcn', 'id' => $printReadyId], false)
         : '';
 @endphp
@@ -791,11 +791,6 @@ function ofiMarkPrinted() {
     var tokenEl = document.querySelector('meta[name="csrf-token"]');
     var token = tokenEl ? tokenEl.getAttribute('content') : '';
     try {
-        if (navigator.sendBeacon && token) {
-            var body = new FormData();
-            body.append('_token', token);
-            if (navigator.sendBeacon(url, body)) return;
-        }
         fetch(url, {
             method: 'POST',
             headers: {
@@ -805,11 +800,18 @@ function ofiMarkPrinted() {
             },
             credentials: 'same-origin',
             keepalive: true
-        }).catch(function () { ofiPrintedMarked = false; });
+        }).then(function (res) {
+            if (!res.ok) ofiPrintedMarked = false;
+        }).catch(function () {
+            ofiPrintedMarked = false;
+        });
     } catch (e) {
         ofiPrintedMarked = false;
     }
 }
+window.addEventListener('beforeprint', function () {
+    ofiMarkPrinted();
+});
 /**
  * Ofis print clean.
  */

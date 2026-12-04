@@ -4533,7 +4533,6 @@ body.ofi-modal-open {
     font-size: 12.5px;
     line-height: 1.45;
     color: #64748b;
-    max-width: 48ch;
 }
 .ofi-dash-link {
     flex-shrink: 0;

@@ -1326,6 +1326,11 @@ Route::middleware(['auth'])
                         ])->render();
                     }
 
+                    $targetDrfId = (int) ($targetDrf->id ?? 0);
+                    $singleMarkPrintedUrl = ($targetDrfId > 0 && ! $viewerMode && ! $embedFlag)
+                        ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $targetDrfId], false)
+                        : '';
+
                     return view('pages.dcs.reports.print-layout-renderer', [
                         'tpl' => $tpl,
                         'values' => \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($targetDrf, $distributeOffices, $sourceOffices),
@@ -1338,6 +1343,7 @@ Route::middleware(['auth'])
                         'viewerMode' => $viewerMode,
                         'allowPrint' => $allowPrint,
                         'printLockMessage' => $printLockMessage,
+                        'markPrintedUrl' => $singleMarkPrintedUrl,
                     ])->render();
                 };
 
@@ -1351,7 +1357,7 @@ Route::middleware(['auth'])
                             $itemDrf->description_reason = (string) ($bItem['descriptionReason'] ?? $drf->description_reason ?? '');
                             $batchItemsValues[] = \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($itemDrf, $distributeOffices, $sourceOffices);
                         }
-                        $markPrintedUrl = ($id > 0 && $allowPrint && ! $viewerMode)
+                        $markPrintedUrl = ($id > 0 && ! $viewerMode)
                             ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $id], false)
                             : '';
 

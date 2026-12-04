@@ -103,8 +103,8 @@
             this.tick();
             this._timer = setInterval(() => this.tick(), 1000);
             if (this.attentionUrl) {
-                this.refreshAttention();
-                this._attentionTimer = setInterval(() => this.refreshAttention(), 12000);
+                const attentionMs = 30000 + Math.floor(Math.random() * 5000);
+                this._attentionTimer = setInterval(() => this.refreshAttention(), attentionMs);
                 this._attentionVisibility = () => {
                     if (!document.hidden) this.refreshAttention();
                 };

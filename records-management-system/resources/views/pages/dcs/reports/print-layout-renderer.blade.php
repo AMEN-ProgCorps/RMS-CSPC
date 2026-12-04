@@ -1224,7 +1224,10 @@ document.addEventListener('keydown', function (e) {
     document.addEventListener('DOMContentLoaded', ofiFitAll);
     window.addEventListener('load', ofiFitAll);
     window.addEventListener('resize', ofiFitAll);
-    window.addEventListener('beforeprint', ofiFitAll);
+    window.addEventListener('beforeprint', function () {
+        ofiFitAll();
+        if (typeof markPrinted === 'function') markPrinted();
+    });
     ofiFitAll();
 
     var markPrintedUrl = @json($markPrintedUrl ?? '');
@@ -1242,6 +1245,8 @@ document.addEventListener('keydown', function (e) {
                 },
                 credentials: 'same-origin',
                 keepalive: true
+            }).then(function (res) {
+                if (!res.ok) printedMarked = false;
             }).catch(function () { printedMarked = false; });
         } catch (e) {
             printedMarked = false;

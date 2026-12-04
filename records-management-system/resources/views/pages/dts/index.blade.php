@@ -5701,6 +5701,19 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                         @endif
 
                         <!-- Edit / Save Toggle -->
+                        <!-- Share Transaction via Chatify -->
+                        @if (\App\Services\DtsChatShareService::isChatifyActive())
+                            <button
+                                type="button"
+                                class="dts-im-btn"
+                                x-on:click="$dispatch('open-dts-share-modal', { transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), subject: @js($selectedTransaction->subject ?? '') })"
+                                title="Share transaction link via Chatify"
+                            >
+                                <i class="fa-solid fa-share"></i>
+                                <span>Share</span>
+                            </button>
+                        @endif
+
                         @php
                             $perms = auth()->user()?->permissions;
                             $isIssuanceModal = ($selectedTransaction->trans_type ?? '') === 'issuances';

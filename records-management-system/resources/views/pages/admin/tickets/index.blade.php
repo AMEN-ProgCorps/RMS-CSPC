@@ -38,7 +38,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     {
         $this->layoutMode = session('admin_tickets_layout_mode', session('admin_management_layout_mode', 'horizontal'));
         $perms = auth()->user()?->permissions;
-        if (! $perms || (! $perms->is_sadm && ! $perms->can_access_activity_logs)) {
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_activity_logs)) {
             $this->redirect(route('portal'));
             return;
         }
@@ -55,7 +55,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     public function consolidateTickets(): void
     {
         $perms = auth()->user()?->permissions;
-        if (! $perms || (! $perms->is_sadm && ! $perms->can_access_activity_logs)) {
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_activity_logs)) {
             abort(403, 'Unauthorized access.');
         }
 
@@ -225,7 +225,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     public function saveTicket(): void
     {
         $perms = auth()->user()?->permissions;
-        if (! $perms || (! $perms->is_sadm && ! $perms->can_access_activity_logs)) {
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_activity_logs)) {
             abort(403, 'Unauthorized access.');
         }
 
@@ -342,7 +342,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     public function exportCsv(): \Symfony\Component\HttpFoundation\StreamedResponse
     {
         $perms = auth()->user()?->permissions;
-        if (! $perms || (! $perms->is_sadm && ! $perms->can_access_activity_logs)) {
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_activity_logs)) {
             abort(403, 'Unauthorized access.');
         }
 
@@ -496,6 +496,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 ->where(function ($q) {
                     $q->where('cd.is_sadm', true)
                         ->orWhere('cd.is_admin', true)
+                        ->orWhere('cd.is_developer', true)
                         ->orWhere('cd.can_access_activity_logs', true);
                 })
                 ->where('a.account_active', true)

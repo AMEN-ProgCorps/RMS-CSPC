@@ -781,7 +781,7 @@
                     'active' => request()->routeIs('admin.server-settings.diagnostic'),
                 ],
             ];
-            if ($isSadm) {
+            if ($isSadm || ($perms?->is_developer ?? false)) {
                 $tabs[] = [
                     'label' => 'Terminal',
                     'url' => route('admin.server-settings.terminal'),

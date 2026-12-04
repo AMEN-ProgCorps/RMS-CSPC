@@ -37,6 +37,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Activity Logs')] cla
             !$perms
             || (
                 !$perms->is_sadm
+                && !($perms->is_developer ?? false)
                 && !($perms->can_access_activity_logs ?? false)
                 && !($perms->can_access_dcs_admin ?? false)
             )

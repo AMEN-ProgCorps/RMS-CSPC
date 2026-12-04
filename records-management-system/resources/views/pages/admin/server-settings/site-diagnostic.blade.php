@@ -21,7 +21,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Diagnostics & Tel
      */
     public function boot(): void
     {
-        abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Unauthorized. Server diagnostics are restricted to Super Administrators.');
+        abort_unless(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_developer, 403, 'Unauthorized. Server diagnostics are restricted to Super Administrators and Developers.');
     }
 
     /**

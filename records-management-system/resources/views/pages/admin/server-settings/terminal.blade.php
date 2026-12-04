@@ -31,7 +31,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
     public function boot(): void
     {
         $this->__alias = 'pages.admin.server-settings.terminal';
-        abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators.');
+        abort_unless(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_developer, 403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators and Developers.');
     }
 
     /**
@@ -44,8 +44,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
     public function mount(ServerManagementService $service): void
     {
         $perms = auth()->user()?->permissions;
-        if (!($perms?->is_sadm ?? false)) {
-            abort(403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators.');
+        if (!($perms?->is_sadm ?? false) && !($perms?->is_developer ?? false)) {
+            abort(403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators and Developers.');
         }
 
         $metrics = $service->getHardwareMetrics();

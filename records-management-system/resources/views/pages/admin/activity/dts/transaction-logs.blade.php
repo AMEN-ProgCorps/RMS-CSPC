@@ -30,7 +30,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DTS Transactions Logs')]
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_dts_admin && !$perms->can_dts_modify_docflow)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_dts_admin && !$perms->can_dts_modify_docflow)) {
             $this->redirect(route('portal'));
             return;
         }

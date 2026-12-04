@@ -31,7 +31,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - NAS & Object Storage')] 
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (! $perms || (! $perms->is_sadm && ! $perms->can_access_settings)) {
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_settings)) {
             $this->redirect(route('portal'));
             return;
         }

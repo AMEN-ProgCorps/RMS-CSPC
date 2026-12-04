@@ -12,6 +12,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $settingsTab = 'general';
 
     public bool $pagePrewarmingEnabled = true;
+    public bool $uiResponsiveScalingEnabled = true;
     public bool $dcsOfficeDrfFormsEnabled = false;
     public bool $dcsOfficeDrfLogbooksEnabled = false;
     /** Allow soft-delete of registered documents from DCS Update → Recycle Bin */
@@ -551,6 +552,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $setting = \DB::table('sys_system_settings')->where('key', 'page_prewarming_enabled')->value('value');
         $this->pagePrewarmingEnabled = ($setting === 'true');
+
+        $uiScaleSetting = \DB::table('sys_system_settings')->where('key', \App\Helpers\UiScalingHelper::SETTING_KEY)->value('value');
+        $this->uiResponsiveScalingEnabled = ($uiScaleSetting !== 'false' && $uiScaleSetting !== '0');
 
         $ext = \DB::table('sys_system_settings')->where('key', 'dts_email_access_required_external')->value('value');
         $this->emailAccessRequiredExternal = ($ext !== 'false');
@@ -1656,6 +1660,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 );
 
                 \DB::table('sys_system_settings')->updateOrInsert(
+                    ['key' => \App\Helpers\UiScalingHelper::SETTING_KEY],
+                    [
+                        'value' => $this->uiResponsiveScalingEnabled ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+                \App\Helpers\UiScalingHelper::clearCache();
+
+                \DB::table('sys_system_settings')->updateOrInsert(
                     ['key' => 'allow_manual_login'],
                     [
                         'value' => 'false',
@@ -1963,6 +1976,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
                 // Log activity
                 $logText = "Updated system settings. Prewarming: " . ($this->pagePrewarmingEnabled ? 'true' : 'false') . 
+                             ", UiScale: " . ($this->uiResponsiveScalingEnabled ? 'true' : 'false') . 
                              ", ExtEmail: " . ($this->emailAccessRequiredExternal ? 'true' : 'false') . 
                              ", AppEmail: " . ($this->emailAccessRequiredApplication ? 'true' : 'false') . 
                              ", IntEmail: " . ($this->emailAccessRequiredInternal ? 'true' : 'false') .
@@ -1986,6 +2000,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             });
 
             $this->successMessage = 'System settings updated successfully! Synchronized refresh triggered for all open tabs.';
+            $this->dispatch('rms-viewport-scale-toggled', enabled: $this->uiResponsiveScalingEnabled);
             $this->dispatch('rms-settings-changed', type: 'site_settings', message: 'System site settings updated by administrator.');
         } catch (\Exception $e) {
             $this->errorMessage = 'Failed to update system settings: ' . $e->getMessage();
@@ -2585,6 +2600,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="pagePrewarmingEnabled">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: Responsive Viewport Auto-Scaling -->
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">Responsive Viewport Auto-Scaling</span>
+                            <span class="setting-desc">Master switch for automatic desktop interface and font scaling on smaller laptop/desktop screens (e.g., 1366×768, 1440×900) to match the 1920×1080 layout. When enabled, individual users can still opt out in their Profile Settings. Automatically disabled on phones, tablets, and print views.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="uiResponsiveScalingEnabled">
                             <span class="slider"></span>
                         </label>
                     </div>

@@ -190,6 +190,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         $this->clearMessages();
     }
 
+    public function openTicket(int $id): void
+    {
+        $this->selectTicket($id);
+    }
+
     /**
      * Closes the active ticket details modal.
      * @return void
@@ -1409,7 +1414,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                                 };
                                 $seen = $ticket->last_seen_at ? \Carbon\Carbon::parse($ticket->last_seen_at) : ($ticket->created_at ? \Carbon\Carbon::parse($ticket->created_at) : null);
                             @endphp
-                            <tr class="clickable-row" wire:key="ticket-{{ $ticket->id }}" wire:click="openTicket({{ $ticket->id }})">
+                            <tr class="clickable-row" wire:key="ticket-{{ $ticket->id }}" wire:click="selectTicket({{ $ticket->id }})">
                                 <td>
                                     <div class="admin-name-cell">
                                         <span class="name">{{ $ticket->ticket_number }}</span>

@@ -29,3 +29,9 @@ Artisan::command('dts:dispatch-working-hours', function () {
 })->purpose('Dispatch transactions held during non-working hours once working hours start');
 
 Schedule::command('dts:dispatch-working-hours')->everyFiveMinutes()->withoutOverlapping();
+
+// Patch Notes Markdown -> Database Cache Sync
+Artisan::command('patch-notes:sync', function () {
+    $count = \App\Services\PatchNoteService::syncFromMarkdown(true);
+    $this->info("Synced {$count} patch note release(s) from resources/patch-notes/README.md into sys_patch_notes.");
+})->purpose('Sync patch notes from resources/patch-notes/README.md into the sys_patch_notes database cache');

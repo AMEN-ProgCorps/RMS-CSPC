@@ -1199,10 +1199,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <style>
         .miller-container {
-            max-width: 1600px;
-            margin: 0 auto;
+            width: 100%;
+            max-width: none;
+            margin: 0;
             padding: 16px 20px;
-            height: calc(100vh - 100px);
+            height: calc((100vh / var(--rms-ui-scale, 1)) - 90px);
             display: flex;
             flex-direction: column;
             box-sizing: border-box;

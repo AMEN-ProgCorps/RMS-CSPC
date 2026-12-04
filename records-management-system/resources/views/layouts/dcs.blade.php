@@ -279,6 +279,7 @@
         </div>
         <div class="guide-container">
             <livewire:components.page-manual />
+            <livewire:components.patch-logs />
         </div>
         @if(
             auth()->check()

@@ -149,8 +149,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         <td>{{ $row->submitter_name ?? '—' }}</td>
                                     @endif
                                     <td class="ofi-status-col">
+                                        @php $nonOriginSt = strtolower(trim((string) ($row->non_origin_approval_status ?? ''))); @endphp
                                         @if(!empty($row->is_registered))
                                             <span class="ofi-status-pill is-registered">Registered</span>
+                                        @elseif($nonOriginSt === 'rejected')
+                                            <span class="ofi-status-pill is-correction" title="{{ $row->non_origin_rejection_reason ?? 'Rejected by Admin' }}">Rejected</span>
+                                        @elseif($nonOriginSt === 'pending')
+                                            <span class="ofi-status-pill is-pending" title="Waiting for Admin approval for non-originating office revision">Pending approval</span>
                                         @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
                                             <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
                                         @else

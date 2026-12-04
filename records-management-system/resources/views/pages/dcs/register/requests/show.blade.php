@@ -200,6 +200,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @else
                         <span class="ofi-type-pill is-{{ $type }}">{{ strtoupper($type) }}</span>
                     @endif
+                    @php
+                        $headerNonOriginStatus = (string) ($actionPanels[0]['payload']['nonOriginStatus'] ?? '');
+                    @endphp
+                    @if($headerNonOriginStatus === 'pending')
+                        <span class="ofi-status-pill is-pending">Non-originating · Needs approval</span>
+                    @elseif($headerNonOriginStatus === 'approved')
+                        <span class="ofi-status-pill is-received">Non-originating · Approved</span>
+                    @elseif($headerNonOriginStatus === 'rejected')
+                        <span class="ofi-status-pill is-correction">Non-originating · Rejected</span>
+                    @endif
                     @if($isReceived)
                         <span class="ofi-status-pill is-received">Received</span>
                     @else
@@ -254,9 +264,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $panelReceived = ! empty($ap['received']);
                     $panelNotified = ! empty($ap['printNotified']);
                     $panelEditUnlocked = ! empty($ap['editUnlocked']);
+                    $panelNonOriginStatus = (string) ($ap['nonOriginStatus'] ?? '');
+                    $panelNonOriginPending = $panelNonOriginStatus === 'pending';
+                    $panelNonOriginApproved = $panelNonOriginStatus === 'approved';
+                    $panelNonOriginRejected = $panelNonOriginStatus === 'rejected';
+                    $panelNonOriginBlocked = $panelNonOriginPending || $panelNonOriginRejected;
+                    $panelNonOriginDcnId = $panelType === 'dcn' ? (int) ($ap['id'] ?? 0) : ($panelPairType === 'dcn' ? $panelPairId : 0);
                     $panelPairPending = empty($panel['pairReceived']) && ($panel['pairLabel'] ?? '') !== '';
                     $panelPairNotifyPending = empty($panel['pairNotified']) && ($panel['pairLabel'] ?? '') !== '';
-                    $panelCanProceed = $panelReceived && $panelNotified && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
+                    $panelCanProceed = ! $panelNonOriginBlocked && $panelReceived && $panelNotified && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
                 @endphp
                 <aside class="ofi-request-actions" data-ofi-actions data-preview-key="{{ $panel['key'] }}"
                     @if($panel['key'] !== 'all' && $panel['key'] !== $activePreviewKey) hidden @endif
@@ -306,6 +322,67 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     @endforeach
 
+                    @if($panelNonOriginStatus !== '' && $panelNonOriginDcnId > 0)
+                        <div class="ofi-non-origin-card {{ $panelNonOriginRejected ? 'is-rejected' : ($panelNonOriginApproved ? 'is-approved' : '') }}">
+                            <div class="ofi-non-origin-head">
+                                <span class="ofi-non-origin-icon" aria-hidden="true">
+                                    <i class="fa-solid fa-{{ $panelNonOriginRejected ? 'xmark' : ($panelNonOriginApproved ? 'check' : 'shield-halved') }}"></i>
+                                </span>
+                                <span>
+                                    @if($panelNonOriginPending)
+                                        Non-originating revision · Approval required
+                                    @elseif($panelNonOriginApproved)
+                                        Non-originating revision approved
+                                    @else
+                                        Non-originating revision rejected
+                                    @endif
+                                </span>
+                            </div>
+                            <p class="ofi-non-origin-copy">
+                                @if(!empty($ap['nonOriginOriginalOffices']))
+                                    Originally created by <strong>{{ $ap['nonOriginOriginalOffices'] }}</strong>.
+                                @else
+                                    Submitted by a non-originating office.
+                                @endif
+                                @if($panelNonOriginPending)
+                                    Approve or reject before unlocking print &amp; sign.
+                                @elseif($panelNonOriginApproved)
+                                    Approved
+                                    @if(!empty($ap['nonOriginApprovedAt'])) on {{ $ap['nonOriginApprovedAt'] }} @endif
+                                    @if(!empty($ap['nonOriginApprovedBy'])) by {{ $ap['nonOriginApprovedBy'] }} @endif.
+                                @elseif(!empty($ap['nonOriginRejectionReason']))
+                                    <br><strong>Reason:</strong> {{ $ap['nonOriginRejectionReason'] }}
+                                @endif
+                            </p>
+                            @if($panelNonOriginPending)
+                                <div id="ofiNonOriginErr" class="ofi-alert err" hidden role="alert"></div>
+                                <textarea
+                                    id="ofiNonOriginRejectReason"
+                                    class="ofi-unlock-reason"
+                                    rows="2"
+                                    maxlength="1000"
+                                    placeholder="Required only if rejecting — explain why…"
+                                ></textarea>
+                                <div class="ofi-non-origin-actions">
+                                    <button
+                                        type="button"
+                                        class="ofi-non-origin-btn is-approve"
+                                        onclick="(async function(btn){ btn.disabled = true; var err = document.getElementById('ofiNonOriginErr'); if (err) err.hidden = true; try { var res = await fetch(@js(route('dcs.api.office-intake.dcn.approve-non-origin', $panelNonOriginDcnId, false)), { method: 'POST', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' }); var data = await res.json().catch(function(){ return {}; }); if (!res.ok) { if (err) { err.textContent = data.message || 'Could not approve.'; err.hidden = false; } btn.disabled = false; return; } window.location.reload(); } catch (e) { if (err) { err.textContent = 'Network error. Try again.'; err.hidden = false; } btn.disabled = false; } })(this)"
+                                    >
+                                        <i class="fa-solid fa-check"></i> Approve
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ofi-non-origin-btn is-reject"
+                                        onclick="(async function(btn){ var ta = document.getElementById('ofiNonOriginRejectReason'); var reason = (ta ? ta.value : '').trim(); var err = document.getElementById('ofiNonOriginErr'); if (!reason) { if (err) { err.textContent = 'Please enter a reason before rejecting.'; err.hidden = false; } if (ta) ta.focus(); return; } btn.disabled = true; if (err) err.hidden = true; try { var res = await fetch(@js(route('dcs.api.office-intake.dcn.reject-non-origin', $panelNonOriginDcnId, false)), { method: 'POST', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin', body: JSON.stringify({ reason: reason }) }); var data = await res.json().catch(function(){ return {}; }); if (!res.ok) { if (err) { err.textContent = data.message || 'Could not reject.'; err.hidden = false; } btn.disabled = false; return; } window.location.href = @js(route('dcs.requests.index', absolute: false)); } catch (e) { if (err) { err.textContent = 'Network error. Try again.'; err.hidden = false; } btn.disabled = false; } })(this)"
+                                    >
+                                        <i class="fa-solid fa-xmark"></i> Reject
+                                    </button>
+                                </div>
+                            @endif
+                        </div>
+                    @endif
+
                     <div class="ofi-request-step" data-ofi-notify-block>
                         <div class="ofi-request-step-num" aria-hidden="true">1</div>
                         <div class="ofi-request-step-body">
@@ -314,8 +391,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 Tell the submitting office {{ $panelIsPaired ? 'both DCN & DRF look' : 'this ' . $panelDisplayLabel . ' looks' }} correct so they can print, sign, and bring the hard {{ $panelIsPaired ? 'copies' : 'copy' }} to the Records Office.
                             </p>
                             <button type="button" class="ofi-notify-print-btn" data-ofi-notify-btn
-                                @disabled($panelEditUnlocked)
-                                title="{{ $panelEditUnlocked ? 'Wait for the office to edit and resubmit before notifying them to print and sign.' : '' }}">
+                                @disabled($panelEditUnlocked || $panelNonOriginBlocked)
+                                title="{{ $panelNonOriginBlocked ? 'Approve the non-originating office revision request first.' : ($panelEditUnlocked ? 'Wait for the office to edit and resubmit before notifying them to print and sign.' : '') }}">
                                 <i class="fa-regular fa-bell"></i>
                                 <span data-ofi-notify-label>{{ $panelNotified ? 'Resend print & sign notice' : 'Notify client to print & sign' }}</span>
                             </button>
@@ -336,7 +413,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-request-step-num" aria-hidden="true">2</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-receive-check">
-                                <input type="checkbox" data-ofi-received @checked($panelReceived) @disabled($panelEditUnlocked)>
+                                <input type="checkbox" data-ofi-received @checked($panelReceived) @disabled($panelEditUnlocked || $panelNonOriginBlocked)>
                                 <span>I have received the signed {{ $panelDisplayLabel }} and verified that the data matches this submission.</span>
                             </label>
                             <p class="ofi-receive-meta" data-ofi-receive-meta @if(! $panelReceived) hidden @endif>

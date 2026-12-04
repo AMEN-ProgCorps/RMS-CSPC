@@ -58,11 +58,76 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $revisions = OfficeIntakeHelper::dcnRevisions($this->id);
         $firstRev = $revisions->first();
         $departmentParts = OfficeIntakeHelper::parseDepartmentDate($dcn);
+        $resolvedDocNo = trim((string) ($dcn->document_no ?? '')) ?: trim((string) ($firstRev->document_no ?? ''));
+        $resolvedDocTitle = trim((string) ($dcn->document_title ?? '')) ?: trim((string) ($firstRev->title ?? ''));
+        $prevDocNo = trim((string) ($dcn->previous_document_no ?? '')) ?: $resolvedDocNo;
+
+        $selectedDoc = null;
+        if ($prevDocNo !== '') {
+            $selectedDoc = [
+                'document_no' => $prevDocNo,
+                'new_document_no' => ($resolvedDocNo !== '' && strcasecmp($resolvedDocNo, $prevDocNo) !== 0) ? $resolvedDocNo : '',
+                'title' => $resolvedDocTitle ?: '—',
+                'originator' => trim((string) ($dcn->originator_name ?? '')) ?: '—',
+                'doc_type' => '—',
+                'revise_no' => null,
+                'file_url' => null,
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasTable('dcs_masterlist_registration')) {
+                $originDisplay = RegisterQueryHelper::masterlistOriginatorNameSql('ml');
+                $mlQuery = \Illuminate\Support\Facades\DB::table('dcs_masterlist_registration as ml')
+                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                    ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
+                    ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
+                    ->whereRaw('LOWER(TRIM(ml.doc_no)) = ?', [mb_strtolower($prevDocNo)]);
+                RegisterQueryHelper::applyNotDeleted($mlQuery, 'dr');
+                RegisterQueryHelper::applyExcludeDrafts($mlQuery, 'dr');
+                RegisterQueryHelper::applyExcludeOfficeIntakeRequests($mlQuery, 'dr');
+                $ml = $mlQuery
+                    ->orderByDesc('ml.revise_no')
+                    ->orderByDesc('ml.id')
+                    ->first([
+                        'ml.doc_no',
+                        'ml.doc_title',
+                        'ml.revise_no',
+                        'ml.scanned_masterlist',
+                        \Illuminate\Support\Facades\DB::raw($originDisplay.' as originator_label'),
+                        'dt.doc_type_name as doc_type_name',
+                        'st.doc_type_name as sub_type_name',
+                    ]);
+                if ($ml) {
+                    if (trim((string) ($ml->doc_title ?? '')) !== '') {
+                        $selectedDoc['title'] = trim((string) $ml->doc_title);
+                    }
+                    if (trim((string) ($ml->originator_label ?? '')) !== '') {
+                        $selectedDoc['originator'] = trim((string) $ml->originator_label);
+                    }
+                    $typeParts = array_values(array_filter([
+                        trim((string) ($ml->doc_type_name ?? '')),
+                        trim((string) ($ml->sub_type_name ?? '')),
+                    ]));
+                    if ($typeParts !== []) {
+                        $selectedDoc['doc_type'] = implode(' · ', $typeParts);
+                    }
+                    if ($ml->revise_no !== null && $ml->revise_no !== '') {
+                        $selectedDoc['revise_no'] = (int) $ml->revise_no;
+                    }
+                    $scanPath = trim((string) ($ml->scanned_masterlist ?? ''));
+                    if ($scanPath !== '') {
+                        $scanUrl = RegisterQueryHelper::scanUrl($scanPath);
+                        if ($scanUrl) {
+                            $selectedDoc['file_url'] = $scanUrl;
+                        }
+                    }
+                }
+            }
+        }
 
         return [
             'dcn' => $dcn,
-            'docNo' => trim((string) ($dcn->document_no ?? '')) ?: trim((string) ($firstRev->document_no ?? '')),
-            'docTitle' => trim((string) ($dcn->document_title ?? '')) ?: trim((string) ($firstRev->title ?? '')),
+            'docNo' => $resolvedDocNo,
+            'docTitle' => $resolvedDocTitle,
+            'selectedDoc' => $selectedDoc,
             'departmentLabel' => $departmentParts['department_label'],
             'departmentDateLabel' => $departmentParts['date_label'],
             'immutableMessage' => OfficeIntakeHelper::IMMUTABLE_MESSAGE,
@@ -133,6 +198,45 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endif
 
+        @php
+            $dcnNonOriginState = \App\Helpers\OfficeIntakeHelper::nonOriginApprovalState($dcn);
+        @endphp
+        @if(! empty($dcnNonOriginState['nonOriginRejected']))
+            <div class="ofi-alert err" role="alert">
+                <i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>
+                <div class="ofi-alert-body">
+                    <strong>Non-originating revision request rejected</strong>
+                    <span>
+                        {{ $dcnNonOriginState['nonOriginRejectionReason'] ?? 'Admin declined this revision request for a document originated by another office.' }}
+                    </span>
+                </div>
+            </div>
+        @elseif(! empty($dcnNonOriginState['nonOriginApproved']))
+            <div class="ofi-alert ok" role="status" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534;">
+                <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                <div class="ofi-alert-body">
+                    <strong>Non-originating revision approved</strong>
+                    <span>
+                        Approved by Admin
+                        @if(! empty($dcnNonOriginState['nonOriginApprovedBy'])) ({{ $dcnNonOriginState['nonOriginApprovedBy'] }}) @endif
+                        @if(! empty($dcnNonOriginState['nonOriginApprovedAt'])) on {{ $dcnNonOriginState['nonOriginApprovedAt'] }} @endif.
+                        {{ ($canPrint ?? false) ? 'You can now print and sign this form.' : 'Waiting for RFIU to confirm and unlock print & sign.' }}
+                    </span>
+                </div>
+            </div>
+        @elseif(! empty($dcnNonOriginState['nonOriginPending']))
+            <div class="ofi-alert" role="status" style="background:#fffbeb;border-color:#fde68a;color:#92400e;">
+                <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+                <div class="ofi-alert-body">
+                    <strong>Waiting for Admin approval</strong>
+                    <span>
+                        This document was originally created by {{ $dcnNonOriginState['nonOriginOriginalOffices'] !== '' ? $dcnNonOriginState['nonOriginOriginalOffices'] : 'another office' }}.
+                        Admin must approve your revision request before print &amp; sign unlocks.
+                    </span>
+                </div>
+            </div>
+        @endif
+
         @unless($canPrint ?? false)
             <div class="ofi-alert ofi-print-hint-alert" id="ofiPrintHint" role="status">
                 <i class="fa-solid fa-print" aria-hidden="true"></i>
@@ -165,6 +269,56 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @endif
         </div>
 
+        @if(! empty($selectedDoc))
+            <section class="reg-card ofi-dcn-locked-doc-card">
+                <div class="reg-card-header">
+                    <span>Document being revised</span>
+                </div>
+                <div class="reg-card-body">
+                    <div class="ofi-revised-doc-grid">
+                        <div class="reg-field">
+                            <label><i class="fa-solid fa-hashtag" aria-hidden="true"></i> Document No.</label>
+                            <div class="ofi-show-value is-code">
+                                {{ $selectedDoc['document_no'] }}
+                                @if(($selectedDoc['new_document_no'] ?? '') !== '')
+                                    <span class="ofi-locked-doc-arrow"><i class="fa-solid fa-arrow-right"></i> {{ $selectedDoc['new_document_no'] }}</span>
+                                @endif
+                            </div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-file-lines" aria-hidden="true"></i> Document Title</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['title'] }}</div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-user" aria-hidden="true"></i> Originator</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['originator'] }}</div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-solid fa-code-branch" aria-hidden="true"></i> Revision</label>
+                            <div class="ofi-show-value">
+                                <span class="ofi-locked-doc-rev">{{ $selectedDoc['revise_no'] !== null ? 'Rev ' . $selectedDoc['revise_no'] : 'Latest' }}</span>
+                            </div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-folder-open" aria-hidden="true"></i> Document Type</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['doc_type'] ?? '—' }}</div>
+                        </div>
+                        @if(! empty($selectedDoc['file_url']))
+                            <div class="reg-field">
+                                <label><i class="fa-regular fa-file-pdf" aria-hidden="true"></i> Document</label>
+                                <div class="ofi-show-value">
+                                    <a href="{{ $selectedDoc['file_url'] }}" target="_blank" rel="noopener noreferrer" class="ofi-locked-doc-pdf-btn" style="padding:4px 10px;font-size:0.78rem;" title="Open registered document PDF">
+                                        <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                                        <span>View PDF</span>
+                                    </a>
+                                </div>
+                            </div>
+                        @endif
+                    </div>
+                </div>
+            </section>
+        @endif
+
         <section class="reg-card ofi-show-card ofi-dcn-card">
             <div class="reg-card-header">
                 <span>Document Change Notice</span>
@@ -179,7 +333,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <div class="ofi-show-value">{{ $docTitle ?: '—' }}</div>
                             </div>
                             <div class="reg-field">
-                                <label>Document no. (optional)</label>
+                                <label>Document No.</label>
                                 <div class="ofi-show-value">{{ $docNo ?: '—' }}</div>
                             </div>
                         </div>

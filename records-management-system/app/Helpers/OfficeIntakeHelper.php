@@ -693,6 +693,9 @@ class OfficeIntakeHelper
             'office_printed_at',
             'edit_unlocked_at',
             'edit_unlock_reason',
+            'non_origin_approval_status',
+            'non_origin_rejection_reason',
+            'original_office_names',
         ] as $column) {
             if (Schema::hasColumn($table, $column)) {
                 $cols[] = $alias.'.'.$column;
@@ -871,6 +874,13 @@ class OfficeIntakeHelper
         }
         if (! empty($row->is_registered)) {
             return 'registered';
+        }
+        $nonOriginStatus = strtolower(trim((string) ($row->non_origin_approval_status ?? '')));
+        if ($nonOriginStatus === 'rejected') {
+            return 'rejected';
+        }
+        if ($nonOriginStatus === 'pending') {
+            return 'awaiting_approval';
         }
         if (! empty($row->edit_unlocked_at)) {
             return 'correction';
@@ -1224,6 +1234,21 @@ class OfficeIntakeHelper
             });
         }
 
+        if (! $isDrf && Schema::hasColumn($table, 'non_origin_approval_status')) {
+            $query->where(function ($q) use ($alias) {
+                $q->whereNull($alias.'.non_origin_approval_status')
+                    ->orWhere($alias.'.non_origin_approval_status', '!=', 'rejected');
+            });
+        }
+        if ($isDrf && Schema::hasColumn($table, 'source_office_dcn_id') && Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            $query->whereNotExists(function ($q) use ($alias) {
+                $q->select(DB::raw(1))
+                    ->from('dcs_office_intake_dcn as rej_dcn')
+                    ->whereColumn('rej_dcn.id', $alias.'.source_office_dcn_id')
+                    ->where('rej_dcn.non_origin_approval_status', 'rejected');
+            });
+        }
+
         $titleColumn = $isDrf
             ? 'doc_title'
             : (Schema::hasColumn($table, 'document_title') ? 'document_title' : 'doc_title');
@@ -1240,6 +1265,12 @@ class OfficeIntakeHelper
         }
         if ($isDrf && Schema::hasColumn($table, 'source_office_dcn_id')) {
             $select[] = $alias.'.source_office_dcn_id';
+        }
+        if (! $isDrf && Schema::hasColumn($table, 'non_origin_approval_status')) {
+            $select[] = $alias.'.non_origin_approval_status';
+        }
+        if (! $isDrf && Schema::hasColumn($table, 'original_office_names')) {
+            $select[] = $alias.'.original_office_names';
         }
 
         $rows = $query->orderByDesc($alias.'.id')->get($select);
@@ -1302,6 +1333,8 @@ class OfficeIntakeHelper
                 'submitter_name' => $submitter !== '' ? $submitter : 'Unknown submitter',
                 'received' => ! empty($row->rfio_received_at ?? null),
                 'source_office_dcn_id' => (int) ($row->source_office_dcn_id ?? 0),
+                'non_origin_approval_status' => strtolower(trim((string) ($row->non_origin_approval_status ?? ''))),
+                'original_office_names' => trim((string) ($row->original_office_names ?? '')),
             ];
         })->values();
     }
@@ -2336,6 +2369,7 @@ class OfficeIntakeHelper
             'document_no' => $previous,
             'document_title' => $newTitle,
             'previous_document_no' => $previous,
+            'masterlist_id' => (int) ($matched->ml_id ?? $matched->id ?? 0),
         ];
     }
 
@@ -3075,6 +3109,12 @@ class OfficeIntakeHelper
         if (Schema::hasColumn($table, 'registered_request_id')) {
             $query->where(function ($inner) {
                 $inner->whereNull('registered_request_id')->orWhere('registered_request_id', 0);
+            });
+        }
+        if ($table === 'dcs_office_intake_dcn' && Schema::hasColumn($table, 'non_origin_approval_status')) {
+            $query->where(function ($inner) {
+                $inner->whereNull('non_origin_approval_status')
+                    ->orWhere('non_origin_approval_status', '!=', 'rejected');
             });
         }
 
@@ -4074,6 +4114,7 @@ class OfficeIntakeHelper
         $docNo = $resolved['document_no'];
         $docTitle = $resolved['document_title'];
         $previousDocNo = $resolved['previous_document_no'];
+        $sourceMasterlistId = (int) ($resolved['masterlist_id'] ?? 0);
         self::assertNoOpenDuplicateDcn(
             $previousDocNo,
             trim((string) $request->input('finderCurrentTitle', '')),
@@ -4091,7 +4132,17 @@ class OfficeIntakeHelper
 
         try {
             $expectsDrf = $request->boolean('alsoCreateDrf');
-            $id = DB::transaction(function () use ($data, $docNo, $docTitle, $previousDocNo, $reviewers, $approvals, $userId, $now, $expectsDrf) {
+            self::ensureNonOriginApprovalColumns();
+            $currentOfficeIdForCheck = RegisterQueryHelper::currentOfficeId();
+            $origSourceOffices = self::originalSourceOfficesForMasterlist($sourceMasterlistId);
+            $isNonOriginating = $origSourceOffices['ids'] !== []
+                && $currentOfficeIdForCheck
+                && ! in_array((int) $currentOfficeIdForCheck, $origSourceOffices['ids'], true);
+            $originalOfficeNames = $origSourceOffices['names'] !== []
+                ? mb_substr(implode(', ', $origSourceOffices['names']), 0, 500)
+                : null;
+
+            $id = DB::transaction(function () use ($data, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $isNonOriginating, $originalOfficeNames, $reviewers, $approvals, $userId, $now, $expectsDrf) {
                 $row = [
                     'dcn_no' => null,
                     'dcn_date' => now()->toDateString(),
@@ -4113,6 +4164,15 @@ class OfficeIntakeHelper
                 }
                 if (Schema::hasColumn('dcs_office_intake_dcn', 'originator_name')) {
                     $row['originator_name'] = RegisterPersistHelper::joinedOriginatorNames($data['originatorName'] ?? null) ?: null;
+                }
+                if ($sourceMasterlistId > 0 && Schema::hasColumn('dcs_office_intake_dcn', 'source_masterlist_id')) {
+                    $row['source_masterlist_id'] = $sourceMasterlistId;
+                }
+                if ($isNonOriginating && Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+                    $row['non_origin_approval_status'] = 'pending';
+                }
+                if ($originalOfficeNames !== null && Schema::hasColumn('dcs_office_intake_dcn', 'original_office_names')) {
+                    $row['original_office_names'] = $originalOfficeNames;
                 }
 
                 $dcnId = DB::table('dcs_office_intake_dcn')->insertGetId($row);
@@ -8767,6 +8827,223 @@ class OfficeIntakeHelper
     }
 
     /**
+     * Auto-creates non-originating revision approval columns if the migration has not been run yet.
+     */
+    private static function ensureNonOriginApprovalColumns(): void
+    {
+        if (! Schema::hasTable('dcs_office_intake_dcn')) {
+            return;
+        }
+        if (Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')
+            && Schema::hasColumn('dcs_office_intake_dcn', 'original_office_names')) {
+            return;
+        }
+        try {
+            Schema::table('dcs_office_intake_dcn', function (\Illuminate\Database\Schema\Blueprint $blueprint) {
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'source_masterlist_id')) {
+                    $blueprint->unsignedBigInteger('source_masterlist_id')->nullable()->index();
+                }
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+                    $blueprint->string('non_origin_approval_status', 24)->nullable()->index();
+                }
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approved_at')) {
+                    $blueprint->timestamp('non_origin_approved_at')->nullable();
+                }
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approved_by')) {
+                    $blueprint->unsignedBigInteger('non_origin_approved_by')->nullable();
+                }
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_rejection_reason')) {
+                    $blueprint->text('non_origin_rejection_reason')->nullable();
+                }
+                if (! Schema::hasColumn('dcs_office_intake_dcn', 'original_office_names')) {
+                    $blueprint->string('original_office_names', 500)->nullable();
+                }
+            });
+        } catch (\Throwable) {
+            // Non-fatal — handled gracefully by Schema::hasColumn guards.
+        }
+    }
+
+    /**
+     * Returns the originating source office IDs and names for a masterlist row.
+     * @return array{ids: list<int>, names: list<string>}
+     */
+    public static function originalSourceOfficesForMasterlist(int $masterlistId): array
+    {
+        if ($masterlistId < 1 || ! Schema::hasTable('dcs_masterlist_source_offices')) {
+            return ['ids' => [], 'names' => []];
+        }
+        $officeTable = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $rows = DB::table('dcs_masterlist_source_offices as so')
+            ->leftJoin($officeTable.' as o', 'o.id', '=', 'so.office_id')
+            ->where('so.masterlist_id', $masterlistId)
+            ->orderBy('o.office_name')
+            ->get(['so.office_id', 'o.office_name', 'o.office_code']);
+
+        $ids = [];
+        $names = [];
+        foreach ($rows as $row) {
+            $oid = (int) ($row->office_id ?? 0);
+            if ($oid > 0) {
+                $ids[$oid] = $oid;
+            }
+            $label = trim((string) ($row->office_name ?? '')) ?: trim((string) ($row->office_code ?? ''));
+            if ($label !== '') {
+                $names[$label] = $label;
+            }
+        }
+
+        return [
+            'ids' => array_values($ids),
+            'names' => array_values($names),
+        ];
+    }
+
+    /**
+     * Returns non-originating office revision approval state for a DCN record.
+     * @return array<string, mixed>
+     */
+    public static function nonOriginApprovalState(?object $record): array
+    {
+        $status = strtolower(trim((string) ($record->non_origin_approval_status ?? '')));
+        if (! in_array($status, ['pending', 'approved', 'rejected'], true)) {
+            return [
+                'nonOriginStatus' => '',
+                'nonOriginPending' => false,
+                'nonOriginApproved' => false,
+                'nonOriginRejected' => false,
+                'nonOriginOriginalOffices' => '',
+                'nonOriginApprovedAt' => null,
+                'nonOriginApprovedBy' => null,
+                'nonOriginRejectionReason' => null,
+            ];
+        }
+
+        $approvedAt = ! empty($record->non_origin_approved_at)
+            ? \Carbon\Carbon::parse($record->non_origin_approved_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+            : null;
+        $approvedBy = ! empty($record->non_origin_approved_by)
+            ? self::displayNameForUser((int) $record->non_origin_approved_by)
+            : null;
+
+        return [
+            'nonOriginStatus' => $status,
+            'nonOriginPending' => $status === 'pending',
+            'nonOriginApproved' => $status === 'approved',
+            'nonOriginRejected' => $status === 'rejected',
+            'nonOriginOriginalOffices' => trim((string) ($record->original_office_names ?? '')),
+            'nonOriginApprovedAt' => $approvedAt,
+            'nonOriginApprovedBy' => $approvedBy,
+            'nonOriginRejectionReason' => trim((string) ($record->non_origin_rejection_reason ?? '')) ?: null,
+        ];
+    }
+
+    /**
+     * Blocks print-ready, receive, and registration until Admin approves a non-originating office DCN.
+     */
+    private static function assertNonOriginApprovedIfNeeded(string $type, int $id, ?object $record = null): void
+    {
+        $dcn = null;
+        if ($type === 'dcn') {
+            $dcn = $record ?? self::findOfficeDcn($id);
+        } elseif ($type === 'drf') {
+            $linkedDcnId = self::findSourceDcnIdForOfficeDrf($id);
+            if ($linkedDcnId) {
+                $dcn = self::findOfficeDcn($linkedDcnId);
+            }
+        }
+        if (! $dcn) {
+            return;
+        }
+        $status = strtolower(trim((string) ($dcn->non_origin_approval_status ?? '')));
+        if ($status === 'pending') {
+            abort(422, 'Approve this non-originating office revision request before unlocking print & sign or registration.');
+        }
+        if ($status === 'rejected') {
+            abort(422, 'This non-originating office revision request was rejected and cannot proceed.');
+        }
+    }
+
+    /**
+     * Admin approves a non-originating office's DCN revision request.
+     * @return array<string, mixed>
+     */
+    public static function approveNonOriginatingDcn(int $dcnId): array
+    {
+        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        self::ensureNonOriginApprovalColumns();
+        $dcn = self::findOfficeDcn($dcnId);
+        abort_unless($dcn, 404);
+        abort_if(self::isIntakeRegistered('dcn', $dcnId), 422, 'This submission is already registered.');
+        if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            abort(422, 'Non-originating revision approval columns are not available yet. Please run migrations.');
+        }
+
+        $now = now();
+        $userId = (int) auth()->id();
+        DB::table('dcs_office_intake_dcn')->where('id', $dcnId)->update([
+            'non_origin_approval_status' => 'approved',
+            'non_origin_approved_at' => $now,
+            'non_origin_approved_by' => $userId > 0 ? $userId : null,
+            'non_origin_rejection_reason' => null,
+            'updated_at' => $now,
+        ]);
+
+        RegisterPersistHelper::logAdminChange('Approved non-originating office revision DCN #'.$dcnId);
+        self::bumpOfficeInventoryCache();
+
+        $fresh = self::findOfficeDcn($dcnId);
+        $title = trim((string) ($fresh->document_title ?? $dcn->document_title ?? ''));
+        foreach (self::intakeOfficeCodes('dcn', $dcnId, $fresh ?? $dcn) as $officeCode) {
+            DcsNotificationService::notifyOfficeNonOriginatingRevisionDecision($officeCode, $dcnId, true, $title);
+        }
+
+        return array_merge(['ok' => true, 'message' => 'Non-originating revision request approved.'], self::nonOriginApprovalState($fresh));
+    }
+
+    /**
+     * Admin rejects a non-originating office's DCN revision request with a reason.
+     * @return array<string, mixed>
+     */
+    public static function rejectNonOriginatingDcn(int $dcnId, string $reason): array
+    {
+        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        self::ensureNonOriginApprovalColumns();
+        $dcn = self::findOfficeDcn($dcnId);
+        abort_unless($dcn, 404);
+        abort_if(self::isIntakeRegistered('dcn', $dcnId), 422, 'This submission is already registered.');
+        if (! Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            abort(422, 'Non-originating revision approval columns are not available yet. Please run migrations.');
+        }
+
+        $reason = trim($reason);
+        if ($reason === '') {
+            abort(422, 'Please provide a reason for rejecting this non-originating revision request.');
+        }
+
+        $now = now();
+        $userId = (int) auth()->id();
+        DB::table('dcs_office_intake_dcn')->where('id', $dcnId)->update([
+            'non_origin_approval_status' => 'rejected',
+            'non_origin_approved_at' => $now,
+            'non_origin_approved_by' => $userId > 0 ? $userId : null,
+            'non_origin_rejection_reason' => mb_substr($reason, 0, 1000),
+            'updated_at' => $now,
+        ]);
+
+        RegisterPersistHelper::logAdminChange('Rejected non-originating office revision DCN #'.$dcnId.': '.$reason);
+        self::bumpOfficeInventoryCache();
+
+        $fresh = self::findOfficeDcn($dcnId);
+        $title = trim((string) ($fresh->document_title ?? $dcn->document_title ?? ''));
+        foreach (self::intakeOfficeCodes('dcn', $dcnId, $fresh ?? $dcn) as $officeCode) {
+            DcsNotificationService::notifyOfficeNonOriginatingRevisionDecision($officeCode, $dcnId, false, $title, $reason);
+        }
+
+        return array_merge(['ok' => true, 'message' => 'Non-originating revision request rejected.'], self::nonOriginApprovalState($fresh));
+    }
+
+    /**
      * Starts RFIU “Proceed to Register”: claims the intake and returns the Register URL.
      *
      * DEBUG: Proceed disabled / wrong register URL → isIntakeClaimedPending + registerContinueUrl.
@@ -8778,6 +9055,7 @@ class OfficeIntakeHelper
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
         abort_unless($record, 404);
+        self::assertNonOriginApprovedIfNeeded($type, $id, $record);
         abort_if(self::isIntakeRegistered($type, $id), 422, 'This office intake is already registered.');
 
         // Fresh column read — avoid stale model attributes blocking Proceed.
@@ -9789,6 +10067,7 @@ class OfficeIntakeHelper
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
         abort_unless($record, 404);
         abort_if(self::isIntakeRegistered($type, $id), 422, 'This submission is already registered.');
+        self::assertNonOriginApprovedIfNeeded($type, $id, $record);
         abort_if(
             ! empty($record->edit_unlocked_at),
             422,
@@ -10274,7 +10553,7 @@ class OfficeIntakeHelper
             ])->render(),
             'registerPrefill' => self::registerPrefillForDcn($dcn, $id, $docNo, $docTitle),
             'registered' => $registered,
-        ], self::intakeHandoffMeta('dcn', $id, $received, $canManage, $canRegister, $registered, $editState, $printState));
+        ], self::intakeHandoffMeta('dcn', $id, $received, $canManage, $canRegister, $registered, $editState, $printState), self::nonOriginApprovalState($dcn));
     }
 
     /**
@@ -10393,6 +10672,7 @@ class OfficeIntakeHelper
         $table = $type === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
         abort_unless($record, 404);
+        self::assertNonOriginApprovedIfNeeded($type, $id, $record);
         abort_if(
             ! empty($record->edit_unlocked_at),
             422,

@@ -1503,6 +1503,14 @@ Route::middleware(['auth'])
                 return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.notify-print-ready');
 
+            Route::post('/api/office-intake/dcn/{id}/approve-non-origin', function (int $id) {
+                return response()->json(OfficeIntakeHelper::approveNonOriginatingDcn($id));
+            })->whereNumber('id')->name('api.office-intake.dcn.approve-non-origin');
+
+            Route::post('/api/office-intake/dcn/{id}/reject-non-origin', function (int $id, Request $request) {
+                return response()->json(OfficeIntakeHelper::rejectNonOriginatingDcn($id, (string) $request->input('reason', '')));
+            })->whereNumber('id')->name('api.office-intake.dcn.reject-non-origin');
+
             Route::post('/api/office-intake/{type}/{id}/printed', function (string $type, int $id) {
                 return response()->json(OfficeIntakeHelper::markOfficeIntakePrinted($type, $id));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.printed');

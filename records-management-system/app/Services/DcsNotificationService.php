@@ -422,6 +422,29 @@ class DcsNotificationService
     }
 
     /**
+     * Notifies the submitting office when Admin approves or rejects a non-originating DCN revision.
+     */
+    public static function notifyOfficeNonOriginatingRevisionDecision(
+        string $targetOfficeCode,
+        int $dcnId,
+        bool $approved,
+        string $title = '',
+        string $reason = ''
+    ): bool {
+        $label = trim($title) !== '' ? " \"{$title}\"" : " #{$dcnId}";
+        if ($approved) {
+            $message = "Your non-originating Document Change Notice{$label} was approved by Admin. "
+                . 'RFIU can now review it and unlock print & sign.';
+        } else {
+            $reasonText = trim($reason) !== '' ? ' Reason: ' . trim($reason) : '';
+            $message = "Your non-originating Document Change Notice{$label} was rejected by Admin.{$reasonText}";
+        }
+        $url = '/dcs/office/dcn/' . $dcnId;
+
+        return static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    /**
      * One print-and-sign notice when a paired DCN and DRF are both confirmed.
      *
      * DEBUG: print locked/unlocked wrongly → check rfio_print_notified_at logic here.

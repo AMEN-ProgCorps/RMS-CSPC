@@ -182,30 +182,43 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <span class="ofi-form-code-badge"><i class="fa-solid fa-lock" aria-hidden="true"></i> Locked</span>
                 </div>
                 <div class="reg-card-body">
-                    <div class="ofi-locked-doc-simple">
-                        <div class="ofi-locked-doc-info">
-                            <div class="ofi-locked-doc-badges">
-                                <span class="ofi-locked-doc-no">{{ $selectedDoc['document_no'] }}</span>
+                    <div class="ofi-revised-doc-grid">
+                        <div class="reg-field">
+                            <label><i class="fa-solid fa-hashtag" aria-hidden="true"></i> Document No.</label>
+                            <div class="ofi-show-value is-code">
+                                {{ $selectedDoc['document_no'] }}
                                 @if(($selectedDoc['new_document_no'] ?? '') !== '')
                                     <span class="ofi-locked-doc-arrow"><i class="fa-solid fa-arrow-right"></i> {{ $selectedDoc['new_document_no'] }}</span>
                                 @endif
-                                <span class="ofi-locked-doc-rev">{{ $selectedDoc['revise_no'] !== null ? 'Rev ' . $selectedDoc['revise_no'] : 'Latest' }}</span>
-                            </div>
-                            <div class="ofi-locked-doc-title">{{ $selectedDoc['title'] }}</div>
-                            <div class="ofi-locked-doc-meta">
-                                <span>{{ $selectedDoc['originator'] }}</span>
-                                @if(($selectedDoc['doc_type'] ?? '—') !== '—')
-                                    <span>&middot;</span>
-                                    <span>{{ $selectedDoc['doc_type'] }}</span>
-                                @endif
                             </div>
                         </div>
-                        @if(!empty($selectedDoc['file_url']))
-                            <div class="ofi-locked-doc-actions">
-                                <a href="{{ $selectedDoc['file_url'] }}" target="_blank" rel="noopener noreferrer" class="ofi-locked-doc-pdf-btn" title="Open registered document PDF">
-                                    <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
-                                    <span>View PDF</span>
-                                </a>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-file-lines" aria-hidden="true"></i> Document Title</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['title'] }}</div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-user" aria-hidden="true"></i> Originator</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['originator'] }}</div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-solid fa-code-branch" aria-hidden="true"></i> Revision</label>
+                            <div class="ofi-show-value">
+                                <span class="ofi-locked-doc-rev">{{ $selectedDoc['revise_no'] !== null ? 'Rev ' . $selectedDoc['revise_no'] : 'Latest' }}</span>
+                            </div>
+                        </div>
+                        <div class="reg-field">
+                            <label><i class="fa-regular fa-folder-open" aria-hidden="true"></i> Document Type</label>
+                            <div class="ofi-show-value">{{ $selectedDoc['doc_type'] ?? '—' }}</div>
+                        </div>
+                        @if(! empty($selectedDoc['file_url']))
+                            <div class="reg-field">
+                                <label><i class="fa-regular fa-file-pdf" aria-hidden="true"></i> Document</label>
+                                <div class="ofi-show-value">
+                                    <a href="{{ $selectedDoc['file_url'] }}" target="_blank" rel="noopener noreferrer" class="ofi-locked-doc-pdf-btn" style="padding:4px 10px;font-size:0.78rem;" title="Open registered document PDF">
+                                        <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                                        <span>View PDF</span>
+                                    </a>
+                                </div>
                             </div>
                         @endif
                     </div>

@@ -987,8 +987,7 @@ window.print = function () {};
         <button type="button" class="btn-close" onclick="window.close()">Close</button>
     @else
         <p class="print-toolbar-tip">
-            Important: in the print dialog set <strong>Margins → None.</strong>
-            Keep paper <strong>Long bond (8.5 × 13 in)</strong>, and leave Headers and footers off.
+            <strong>Print setup:</strong> Paper <strong>Long bond (8.5 × 13 in, half-sheet)</strong> · Orientation <strong>Portrait</strong> · <strong>Margins → None</strong> · Scale <strong>100%</strong> · <strong>Headers &amp; footers → Off</strong>.
         </p>
         @if($isReviewer)
             <a href="{{ route('dcs.requests.index', absolute: false) }}" class="btn-close" style="text-decoration:none;display:inline-flex;align-items:center;">Back to Request</a>

@@ -135,9 +135,12 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                     </p>
                 @endif
             </div>
-            <a href="{{ route($listRoute) }}" class="reg-btn reg-btn-cancel">
-                <i class="fa-solid fa-arrow-left"></i> {{ $listLabel }}
-            </a>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                @include('pages.dcs.register.partials.section-layout-trigger')
+                <a href="{{ route($listRoute) }}" class="reg-btn reg-btn-cancel">
+                    <i class="fa-solid fa-arrow-left"></i> {{ $listLabel }}
+                </a>
+            </div>
         </div>
 
         <form id="masterForm" method="POST" action="{{ route('dcs.register.updateDoc', $docRequest->id) }}" enctype="multipart/form-data" class="{{ $readOnly ? 'is-readonly' : '' }}">
@@ -199,6 +202,8 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                     <div id="dynamicCheckboxes" class="reg-checklist"></div>
                 </div>
             </div>
+
+            @include('pages.dcs.register.partials.section-layout-bar')
 
             <!-- ═══ SYLLABI / TOS-Rubrics (mirrors register — context editable on edit) ═══ -->
             <section class="reg-card" id="section-syllabi" style="display: {{ $isSyllabiLikeEdit ? 'block' : 'none' }};">

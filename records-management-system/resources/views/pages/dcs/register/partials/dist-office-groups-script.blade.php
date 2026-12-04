@@ -238,21 +238,85 @@ DCS file: Saves and applies a named group of distribution offices on the registe
      *
      * @param {*} groupId
      */
-    window.applyDistOfficeGroup = function (groupId) {
-        if (typeof isDistOfficesLockedFromDrf === 'function' && isDistOfficesLockedFromDrf()) {
-            alert('Distribution offices from the submitted DRF cannot be replaced.');
-            return;
+    function showDistConfirmModal(opts) {
+        var existing = document.getElementById('dcsDistConfirmModal');
+        if (existing) existing.remove();
+
+        var isAlert = !!opts.alertOnly;
+        var overlay = document.createElement('div');
+        overlay.id = 'dcsDistConfirmModal';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,0.52);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        var cardBg = isDark ? '#0f172a' : '#ffffff';
+        var cardBorder = isDark ? '#1e293b' : '#e2e8f0';
+        var titleColor = isDark ? '#f8fafc' : '#0f172a';
+        var bodyColor = isDark ? '#cbd5e1' : '#475569';
+        var cancelBg = isDark ? '#1e293b' : '#ffffff';
+        var cancelBorder = isDark ? '#334155' : '#cbd5e1';
+        var cancelColor = isDark ? '#e2e8f0' : '#334155';
+
+        var card = document.createElement('div');
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        card.style.cssText = 'width:100%;max-width:420px;background:' + cardBg + ';border:1px solid ' + cardBorder + ';border-radius:14px;padding:22px 24px;box-shadow:0 24px 50px -12px rgba(15,23,42,0.32);font-family:Inter,system-ui,sans-serif;';
+
+        var iconWrap = document.createElement('div');
+        iconWrap.style.cssText = 'width:40px;height:40px;border-radius:10px;background:' + (isAlert ? '#fef2f2' : '#eff6ff') + ';color:' + (isAlert ? '#dc2626' : '#0d2a7a') + ';display:flex;align-items:center;justify-content:center;font-size:17px;margin-bottom:14px;border:1px solid ' + (isAlert ? '#fecaca' : '#dbe6f7') + ';';
+        iconWrap.innerHTML = '<i class="fa-solid ' + (isAlert ? 'fa-circle-exclamation' : 'fa-layer-group') + '"></i>';
+
+        var heading = document.createElement('h3');
+        heading.textContent = opts.title || 'Confirm action';
+        heading.style.cssText = 'margin:0 0 6px;font-size:1rem;font-weight:800;color:' + titleColor + ';letter-spacing:-0.01em;';
+
+        var msg = document.createElement('p');
+        msg.textContent = opts.message || '';
+        msg.style.cssText = 'margin:0 0 20px;font-size:0.86rem;line-height:1.5;color:' + bodyColor + ';';
+
+        var actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;gap:8px;';
+
+        function close() {
+            document.removeEventListener('keydown', onKey);
+            overlay.remove();
         }
-        const group = findGroup(groupId);
-        if (!group || !Array.isArray(group.offices) || !group.offices.length) {
-            alert('That group has no active offices.');
-            return;
+        function onKey(e) {
+            if (e.key === 'Escape') close();
         }
-        const existing = getDistRows().length;
-        if (existing > 0 && !confirm('Replace the current distribution offices with "' + group.name + '"?')) {
-            return;
+        document.addEventListener('keydown', onKey);
+        overlay.addEventListener('click', function (e) {
+            if (e.target === overlay) close();
+        });
+
+        if (!isAlert) {
+            var cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = opts.cancelLabel || 'Cancel';
+            cancelBtn.style.cssText = 'height:36px;padding:0 14px;border-radius:8px;border:1px solid ' + cancelBorder + ';background:' + cancelBg + ';color:' + cancelColor + ';font-size:0.82rem;font-weight:600;cursor:pointer;';
+            cancelBtn.addEventListener('click', close);
+            actions.appendChild(cancelBtn);
         }
 
+        var okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.textContent = opts.confirmLabel || (isAlert ? 'OK' : 'Replace offices');
+        okBtn.style.cssText = 'height:36px;padding:0 16px;border-radius:8px;border:1px solid #0d2a7a;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;';
+        okBtn.addEventListener('click', function () {
+            close();
+            if (typeof opts.onConfirm === 'function') opts.onConfirm();
+        });
+        actions.appendChild(okBtn);
+
+        card.appendChild(iconWrap);
+        card.appendChild(heading);
+        card.appendChild(msg);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+        okBtn.focus();
+    }
+
+    function applyDistOfficeGroupConfirmed(group) {
         const tbody = document.getElementById('distBody');
         if (!tbody) return;
         // Clear current (preserve retrieval-linked cleanup when possible).
@@ -278,7 +342,7 @@ DCS file: Saves and applies a named group of distribution offices on the registe
             }
         });
 
-        if (!getDistRows().length) {
+        if (!getDistRows().length && typeof emptyOfficeRowHTML === 'function') {
             tbody.innerHTML = emptyOfficeRowHTML('distBody');
         }
         if (typeof updateTotal === 'function') updateTotal(totalId, 'distBody');
@@ -286,6 +350,40 @@ DCS file: Saves and applies a named group of distribution offices on the registe
         if (typeof refreshOfficeSeeMore === 'function') refreshOfficeSeeMore('distBody');
         ensureDistTableHeader();
         syncDistSelectAllState();
+    }
+
+    window.applyDistOfficeGroup = function (groupId) {
+        if (typeof isDistOfficesLockedFromDrf === 'function' && isDistOfficesLockedFromDrf()) {
+            showDistConfirmModal({
+                alertOnly: true,
+                title: 'Distribution offices locked',
+                message: 'Distribution offices from the submitted DRF cannot be replaced.'
+            });
+            return;
+        }
+        const group = findGroup(groupId);
+        if (!group || !Array.isArray(group.offices) || !group.offices.length) {
+            showDistConfirmModal({
+                alertOnly: true,
+                title: 'Empty office group',
+                message: 'That group has no active offices.'
+            });
+            return;
+        }
+        const existing = getDistRows().length;
+        if (existing > 0) {
+            showDistConfirmModal({
+                title: 'Replace distribution offices?',
+                message: 'Replace the ' + existing + ' current distribution ' + (existing === 1 ? 'office' : 'offices') + ' with "' + group.name + '" (' + group.offices.length + ' ' + (group.offices.length === 1 ? 'office' : 'offices') + ')?',
+                confirmLabel: 'Replace offices',
+                onConfirm: function () {
+                    applyDistOfficeGroupConfirmed(group);
+                }
+            });
+            return;
+        }
+
+        applyDistOfficeGroupConfirmed(group);
     };
 
     /**
@@ -293,7 +391,11 @@ DCS file: Saves and applies a named group of distribution offices on the registe
      */
     window.openSaveDistOfficeGroupModal = function () {
         if (!getDistRows().length) {
-            alert('Add offices to the distribution list before saving a group.');
+            showDistConfirmModal({
+                alertOnly: true,
+                title: 'No distribution offices yet',
+                message: 'Add offices to the distribution list before saving a group.'
+            });
             return;
         }
         const modal = document.getElementById('distOfficeGroupModal');
@@ -361,9 +463,14 @@ DCS file: Saves and applies a named group of distribution offices on the registe
             });
             const data = await res.json().catch(() => ({}));
             if (data.exists && !overwrite) {
-                if (confirm(data.message || 'Overwrite existing group?')) {
-                    return submitSaveDistOfficeGroup(true);
-                }
+                showDistConfirmModal({
+                    title: 'Overwrite existing group?',
+                    message: data.message || 'A distribution office group with that name already exists. Overwrite it?',
+                    confirmLabel: 'Overwrite',
+                    onConfirm: function () {
+                        submitSaveDistOfficeGroup(true);
+                    }
+                });
                 return;
             }
             if (!data.ok) {

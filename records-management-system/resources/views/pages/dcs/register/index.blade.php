@@ -49,6 +49,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <p class="reg-breadcrumb">Document Control System / Document Registration / <span>Register</span></p>
             <h1 class="reg-title">Register Document</h1>
         </div>
+        @include('pages.dcs.register.partials.section-layout-trigger')
     </div>
 
     <form id="masterForm" enctype="multipart/form-data" method="POST" action="{{ route('dcs.register.store') }}" autocomplete="off">
@@ -89,7 +90,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <option value="" selected disabled>Select type</option>
                     </select>
                 </div>
-                <div class="reg-field" id="subTypeField" hidden>
+                <div class="reg-field" id="subTypeField">
                     <label>Sub-Type Document</label>
                     <select id="subType" name="sub_type_id" disabled autocomplete="off">
                         <option value="" selected disabled>Select sub-type</option>
@@ -100,6 +101,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <div class="reg-checklist" id="dynamicCheckboxes"></div>
             </div>
         </section>
+
+        @include('pages.dcs.register.partials.section-layout-bar')
 
         <section class="reg-card" id="section-supersede" style="display: none;">
             <div class="reg-card-header">
@@ -7320,6 +7323,7 @@ async function handleVersionChange() {
         subTypeSelect.setAttribute("disabled", "disabled");
         subTypeSelect.dataset.lastValid = "";
     }
+    syncSubTypeField("");
     disableApproval();
     clearValidation();
 
@@ -7474,8 +7478,14 @@ function resetRegisterSectionInputs() {
 function syncSubTypeField(docTypeId) {
     const field = document.getElementById("subTypeField");
     if (!field) return;
+    const tid = String(docTypeId || "").trim();
+    if (!tid) {
+        field.hidden = false;
+        field.style.display = "";
+        return;
+    }
     const children = (typeof allDocTypes !== "undefined" ? allDocTypes : []).filter(
-        (d) => String(d.parent_id) === String(docTypeId || "")
+        (d) => String(d.parent_id) === tid
     );
     const show = children.length > 0;
     field.hidden = !show;
@@ -7548,6 +7558,9 @@ function handleDocTypeChange() {
         syncDocumentNumberLock();
     }
     window.DCSScanNamePreview?.update();
+    if (typeof window.regSyncSectionLayout === 'function') {
+        window.regSyncSectionLayout(true);
+    }
 }
 
 /**
@@ -7717,13 +7730,24 @@ function validateChecklistState() {
 
     if (!isSyllabiLike) {
         resetMasterlistNoOfPagesField();
+        if (typeof window.regSyncSectionLayout === 'function') {
+            window.regSyncSectionLayout(true);
+        }
         return;
     }
 
-    if (!syllabiSection) return;
+    if (!syllabiSection) {
+        if (typeof window.regSyncSectionLayout === 'function') {
+            window.regSyncSectionLayout(true);
+        }
+        return;
+    }
 
     applySyllabiSectionLabel();
     syllabiSection.style.display = "block";
+    if (typeof window.regSyncSectionLayout === 'function') {
+        window.regSyncSectionLayout(true);
+    }
     setSyllabiStep(1);
     syncSyllabiToMasterlistFields();
     loadSyllabiContextDropdowns();

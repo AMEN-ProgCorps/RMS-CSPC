@@ -63,8 +63,7 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
 .ofi-toolbar-hint {
     margin: 0;
     font-size: 13px;
-    color: #475569;
-    max-width: 720px;
+    color: #334155;
     line-height: 1.45;
 }
 .ofi-reg-actions {
@@ -1020,7 +1019,6 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
     margin: 0;
     font-size: 13px;
     color: #475569;
-    max-width: 640px;
     line-height: 1.45;
 }
 .ofi-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }

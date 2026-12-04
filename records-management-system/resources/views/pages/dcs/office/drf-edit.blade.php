@@ -131,7 +131,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endif
                 @endif
             </div>
-            <p class="ofi-toolbar-hint">Correct the form, then save to resubmit to RFIU. The document will lock again after save.</p>
+            <p class="ofi-toolbar-hint">Update the flagged fields below and save to resubmit to RFIU. Editing will lock again after saving.</p>
         </div>
 
         @if($editReason !== '')

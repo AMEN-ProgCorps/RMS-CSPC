@@ -181,11 +181,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </a>
             <p class="ofi-toolbar-hint">
                 @if(($fromDcnId ?? 0) > 0)
-                    Prefilled from Document Change Notice #{{ $fromDcnId }}. Document type follows the document being revised. Distribution starts with that document’s offices — add any extra offices before saving.
+                    Prefilled from DCN #{{ $fromDcnId }}. Review the details and distribution offices, then save to submit to RFIU. Print unlocks once RFIU reviews and notifies you.
                 @elseif($isRecurring ?? false)
-                    Recurring Document Request Form. Find the registered document first (same match as DCN / admin Recur). RFIU will register this as Recurring.
+                    Recurring is not a revision — it supersedes (replaces) the previous copy with a new periodic edition while keeping the same revision number. Select the existing registered document first, review the details, and save to submit to RFIU.
                 @else
-                    Fill in the form and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign. Scanned DRF uploads are handled by RFIU during document registration.
+                    Fill out the Document Request Form and save to submit to RFIU. Print unlocks once RFIU reviews the form and notifies you to print and sign.
                 @endif
             </p>
         </div>

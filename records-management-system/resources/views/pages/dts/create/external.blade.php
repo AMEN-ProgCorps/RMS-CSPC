@@ -46,6 +46,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
     public bool $showNewSourceOfficeModal = false;
     public string $newSourceOfficeName = '';
     public string $newSourceOfficeCode = '';
+    public string $sourceOfficeModalSearch = '';
+    public int $editingSourceOfficeUsageCount = 0;
+    public string $sourceOfficeModalFeedback = '';
 
     // Edit Source Office properties
     public bool $showEditSourceOfficeModal = false;
@@ -207,11 +210,24 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
     }
 
     /**
-     * Creates a new new source office record.
+     * Opens the unified Manage External Source Offices modal.
+     */
+    public function openManageSourceOfficeModal(): void
+    {
+        $this->cancelInlineEditSourceOffice();
+        $this->sourceOfficeModalSearch = '';
+        $this->sourceOfficeModalFeedback = '';
+        $this->resetErrorBag(['newSourceOfficeName', 'newSourceOfficeCode', 'editSourceOfficeName', 'editSourceOfficeCode']);
+        $this->showNewSourceOfficeModal = true;
+    }
+
+    /**
+     * Creates a new external source office record (or reactivates an archived one with the same code).
      * @return void
      */
     public function createNewSourceOffice(): void
     {
+        $this->sourceOfficeModalFeedback = '';
         $this->validate([
             'newSourceOfficeName' => 'required|string|max:255',
             'newSourceOfficeCode' => 'required|string|max:100',
@@ -219,11 +235,24 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
 
         $code = strtoupper(trim($this->newSourceOfficeCode));
         $name = trim($this->newSourceOfficeName);
-
         $userOfficeCode = $this->getValidUserOfficeCode();
 
-        $exists = DB::table('dts_source_office')->where('s_office_code', $code)->exists();
-        if (!$exists) {
+        $existing = DB::table('dts_source_office')->where('s_office_code', $code)->first();
+        if ($existing) {
+            if ($existing->is_active) {
+                $this->addError('newSourceOfficeCode', "The External Office Code '{$code}' already exists.");
+                return;
+            }
+            // Safely reactivate archived external office
+            DB::table('dts_source_office')
+                ->where('id', $existing->id)
+                ->update([
+                    's_office_name' => $name,
+                    'is_active' => true,
+                    'updated_at' => now(),
+                ]);
+            $this->sourceOfficeModalFeedback = "Restored and updated '{$name}' ({$code}).";
+        } else {
             DB::table('dts_source_office')->insert([
                 's_office_name' => $name,
                 's_office_code' => $code,
@@ -232,12 +261,94 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            $this->sourceOfficeModalFeedback = "Added '{$name}' ({$code}).";
         }
 
         $this->source_office = $code;
         $this->newSourceOfficeName = '';
         $this->newSourceOfficeCode = '';
+    }
+
+    /**
+     * Loads an external source office into the inline edit form inside the Manage modal.
+     */
+    public function startInlineEditSourceOffice(int $id): void
+    {
+        $this->sourceOfficeModalFeedback = '';
+        $this->resetErrorBag(['newSourceOfficeName', 'newSourceOfficeCode', 'editSourceOfficeName', 'editSourceOfficeCode']);
+
+        $so = DB::table('dts_source_office')->where('id', $id)->first();
+        if (!$so) {
+            return;
+        }
+
+        $userOfficeCode = $this->getValidUserOfficeCode();
+        $isSuperAdmin = auth()->user()?->permissions?->is_sadm ?? false;
+        if (!$isSuperAdmin && $so->created_by_office !== $userOfficeCode) {
+            $this->addError('editSourceOfficeCode', 'Only the office that created this external record (or Super Admin) can edit it.');
+            return;
+        }
+
+        $this->editingSourceOfficeId = $so->id;
+        $this->editSourceOfficeName = $so->s_office_name;
+        $this->editSourceOfficeCode = $so->s_office_code;
+        $this->editSourceOfficeOriginalCode = $so->s_office_code;
+        $this->editingSourceOfficeUsageCount = (int) DB::table('dts_transaction_details')
+            ->where('source_office', $so->s_office_code)
+            ->count();
+    }
+
+    public function cancelInlineEditSourceOffice(): void
+    {
+        $this->editingSourceOfficeId = null;
+        $this->editSourceOfficeName = '';
+        $this->editSourceOfficeCode = '';
+        $this->editSourceOfficeOriginalCode = '';
+        $this->editingSourceOfficeUsageCount = 0;
+        $this->resetErrorBag(['editSourceOfficeName', 'editSourceOfficeCode']);
+    }
+
+    /**
+     * Soft-archives an external source office (is_active = false) so old transactions
+     * referencing it via FK onDelete('cascade') are NEVER deleted or broken.
+     */
+    public function archiveSourceOffice(int $id): void
+    {
+        $this->sourceOfficeModalFeedback = '';
+        $so = DB::table('dts_source_office')->where('id', $id)->first();
+        if (!$so) {
+            return;
+        }
+
+        $userOfficeCode = $this->getValidUserOfficeCode();
+        $isSuperAdmin = auth()->user()?->permissions?->is_sadm ?? false;
+        if (!$isSuperAdmin && $so->created_by_office !== $userOfficeCode) {
+            $this->addError('newSourceOfficeCode', 'Only the office that created this external record (or Super Admin) can remove it.');
+            return;
+        }
+
+        DB::table('dts_source_office')
+            ->where('id', $id)
+            ->update([
+                'is_active' => false,
+                'updated_at' => now(),
+            ]);
+
+        if ($this->source_office === $so->s_office_code) {
+            $this->source_office = '';
+        }
+        if ($this->editingSourceOfficeId === $id) {
+            $this->cancelInlineEditSourceOffice();
+        }
+
+        $this->sourceOfficeModalFeedback = "Removed '{$so->s_office_name}' ({$so->s_office_code}) from active list. Existing transactions remain intact.";
+    }
+
+    public function selectSourceOfficeFromModal(string $code): void
+    {
+        $this->source_office = $code;
         $this->showNewSourceOfficeModal = false;
+        $this->cancelInlineEditSourceOffice();
     }
 
     /**
@@ -264,12 +375,15 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
         $this->editSourceOfficeName = $so->s_office_name;
         $this->editSourceOfficeCode = $so->s_office_code;
         $this->editSourceOfficeOriginalCode = $so->s_office_code;
+        $this->editingSourceOfficeUsageCount = (int) DB::table('dts_transaction_details')
+            ->where('source_office', $so->s_office_code)
+            ->count();
         $this->showEditSourceOfficeModal = true;
         $this->showSourceOfficeDropdown = false;
     }
 
     /**
-     * Updates source office.
+     * Updates source office (locks code changes if already referenced by existing transactions).
      * @return void
      */
     public function updateSourceOffice(): void
@@ -295,6 +409,15 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
             return;
         }
 
+        $usageCount = (int) DB::table('dts_transaction_details')
+            ->where('source_office', $so->s_office_code)
+            ->count();
+
+        // Protect historical transactions: code cannot be changed once referenced by existing records
+        if ($usageCount > 0 && $code !== $so->s_office_code) {
+            $code = $so->s_office_code;
+        }
+
         if ($code !== $this->editSourceOfficeOriginalCode) {
             $exists = DB::table('dts_source_office')
                 ->where('s_office_code', $code)
@@ -315,14 +438,23 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
                 'updated_at' => now(),
             ]);
 
+        // Keep saved requestors linked when an unused office code is renamed
+        if ($code !== $this->editSourceOfficeOriginalCode) {
+            DB::table('dts_requestor_history')
+                ->where('office', $this->editSourceOfficeOriginalCode)
+                ->update(['office' => $code]);
+        }
+
         if ($this->source_office === $this->editSourceOfficeOriginalCode) {
             $this->source_office = $code;
         }
 
+        $this->sourceOfficeModalFeedback = "Updated '{$name}' ({$code}).";
         $this->editingSourceOfficeId = null;
         $this->editSourceOfficeName = '';
         $this->editSourceOfficeCode = '';
         $this->editSourceOfficeOriginalCode = '';
+        $this->editingSourceOfficeUsageCount = 0;
         $this->showEditSourceOfficeModal = false;
     }
 
@@ -1651,8 +1783,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
                                             <i class="fa-solid fa-pen-to-square"></i> Edit Selected Office
                                         </button>
                                     @endif
-                                    <button type="button" wire:click="$set('showNewSourceOfficeModal', true)" style="background: none; border: none; font-size: 11.5px; color: #0284c7; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0;">
-                                        + Add New External Office
+                                    <button type="button" wire:click="openManageSourceOfficeModal" style="background: none; border: none; font-size: 11.5px; color: #0284c7; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0;">
+                                        + Manage / Add External Office
                                     </button>
                                 </div>
                             </div>
@@ -3339,29 +3471,193 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
         </style>
     @endif
 
-    <!-- Modal: Create New External Source Office -->
+    <!-- Modal: Manage External Source Offices (Add + Searchable List + Safe Edit/Archive) -->
     @if($showNewSourceOfficeModal)
-        <div style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 10000; font-family: 'Inter', sans-serif;">
-            <div style="background: #ffffff; border-radius: 16px; width: 100%; max-width: 440px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; overflow: hidden;">
-                <div style="padding: 20px 24px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; justify-content: space-between;">
-                    <h3 style="font-size: 15px; font-weight: 700; color: #0f172a; margin: 0;">Add New External Source Office</h3>
-                    <button type="button" wire:click="$set('showNewSourceOfficeModal', false)" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer;">&times;</button>
-                </div>
-                <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px;">
-                    <div>
-                        <label style="font-size: 12px; font-weight: 600; color: #334155;">Office Name <span style="color: #ef4444;">*</span></label>
-                        <input type="text" wire:model="newSourceOfficeName" placeholder="e.g. Commission on Higher Education - Region V" style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; margin-top: 4px;">
-                        @error('newSourceOfficeName') <span style="font-size: 11.5px; color: #ef4444;">{{ $message }}</span> @enderror
+        @php
+            $userOfficeCodeForModal = $this->getValidUserOfficeCode();
+            $isSuperAdminForModal = auth()->user()?->permissions?->is_sadm ?? false;
+            $modalSearch = trim($sourceOfficeModalSearch);
+
+            $modalOfficesQuery = \DB::table('dts_source_office')
+                ->where('is_active', true);
+
+            if ($modalSearch !== '') {
+                $like = '%' . mb_strtolower($modalSearch) . '%';
+                $modalOfficesQuery->where(function ($q) use ($like) {
+                    $q->whereRaw('LOWER(s_office_name) LIKE ?', [$like])
+                      ->orWhereRaw('LOWER(s_office_code) LIKE ?', [$like]);
+                });
+            }
+
+            $modalOffices = $modalOfficesQuery
+                ->orderBy('s_office_name')
+                ->get()
+                ->sortBy(function ($so) use ($isSuperAdminForModal, $userOfficeCodeForModal) {
+                    $isMine = $so->created_by_office === $userOfficeCodeForModal;
+                    $canManage = $isSuperAdminForModal || $isMine;
+                    $priority = $canManage ? ($isMine ? 0 : 1) : 2;
+                    return sprintf('%d_%s', $priority, mb_strtolower((string) $so->s_office_name));
+                })
+                ->values();
+            $modalCodes = $modalOffices->pluck('s_office_code')->all();
+            $usageCounts = !empty($modalCodes)
+                ? \DB::table('dts_transaction_details')
+                    ->select('source_office', \DB::raw('COUNT(*) as cnt'))
+                    ->whereIn('source_office', $modalCodes)
+                    ->groupBy('source_office')
+                    ->pluck('cnt', 'source_office')
+                    ->all()
+                : [];
+        @endphp
+        <div style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 10050; padding: 16px; font-family: 'Inter', sans-serif;">
+            <div style="background: #ffffff; border-radius: 16px; width: 100%; max-width: 640px; max-height: 86vh; box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25); display: flex; flex-direction: column; overflow: hidden;">
+                <!-- Header -->
+                <div style="padding: 18px 24px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; background: #f8fafc;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="width: 34px; height: 34px; border-radius: 8px; background: #e0f2fe; color: #0284c7; display: flex; align-items: center; justify-content: center; font-size: 15px;">
+                            <i class="fa-solid fa-building"></i>
+                        </div>
+                        <div>
+                            <h3 style="font-size: 15px; font-weight: 700; color: #0f172a; margin: 0;">Manage External Source Offices</h3>
+                            <span style="font-size: 11px; color: #64748b;">Add, edit, or safely remove external offices without affecting past transactions</span>
+                        </div>
                     </div>
-                    <div>
-                        <label style="font-size: 12px; font-weight: 600; color: #334155;">Office Code <span style="color: #ef4444;">*</span></label>
-                        <input type="text" wire:model="newSourceOfficeCode" placeholder="e.g. SO-CHED-RO5" style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; text-transform: uppercase; margin-top: 4px;">
-                        @error('newSourceOfficeCode') <span style="font-size: 11.5px; color: #ef4444;">{{ $message }}</span> @enderror
+                    <button type="button" wire:click="$set('showNewSourceOfficeModal', false)" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">&times;</button>
+                </div>
+
+                <!-- Body -->
+                <div style="padding: 18px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; flex: 1;">
+                    @if(!empty($sourceOfficeModalFeedback))
+                        <div style="padding: 9px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                            <i class="fa-solid fa-circle-check" style="color: #10b981;"></i>
+                            <span>{{ $sourceOfficeModalFeedback }}</span>
+                        </div>
+                    @endif
+
+                    <!-- Add / Inline Edit Form Card -->
+                    <div style="padding: 14px 16px; border-radius: 10px; border: 1.5px solid {{ $editingSourceOfficeId ? '#93c5fd' : '#e2e8f0' }}; background: {{ $editingSourceOfficeId ? '#eff6ff' : '#f8fafc' }}; display: flex; flex-direction: column; gap: 12px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between;">
+                            <span style="font-size: 12.5px; font-weight: 700; color: {{ $editingSourceOfficeId ? '#1d4ed8' : '#0f172a' }};">
+                                @if($editingSourceOfficeId)
+                                    <i class="fa-solid fa-pen-to-square"></i> Editing External Office
+                                @else
+                                    <i class="fa-solid fa-plus"></i> Add New External Office
+                                @endif
+                            </span>
+                            @if($editingSourceOfficeId)
+                                <button type="button" wire:click="cancelInlineEditSourceOffice" style="background: none; border: none; color: #64748b; font-size: 11.5px; font-weight: 600; cursor: pointer; text-decoration: underline;">
+                                    Cancel Edit
+                                </button>
+                            @endif
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px;">
+                            @if($editingSourceOfficeId)
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 600; color: #334155;">Office Name <span style="color: #ef4444;">*</span></label>
+                                    <input type="text" wire:model="editSourceOfficeName" placeholder="e.g. Commission on Higher Education - Region V" style="width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 12.5px; margin-top: 4px; background: #ffffff;">
+                                    @error('editSourceOfficeName') <span style="font-size: 11px; color: #ef4444; display: block; margin-top: 2px;">{{ $message }}</span> @enderror
+                                </div>
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 600; color: #334155;">
+                                        Office Code <span style="color: #ef4444;">*</span>
+                                        @if($editingSourceOfficeUsageCount > 0)
+                                            <span style="font-size: 10px; color: #b45309; font-weight: 600;"><i class="fa-solid fa-lock"></i> Locked</span>
+                                        @endif
+                                    </label>
+                                    <input type="text" wire:model="editSourceOfficeCode" {{ $editingSourceOfficeUsageCount > 0 ? 'disabled' : '' }} placeholder="e.g. SO-CHED-RO5" style="width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 12.5px; text-transform: uppercase; margin-top: 4px; background: {{ $editingSourceOfficeUsageCount > 0 ? '#e2e8f0' : '#ffffff' }}; color: {{ $editingSourceOfficeUsageCount > 0 ? '#64748b' : '#0f172a' }};">
+                                    @error('editSourceOfficeCode') <span style="font-size: 11px; color: #ef4444; display: block; margin-top: 2px;">{{ $message }}</span> @enderror
+                                </div>
+                            @else
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 600; color: #334155;">Office Name <span style="color: #ef4444;">*</span></label>
+                                    <input type="text" wire:model="newSourceOfficeName" placeholder="e.g. Commission on Higher Education - Region V" style="width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 12.5px; margin-top: 4px; background: #ffffff;">
+                                    @error('newSourceOfficeName') <span style="font-size: 11px; color: #ef4444; display: block; margin-top: 2px;">{{ $message }}</span> @enderror
+                                </div>
+                                <div>
+                                    <label style="font-size: 11.5px; font-weight: 600; color: #334155;">Office Code <span style="color: #ef4444;">*</span></label>
+                                    <input type="text" wire:model="newSourceOfficeCode" placeholder="e.g. SO-CHED-RO5" style="width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1.5px solid #cbd5e1; border-radius: 7px; font-size: 12.5px; text-transform: uppercase; margin-top: 4px; background: #ffffff;">
+                                    @error('newSourceOfficeCode') <span style="font-size: 11px; color: #ef4444; display: block; margin-top: 2px;">{{ $message }}</span> @enderror
+                                </div>
+                            @endif
+                        </div>
+
+                        @if($editingSourceOfficeId && $editingSourceOfficeUsageCount > 0)
+                            <div style="font-size: 11px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; gap: 6px;">
+                                <i class="fa-solid fa-shield-halved" style="color: #d97706;"></i>
+                                <span>Used in <strong>{{ $editingSourceOfficeUsageCount }}</strong> existing {{ $editingSourceOfficeUsageCount === 1 ? 'transaction' : 'transactions' }}. Office Code is locked to protect past records; you can still rename the Office Name.</span>
+                            </div>
+                        @endif
+
+                        <div style="display: flex; justify-content: flex-end;">
+                            @if($editingSourceOfficeId)
+                                <button type="button" wire:click="updateSourceOffice" style="background: #2563eb; border: none; color: #ffffff; padding: 7px 16px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                    <i class="fa-solid fa-check"></i> Update Office
+                                </button>
+                            @else
+                                <button type="button" wire:click="createNewSourceOffice" style="background: #0284c7; border: none; color: #ffffff; padding: 7px 16px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer;">
+                                    <i class="fa-solid fa-plus"></i> Save External Office
+                                </button>
+                            @endif
+                        </div>
+                    </div>
+
+                    <!-- Existing External Offices List -->
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                            <span style="font-size: 12.5px; font-weight: 700; color: #0f172a;">
+                                Added External Offices <span style="font-weight: 600; color: #64748b; font-size: 11.5px;">({{ count($modalOffices) }})</span>
+                            </span>
+                            <input
+                                type="text"
+                                wire:model.live.debounce.200ms="sourceOfficeModalSearch"
+                                placeholder="Filter by name or code..."
+                                style="width: 220px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 999px; font-size: 12px; outline: none; background: #f8fafc;"
+                            >
+                        </div>
+
+                        <div style="border: 1px solid #e2e8f0; border-radius: 10px; max-height: 250px; overflow-y: auto; divide-y: 1px solid #f1f5f9;">
+                            @forelse($modalOffices as $so)
+                                @php
+                                    $cnt = (int) ($usageCounts[$so->s_office_code] ?? 0);
+                                    $canManageThis = $isSuperAdminForModal || ($so->created_by_office === $userOfficeCodeForModal);
+                                @endphp
+                                <div wire:key="manage-so-{{ $so->id }}" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-bottom: 1px solid #f1f5f9; background: {{ $editingSourceOfficeId === $so->id ? '#eff6ff' : '#ffffff' }};">
+                                    <div style="min-width: 0; flex: 1;">
+                                        <div style="font-size: 12.5px; font-weight: 600; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ $so->s_office_name }}</div>
+                                        <div style="display: flex; align-items: center; gap: 6px; margin-top: 2px;">
+                                            <span style="font-size: 10.5px; font-weight: 700; color: #1e40af; background: #eff6ff; padding: 1px 6px; border-radius: 4px;">{{ $so->s_office_code }}</span>
+                                            @if($cnt > 0)
+                                                <span style="font-size: 10.5px; font-weight: 600; color: #475569; background: #f1f5f9; padding: 1px 6px; border-radius: 4px;">Used in {{ $cnt }} {{ $cnt === 1 ? 'txn' : 'txns' }}</span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                                        <button type="button" wire:click="selectSourceOfficeFromModal('{{ addslashes($so->s_office_code) }}')" style="background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;">
+                                            Select
+                                        </button>
+                                        @if($canManageThis)
+                                            <button type="button" wire:click="startInlineEditSourceOffice({{ $so->id }})" title="Edit office" style="background: #e0f2fe; color: #0284c7; border: 1px solid #bae6fd; padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;">
+                                                <i class="fa-solid fa-pen-to-square"></i> Edit
+                                            </button>
+                                            <button type="button" wire:click="archiveSourceOffice({{ $so->id }})" wire:confirm="Remove '{{ addslashes($so->s_office_name) }}' from the active list? Past transactions will remain intact." title="Remove from active list (keeps past transactions safe)" style="background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;">
+                                                <i class="fa-solid fa-box-archive"></i>
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
+                            @empty
+                                <div style="padding: 24px; text-align: center; color: #94a3b8; font-size: 12.5px;">
+                                    No external source offices found.
+                                </div>
+                            @endforelse
+                        </div>
                     </div>
                 </div>
-                <div style="padding: 16px 24px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 12px; background: #fafafa;">
-                    <button type="button" wire:click="$set('showNewSourceOfficeModal', false)" style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">Cancel</button>
-                    <button type="button" wire:click="createNewSourceOffice" style="background: #0284c7; border: none; color: #ffffff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">Save External Office</button>
+
+                <!-- Footer -->
+                <div style="padding: 12px 24px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; background: #f8fafc;">
+                    <button type="button" wire:click="$set('showNewSourceOfficeModal', false)" style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; padding: 7px 18px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;">Close</button>
                 </div>
             </div>
         </div>

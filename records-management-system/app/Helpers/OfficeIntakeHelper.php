@@ -410,6 +410,7 @@ class OfficeIntakeHelper
                     'correction' => 0,
                     'print_ready' => 0,
                     'printed' => 0,
+                    'rejected' => 0,
                     'submitted' => 0,
                 ];
                 if (! Schema::hasTable($table)) {
@@ -446,12 +447,16 @@ class OfficeIntakeHelper
                 } elseif ($hasReqId) {
                     $looksRegistered = '(COALESCE('.$alias.'.registered_request_id, 0) > 0)';
                 }
+                $hasNonOriginStatus = $type === 'dcn' && Schema::hasColumn($table, 'non_origin_approval_status');
                 $isRegistered = '('.$looksRegistered.' AND NOT '.$isDraft.')';
+                $isRejected = $hasNonOriginStatus
+                    ? "(NOT {$isRegistered} AND LOWER(TRIM(COALESCE({$alias}.non_origin_approval_status, ''))) = 'rejected')"
+                    : 'false';
                 $isCorrection = $hasUnlock
-                    ? '(NOT '.$isRegistered.' AND '.$alias.'.edit_unlocked_at IS NOT NULL)'
+                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND '.$alias.'.edit_unlocked_at IS NOT NULL)'
                     : 'false';
                 $isPrintNotified = $hasPrint
-                    ? '(NOT '.$isRegistered.' AND NOT '.$isCorrection.' AND '.$alias.'.rfio_print_notified_at IS NOT NULL)'
+                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isCorrection.' AND '.$alias.'.rfio_print_notified_at IS NOT NULL)'
                     : 'false';
                 $isPrintReady = $hasPrinted
                     ? '('.$isPrintNotified.' AND '.$alias.'.office_printed_at IS NULL)'
@@ -462,6 +467,7 @@ class OfficeIntakeHelper
 
                 $row = $query->selectRaw('COUNT(*)::int as total')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isRegistered.')::int as registered')
+                    ->selectRaw('COUNT(*) FILTER (WHERE '.$isRejected.')::int as rejected')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isCorrection.')::int as correction')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isPrintReady.')::int as print_ready')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isPrinted.')::int as printed')
@@ -469,6 +475,7 @@ class OfficeIntakeHelper
 
                 $total = (int) ($row->total ?? 0);
                 $registered = (int) ($row->registered ?? 0);
+                $rejected = (int) ($row->rejected ?? 0);
                 $correction = (int) ($row->correction ?? 0);
                 $printReady = (int) ($row->print_ready ?? 0);
                 $printed = (int) ($row->printed ?? 0);
@@ -476,10 +483,11 @@ class OfficeIntakeHelper
                 return [
                     'total' => $total,
                     'registered' => $registered,
+                    'rejected' => $rejected,
                     'correction' => $correction,
                     'print_ready' => $printReady,
                     'printed' => $printed,
-                    'submitted' => max(0, $total - $registered - $correction - $printReady - $printed),
+                    'submitted' => max(0, $total - $registered - $rejected - $correction - $printReady - $printed),
                 ];
             },
             20

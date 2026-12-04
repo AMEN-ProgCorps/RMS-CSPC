@@ -187,6 +187,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         'print_ready' => 'Ready to print',
         'printed' => 'Printed',
         'submitted' => 'Awaiting RFIU',
+        'awaiting_approval' => 'Awaiting approval',
+        'rejected' => 'Rejected',
     ];
 @endphp
 <div
@@ -344,6 +346,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         $drfRegistered = (int) $drfPipe['registered'];
                         $dcnInProgress = (int) $dcnPipe['submitted'] + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
                         $dcnRegistered = (int) $dcnPipe['registered'];
+                        $dcnRejected = (int) ($dcnPipe['rejected'] ?? 0);
                     @endphp
                     <section class="ofi-dash-panel ofi-dash-activity">
                 <div class="ofi-dash-panel-head">
@@ -399,6 +402,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-dash-activity-pills">
                             <span class="ofi-dash-activity-pill is-progress"><strong>{{ $dcnInProgress }}</strong> in progress</span>
                             <span class="ofi-dash-activity-pill is-done"><strong>{{ $dcnRegistered }}</strong> registered</span>
+                            @if($dcnRejected > 0)
+                                <span class="ofi-dash-activity-pill is-rejected"><strong>{{ $dcnRejected }}</strong> rejected</span>
+                            @endif
                         </div>
                     </div>
                             <a href="{{ route('dcs.office.dcn.index', absolute: false) }}" class="ofi-dash-link">See all <i class="fa-solid fa-arrow-right"></i></a>

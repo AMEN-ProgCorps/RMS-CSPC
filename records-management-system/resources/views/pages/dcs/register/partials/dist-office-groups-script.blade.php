@@ -245,7 +245,7 @@ DCS file: Saves and applies a named group of distribution offices on the registe
         var isAlert = !!opts.alertOnly;
         var overlay = document.createElement('div');
         overlay.id = 'dcsDistConfirmModal';
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,0.52);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:100050;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
 
         var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         var cardBg = isDark ? '#0f172a' : '#ffffff';

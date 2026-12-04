@@ -69,9 +69,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @endif
             </div>
             @unless($isReviewer ?? false)
+                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
                 <div class="ofi-header-actions">
-                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary">
-                        <i class="fa-solid fa-plus"></i> New DCN
+                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
                     </a>
                 </div>
             @endunless

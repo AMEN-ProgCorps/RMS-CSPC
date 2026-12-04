@@ -819,12 +819,107 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <button type="button" id="btnGenerateDistribution" class="reg-btn reg-btn-generate" onclick="generateDistributionTemplate()" disabled title="Register the document first before generating the distribution template.">
                     <i class="fa-solid fa-file-lines"></i> Generate
                 </button>
+                @php
+                    $dcsHoursLocked = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+                    $dcsHoursLockMsg = $dcsHoursLocked
+                        ? (\App\Services\DcsWorkingHoursService::restrictionMessage() . ' Processing resumes ' . \App\Services\DcsWorkingHoursService::nextWorkingDayLabel() . '.')
+                        : '';
+                @endphp
                 <button type="button" id="btnSaveDraft" class="reg-btn reg-btn-draft" onclick="confirmSaveDraft()">
                     <i class="fa-regular fa-floppy-disk"></i> Save Draft
                 </button>
-                <button type="button" id="btnSaveAndAppraise" class="reg-btn reg-btn-appraise" onclick="window.__openAppraisalAfterSave=true; confirmSave()" title="Save, then open Appraisal. Every document needs appraisal.">
+                <button type="button" id="btnSaveAndAppraise" class="reg-btn reg-btn-appraise" onclick="{{ $dcsHoursLocked ? 'window.showDcsWorkingHoursBlockedModal()' : 'window.__openAppraisalAfterSave=true; confirmSave()' }}" title="{{ $dcsHoursLocked ? $dcsHoursLockMsg : 'Save, then open Appraisal. Every document needs appraisal.' }}">
                     <i class="fa-solid fa-clipboard-check"></i> Save and Appraise
                 </button>
+                @if($dcsHoursLocked)
+                <script>
+                window.showDcsWorkingHoursBlockedModal = function () {
+                    var old = document.getElementById('dcsWhBlockedModal');
+                    if (old) old.remove();
+                    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+                    var cardBg = isDark ? '#0f172a' : '#ffffff';
+                    var cardBorder = isDark ? '#1e293b' : '#e2e8f0';
+                    var titleColor = isDark ? '#f8fafc' : '#0f172a';
+                    var bodyColor = isDark ? '#cbd5e1' : '#475569';
+                    var boxBg = isDark ? '#1e293b' : '#f8fafc';
+                    var boxBorder = isDark ? '#334155' : '#e2e8f0';
+                    var footerBg = isDark ? '#111827' : '#f8fafc';
+                    var footerBorder = isDark ? '#1e293b' : '#f1f5f9';
+
+                    var ov = document.createElement('div');
+                    ov.id = 'dcsWhBlockedModal';
+                    ov.style.cssText = 'position:fixed;inset:0;z-index:100060;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+                    var card = document.createElement('div');
+                    card.setAttribute('role', 'dialog');
+                    card.setAttribute('aria-modal', 'true');
+                    card.style.cssText = 'width:100%;max-width:440px;background:' + cardBg + ';border:1px solid ' + cardBorder + ';border-radius:16px;overflow:hidden;box-shadow:0 24px 50px -12px rgba(15,23,42,0.32);font-family:Inter,system-ui,sans-serif;';
+
+                    card.innerHTML = ''
+                        + '<div style="padding:24px 24px 20px;">'
+                        +   '<div style="display:flex;align-items:flex-start;gap:14px;margin-bottom:18px;">'
+                        +     '<div style="width:44px;height:44px;border-radius:12px;background:' + (isDark ? 'rgba(217,119,6,0.16)' : '#fffbeb') + ';border:1px solid ' + (isDark ? 'rgba(251,191,36,0.35)' : '#fde68a') + ';color:#d97706;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">'
+                        +       '<i class="fa-solid fa-business-time" aria-hidden="true"></i>'
+                        +     '</div>'
+                        +     '<div style="min-width:0;flex:1;">'
+                        +       '<span style="display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:' + (isDark ? 'rgba(217,119,6,0.2)' : '#fef3c7') + ';color:' + (isDark ? '#fcd34d' : '#b45309') + ';margin-bottom:8px;">Working Hours Policy</span>'
+                        +       '<h3 style="margin:0 0 6px;font-size:1.08rem;font-weight:800;line-height:1.3;color:' + titleColor + ';letter-spacing:-0.015em;">Outside DCS Working Hours</h3>'
+                        +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">Final registration and appraisal are only available during active DCS working hours. You can still save your progress as a draft.</p>'
+                        +     '</div>'
+                        +   '</div>'
+                        +   '<div style="background:' + boxBg + ';border:1px solid ' + boxBorder + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:9px;font-size:0.81rem;">'
+                        +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">'
+                        +       '<span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-clock" style="color:#0d2a7a;"></i>Active Hours</span>'
+                        +       '<strong id="dcsWhHoursText" style="color:' + titleColor + ';font-weight:700;text-align:right;"></strong>'
+                        +     '</div>'
+                        +     '<div style="height:1px;background:' + boxBorder + ';"></div>'
+                        +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">'
+                        +       '<span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-calendar" style="color:#0d2a7a;"></i>Active Days</span>'
+                        +       '<strong id="dcsWhDaysText" style="color:' + titleColor + ';font-weight:700;text-align:right;"></strong>'
+                        +     '</div>'
+                        +     '<div style="height:1px;background:' + boxBorder + ';"></div>'
+                        +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">'
+                        +       '<span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-solid fa-play" style="color:#059669;font-size:0.7rem;"></i>Resumes</span>'
+                        +       '<strong id="dcsWhNextText" style="color:#0d2a7a;font-weight:700;text-align:right;"></strong>'
+                        +     '</div>'
+                        +   '</div>'
+                        + '</div>'
+                        + '<div style="padding:14px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;align-items:center;justify-content:flex-end;gap:8px;">'
+                        +   '<button type="button" id="dcsWhSaveDraftBtn" style="height:36px;padding:0 14px;border-radius:8px;border:1px solid #cbd5e1;background:' + cardBg + ';color:' + titleColor + ';font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-floppy-disk"></i><span>Save as Draft</span></button>'
+                        +   '<button type="button" id="dcsWhBlockedOk" style="height:36px;padding:0 20px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">OK</button>'
+                        + '</div>';
+
+                    @php
+                        $whCfgModal = \App\Services\DcsWorkingHoursService::config();
+                        $whHoursOnly = \Carbon\Carbon::createFromFormat('H:i', $whCfgModal['start'])->format('g:i A')
+                            . ' – '
+                            . \Carbon\Carbon::createFromFormat('H:i', $whCfgModal['end'])->format('g:i A');
+                        $whDaysOnly = \App\Services\DcsWorkingHoursService::formatActiveDays($whCfgModal['active_days']);
+                    @endphp
+                    card.querySelector('#dcsWhHoursText').textContent = @json($whHoursOnly);
+                    card.querySelector('#dcsWhDaysText').textContent = @json($whDaysOnly);
+                    card.querySelector('#dcsWhNextText').textContent = @json(ucfirst(\App\Services\DcsWorkingHoursService::nextWorkingDayLabel()));
+                    ov.appendChild(card);
+                    document.body.appendChild(ov);
+
+                    function close() {
+                        document.removeEventListener('keydown', onKey);
+                        ov.remove();
+                    }
+                    function onKey(e) {
+                        if (e.key === 'Escape') close();
+                    }
+                    document.addEventListener('keydown', onKey);
+                    ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+                    card.querySelector('#dcsWhBlockedOk').addEventListener('click', close);
+                    card.querySelector('#dcsWhSaveDraftBtn').addEventListener('click', function () {
+                        close();
+                        if (typeof confirmSaveDraft === 'function') confirmSaveDraft();
+                    });
+                    card.querySelector('#dcsWhBlockedOk').focus();
+                };
+                </script>
+                @endif
             </div>
         </section>
 

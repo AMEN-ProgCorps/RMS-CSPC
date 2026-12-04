@@ -118,32 +118,73 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
      *
      * @param {*} message
      */
-    function showOfficeNotice(message) {
-        let root = document.getElementById('ofiNotice');
-        if (!root) {
-            root = document.createElement('div');
-            root.id = 'ofiNotice';
-            root.className = 'ofi-notice';
-            root.hidden = true;
-            root.innerHTML = ''
-                + '<div class="ofi-notice-card" role="alertdialog" aria-modal="true" aria-labelledby="ofiNoticeTitle">'
-                + '<p class="ofi-notice-kicker">Already submitted</p>'
-                + '<h2 id="ofiNoticeTitle">This document already has a request</h2>'
-                + '<p id="ofiNoticeMessage"></p>'
-                + '<button type="button" class="ofi-notice-ok" id="ofiNoticeOk">OK</button>'
-                + '</div>';
-            document.body.appendChild(root);
-            root.addEventListener('click', function (event) {
-                if (event.target === root) root.hidden = true;
-            });
-            root.querySelector('#ofiNoticeOk').addEventListener('click', function () {
-                root.hidden = true;
-            });
+    function showOfficeNotice(message, opts) {
+        opts = opts || {};
+        var isPolicy = opts.variant === 'policy';
+        var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        var existing = document.getElementById('ofiNotice');
+        if (existing) existing.remove();
+
+        var root = document.createElement('div');
+        root.id = 'ofiNotice';
+        root.style.cssText = 'position:fixed;inset:0;z-index:100060;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        var accent = isPolicy ? '#dc2626' : '#0d2a7a';
+        var iconBg = isPolicy ? (isDark ? 'rgba(220,38,38,0.16)' : '#fef2f2') : (isDark ? 'rgba(37,99,235,0.16)' : '#eff6ff');
+        var iconBorder = isPolicy ? (isDark ? 'rgba(248,113,113,0.35)' : '#fecaca') : (isDark ? 'rgba(147,197,253,0.35)' : '#bfdbfe');
+        var iconClass = isPolicy ? 'fa-shield-halved' : 'fa-circle-info';
+        var pillBg = isPolicy ? (isDark ? 'rgba(220,38,38,0.2)' : '#fef2f2') : (isDark ? 'rgba(37,99,235,0.2)' : '#eff6ff');
+        var pillColor = isPolicy ? (isDark ? '#fca5a5' : '#b91c1c') : (isDark ? '#93c5fd' : '#1d4ed8');
+        var cardBg = isDark ? '#0f172a' : '#ffffff';
+        var cardBorder = isDark ? '#1e293b' : '#e2e8f0';
+        var titleColor = isDark ? '#f8fafc' : '#0f172a';
+        var bodyColor = isDark ? '#cbd5e1' : '#475569';
+        var footerBg = isDark ? '#111827' : '#f8fafc';
+        var footerBorder = isDark ? '#1e293b' : '#f1f5f9';
+
+        var card = document.createElement('div');
+        card.setAttribute('role', 'alertdialog');
+        card.setAttribute('aria-modal', 'true');
+        card.setAttribute('aria-labelledby', 'ofiNoticeTitle');
+        card.style.cssText = 'width:100%;max-width:460px;background:' + cardBg + ';border:1px solid ' + cardBorder + ';border-radius:14px;overflow:hidden;box-shadow:0 24px 50px -12px rgba(15,23,42,0.34);font-family:Inter,system-ui,sans-serif;';
+
+        card.innerHTML = ''
+            + '<div style="padding:22px 24px 18px;">'
+            +   '<div style="display:flex;align-items:flex-start;gap:14px;">'
+            +     '<div style="width:42px;height:42px;border-radius:11px;background:' + iconBg + ';border:1px solid ' + iconBorder + ';color:' + accent + ';display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">'
+            +       '<i class="fa-solid ' + iconClass + '" aria-hidden="true"></i>'
+            +     '</div>'
+            +     '<div style="min-width:0;flex:1;">'
+            +       '<span id="ofiNoticeKicker" style="display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:' + pillBg + ';color:' + pillColor + ';margin-bottom:8px;"></span>'
+            +       '<h2 id="ofiNoticeTitle" style="margin:0 0 8px;font-size:1.05rem;font-weight:800;line-height:1.3;color:' + titleColor + ';letter-spacing:-0.01em;"></h2>'
+            +       '<p id="ofiNoticeMessage" style="margin:0;font-size:0.86rem;line-height:1.55;color:' + bodyColor + ';"></p>'
+            +     '</div>'
+            +   '</div>'
+            + '</div>'
+            + '<div style="padding:12px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;justify-content:flex-end;">'
+            +   '<button type="button" id="ofiNoticeOk" style="height:36px;padding:0 18px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">Understood</button>'
+            + '</div>';
+
+        card.querySelector('#ofiNoticeKicker').textContent = opts.kicker || 'Already submitted';
+        card.querySelector('#ofiNoticeTitle').textContent = opts.title || 'This document already has a request';
+        card.querySelector('#ofiNoticeMessage').textContent = message;
+
+        root.appendChild(card);
+        document.body.appendChild(root);
+
+        function close() {
+            document.removeEventListener('keydown', onKey);
+            root.remove();
         }
-        const text = root.querySelector('#ofiNoticeMessage');
-        if (text) text.textContent = message;
-        root.hidden = false;
-        root.querySelector('#ofiNoticeOk')?.focus();
+        function onKey(e) {
+            if (e.key === 'Escape') close();
+        }
+        document.addEventListener('keydown', onKey);
+        root.addEventListener('click', function (event) {
+            if (event.target === root) close();
+        });
+        card.querySelector('#ofiNoticeOk').addEventListener('click', close);
+        card.querySelector('#ofiNoticeOk').focus();
     }
 
     /**
@@ -344,8 +385,9 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
     function applyMatch(data) {
         applyingMatch = true;
         const canonicalNo = (data.document_no || finderNo.value || '').trim();
-        confirmed.value = '1';
-        storedNo.value = canonicalNo;
+        const blockedByPolicy = data.open_request_type === 'non_origin_blocked';
+        confirmed.value = blockedByPolicy ? '' : '1';
+        storedNo.value = blockedByPolicy ? '' : canonicalNo;
         if (reviseInput) reviseInput.value = data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '';
         if (typeInput) typeInput.value = data.doc_type || '';
         if (data.document_no) finderNo.value = data.document_no;
@@ -355,19 +397,27 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         showDuplicate(data.open_request_message ? String(data.open_request_message) : '');
         if (duplicateMessage) {
             setStatus(duplicateMessage, false);
-            showOfficeNotice(duplicateMessage);
+            showOfficeNotice(duplicateMessage, blockedByPolicy ? {
+                variant: 'policy',
+                kicker: 'Revision restricted',
+                title: 'Non-originating office revision not allowed',
+            } : {});
         } else {
             setStatus('Latest revision selected. Choose a different document if this is not the one to revise.', true);
         }
+        if (blockedByPolicy) {
+            applyingMatch = false;
+            return;
+        }
         showFieldSuggestions(data);
         showSelected(data);
-        // Settings DCN assignment for this document type (fallback: approvals on the match).
+        // Only reflect Admin-assigned DCN signatories from DCS Settings (no fallback to previous document signatories).
         const dcnSig = data.dcn_signatories && typeof data.dcn_signatories === 'object'
             ? data.dcn_signatories
             : null;
         const approvals = (dcnSig && Array.isArray(dcnSig.approvals) && dcnSig.approvals.length)
             ? dcnSig.approvals
-            : (Array.isArray(data.approvals) ? data.approvals : []);
+            : [];
         const reviewers = (dcnSig && Array.isArray(dcnSig.reviewers) && dcnSig.reviewers.length)
             ? dcnSig.reviewers
             : [];

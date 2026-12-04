@@ -274,6 +274,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 @else
                                     <span class="ofi-status-pill is-pending">Pending</span>
                                 @endif
+                                @if(!empty($row->is_after_hours))
+                                    <span title="Submitted outside DCS working hours — RFIU notification queued for next working day" style="display:inline-flex;align-items:center;gap:4px;margin-left:4px;padding:2px 8px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:0.7rem;font-weight:700;vertical-align:middle;white-space:nowrap;">
+                                        <i class="fa-regular fa-clock" style="font-size:0.65rem;"></i> After-hours
+                                    </span>
+                                @endif
                             </td>
                             <td>{{ $row->created_at ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate(\Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')) . ' ' . \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('g:i A') : '—' }}</td>
                             <td>

@@ -36,7 +36,26 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dcsWorkingHoursEnabled = false;
     public string $dcsWorkingHoursStart = '08:00';
     public string $dcsWorkingHoursEnd = '17:00';
-    public string $dcsWorkingHoursDays = 'mon-fri';
+    public string $dcsWorkingHoursDays = '1,2,3,4,5';
+    /** @var list<int> */
+    public array $dcsWorkingHoursActiveDays = [1, 2, 3, 4, 5];
+
+    // DCS Governance Settings
+    public bool $dcsIntakeFreezeEnabled = false;
+    public string $dcsIntakeFreezeMessage = '';
+    public bool $dcsNonOriginDcnAllowed = true;
+    public bool $dcsNonOriginApprovalRequired = true;
+    public int $dcsDraftExpiryDays = 30;
+    public int $dcsRecycleRetentionDays = 90;
+    public int $dcsPdfMaxMb = 25;
+    public bool $dcsOcrEnabled = true;
+    public bool $dcsPdfCompareEnabled = true;
+    public string $dcsDocNoPrefix = 'CSPC-';
+    public bool $dcsDocNoStrictUnique = true;
+    public bool $dcsRevNoAutoIncrement = true;
+    public int $dcsRemindUnprintedDays = 3;
+    public int $dcsRemindPendingApprovalDays = 2;
+    public int $dcsRemindOverdueReviewDays = 7;
     /** @var string Calculation mode for Elapsed Days: 'total_lifetime' or 'current_stage' */
     public string $dtsElapsedDaysMode = 'total_lifetime';
     public bool $rdpRequiredUploadFile = false;
@@ -614,6 +633,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $this->dcsWorkingHoursStart = $dcsWh['start'];
         $this->dcsWorkingHoursEnd = $dcsWh['end'];
         $this->dcsWorkingHoursDays = $dcsWh['days'];
+        $this->dcsWorkingHoursActiveDays = $dcsWh['active_days'];
+
+        $dcsGov = \App\Services\DcsGovernanceService::config();
+        $this->dcsIntakeFreezeEnabled = (bool) $dcsGov['intake_freeze_enabled'];
+        $this->dcsIntakeFreezeMessage = (string) $dcsGov['intake_freeze_message'];
+        $this->dcsNonOriginDcnAllowed = (bool) $dcsGov['non_origin_dcn_allowed'];
+        $this->dcsNonOriginApprovalRequired = (bool) $dcsGov['non_origin_approval_required'];
+        $this->dcsDraftExpiryDays = (int) $dcsGov['draft_expiry_days'];
+        $this->dcsRecycleRetentionDays = (int) $dcsGov['recycle_retention_days'];
+        $this->dcsPdfMaxMb = (int) $dcsGov['pdf_max_mb'];
+        $this->dcsOcrEnabled = (bool) $dcsGov['ocr_enabled'];
+        $this->dcsPdfCompareEnabled = (bool) $dcsGov['pdf_compare_enabled'];
+        $this->dcsDocNoPrefix = (string) $dcsGov['doc_no_prefix'];
+        $this->dcsDocNoStrictUnique = (bool) $dcsGov['doc_no_strict_unique'];
+        $this->dcsRevNoAutoIncrement = (bool) $dcsGov['rev_no_auto_increment'];
+        $this->dcsRemindUnprintedDays = (int) $dcsGov['remind_unprinted_days'];
+        $this->dcsRemindPendingApprovalDays = (int) $dcsGov['remind_pending_approval_days'];
+        $this->dcsRemindOverdueReviewDays = (int) $dcsGov['remind_overdue_review_days'];
 
         // Load Elapsed Days Mode: 'total_lifetime' (from inception) vs 'current_stage' (from active station receipt)
         $elapsedMode = \DB::table($sysTable)->where('key', 'dts_elapsed_days_mode')->value('value');
@@ -1848,14 +1885,43 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         'updated_at' => now(),
                     ]
                 );
+                $cleanDcsDays = array_values(array_unique(array_filter(
+                    array_map('intval', $this->dcsWorkingHoursActiveDays),
+                    fn ($d) => $d >= 1 && $d <= 7
+                )));
+                sort($cleanDcsDays);
+                if ($cleanDcsDays === []) {
+                    $cleanDcsDays = [1, 2, 3, 4, 5];
+                }
+                $this->dcsWorkingHoursActiveDays = $cleanDcsDays;
+                $this->dcsWorkingHoursDays = implode(',', $cleanDcsDays);
+
                 \DB::table($sysTable)->updateOrInsert(
                     ['key' => \App\Services\DcsWorkingHoursService::KEY_DAYS],
                     [
-                        'value' => in_array($this->dcsWorkingHoursDays, ['mon-fri', 'all'], true) ? $this->dcsWorkingHoursDays : 'mon-fri',
+                        'value' => $this->dcsWorkingHoursDays,
                         'updated_at' => now(),
                     ]
                 );
                 \App\Services\DcsWorkingHoursService::clearCache();
+
+                \App\Services\DcsGovernanceService::savePairs([
+                    \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
+                    \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_MESSAGE => mb_substr(trim($this->dcsIntakeFreezeMessage), 0, 300),
+                    \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_DCN_ALLOWED => $this->dcsNonOriginDcnAllowed,
+                    \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_APPROVAL_REQUIRED => $this->dcsNonOriginApprovalRequired,
+                    \App\Services\DcsGovernanceService::KEY_DRAFT_EXPIRY_DAYS => max(0, min(365, (int) $this->dcsDraftExpiryDays)),
+                    \App\Services\DcsGovernanceService::KEY_RECYCLE_RETENTION_DAYS => max(0, min(365, (int) $this->dcsRecycleRetentionDays)),
+                    \App\Services\DcsGovernanceService::KEY_PDF_MAX_MB => max(1, min(100, (int) $this->dcsPdfMaxMb)),
+                    \App\Services\DcsGovernanceService::KEY_OCR_ENABLED => $this->dcsOcrEnabled,
+                    \App\Services\DcsGovernanceService::KEY_PDF_COMPARE_ENABLED => $this->dcsPdfCompareEnabled,
+                    \App\Services\DcsGovernanceService::KEY_DOC_NO_PREFIX => substr(preg_replace('/[^A-Za-z0-9\-_\/]/', '', trim($this->dcsDocNoPrefix)) ?: 'CSPC-', 0, 32),
+                    \App\Services\DcsGovernanceService::KEY_DOC_NO_STRICT_UNIQUE => $this->dcsDocNoStrictUnique,
+                    \App\Services\DcsGovernanceService::KEY_REV_NO_AUTO_INCREMENT => $this->dcsRevNoAutoIncrement,
+                    \App\Services\DcsGovernanceService::KEY_REMIND_UNPRINTED_DAYS => max(1, min(60, (int) $this->dcsRemindUnprintedDays)),
+                    \App\Services\DcsGovernanceService::KEY_REMIND_PENDING_APPROVAL_DAYS => max(1, min(60, (int) $this->dcsRemindPendingApprovalDays)),
+                    \App\Services\DcsGovernanceService::KEY_REMIND_OVERDUE_REVIEW_DAYS => max(1, min(90, (int) $this->dcsRemindOverdueReviewDays)),
+                ], auth()->id());
 
                 // Persist DTS Elapsed Days Calculation Mode to sys_system_settings
                 // 'total_lifetime': counts cumulative days from document creation
@@ -1902,25 +1968,32 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     ]
                 );
 
+                $rdpSeriesValidToSave = true;
                 if ($this->rdpServerDefaultRecordSeries !== '') {
                     $hasSub = \DB::table('rdp_record_series')
                         ->where('parent_id', (int) $this->rdpServerDefaultRecordSeries)
                         ->where('is_active', true)
                         ->exists();
                     if ($hasSub) {
-                        $this->rdpSeriesError = "The selected record series contains subsections. Please select a specific subsection.";
-                        $this->errorMessage = $this->rdpSeriesError;
-                        return;
+                        $rdpSeriesValidToSave = false;
+                        $storedRdpSeries = (string) (\DB::table($sysTable)->where('key', 'rdp_server_default_record_series_id')->value('value') ?? '');
+                        if ($storedRdpSeries !== (string) $this->rdpServerDefaultRecordSeries) {
+                            $this->rdpSeriesError = "The selected record series contains subsections. Please select a specific subsection.";
+                            $this->errorMessage = $this->rdpSeriesError;
+                            return;
+                        }
                     }
                 }
 
-                \DB::table($sysTable)->updateOrInsert(
-                    ['key' => 'rdp_server_default_record_series_id'],
-                    [
-                        'value' => $this->rdpServerDefaultRecordSeries ?: '',
-                        'updated_at' => now(),
-                    ]
-                );
+                if ($rdpSeriesValidToSave) {
+                    \DB::table($sysTable)->updateOrInsert(
+                        ['key' => 'rdp_server_default_record_series_id'],
+                        [
+                            'value' => $this->rdpServerDefaultRecordSeries ?: '',
+                            'updated_at' => now(),
+                        ]
+                    );
+                }
 
                 \DB::table('sys_system_settings')->updateOrInsert(
                     ['key' => 'dts_required_upload_file'],
@@ -2602,7 +2675,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 'general'  => ['icon' => 'fa-solid fa-sliders', 'label' => 'General', 'count' => 2],
                 'dts'      => ['icon' => 'fa-solid fa-qrcode', 'label' => 'Document Tracking (DTS)', 'count' => 1],
                 'rdp'      => ['icon' => 'fa-solid fa-folder-tree', 'label' => 'Records (RDP)', 'count' => 1],
-                'dcs'      => ['icon' => 'fa-solid fa-file-shield', 'label' => 'Document Control (DCS)', 'count' => 3],
+                'dcs'      => ['icon' => 'fa-solid fa-file-shield', 'label' => 'Document Control (DCS)', 'count' => 5],
                 'security' => ['icon' => 'fa-solid fa-shield-halved', 'label' => 'Security', 'count' => 6],
             ];
         @endphp
@@ -2917,7 +2990,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                         <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #64748b; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled (24/7)</span>
                                     @endif
                                 </span>
-                                <span class="setting-desc">Independent from DTS working hours. When enabled, Office Intake DRF/DCN submissions, document receipt confirmations, and RFIU registration/processing actions are only allowed during the configured DCS working hours. Outside working hours, users can still view documents, Masterlist, and reports.</span>
+                                <span class="setting-desc">Independent from DTS working hours. Configure the start time, end time, and active days below. When enabled, Office Intake can still submit DRF/DCN requests outside or near the end of working hours and will see a hint that RFIU will be notified on the next working day; RFIU registration, processing, report generation, and exports remain restricted to working hours.</span>
                             </div>
                             <label class="switch" style="flex-shrink: 0;">
                                 <input type="checkbox" wire:model.live="dcsWorkingHoursEnabled">
@@ -2925,8 +2998,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                             </label>
                         </div>
 
-                        @if($dcsWorkingHoursEnabled)
-                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 4px;">
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 4px; {{ !$dcsWorkingHoursEnabled ? 'opacity: 0.72;' : '' }}">
                             <div>
                                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
                                     <i class="fa-solid fa-clock" style="color: #0d2a7a; margin-right: 4px;"></i> Start of Working Hours
@@ -2941,22 +3013,161 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                 <input type="time" wire:model="dcsWorkingHoursEnd" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
                             </div>
 
-                            <div>
-                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
-                                    <i class="fa-solid fa-calendar-days" style="color: #0d2a7a; margin-right: 4px;"></i> Active Days
+                            <div style="grid-column: 1 / -1;">
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 8px;">
+                                    <i class="fa-solid fa-calendar-days" style="color: #0d2a7a; margin-right: 4px;"></i> Active Days (select any combination)
                                 </label>
-                                <select wire:model="dcsWorkingHoursDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
-                                    <option value="mon-fri">Monday – Friday (Standard Work Week)</option>
-                                    <option value="all">All Days (Monday – Sunday)</option>
-                                </select>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                                    @foreach([1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'] as $isoDay => $dayName)
+                                        @php $dayChecked = in_array($isoDay, array_map('intval', $dcsWorkingHoursActiveDays), true); @endphp
+                                        <label style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; border: 1.5px solid {{ $dayChecked ? '#0d2a7a' : '#cbd5e1' }}; background: {{ $dayChecked ? '#eff6ff' : '#ffffff' }}; color: {{ $dayChecked ? '#0d2a7a' : '#475569' }}; font-size: 12.5px; font-weight: 700; cursor: pointer; user-select: none;">
+                                            <input type="checkbox" value="{{ $isoDay }}" wire:model.live="dcsWorkingHoursActiveDays" style="accent-color: #0d2a7a; width: 14px; height: 14px; margin: 0;">
+                                            <span>{{ $dayName }}</span>
+                                        </label>
+                                    @endforeach
+                                </div>
                             </div>
                         </div>
 
                         <div style="font-size: 12px; color: #0d2a7a; background: #eff6ff; padding: 10px 14px; border-radius: 8px; border-left: 4px solid #0d2a7a;">
                             <i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>
-                            Configured DCS Window: <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursStart ?: '08:00')->format('g:i A') }}</strong> to <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursEnd ?: '17:00')->format('g:i A') }}</strong> ({{ $dcsWorkingHoursDays === 'all' ? 'All 7 Days' : 'Monday to Friday' }}).
+                            Configured DCS Window: <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursStart ?: '08:00')->format('g:i A') }}</strong> to <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursEnd ?: '17:00')->format('g:i A') }}</strong> ({{ \App\Services\DcsWorkingHoursService::formatActiveDays($dcsWorkingHoursActiveDays) }}).
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            {{-- DCS Governance: Intake Freeze & Non-Originating Revision Policy --}}
+            <div class="settings-card">
+                <div>
+                    <div class="settings-card-header">
+                        <i class="fa-solid fa-snowflake" style="color: #0d2a7a;"></i>
+                        <h3>Office Intake Cutoff &amp; Non-Originating Revision Policy</h3>
+                    </div>
+
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 6px 0 12px; border-bottom: 1px solid #f1f5f9;">
+                        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                            <div class="setting-details">
+                                <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                    <span>Pause Office Intake Submissions (Freeze Mode)</span>
+                                    @if($dcsIntakeFreezeEnabled)
+                                        <span style="font-size: 11px; font-weight: 700; background: #fef2f2; color: #b91c1c; padding: 2px 7px; border-radius: 5px; border: 1px solid #fecaca; text-transform: uppercase;">Frozen</span>
+                                    @else
+                                        <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Open</span>
+                                    @endif
+                                </span>
+                                <span class="setting-desc">Temporarily blocks new Office Intake DRF/DCN submissions (e.g. during ISO audit week or year-end inventory) while keeping Admin DCS open.</span>
+                            </div>
+                            <label class="switch" style="flex-shrink: 0;">
+                                <input type="checkbox" wire:model.live="dcsIntakeFreezeEnabled">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        @if($dcsIntakeFreezeEnabled)
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">Notice Shown to Submitting Offices</label>
+                                <input type="text" maxlength="300" wire:model="dcsIntakeFreezeMessage" placeholder="Reason for intake pause..." style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 12px; font-size: 13px; color: #0f172a; background: #ffffff;">
+                            </div>
                         @endif
+                    </div>
+
+                    <div class="setting-item" style="padding: 12px 0; border-bottom: 1px solid #f1f5f9;">
+                        <div class="setting-details">
+                            <span class="setting-title">Allow Non-Originating Office DCN Revisions</span>
+                            <span class="setting-desc">When disabled, only the original owning office may submit a DCN to revise a controlled document.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model.live="dcsNonOriginDcnAllowed">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="setting-item" style="padding: 12px 0 4px; {{ !$dcsNonOriginDcnAllowed ? 'opacity: 0.5;' : '' }}">
+                        <div class="setting-details">
+                            <span class="setting-title">Require RFIU Approval for Non-Originating Revisions</span>
+                            <span class="setting-desc">When enabled, cross-office DCNs stay pending until an authorized Document Controller approves them before print/registration.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model="dcsNonOriginApprovalRequired" {{ !$dcsNonOriginDcnAllowed ? 'disabled' : '' }}>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            {{-- DCS Governance: Retention, PDF/OCR, Numbering, Reminders --}}
+            <div class="settings-card">
+                <div>
+                    <div class="settings-card-header">
+                        <i class="fa-solid fa-sliders" style="color: #0d2a7a;"></i>
+                        <h3>DCS Retention, PDF/OCR &amp; Reminder Thresholds</h3>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 8px 0 14px; border-bottom: 1px solid #f1f5f9;">
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Draft Auto-Expiry (Days, 0 = Never)</label>
+                            <input type="number" min="0" max="365" wire:model="dcsDraftExpiryDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Max Scanned PDF Size (MB)</label>
+                            <input type="number" min="1" max="100" wire:model="dcsPdfMaxMb" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 14px 0; border-bottom: 1px solid #f1f5f9;">
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Unprinted Form Reminder (Days)</label>
+                            <input type="number" min="1" max="60" wire:model="dcsRemindUnprintedDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Pending Non-Origin Approval Escalation (Days)</label>
+                            <input type="number" min="1" max="60" wire:model="dcsRemindPendingApprovalDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Overdue Document Review Escalation (Days)</label>
+                            <input type="number" min="1" max="90" wire:model="dcsRemindOverdueReviewDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                        </div>
+                    </div>
+
+                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable Scanned PDF OCR Extraction</span>
+                            <span class="setting-desc">Allow automatic OCR text extraction on scanned PDF attachments during registration and review.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model="dcsOcrEnabled">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable Side-by-Side PDF Comparison</span>
+                            <span class="setting-desc">Allow controllers to run visual/text diff comparison between old and revised PDF versions.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model="dcsPdfCompareEnabled">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
+                        <div class="setting-details">
+                            <span class="setting-title">Strict Document Number Uniqueness</span>
+                            <span class="setting-desc">Prevent registering duplicate active document numbers on new registrations.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model="dcsDocNoStrictUnique">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <div class="setting-item" style="padding: 10px 0 4px;">
+                        <div class="setting-details">
+                            <span class="setting-title">Auto-Increment Revision Numbers</span>
+                            <span class="setting-desc">Automatically compute the next sequential revision number when revising a controlled document.</span>
+                        </div>
+                        <label class="switch" style="flex-shrink: 0;">
+                            <input type="checkbox" wire:model="dcsRevNoAutoIncrement">
+                            <span class="slider"></span>
+                        </label>
                     </div>
                 </div>
             </div>
@@ -3522,38 +3733,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                 <option value="60">60 Minutes (1 Hour)</option>
                             </select>
                             <span style="font-size: 12px; color: #64748b; font-weight: 500;">Minutes of idle before warning</span>
-                        </div>
-                    </div>
-
-                    <!-- Setting: DCS Recycle Bin permanent-delete code -->
-                    <div class="setting-item" style="flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
-                        <div class="setting-details">
-                            <span class="setting-title">Admin Recycle Bin Permanent-Delete Code (DCS)</span>
-                            <span class="setting-desc">
-                                Secret code for Admin Recycle Bin → DCS Documents/Settings → Delete forever.
-                                When set here it <strong>overrides</strong> <code>DCS_RECYCLE_DELETE_CODE</code> in .env (they can differ — Recycle Bin always uses this Settings value first).
-                                Clear this field and save to fall back to .env.
-                                @php
-                                    $storedDeleteCode = \DB::table('sys_system_settings')->where('key', 'dcs_recycle_delete_code')->value('value');
-                                    $storedLen = is_string($storedDeleteCode) ? strlen(trim($storedDeleteCode)) : 0;
-                                @endphp
-                                @if($storedLen > 0)
-                                    <br><span style="color:#0f766e;font-weight:600;">Currently set in Settings ({{ $storedLen }} characters).</span>
-                                @else
-                                    <br><span style="color:#64748b;">Not set in Settings — using .env if configured.</span>
-                                @endif
-                            </span>
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 4px;">
-                            <input
-                                type="password"
-                                wire:model="dcsRecycleDeleteCode"
-                                class="form-input"
-                                autocomplete="new-password"
-                                placeholder="Enter secret code"
-                                style="max-width: 320px; font-size: 13px; font-weight: 600; color: #1e293b; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; background: #ffffff;"
-                            >
-                            <span style="font-size: 12px; color: #64748b; font-weight: 500;">Required for Delete forever</span>
                         </div>
                     </div>
 

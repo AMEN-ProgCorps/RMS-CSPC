@@ -1686,7 +1686,11 @@ class RegisterPersistHelper
 
         $autosave = self::isAutosaveRequest($request) && $request->boolean('save_as_draft');
         if (! $request->boolean('save_as_draft') && \App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+            $msg = \App\Services\DcsWorkingHoursService::restrictionMessage();
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['ok' => false, 'message' => $msg], 423);
+            }
+            return back()->withInput()->with('error', $msg);
         }
 
         if (! $autosave) {

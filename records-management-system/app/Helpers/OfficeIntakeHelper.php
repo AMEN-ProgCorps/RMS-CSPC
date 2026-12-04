@@ -1235,6 +1235,7 @@ class OfficeIntakeHelper
         if (Schema::hasColumn($table, 'rfio_registered_at')) {
             $query->whereNull($alias.'.rfio_registered_at');
         }
+        \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
         if (Schema::hasColumn($table, 'registered_request_id')) {
             $query->where(function ($q) use ($alias) {
                 $q->whereNull($alias.'.registered_request_id')
@@ -1270,6 +1271,9 @@ class OfficeIntakeHelper
         ];
         if (Schema::hasColumn($table, 'rfio_received_at')) {
             $select[] = $alias.'.rfio_received_at';
+        }
+        if (Schema::hasColumn($table, 'visible_to_rfiu_at')) {
+            $select[] = $alias.'.visible_to_rfiu_at';
         }
         if ($isDrf && Schema::hasColumn($table, 'source_office_dcn_id')) {
             $select[] = $alias.'.source_office_dcn_id';
@@ -1343,6 +1347,9 @@ class OfficeIntakeHelper
                 'source_office_dcn_id' => (int) ($row->source_office_dcn_id ?? 0),
                 'non_origin_approval_status' => strtolower(trim((string) ($row->non_origin_approval_status ?? ''))),
                 'original_office_names' => trim((string) ($row->original_office_names ?? '')),
+                'is_after_hours' => \App\Services\DcsWorkingHoursService::isRestrictedNow()
+                    && ! empty($row->visible_to_rfiu_at)
+                    && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture(),
             ];
         })->values();
     }
@@ -2239,16 +2246,32 @@ class OfficeIntakeHelper
                 }
             }
         } else {
-            $open = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], $exceptId);
-        if ($open) {
-                $payload['open_request_type'] = 'dcn';
-            $payload['open_request_message'] = self::duplicateDcnMessage($open);
-                if (self::userCanAccessOfficeIntakeRecord($open, 'dcn')) {
-                    $payload['open_request_id'] = (int) $open->id;
-                    $payload['open_dcn_id'] = (int) $open->id;
-                    $payload['open_request_url'] = route('dcs.office.dcn.show', ['id' => (int) $open->id], false);
-                } else {
-                    $payload['open_request_message'] = 'A Document Change Notice for this document is already submitted by another office and still waiting to be registered.';
+            // Block non-originating office DCN revisions right during "Find document" when disabled by Admin Console policy.
+            $matchedMlId = (int) ($row->ml_id ?? $row->id ?? 0);
+            if ($matchedMlId > 0 && RegisterQueryHelper::isLimitedDcsUser() && ! \App\Services\DcsGovernanceService::isNonOriginDcnAllowed()) {
+                $currOfficeId = RegisterQueryHelper::currentOfficeId();
+                $origSrc = self::originalSourceOfficesForMasterlist($matchedMlId);
+                $isNonOrig = $origSrc['ids'] !== []
+                    && $currOfficeId
+                    && ! in_array((int) $currOfficeId, $origSrc['ids'], true);
+                if ($isNonOrig) {
+                    $ownerLabel = $origSrc['names'] !== [] ? implode(', ', $origSrc['names']) : 'another office';
+                    $payload['open_request_type'] = 'non_origin_blocked';
+                    $payload['open_request_message'] = 'This document belongs to ' . $ownerLabel . '. Non-originating office DCN revisions are currently disabled by Admin Console policy.';
+                }
+            }
+            if (empty($payload['open_request_type'])) {
+                $open = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], $exceptId);
+                if ($open) {
+                    $payload['open_request_type'] = 'dcn';
+                    $payload['open_request_message'] = self::duplicateDcnMessage($open);
+                    if (self::userCanAccessOfficeIntakeRecord($open, 'dcn')) {
+                        $payload['open_request_id'] = (int) $open->id;
+                        $payload['open_dcn_id'] = (int) $open->id;
+                        $payload['open_request_url'] = route('dcs.office.dcn.show', ['id' => (int) $open->id], false);
+                    } else {
+                        $payload['open_request_message'] = 'A Document Change Notice for this document is already submitted by another office and still waiting to be registered.';
+                    }
                 }
             }
         }
@@ -2564,6 +2587,12 @@ class OfficeIntakeHelper
                 $query->whereNull($alias.'.rfio_claimed_at');
             }
         }
+        if (Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            $query->where(function ($sub) {
+                $sub->whereNull('dcn.non_origin_approval_status')
+                    ->orWhere('dcn.non_origin_approval_status', '!=', 'rejected');
+            });
+        }
 
         return (int) $query->count();
     }
@@ -2621,6 +2650,20 @@ class OfficeIntakeHelper
         }
         if (Schema::hasColumn($table, 'rfio_claimed_at')) {
             $query->whereNull('rfio_claimed_at');
+        }
+        if ($table === 'dcs_office_intake_dcn' && Schema::hasColumn($table, 'non_origin_approval_status')) {
+            $query->where(function ($sub) {
+                $sub->whereNull('non_origin_approval_status')
+                    ->orWhere('non_origin_approval_status', '!=', 'rejected');
+            });
+        }
+        if ($table === 'dcs_office_intake_drf' && Schema::hasColumn($table, 'source_office_dcn_id') && Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            $query->whereNotExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('dcs_office_intake_dcn as rej_dcn')
+                    ->whereColumn('rej_dcn.id', 'dcs_office_intake_drf.source_office_dcn_id')
+                    ->where('rej_dcn.non_origin_approval_status', 'rejected');
+            });
         }
 
         return (int) $query->count();
@@ -3251,8 +3294,14 @@ class OfficeIntakeHelper
     public static function storeDrf(Request $request): RedirectResponse
     {
         self::assertCanAccessIntake();
-        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
+            return back()->withInput()->with('error', \App\Services\DcsGovernanceService::intakeFreezeMessage());
+        }
+        if (\App\Services\DcsWorkingHoursService::isEnabled()) {
+            $notice = \App\Services\DcsWorkingHoursService::intakeNoticeMessage();
+            if ($notice !== null) {
+                session()->flash('info', $notice);
+            }
         }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
@@ -3630,6 +3679,12 @@ class OfficeIntakeHelper
                     $row[$column] = trim((string) ($data[$inputKey] ?? '')) ?: null;
                 }
 
+                if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                    \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
+                    if (Schema::hasColumn('dcs_office_intake_drf', 'visible_to_rfiu_at')) {
+                        $row['visible_to_rfiu_at'] = \App\Services\DcsWorkingHoursService::nextWorkingOpenAt();
+                    }
+                }
                 $newId = (int) DB::table('dcs_office_intake_drf')->insertGetId($row);
                 self::syncIntakeOriginators('dcs_office_drf_originators', 'office_intake_drf_id', $newId, $combinedOriginator);
                 self::syncDistributeOffices($newId, $data['distributeToOffice'] ?? []);
@@ -3665,12 +3720,15 @@ class OfficeIntakeHelper
                 null,
                 ['drf_id' => $drfId, 'title' => $summaryTitle, 'batch' => true, 'recurring' => $isRecurring, 'course_count' => $batchCount]
             );
-            DcsNotificationService::notifyOfficeDrfSubmitted(
-                $notifyOffice,
-                $submitter,
-                '',
-                $summaryTitle,
-                $drfId
+            \App\Services\DcsWorkingHoursService::dispatchOrDeferRfiuNotification(
+                'notifyOfficeDrfSubmitted',
+                [
+                    $notifyOffice,
+                    $submitter,
+                    '',
+                    $summaryTitle,
+                    $drfId,
+                ]
             );
 
             return redirect()
@@ -3755,6 +3813,12 @@ class OfficeIntakeHelper
                     $row[$column] = trim((string) ($data[$inputKey] ?? '')) ?: null;
                 }
 
+                if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                    \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
+                    if (Schema::hasColumn('dcs_office_intake_drf', 'visible_to_rfiu_at')) {
+                        $row['visible_to_rfiu_at'] = \App\Services\DcsWorkingHoursService::nextWorkingOpenAt();
+                    }
+                }
                 $drfId = DB::table('dcs_office_intake_drf')->insertGetId($row);
                 self::saveDrfBatchCourseIds((int) $drfId, ! empty($syllabiCtx['is_syllabi']) ? (array) ($syllabiCtx['course_ids'] ?? []) : []);
                 self::saveDrfBatchItems((int) $drfId, []);
@@ -3795,20 +3859,26 @@ class OfficeIntakeHelper
         $submitter = RegisterQueryHelper::currentUserDisplayName();
         if ($sourceDcnId > 0) {
             $sourceDcn = self::findOfficeDcn($sourceDcnId);
-            DcsNotificationService::notifyOfficeDcnWithDrfSubmitted(
-                $notifyOffice,
-                $submitter,
-                (string) ($sourceDcn->document_no ?? ''),
-                $data['drfTitle'],
-                $sourceDcnId
+            \App\Services\DcsWorkingHoursService::dispatchOrDeferRfiuNotification(
+                'notifyOfficeDcnWithDrfSubmitted',
+                [
+                    $notifyOffice,
+                    $submitter,
+                    (string) ($sourceDcn->document_no ?? ''),
+                    $data['drfTitle'],
+                    $sourceDcnId,
+                ]
             );
         } else {
-            DcsNotificationService::notifyOfficeDrfSubmitted(
-                $notifyOffice,
-                $submitter,
-                '',
-                $data['drfTitle'],
-                $id
+            \App\Services\DcsWorkingHoursService::dispatchOrDeferRfiuNotification(
+                'notifyOfficeDrfSubmitted',
+                [
+                    $notifyOffice,
+                    $submitter,
+                    '',
+                    $data['drfTitle'],
+                    $id,
+                ]
             );
         }
 
@@ -4086,8 +4156,14 @@ class OfficeIntakeHelper
     public static function storeDcn(Request $request): RedirectResponse
     {
         self::assertCanAccessIntake();
-        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
+            return back()->withInput()->with('error', \App\Services\DcsGovernanceService::intakeFreezeMessage());
+        }
+        if (\App\Services\DcsWorkingHoursService::isEnabled()) {
+            $notice = \App\Services\DcsWorkingHoursService::intakeNoticeMessage();
+            if ($notice !== null) {
+                session()->flash('info', $notice);
+            }
         }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
@@ -4182,13 +4258,26 @@ class OfficeIntakeHelper
                 if ($sourceMasterlistId > 0 && Schema::hasColumn('dcs_office_intake_dcn', 'source_masterlist_id')) {
                     $row['source_masterlist_id'] = $sourceMasterlistId;
                 }
+                if ($isNonOriginating && ! \App\Services\DcsGovernanceService::isNonOriginDcnAllowed()) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'document_no' => 'Non-originating office DCN revisions are currently disabled by Admin Console policy.',
+                    ]);
+                }
                 if ($isNonOriginating && Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')) {
-                    $row['non_origin_approval_status'] = 'pending';
+                    $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
+                        ? 'pending'
+                        : 'approved';
                 }
                 if ($originalOfficeNames !== null && Schema::hasColumn('dcs_office_intake_dcn', 'original_office_names')) {
                     $row['original_office_names'] = $originalOfficeNames;
                 }
 
+                if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                    \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
+                    if (Schema::hasColumn('dcs_office_intake_dcn', 'visible_to_rfiu_at')) {
+                        $row['visible_to_rfiu_at'] = \App\Services\DcsWorkingHoursService::nextWorkingOpenAt();
+                    }
+                }
                 $dcnId = DB::table('dcs_office_intake_dcn')->insertGetId($row);
                 self::syncIntakeOriginators('dcs_office_dcn_originators', 'office_intake_dcn_id', $dcnId, $data['originatorName'] ?? null);
 
@@ -4229,12 +4318,15 @@ class OfficeIntakeHelper
         self::saveIntakeReviewLink('dcn', $id, $request->input('reviewDocumentLink'));
         // A DCN that will include a DRF waits until that DRF is saved, then sends one combined notice.
         if (! $request->boolean('alsoCreateDrf')) {
-            DcsNotificationService::notifyOfficeDcnSubmitted(
-                RegisterQueryHelper::rfioNotificationOfficeCode(),
-                RegisterQueryHelper::currentUserDisplayName(),
-                '',
-                $docNo,
-                $id
+            \App\Services\DcsWorkingHoursService::dispatchOrDeferRfiuNotification(
+                'notifyOfficeDcnSubmitted',
+                [
+                    RegisterQueryHelper::rfioNotificationOfficeCode(),
+                    RegisterQueryHelper::currentUserDisplayName(),
+                    '',
+                    $docNo,
+                    $id,
+                ]
             );
         }
 
@@ -4259,8 +4351,14 @@ class OfficeIntakeHelper
     public static function updateDrf(Request $request, int $id): RedirectResponse
     {
         self::assertCanAccessIntake();
-        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
+            return back()->withInput()->with('error', \App\Services\DcsGovernanceService::intakeFreezeMessage());
+        }
+        if (\App\Services\DcsWorkingHoursService::isEnabled()) {
+            $notice = \App\Services\DcsWorkingHoursService::intakeNoticeMessage();
+            if ($notice !== null) {
+                session()->flash('info', $notice);
+            }
         }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
@@ -4457,8 +4555,14 @@ class OfficeIntakeHelper
     public static function updateDcn(Request $request, int $id): RedirectResponse
     {
         self::assertCanAccessIntake();
-        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
+            return back()->withInput()->with('error', \App\Services\DcsGovernanceService::intakeFreezeMessage());
+        }
+        if (\App\Services\DcsWorkingHoursService::isEnabled()) {
+            $notice = \App\Services\DcsWorkingHoursService::intakeNoticeMessage();
+            if ($notice !== null) {
+                session()->flash('info', $notice);
+            }
         }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
@@ -8988,9 +9092,24 @@ class OfficeIntakeHelper
      * Admin approves a non-originating office's DCN revision request.
      * @return array<string, mixed>
      */
+    /**
+     * Public wrapper returning submitting office codes for a DRF or DCN (used by governance reminder escalations).
+     *
+     * @return list<string>
+     */
+    public static function intakeOfficeCodesForEscalation(string $type, int $id): array
+    {
+        try {
+            $record = strtolower($type) === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
+            return self::intakeOfficeCodes($type, $id, $record);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
     public static function approveNonOriginatingDcn(int $dcnId): array
     {
-        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake() && RegisterQueryHelper::canApproveNonOriginatingDcn(), 403, 'You do not have clearance to approve non-originating revision requests.');
         self::ensureNonOriginApprovalColumns();
         $dcn = self::findOfficeDcn($dcnId);
         abort_unless($dcn, 404);
@@ -9027,7 +9146,7 @@ class OfficeIntakeHelper
      */
     public static function rejectNonOriginatingDcn(int $dcnId, string $reason): array
     {
-        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake() && RegisterQueryHelper::canApproveNonOriginatingDcn(), 403, 'You do not have clearance to reject non-originating revision requests.');
         self::ensureNonOriginApprovalColumns();
         $dcn = self::findOfficeDcn($dcnId);
         abort_unless($dcn, 404);

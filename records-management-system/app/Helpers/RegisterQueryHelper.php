@@ -1589,7 +1589,62 @@ class RegisterQueryHelper
             return true;
         }
 
-        return self::isFullDcsUser();
+        if (! self::isFullDcsUser()) {
+            return false;
+        }
+
+        $col = $columns[$module];
+        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (Schema::hasColumn($details, $col)) {
+            return ! empty($perms->{$col});
+        }
+
+        return true;
+    }
+
+    /**
+     * Granular DCS clearance: approve/reject cross-office (non-originating) DCN revision requests.
+     */
+    public static function canApproveNonOriginatingDcn(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_approve_non_origin');
+    }
+
+    /**
+     * Granular DCS clearance: edit registered documents and view edit history.
+     */
+    public static function canEditDcsDocuments(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_edit_documents');
+    }
+
+    /**
+     * Granular DCS clearance: soft-delete registered documents to the DCS Recycle Bin.
+     */
+    public static function canDeleteDcsDocuments(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_delete_documents');
+    }
+
+    private static function checkGranularDcsClearance(string $column): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm)) {
+            return true;
+        }
+        if (! self::isFullDcsUser()) {
+            return false;
+        }
+        \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
+        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (Schema::hasColumn($details, $column) && $perms->{$column} !== null) {
+            return (bool) $perms->{$column};
+        }
+
+        return true;
     }
 
     /**

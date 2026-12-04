@@ -318,6 +318,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function confirmSchedule(): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         RandomCheckHelper::assertCanAccess();
         $this->scheduleError = '';
         if ($this->scheduleOfficeId < 1) {
@@ -371,6 +375,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function finalize(): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         $this->persist(false);
     }
 
@@ -464,6 +472,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function exportResult(string $format = 'pdf', ?string $filter = null)
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return null;
+        }
         RandomCheckHelper::assertCanAccess();
         if (! $this->checkId) {
             return null;
@@ -509,6 +521,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     /** @deprecated Use exportResult('pdf') */
     public function shareOffice(?string $filter = null)
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return null;
+        }
         return $this->exportResult('pdf', $filter);
     }
 

@@ -32,8 +32,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $office = OfficeIntakeHelper::currentUserOfficeForDcn();
 
-        $prevSignatories = OfficeIntakeHelper::previousDcnSignatories();
-        $prevSignatories['source'] = 'previous';
+        $prevSignatories = ['reviewers' => [], 'approvals' => []];
 
         return [
             'userOfficeId' => $office['id'],

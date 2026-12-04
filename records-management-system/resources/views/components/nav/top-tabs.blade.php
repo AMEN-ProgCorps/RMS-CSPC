@@ -765,6 +765,16 @@
                     'url' => route('admin.dcs.form-templates'),
                     'active' => request()->routeIs('admin.dcs.form-templates'),
                 ],
+                [
+                    'label' => 'Audit & Edit History',
+                    'url' => route('admin.dcs.audit-history'),
+                    'active' => request()->routeIs('admin.dcs.audit-history'),
+                ],
+                [
+                    'label' => 'ISO & Storage Health',
+                    'url' => route('admin.dcs.compliance-health'),
+                    'active' => request()->routeIs('admin.dcs.compliance-health'),
+                ],
             ];
         }
         // 9. Server Settings Section

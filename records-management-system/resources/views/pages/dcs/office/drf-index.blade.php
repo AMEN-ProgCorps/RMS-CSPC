@@ -69,12 +69,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @endif
             </div>
             @unless($isReviewer ?? false)
+                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
                 <div class="ofi-header-actions">
-                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary">
-                        <i class="fa-solid fa-plus"></i> New DRF
+                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DRF
                     </a>
-                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn" title="Revise a registered document with a recurring DRF">
-                        <i class="fa-solid fa-rotate"></i> Recurring DRF
+                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" title="{{ $ofiFrozen ? \App\Services\DcsGovernanceService::intakeFreezeMessage() : 'Revise a registered document with a recurring DRF' }}" @if($ofiFrozen) style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-rotate' }}"></i> Recurring DRF
                     </a>
                 </div>
             @endunless

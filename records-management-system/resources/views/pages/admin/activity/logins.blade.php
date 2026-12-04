@@ -26,7 +26,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Logins')] class extends 
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_activity_logs)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_activity_logs)) {
             $this->redirect(route('portal'));
             return;
         }
@@ -67,7 +67,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Logins')] class extends 
     public function exportCsv(): \Symfony\Component\HttpFoundation\StreamedResponse
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_activity_logs)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_activity_logs)) {
             abort(403, 'Unauthorized access.');
         }
 

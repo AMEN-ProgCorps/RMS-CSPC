@@ -95,6 +95,7 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Details')] class ext
                 'can_dts_modify_control_no'      => 'Modify Control Number',
                 'can_dts_modify_issuance_control_no' => 'Modify Issuance Control Number',
                 'can_access_activity_logs'       => 'Access Activity Logs',
+                'is_developer'                   => 'Developer Clearance',
                 'can_access_subsystems'          => 'Access Subsystems',
                 'can_access_dts_admin'           => 'Access DTS Admin',
                 'can_access_rdp_admin'           => 'Access RDP Admin',

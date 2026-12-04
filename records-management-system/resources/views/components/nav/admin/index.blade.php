@@ -1,6 +1,7 @@
 @php
     $perms = auth()->user()?->permissions;
     $isSadm = $perms?->is_sadm ?? false;
+    $isDeveloper = (bool) ($perms?->is_developer ?? false);
     $enableTopTabs = auth()->user()?->enableTopTabs() ?? true;
 
     $defaultAccountsRoute = route('admin.accounts.users');
@@ -77,7 +78,7 @@
 @endif
 
 {{-- 2d. NAS Storage --}}
-@if($isSadm || $perms?->can_access_settings)
+@if($isSadm || $isDeveloper || $perms?->can_access_settings)
 <div id="admin-nas-id" class="button-section-container">
     <div class="button-container {{ request()->routeIs('admin.nas.*') ? 'force-active' : '' }}" onclick="proccedto('{{ \Illuminate\Support\Facades\Route::has('admin.nas.index') ? route('admin.nas.index') : url('/admin/nas') }}')">
         <div class="button-icon">
@@ -96,7 +97,7 @@
 @endif
 
 {{-- 3. Activity Logs Section (Tree Structured Hierarchy) --}}
-@if($isSadm || $perms?->can_access_activity_logs)
+@if($isSadm || $isDeveloper || $perms?->can_access_activity_logs)
 <div id="admin-activity-id" class="button-section-container {{ (request()->routeIs('admin.activity.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('admin.activity.*') ? 'force-active' : '' }}" 
          onclick="{{ $enableTopTabs ? "proccedto('{$defaultActivityRoute}')" : "showButtonSection('admin-activity-id')" }}">
@@ -168,7 +169,7 @@
 @endif
 
 {{-- 4. Subsystems Section --}}
-@if($isSadm || $perms?->can_access_subsystems)
+@if($isSadm || $isDeveloper || $perms?->can_access_subsystems)
 <div id="admin-subsystems-id" class="button-section-container {{ (request()->routeIs('admin.subsystems.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('admin.subsystems.*') ? 'force-active' : '' }}" 
          onclick="{{ $enableTopTabs ? "proccedto('{$defaultSubsystemsRoute}')" : "showButtonSection('admin-subsystems-id')" }}">
@@ -302,7 +303,7 @@
 @endif
 
 {{-- Server Settings & Clustering Section --}}
-@if($isSadm || $perms?->can_access_settings)
+@if($isSadm || $isDeveloper || $perms?->can_access_settings)
 <div id="admin-server-settings-id" class="button-section-container {{ (request()->routeIs('admin.server-settings.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('admin.server-settings.*') ? 'force-active' : '' }}" 
          onclick="{{ $enableTopTabs ? "proccedto('{$defaultServerSettingsRoute}')" : "showButtonSection('admin-server-settings-id')" }}">
@@ -328,7 +329,7 @@
     <div class="functions-container">
         <div class="function-button {{ request()->routeIs('admin.server-settings.current') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.server-settings.current') }}')">Current Server</div>
         <div class="function-button {{ request()->routeIs('admin.server-settings.diagnostic') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.server-settings.diagnostic') }}')">Server Diagnostic & Telemetry</div>
-        @if($isSadm)
+        @if($isSadm || $isDeveloper)
         <div class="function-button {{ request()->routeIs('admin.server-settings.terminal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.server-settings.terminal') }}')">Terminal</div>
         @endif
     </div>
@@ -336,7 +337,7 @@
 @endif
 
 {{-- 7b. Error Tickets --}}
-@if($isSadm || $perms?->can_access_activity_logs)
+@if($isSadm || $isDeveloper || $perms?->can_access_activity_logs)
 @php
     $openAutoTicketsCount = \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets') 
         ? \Illuminate\Support\Facades\DB::table('sys_error_tickets')

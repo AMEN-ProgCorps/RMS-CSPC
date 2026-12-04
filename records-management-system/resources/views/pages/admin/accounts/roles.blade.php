@@ -57,6 +57,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     // Permissions check flags (mapped to condition_details table columns)
     public bool $isSadm = false;
     public bool $isAdmin = false;
+    public bool $isDeveloper = false;
     public bool $canAccessDts = false;
     public bool $canAccessArchv = false;
     public bool $canAccessDcs = false;
@@ -196,6 +197,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         // Reset all permission flags
         $this->isSadm = false;
         $this->isAdmin = false;
+        $this->isDeveloper = false;
         $this->canAccessDts = false;
         $this->canAccessArchv = false;
         $this->canAccessDcs = false;
@@ -289,6 +291,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             if ($perms) {
                 $this->isSadm = (bool) $perms->is_sadm;
                 $this->isAdmin = (bool) $perms->is_admin;
+                $this->isDeveloper = (bool) ($perms->is_developer ?? false);
                 $this->canAccessDts = (bool) $perms->can_access_dts;
                 $this->canAccessArchv = (bool) $perms->can_access_rdp;
                 $this->canAccessDcs = (bool) $perms->can_access_dcs;
@@ -376,6 +379,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         // Core Access (5)
         $coreActive = ($this->isSadm ? 1 : 0)
             + ($this->isAdmin ? 1 : 0)
+            + ($this->isDeveloper ? 1 : 0)
             + ($this->canAccessDts ? 1 : 0)
             + ($this->canAccessArchv ? 1 : 0)
             + ($this->canAccessDcs ? 1 : 0);
@@ -457,6 +461,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if ($module === 'core') {
             $this->isAdmin = true;
+            $this->isDeveloper = true;
             $this->canAccessDts = true;
             $this->canAccessArchv = true;
             $this->canAccessDcs = true;
@@ -534,6 +539,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if ($module === 'core') {
             $this->isSadm = false;
             $this->isAdmin = false;
+            $this->isDeveloper = false;
             $this->canAccessDts = false;
             $this->canAccessArchv = false;
             $this->canAccessDcs = false;
@@ -752,6 +758,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         $perms->is_sadm = $this->isSadm;
         $perms->is_admin = $this->isAdmin;
+        $perms->is_developer = $this->isDeveloper;
         $perms->can_access_dts = $this->canAccessDts;
         $perms->can_access_rdp = $this->canAccessArchv;
         $perms->can_access_dcs = $this->canAccessDcs;
@@ -1021,6 +1028,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     private function enableAllPermissions(): void
     {
         $this->isAdmin = true;
+        $this->isDeveloper = true;
         $this->canAccessDts = true;
         $this->canAccessArchv = true;
         $this->canAccessDcs = true;
@@ -1106,6 +1114,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         }
     }
 
+    /**
+     * Enforce mutual exclusivity when enabling Issuance - Receiving Office
+     * so only one issuance routing mode can be active at a time.
+     *
+     * @param mixed $value
+     * @return void
+     */
     public function updatedCanDtsIssuanceReceivingOffice($value): void
     {
         if ($value) {
@@ -1113,6 +1128,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         }
     }
 
+    /**
+     * Enforce mutual exclusivity when enabling Issuance - Transaction Flow
+     * so only one issuance routing mode can be active at a time.
+     *
+     * @param mixed $value
+     * @return void
+     */
     public function updatedCanDtsIssuanceTransactionFlow($value): void
     {
         if ($value) {
@@ -1963,6 +1985,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                         </div>
                                         <label class="switch">
                                             <input type="checkbox" wire:model.live="isAdmin">
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <!-- Developer Access -->
+                                    <div class="permission-toggle-row">
+                                        <div class="permission-toggle-info">
+                                            <span class="permission-toggle-title">Developer Access</span>
+                                            <span class="permission-toggle-desc">Access Admin Console for Subsystems, Activity Logs, NAS Storage, Server Settings, and Error Tickets.</span>
+                                        </div>
+                                        <label class="switch">
+                                            <input type="checkbox" wire:model="isDeveloper">
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -2856,6 +2889,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model.live="isAdmin">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
+
+                        @if(empty($permSearch) || str_contains(strtolower('Developer Access'), strtolower($permSearch)))
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Developer Access</span>
+                                    <span class="m-permission-desc">Access Admin Console for Subsystems, Activity Logs, NAS Storage, Server Settings, and Error Tickets.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model="isDeveloper">
                                     <span class="slider"></span>
                                 </label>
                             </div>

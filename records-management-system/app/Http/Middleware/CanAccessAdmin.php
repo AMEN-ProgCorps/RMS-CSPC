@@ -8,6 +8,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 class CanAccessAdmin
 {
+    /**
+     * Authorize access to the Admin Console for Super Admins, Administrators,
+     * Developers (is_developer), and roles with at least one admin section clearance.
+     */
     public function handle(Request $request, Closure $next): Response
     {
         if (\App\Helpers\MobileHelper::isMobile($request)) {
@@ -33,6 +37,7 @@ class CanAccessAdmin
 
         // Must have administrator status or at least one administrative section clearance
         $hasAdminClearance = $perms->is_admin
+            || $perms->is_developer
             || $perms->can_access_dts_admin
             || $perms->can_access_rdp_admin
             || $perms->can_access_subsystems

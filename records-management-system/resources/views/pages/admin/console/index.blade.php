@@ -117,6 +117,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
 
     /**
      * Initializes component state, authorization gates, and default configurations.
+     * Grants entry to Super Admins, Admins, Developers (is_developer), and users
+     * with any specific Admin Console section clearance.
+     *
      * @return void
      */
     public function mount(): void
@@ -125,6 +128,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
         $hasAccess = $perms && (
             $perms->is_sadm || 
             $perms->is_admin || 
+            $perms->is_developer || 
             $perms->can_access_dts_admin || 
             $perms->can_access_rdp_admin || 
             $perms->can_access_subsystems || 
@@ -2227,15 +2231,32 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
 
             </div>
 
-            <!-- Quick Management Actions (Bottom Box in Mockups) -->
+            <!-- Quick Management Actions (Clearance-Gated Shortcuts matching Admin Sidebar) -->
+            @php
+                // Resolve per-shortcut visibility from the user's role clearances (mirrors components/nav/admin/index.blade.php)
+                $qaPerms = auth()->user()?->permissions;
+                $qaIsSadm = (bool) ($qaPerms?->is_sadm ?? false);
+                $qaIsDev = (bool) ($qaPerms?->is_developer ?? false);
+                $qaCanAccounts = $qaIsSadm || (bool) ($qaPerms?->can_sadm_modify_accountlist ?? false);
+                $qaCanSubsystems = $qaIsSadm || $qaIsDev || (bool) ($qaPerms?->can_access_subsystems ?? false);
+                $qaCanActivity = $qaIsSadm || $qaIsDev || (bool) ($qaPerms?->can_access_activity_logs ?? false);
+                $qaCanNas = $qaIsSadm || $qaIsDev || (bool) ($qaPerms?->can_access_settings ?? false);
+                $qaCanServerSettings = $qaIsSadm || $qaIsDev || (bool) ($qaPerms?->can_access_settings ?? false);
+                $qaCanTickets = $qaIsSadm || $qaIsDev || (bool) ($qaPerms?->can_access_activity_logs ?? false);
+                $qaCanSettings = $qaIsSadm || (bool) ($qaPerms?->can_access_settings ?? false);
+                $qaCanRecycleBin = $qaIsSadm || (bool) ($qaPerms?->can_access_recycle_bin ?? false);
+                $qaHasAny = $qaCanAccounts || $qaCanSubsystems || $qaCanActivity || $qaCanNas || $qaCanServerSettings || $qaCanTickets || $qaCanSettings || $qaCanRecycleBin;
+            @endphp
+            @if($qaHasAny)
             <div class="quick-actions-panel">
                 <div class="panel-header">
                     <div>
                         <h2 class="panel-title">Quick Management Actions</h2>
-                        <span class="panel-subtitle">Instant shortcuts to essential administrative consoles</span>
+                        <span class="panel-subtitle">Instant shortcuts to administrative consoles available to your role</span>
                     </div>
                 </div>
                 <div class="quick-actions-grid" :class="showActivities ? 'narrow-grid' : 'wide-grid'">
+                    @if($qaCanAccounts)
                     <a href="{{ route('admin.accounts.users') }}" class="quick-action-card">
                         <div class="action-icon users"><i class="fa-solid fa-users-gear"></i></div>
                         <div class="action-text">
@@ -2253,7 +2274,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
                         </div>
                         <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
                     </a>
+                    @endif
 
+                    @if($qaCanSubsystems)
+                    <a href="{{ route('admin.subsystems.add') }}" class="quick-action-card">
+                        <div class="action-icon roles"><i class="fa-solid fa-cubes"></i></div>
+                        <div class="action-text">
+                            <span class="action-title">Subsystems</span>
+                            <span class="action-desc">Manage modules, patch notes & versions</span>
+                        </div>
+                        <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+                    </a>
+                    @endif
+
+                    @if($qaCanActivity)
                     <a href="{{ route('admin.activity.logins') }}" class="quick-action-card">
                         <div class="action-icon activity"><i class="fa-solid fa-clipboard-list"></i></div>
                         <div class="action-text">
@@ -2262,7 +2296,31 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
                         </div>
                         <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
                     </a>
+                    @endif
 
+                    @if($qaCanNas)
+                    <a href="{{ \Illuminate\Support\Facades\Route::has('admin.nas.index') ? route('admin.nas.index') : url('/admin/nas') }}" class="quick-action-card">
+                        <div class="action-icon backup"><i class="fa-solid fa-hard-drive"></i></div>
+                        <div class="action-text">
+                            <span class="action-title">NAS Storage</span>
+                            <span class="action-desc">Inspect storage buckets, health & files</span>
+                        </div>
+                        <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+                    </a>
+                    @endif
+
+                    @if($qaCanServerSettings)
+                    <a href="{{ route('admin.server-settings.current') }}" class="quick-action-card">
+                        <div class="action-icon settings"><i class="fa-solid fa-server"></i></div>
+                        <div class="action-text">
+                            <span class="action-title">Server Settings</span>
+                            <span class="action-desc">Server status, diagnostics & terminal</span>
+                        </div>
+                        <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+                    </a>
+                    @endif
+
+                    @if($qaCanTickets)
                     <a href="{{ route('admin.tickets') }}" class="quick-action-card">
                         <div class="action-icon activity"><i class="fa-solid fa-bug"></i></div>
                         <div class="action-text">
@@ -2280,7 +2338,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
                         </div>
                         <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
                     </a>
+                    @endif
 
+                    @if($qaCanSettings)
                     <a href="{{ route('admin.backup.index') }}" class="quick-action-card">
                         <div class="action-icon backup"><i class="fa-solid fa-cloud-arrow-up"></i></div>
                         <div class="action-text">
@@ -2298,7 +2358,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
                         </div>
                         <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
                     </a>
+                    @endif
 
+                    @if($qaCanRecycleBin)
                     <a href="{{ route('admin.recycle-bin') }}" class="quick-action-card">
                         <div class="action-icon recycle"><i class="fa-solid fa-trash-can-arrow-up"></i></div>
                         <div class="action-text">
@@ -2307,8 +2369,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Dashboard')] class exten
                         </div>
                         <div class="action-arrow"><i class="fa-solid fa-chevron-right"></i></div>
                     </a>
+                    @endif
                 </div>
             </div>
+            @endif
 
         </div>
 

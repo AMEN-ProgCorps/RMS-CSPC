@@ -57,6 +57,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     // Permissions check flags (mapped to condition_details table columns)
     public bool $isSadm = false;
     public bool $isAdmin = false;
+    public bool $isDeveloper = false;
     public bool $canAccessDts = false;
     public bool $canAccessArchv = false;
     public bool $canAccessDcs = false;
@@ -196,6 +197,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         // Reset all permission flags
         $this->isSadm = false;
         $this->isAdmin = false;
+        $this->isDeveloper = false;
         $this->canAccessDts = false;
         $this->canAccessArchv = false;
         $this->canAccessDcs = false;
@@ -289,6 +291,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             if ($perms) {
                 $this->isSadm = (bool) $perms->is_sadm;
                 $this->isAdmin = (bool) $perms->is_admin;
+                $this->isDeveloper = (bool) ($perms->is_developer ?? false);
                 $this->canAccessDts = (bool) $perms->can_access_dts;
                 $this->canAccessArchv = (bool) $perms->can_access_rdp;
                 $this->canAccessDcs = (bool) $perms->can_access_dcs;
@@ -319,6 +322,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canDtsUseIssuance = (bool) $perms->can_dts_use_issuance || $this->canDtsCreateIssuance || $this->canDtsReceiveIssuance;
                 $this->canDtsIssuanceReceivingOffice = (bool) ($perms->can_dts_issuance_receiving_office ?? false);
                 $this->canDtsIssuanceTransactionFlow = (bool) ($perms->can_dts_issuance_transaction_flow ?? false);
+                if ($this->canDtsIssuanceReceivingOffice && $this->canDtsIssuanceTransactionFlow) {
+                    $this->canDtsIssuanceReceivingOffice = false;
+                }
                 $this->canDtsUserReceived = (bool) $perms->can_dts_user_received;
                 $this->canDtsForwardOtherOffice = (bool) ($perms->can_dts_forward_to_other_office ?? false);
                 $this->canDtsModifyTransaction = (bool) $perms->can_dts_modify_transaction;
@@ -373,6 +379,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         // Core Access (5)
         $coreActive = ($this->isSadm ? 1 : 0)
             + ($this->isAdmin ? 1 : 0)
+            + ($this->isDeveloper ? 1 : 0)
             + ($this->canAccessDts ? 1 : 0)
             + ($this->canAccessArchv ? 1 : 0)
             + ($this->canAccessDcs ? 1 : 0);
@@ -454,6 +461,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if ($module === 'core') {
             $this->isAdmin = true;
+            $this->isDeveloper = true;
             $this->canAccessDts = true;
             $this->canAccessArchv = true;
             $this->canAccessDcs = true;
@@ -480,7 +488,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canDtsUseExternal = true;
             $this->canDtsUseApplication = true;
             $this->canDtsUseIssuance = true;
-            $this->canDtsIssuanceReceivingOffice = true;
+            $this->canDtsIssuanceReceivingOffice = false;
             $this->canDtsIssuanceTransactionFlow = true;
             $this->canDtsUserReceived = true;
             $this->canDtsForwardOtherOffice = true;
@@ -531,6 +539,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if ($module === 'core') {
             $this->isSadm = false;
             $this->isAdmin = false;
+            $this->isDeveloper = false;
             $this->canAccessDts = false;
             $this->canAccessArchv = false;
             $this->canAccessDcs = false;
@@ -749,6 +758,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         $perms->is_sadm = $this->isSadm;
         $perms->is_admin = $this->isAdmin;
+        $perms->is_developer = $this->isDeveloper;
         $perms->can_access_dts = $this->canAccessDts;
         $perms->can_access_rdp = $this->canAccessArchv;
         $perms->can_access_dcs = $this->canAccessDcs;
@@ -788,6 +798,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $perms->can_dts_use_external = $this->canDtsCreateExternal || $this->canDtsReceiveExternal;
         $perms->can_dts_use_application = $this->canDtsCreateApplication || $this->canDtsReceiveApplication;
         $perms->can_dts_use_issuance = $this->canDtsCreateIssuance || $this->canDtsReceiveIssuance;
+        if ($this->canDtsIssuanceReceivingOffice && $this->canDtsIssuanceTransactionFlow) {
+            $this->canDtsIssuanceReceivingOffice = false;
+        }
         $perms->can_dts_issuance_receiving_office = $this->canDtsIssuanceReceivingOffice;
         $perms->can_dts_issuance_transaction_flow = $this->canDtsIssuanceTransactionFlow;
         $perms->can_dts_user_received = $this->canDtsUserReceived;
@@ -1015,6 +1028,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     private function enableAllPermissions(): void
     {
         $this->isAdmin = true;
+        $this->isDeveloper = true;
         $this->canAccessDts = true;
         $this->canAccessArchv = true;
         $this->canAccessDcs = true;
@@ -1042,7 +1056,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canDtsUseExternal = true;
         $this->canDtsUseApplication = true;
         $this->canDtsUseIssuance = true;
-        $this->canDtsIssuanceReceivingOffice = true;
+        $this->canDtsIssuanceReceivingOffice = false;
         $this->canDtsIssuanceTransactionFlow = true;
         $this->canDtsUserReceived = true;
         $this->canDtsForwardOtherOffice = true;
@@ -1081,7 +1095,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public function updatedCanDtsCreateIssuance($value): void
     {
         if ($value) {
-            $this->canDtsIssuanceReceivingOffice = true;
+            $this->canDtsIssuanceReceivingOffice = false;
             $this->canDtsIssuanceTransactionFlow = true;
         } else {
             $this->canDtsIssuanceReceivingOffice = false;
@@ -1092,11 +1106,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public function updatedCanDtsUseIssuance($value): void
     {
         if ($value) {
-            $this->canDtsIssuanceReceivingOffice = true;
+            $this->canDtsIssuanceReceivingOffice = false;
             $this->canDtsIssuanceTransactionFlow = true;
         } else {
             $this->canDtsIssuanceReceivingOffice = false;
             $this->canDtsIssuanceTransactionFlow = false;
+        }
+    }
+
+    /**
+     * Enforce mutual exclusivity when enabling Issuance - Receiving Office
+     * so only one issuance routing mode can be active at a time.
+     *
+     * @param mixed $value
+     * @return void
+     */
+    public function updatedCanDtsIssuanceReceivingOffice($value): void
+    {
+        if ($value) {
+            $this->canDtsIssuanceTransactionFlow = false;
+        }
+    }
+
+    /**
+     * Enforce mutual exclusivity when enabling Issuance - Transaction Flow
+     * so only one issuance routing mode can be active at a time.
+     *
+     * @param mixed $value
+     * @return void
+     */
+    public function updatedCanDtsIssuanceTransactionFlow($value): void
+    {
+        if ($value) {
+            $this->canDtsIssuanceReceivingOffice = false;
         }
     }
 
@@ -1672,6 +1714,41 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
 
 @if($layoutMode === 'default')
 <div class="admin-roles-outer" wire:key="roles-layout-default">
+    {{-- Floating Top-Right Status Toast (z-index: 666) --}}
+    @if($successMessage || session('success') || $errorMessage || session('error'))
+        <div
+            wire:key="roles-toast-{{ md5(($successMessage ?: session('success') ?: '') . '|' . ($errorMessage ?: session('error') ?: '')) }}"
+            x-data="{ open: true }"
+            x-init="setTimeout(() => { open = false; $wire.clearMessages(); }, 4500)"
+            x-show="open"
+            style="position: fixed; top: 82px; right: 24px; z-index: 666; display: flex; flex-direction: column; gap: 10px; max-width: 420px; pointer-events: auto;"
+        >
+            @if($successMessage || session('success'))
+                <div role="status" class="toast-alert success" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #10b981; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(16, 185, 129, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: rolesToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-check" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $successMessage ?: session('success') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+            @if($errorMessage || session('error'))
+                <div role="alert" class="toast-alert error" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(239, 68, 68, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: rolesToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-exclamation" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $errorMessage ?: session('error') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+        </div>
+        <style>
+            @keyframes rolesToastIn {
+                from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+                to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+        </style>
+    @endif
     {{-- ======================================================== --}}
     {{-- MODE: DEFAULT (CLASSIC DUAL-PANE VIEW) --}}
     {{-- ======================================================== --}}
@@ -1849,20 +1926,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
 
             <!-- Body Form -->
             <div class="details-body">
-                @if($successMessage || session('success'))
-                    <div class="toast-alert success">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ $successMessage ?: session('success') }}</span>
-                    </div>
-                @endif
-
-                @if($errorMessage || session('error'))
-                    <div class="toast-alert error">
-                        <i class="fa-solid fa-circle-exclamation"></i>
-                        <span>{{ $errorMessage ?: session('error') }}</span>
-                    </div>
-                @endif
-
                 <form wire:submit.prevent="saveRoleChanges" style="display: flex; flex-direction: column; gap: 20px;">
                     <!-- Role Name -->
                     <div class="form-group">
@@ -1922,6 +1985,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                         </div>
                                         <label class="switch">
                                             <input type="checkbox" wire:model.live="isAdmin">
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <!-- Developer Access -->
+                                    <div class="permission-toggle-row">
+                                        <div class="permission-toggle-info">
+                                            <span class="permission-toggle-title">Developer Access</span>
+                                            <span class="permission-toggle-desc">Access Admin Console for Subsystems, Activity Logs, NAS Storage, Server Settings, and Error Tickets.</span>
+                                        </div>
+                                        <label class="switch">
+                                            <input type="checkbox" wire:model="isDeveloper">
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -2076,7 +2150,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <span class="permission-toggle-desc">Clearance to route issuances using Receiving Office(s) and Hub broadcast.</span>
                                         </div>
                                         <label class="switch">
-                                            <input type="checkbox" wire:model="canDtsIssuanceReceivingOffice" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
+                                            <input type="checkbox" wire:model="canDtsIssuanceReceivingOffice" x-on:change="if ($event.target.checked) { $wire.canDtsIssuanceTransactionFlow = false; }" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -2087,7 +2161,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <span class="permission-toggle-desc">Clearance to route issuances using Transaction Flow / Path sequences.</span>
                                         </div>
                                         <label class="switch">
-                                            <input type="checkbox" wire:model="canDtsIssuanceTransactionFlow" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
+                                            <input type="checkbox" wire:model="canDtsIssuanceTransactionFlow" x-on:change="if ($event.target.checked) { $wire.canDtsIssuanceReceivingOffice = false; }" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -2820,6 +2894,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             </div>
                         @endif
 
+                        @if(empty($permSearch) || str_contains(strtolower('Developer Access'), strtolower($permSearch)))
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Developer Access</span>
+                                    <span class="m-permission-desc">Access Admin Console for Subsystems, Activity Logs, NAS Storage, Server Settings, and Error Tickets.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model="isDeveloper">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
+
                         @if(empty($permSearch) || str_contains(strtolower('Access DTS Subsystem'), strtolower($permSearch)))
                             <div class="m-permission-card">
                                 <div class="m-permission-info">
@@ -2989,7 +3076,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                     <span class="m-permission-desc">Route issuances using Receiving Office(s) and Hub broadcast.</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" wire:model="canDtsIssuanceReceivingOffice" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
+                                    <input type="checkbox" wire:model="canDtsIssuanceReceivingOffice" x-on:change="if ($event.target.checked) { $wire.canDtsIssuanceTransactionFlow = false; }" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>
@@ -3002,7 +3089,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                     <span class="m-permission-desc">Route issuances using Transaction Flow / Path sequences.</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" wire:model="canDtsIssuanceTransactionFlow" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
+                                    <input type="checkbox" wire:model="canDtsIssuanceTransactionFlow" x-on:change="if ($event.target.checked) { $wire.canDtsIssuanceReceivingOffice = false; }" {{ !$canDtsCreateIssuance ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>

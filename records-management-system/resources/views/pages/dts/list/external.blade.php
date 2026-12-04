@@ -2247,22 +2247,31 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
      */
     public function deleteTransaction(): void
     {
-        if (!$this->selectedTransactionId || !$this->selectedTransaction) {
+        if (!$this->selectedTransactionId) {
             return;
         }
 
-        $isCreator = ($this->selectedTransaction->created_by === auth()->id());
-        $canDeleteState = in_array($this->selectedTransaction->status, ['drafted', 'completed', 'cancelled']) 
-                       || !is_null($this->selectedTransaction->append_transaction);
+        $tx = DB::table('dts_transactions')
+            ->where('transaction_id', $this->selectedTransactionId)
+            ->first();
+
+        if (!$tx) {
+            return;
+        }
+
+        $isCreator = ($tx->created_by === auth()->id());
+        $canDeleteState = in_array($tx->status, ['drafted', 'completed', 'cancelled'])
+                       || !is_null($tx->append_transaction);
 
         if (!$isCreator || !$canDeleteState) {
             return;
         }
 
-        if ($this->selectedTransactionId) {
-            DB::table('dts_transactions')->where('transaction_id', $this->selectedTransactionId)->delete();
-            $this->closeTransaction();
-        }
+        DB::table('dts_transactions')
+            ->where('transaction_id', $this->selectedTransactionId)
+            ->where('created_by', auth()->id())
+            ->delete();
+        $this->closeTransaction();
     }
 
     /**
@@ -4184,6 +4193,19 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                             <button type="button" class="dts-im-btn" wire:click="reopenTransaction" style="color: #ea580c; border-color: #fdba74;" title="Restore this record back to Active">
                                 <i class="fa-solid fa-arrow-rotate-left"></i>
                                 <span>Restore to Active</span>
+                            </button>
+                        @endif
+
+                        <!-- Share Transaction via Chatify -->
+                        @if (\App\Services\DtsChatShareService::isChatifyActive())
+                            <button
+                                type="button"
+                                class="dts-im-btn"
+                                x-on:click="$dispatch('open-dts-share-modal', { transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), subject: @js($selectedTransaction->subject ?? '') })"
+                                title="Share transaction link via Chatify"
+                            >
+                                <i class="fa-solid fa-share"></i>
+                                <span>Share</span>
                             </button>
                         @endif
 

@@ -70,6 +70,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     public string $filterSource = 'all'; // 'all', 'google', 'local', 'nas'
 
     /**
+     * Enforces Super Administrator authorization on every request and action.
+     * @return void
+     */
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->permissions?->is_sadm, 403, 'Unauthorized. Backup & Recovery is restricted to Super Administrators.');
+    }
+
+    /**
      * Initializes component state, authorization gates, and default configurations.
      * @return void
      */
@@ -1025,6 +1034,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     {
         $this->selectedTargetBackup = basename($filename);
         $this->backupConfirmInput = '';
+        $this->errorMessage = '';
+        $this->successMessage = '';
         $this->showRevertConfirmModal = true;
     }
 
@@ -1037,6 +1048,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
         $this->showRevertConfirmModal = false;
         $this->selectedTargetBackup = '';
         $this->backupConfirmInput = '';
+        $this->errorMessage = '';
     }
 
     /**
@@ -1110,9 +1122,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
 
             if ($result['success']) {
                 $adminId = auth()->id();
-                if ($adminId && \Schema::hasTable('admin_logs')) {
+                $adminLogsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs')
+                    ? 'sys_admin_logs'
+                    : (\Illuminate\Support\Facades\Schema::hasTable('admin_logs') ? 'admin_logs' : null);
+                if ($adminId && $adminLogsTbl) {
                     try {
-                        \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs')->insert([
+                        \DB::table($adminLogsTbl)->insert([
                             'changes' => "EMERGENCY REVERT PERFORMED: System database restored to target backup [{$filename}]",
                             'admin_id' => $adminId,
                             'what_system' => 3,
@@ -1516,6 +1531,122 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
             background: #0b1120 !important;
             color: #60a5fa !important;
         }
+
+        /* Schedule On/Off Toggle Switch & Collapse Controls */
+        [x-cloak] {
+            display: none !important;
+        }
+
+        .schedule-toggle-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 6px 12px;
+            border-radius: 9999px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+        }
+
+        [data-theme="dark"] .schedule-toggle-wrap {
+            background: #0b1120;
+            border-color: #1e293b;
+        }
+
+        .schedule-toggle-label {
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            min-width: 26px;
+            text-align: center;
+            user-select: none;
+        }
+
+        .schedule-toggle-btn {
+            position: relative;
+            width: 44px;
+            height: 24px;
+            border-radius: 9999px;
+            border: none;
+            padding: 0;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            flex-shrink: 0;
+        }
+
+        .schedule-toggle-btn:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .schedule-toggle-btn.is-on {
+            background-color: #10b981;
+        }
+
+        .schedule-toggle-btn.is-off {
+            background-color: #cbd5e1;
+        }
+
+        [data-theme="dark"] .schedule-toggle-btn.is-off {
+            background-color: #475569;
+        }
+
+        .schedule-toggle-thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 9999px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+            transition: transform 0.2s ease;
+        }
+
+        .schedule-toggle-btn.is-on .schedule-toggle-thumb {
+            transform: translateX(20px);
+        }
+
+        .schedule-collapse-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 12px;
+            border-radius: 8px;
+            background: #f8fafc;
+            color: #475569;
+            border: 1px solid #e2e8f0;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+
+        .schedule-collapse-btn:hover {
+            background: #f1f5f9;
+            color: #0f172a;
+        }
+
+        [data-theme="dark"] .schedule-collapse-btn {
+            background: #0b1120;
+            color: #cbd5e1;
+            border-color: #334155;
+        }
+
+        [data-theme="dark"] .schedule-collapse-btn:hover {
+            background: #1e293b;
+            color: #f8fafc;
+        }
+
+        .schedule-header-open {
+            margin-bottom: 20px;
+            border-bottom: 1px solid #f1f5f9;
+            padding-bottom: 16px;
+        }
+
+        [data-theme="dark"] .schedule-header-open {
+            border-bottom-color: #1e293b;
+        }
     </style>
 @endpush
 
@@ -1561,7 +1692,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
                 @if ($selectedTargetBackup && str_contains($successMessage, 'imported & registered successfully'))
-                    <button type="button" wire:click="confirmRevertModal('{{ $selectedTargetBackup }}')" style="background: #d97706; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                    <button type="button" wire:click="confirmRevertModal(@js($selectedTargetBackup))" wire:loading.attr="disabled" style="background: #d97706; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
                         <i class="fa-solid fa-rotate-left"></i> Revert Database To This Backup Now
                     </button>
                 @endif
@@ -1581,14 +1712,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     @endif
 
     <!-- Automated Backup Schedule & NAS Configuration Card -->
-    <div style="background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; padding: 24px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);">
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px;">
-            <div style="display: flex; align-items: center; gap: 14px;">
-                <div style="width: 44px; height: 44px; border-radius: 12px; background: {{ $scheduleEnabled ? '#eff6ff' : '#fff7ed' }}; color: {{ $scheduleEnabled ? '#2563eb' : '#ea580c' }}; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+    <div x-data="{ scheduleOpen: false }" style="background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; padding: 20px 24px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);">
+        <div
+            style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;"
+            :class="scheduleOpen ? 'schedule-header-open' : ''"
+        >
+            <div @click="scheduleOpen = !scheduleOpen" style="display: flex; align-items: center; gap: 14px; cursor: pointer; flex: 1; min-width: 240px;">
+                <div style="width: 44px; height: 44px; border-radius: 12px; background: {{ $scheduleEnabled ? '#eff6ff' : '#fff7ed' }}; color: {{ $scheduleEnabled ? '#2563eb' : '#ea580c' }}; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;">
                     <i class="fa-solid fa-clock-rotate-left"></i>
                 </div>
                 <div>
-                    <div style="display: flex; align-items: center; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                         <h2 style="font-size: 16px; font-weight: 800; color: #0f172a; margin: 0;">Automated Backup Schedule & NAS Storage</h2>
                         @if ($scheduleEnabled)
                             <span style="background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; font-size: 11px; font-weight: 800; padding: 3px 10px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 5px;">
@@ -1606,15 +1740,38 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 </div>
             </div>
 
-            <!-- Maintenance Toggle Button -->
+            <!-- Schedule On/Off Toggle & Show/Hide Controls -->
             <div style="display: flex; align-items: center; gap: 10px;">
-                <button type="button" wire:click="toggleScheduleEnabled" wire:loading.attr="disabled" style="background: {{ $scheduleEnabled ? '#fef2f2' : '#ecfdf5' }}; color: {{ $scheduleEnabled ? '#dc2626' : '#15803d' }}; border: 1px solid {{ $scheduleEnabled ? '#fecaca' : '#bbf7d0' }}; padding: 9px 16px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;">
-                    <i class="fa-solid {{ $scheduleEnabled ? 'fa-pause' : 'fa-play' }}"></i>
-                    <span>{{ $scheduleEnabled ? 'Pause Schedule (NAS Maintenance)' : 'Resume Automated Backups' }}</span>
+                <div class="schedule-toggle-wrap" title="{{ $scheduleEnabled ? 'Turn Off Automated Backups (NAS Maintenance)' : 'Turn On Automated Backups' }}">
+                    <span class="schedule-toggle-label" style="color: {{ $scheduleEnabled ? '#94a3b8' : '#dc2626' }};">OFF</span>
+                    <button
+                        type="button"
+                        role="switch"
+                        aria-checked="{{ $scheduleEnabled ? 'true' : 'false' }}"
+                        aria-label="Toggle automated backup schedule"
+                        wire:click="toggleScheduleEnabled"
+                        wire:loading.attr="disabled"
+                        wire:target="toggleScheduleEnabled"
+                        class="schedule-toggle-btn {{ $scheduleEnabled ? 'is-on' : 'is-off' }}"
+                    >
+                        <span class="schedule-toggle-thumb"></span>
+                    </button>
+                    <span class="schedule-toggle-label" style="color: {{ $scheduleEnabled ? '#059669' : '#94a3b8' }};">ON</span>
+                </div>
+
+                <button
+                    type="button"
+                    @click="scheduleOpen = !scheduleOpen"
+                    :aria-expanded="scheduleOpen.toString()"
+                    class="schedule-collapse-btn"
+                >
+                    <span x-text="scheduleOpen ? 'Hide' : 'Show'">Show</span>
+                    <i class="fa-solid fa-chevron-down" style="font-size: 11px; transition: transform 0.2s ease;" :style="scheduleOpen ? 'transform: rotate(180deg);' : 'transform: rotate(0deg);'"></i>
                 </button>
             </div>
         </div>
 
+        <div x-show="scheduleOpen" x-cloak style="display: none;">
         <!-- Telemetry / Status Cards Grid -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 22px;">
             <!-- Next Scheduled Run -->
@@ -1808,6 +1965,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 </button>
             </div>
         </div>
+        </div>
     </div>
 
     <!-- Main Card -->
@@ -1925,7 +2083,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 </thead>
                 <tbody>
                     @forelse ($paginatedList as $backup)
-                        <tr style="border-bottom: 1px solid #f1f5f9; transition: background 0.15s;">
+                        <tr wire:key="backup-row-{{ md5($backup['filename']) }}" style="border-bottom: 1px solid #f1f5f9; transition: background 0.15s;">
                             <td style="padding: 14px 16px;">
                                 @if(!empty($backup['custom_label']))
                                     <div style="font-size: 14px; font-weight: 800; color: #0f172a; margin-bottom: 3px; display: flex; align-items: center; gap: 6px;">
@@ -1977,11 +2135,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                                         <i class="fa-solid fa-download"></i> Download
                                     </a>
 
-                                    <button type="button" wire:click="confirmRevertModal('{{ $backup['filename'] }}')" style="background: #d97706; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="Revert system database to this target backup">
+                                    <button type="button" wire:click="confirmRevertModal(@js($backup['filename']))" wire:loading.attr="disabled" style="background: #d97706; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;" title="Revert system database to this target backup">
                                         <i class="fa-solid fa-rotate-left"></i> Revert
                                     </button>
 
-                                    <button type="button" wire:click="deleteBackup('{{ $backup['filename'] }}')" wire:confirm="Are you sure you want to delete this backup file?" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;" title="Delete backup file">
+                                    <button type="button" wire:click="deleteBackup(@js($backup['filename']))" wire:confirm="Are you sure you want to delete this backup file?" wire:loading.attr="disabled" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;" title="Delete backup file">
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -2237,16 +2395,27 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
 
     <!-- Revert Confirmation Modal -->
     @if ($showRevertConfirmModal)
-    <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(6px); z-index: 99999; display: flex; align-items: center; justify-content: center; color: white; padding: 20px;">
+    @php
+        $isZipTarget = str_ends_with(strtolower($selectedTargetBackup), '.zip');
+    @endphp
+    <div x-data="{ confirmText: '' }" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(6px); z-index: 99999; display: flex; align-items: center; justify-content: center; color: white; padding: 20px;">
         <div style="background: #ffffff; color: #0f172a; padding: 28px 32px; border-radius: 16px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.45); width: 100%; max-width: 520px; border: 2px solid #f59e0b;">
             <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px; color: #d97706;">
                 <i class="fa-solid fa-triangle-exclamation" style="font-size: 28px;"></i>
-                <h3 style="font-size: 19px; font-weight: 800; margin: 0; color: #0f172a;">Confirm Reverting System Database</h3>
+                <h3 style="font-size: 19px; font-weight: 800; margin: 0; color: #0f172a;">
+                    {{ $isZipTarget ? 'Confirm Restoring DCS Files Archive' : 'Confirm Reverting System Database' }}
+                </h3>
             </div>
 
             <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; font-size: 12px; color: #92400e; margin-bottom: 16px; line-height: 1.5;">
-                <strong>⚠️ CAUTION & EMERGENCY WARNING:</strong> You are about to restore the system database to target backup <code style="background: #fef3c7; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-weight: 700; color: #78350f;">{{ $selectedTargetBackup }}</code>.
-                All current database records will be replaced with data from this target backup file.
+                <strong>⚠️ CAUTION & EMERGENCY WARNING:</strong>
+                @if ($isZipTarget)
+                    You are about to extract and restore physical DCS files from archive <code style="background: #fef3c7; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-weight: 700; color: #78350f;">{{ $selectedTargetBackup }}</code>.
+                    Matching files in DCS storage directories will be overwritten.
+                @else
+                    You are about to restore the system database to target backup <code style="background: #fef3c7; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-weight: 700; color: #78350f;">{{ $selectedTargetBackup }}</code>.
+                    All current database records will be replaced with data from this target backup file.
+                @endif
             </div>
 
             @if ($errorMessage)
@@ -2259,18 +2428,34 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
                     Type <span style="color: #ef4444; font-family: monospace;">REVERT</span> below to authorize:
                 </label>
-                <input type="text" wire:model.live="backupConfirmInput" wire:keydown.enter="startRevertProcess" placeholder="Type REVERT" style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; font-family: monospace; font-weight: 700; color: #0f172a;">
+                <input
+                    type="text"
+                    wire:model="backupConfirmInput"
+                    x-model="confirmText"
+                    @keydown.enter.prevent="if (confirmText.trim().toUpperCase() === 'REVERT') { $wire.startRevertProcess(); }"
+                    placeholder="Type REVERT"
+                    autocomplete="off"
+                    style="width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; font-family: monospace; font-weight: 700; color: #0f172a;"
+                >
             </div>
 
             <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                <button type="button" wire:click="cancelRevertModal" style="background: #e2e8f0; color: #475569; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer;">
+                <button type="button" wire:click="cancelRevertModal" wire:loading.attr="disabled" wire:target="startRevertProcess" style="background: #e2e8f0; color: #475569; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer;">
                     Cancel
                 </button>
-                <button type="button" wire:click="startRevertProcess" wire:loading.attr="disabled" wire:target="startRevertProcess" style="background: #d97706; color: #ffffff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 12px rgba(217, 119, 6, 0.3);">
+                <button
+                    type="button"
+                    wire:click="startRevertProcess"
+                    wire:loading.attr="disabled"
+                    wire:target="startRevertProcess"
+                    :disabled="confirmText.trim().toUpperCase() !== 'REVERT'"
+                    :style="{ opacity: confirmText.trim().toUpperCase() !== 'REVERT' ? 0.5 : 1, cursor: confirmText.trim().toUpperCase() !== 'REVERT' ? 'not-allowed' : 'pointer' }"
+                    style="background: #d97706; color: #ffffff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 12px rgba(217, 119, 6, 0.3);"
+                >
                     <i class="fa-solid fa-rotate-left" wire:loading.remove wire:target="startRevertProcess"></i>
                     <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="startRevertProcess"></i>
-                    <span wire:loading.remove wire:target="startRevertProcess">Execute Target Revert</span>
-                    <span wire:loading wire:target="startRevertProcess">Restoring Database...</span>
+                    <span wire:loading.remove wire:target="startRevertProcess">{{ $isZipTarget ? 'Restore DCS Files' : 'Execute Target Revert' }}</span>
+                    <span wire:loading wire:target="startRevertProcess">{{ $isZipTarget ? 'Restoring Files...' : 'Restoring Database...' }}</span>
                 </button>
             </div>
         </div>

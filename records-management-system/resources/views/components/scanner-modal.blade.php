@@ -2263,39 +2263,36 @@ new class extends Component {
                             </svg>
                             <span>Initializing Camera Feed...</span>
                         </div>
-
-                        <!-- Floating Flip Camera Button -->
-                        <button
-                            type="button"
-                            id="modal-flip-camera-btn"
-                            onclick="window.flipModalCamera()"
-                            title="Switch Camera"
-                            style="display: none; position: absolute; top: 8px; right: 8px; z-index: 25; background: rgba(15, 23, 42, 0.75); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 20px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; backdrop-filter: blur(8px); align-items: center; gap: 5px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.15s ease;"
-                        >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M20 10c0-4.418-3.582-8-8-8s-8 3.582-8 8c0 1.94.693 3.72 1.85 5.11L4 19l4.5-1.5"></path>
-                                <path d="M4 14c0 4.418 3.582 8 8 8s8-3.582 8-8c0-1.94-.693-3.72-1.85-5.11L20 5l-4.5 1.5"></path>
-                            </svg>
-                            <span id="modal-flip-camera-label">Flip</span>
-                        </button>
                     </div>
 
-                    <!-- Camera selector row -->
-                    <div id="modal-camera-select-container" style="display: none; align-items: center; gap: 6px;">
+                    <!-- Camera selector row (always displays all available cameras) -->
+                    <div wire:ignore id="modal-camera-select-container" style="display: flex; align-items: center; gap: 6px;">
                         <div style="flex: 1; min-width: 0;">
                             <select
                                 id="modal-camera-select"
                                 onchange="window.switchModalCamera(this.value)"
+                                aria-label="Select camera device"
                                 style="width: 100%; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 11.5px; color: #334155; background: #f8fafc; outline: none; cursor: pointer;"
-                            ></select>
+                            >
+                                <option value="">Detecting cameras...</option>
+                            </select>
                         </div>
                         <button
                             type="button"
-                            onclick="window.flipModalCamera()"
-                            style="padding: 6px 10px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: #2563eb; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;"
-                            title="Switch front/rear camera"
+                            onclick="window.refreshModalCameras()"
+                            style="padding: 6px 10px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: #2563eb; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;"
+                            title="Detect connected cameras"
+                            aria-label="Detect connected cameras"
                         >
-                            <span>Flip</span>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                                <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                                <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                                <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="m16 16-1.9-1.9"></path>
+                            </svg>
+                            <span>Detect</span>
                         </button>
                     </div>
 
@@ -2859,9 +2856,12 @@ new class extends Component {
     <script>
     (function() {
         // Modal Camera Scanner State
+        const MODAL_CAMERA_STORAGE_KEY = 'rms_scanner_preferred_camera_id';
         let modalHtml5QrCode = null;
         let modalAvailableCameras = [];
-        let modalActiveCameraId = null;
+        let modalActiveCameraId = (() => {
+            try { return localStorage.getItem(MODAL_CAMERA_STORAGE_KEY) || null; } catch (e) { return null; }
+        })();
         let modalFacingMode = 'environment';
         let isModalSwitching = false;
         let lastModalScannedText = '';
@@ -3298,38 +3298,70 @@ new class extends Component {
         };
 
         /**
-         * Enumerates available video input devices and updates the camera selection dropdown and flip button UI.
+         * Escapes HTML special characters for safe option label rendering.
+         */
+        function escapeCameraHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        /**
+         * Enumerates available video input devices without opening a competing camera stream
+         * unless permission has not been granted yet.
          *
+         * @param {boolean} [allowPermissionProbe=false]
+         * @returns {Promise<Array<{id: string, label: string}>>}
+         */
+        async function enumerateModalCameras(allowPermissionProbe = false) {
+            let cameras = [];
+            try {
+                if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+                    const devices = await navigator.mediaDevices.enumerateDevices();
+                    cameras = devices
+                        .filter(d => d.kind === 'videoinput' && d.deviceId)
+                        .map(d => ({ id: d.deviceId, label: d.label || '' }));
+                }
+            } catch (e) {
+                console.warn('enumerateDevices failed in modal:', e);
+            }
+
+            if (allowPermissionProbe && (!cameras.length || cameras.every(c => !c.label))) {
+                try {
+                    const probed = await Html5Qrcode.getCameras();
+                    if (probed && probed.length) {
+                        cameras = probed.filter(c => c && c.id);
+                    }
+                } catch (e) {
+                    console.warn('Html5Qrcode.getCameras probe failed:', e);
+                }
+            }
+
+            modalAvailableCameras = cameras;
+            return cameras;
+        }
+
+        /**
+         * Updates the camera selection dropdown to always display all available cameras.
+         *
+         * @param {boolean} [allowPermissionProbe=false]
          * @returns {Promise<void>}
          */
-        async function updateModalCameraUI() {
+        async function updateModalCameraUI(allowPermissionProbe = false) {
             try {
-                const cameras = await Html5Qrcode.getCameras();
-                modalAvailableCameras = cameras || [];
+                await enumerateModalCameras(allowPermissionProbe);
                 const selectEl = document.getElementById('modal-camera-select');
                 const selectCtr = document.getElementById('modal-camera-select-container');
-                const flipBtn = document.getElementById('modal-flip-camera-btn');
-                const flipLabel = document.getElementById('modal-flip-camera-label');
-
                 const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
-                if (flipBtn) {
-                    if (isTouch || modalAvailableCameras.length > 1) {
-                        flipBtn.style.display = 'inline-flex';
-                        if (flipLabel) {
-                            flipLabel.textContent = modalFacingMode === 'user' ? 'Rear Cam' : 'Front Cam';
-                        }
-                    } else {
-                        flipBtn.style.display = 'none';
-                    }
-                }
-
                 if (selectEl && selectCtr) {
-                    if (modalAvailableCameras.length > 1) {
+                    if (modalAvailableCameras.length > 0) {
                         selectEl.innerHTML = modalAvailableCameras.map((c, i) => {
                             let label = c.label || '';
                             if (!label) {
-                                label = (i === 0 ? 'Rear / Back Camera' : 'Front / Selfie Camera');
+                                label = 'Camera ' + (i + 1);
                             } else {
                                 if (/back|rear|environment/i.test(label) && !/back/i.test(label)) {
                                     label += ' (Rear)';
@@ -3337,10 +3369,11 @@ new class extends Component {
                                     label += ' (Front)';
                                 }
                             }
-                            return `<option value="${c.id}">${label}</option>`;
+                            const isSelected = modalActiveCameraId && c.id === modalActiveCameraId;
+                            return `<option value="${escapeCameraHtml(c.id)}" ${isSelected ? 'selected' : ''}>${escapeCameraHtml(label)}</option>`;
                         }).join('');
 
-                        if (modalActiveCameraId) {
+                        if (modalActiveCameraId && modalAvailableCameras.some(c => c.id === modalActiveCameraId)) {
                             selectEl.value = modalActiveCameraId;
                         }
                         selectCtr.style.display = 'flex';
@@ -3351,7 +3384,8 @@ new class extends Component {
                         `;
                         selectCtr.style.display = 'flex';
                     } else {
-                        selectCtr.style.display = 'none';
+                        selectEl.innerHTML = `<option value="">No cameras detected</option>`;
+                        selectCtr.style.display = 'flex';
                     }
                 }
             } catch (camErr) {
@@ -3359,16 +3393,38 @@ new class extends Component {
             }
         }
 
+        window.refreshModalCameras = async function() {
+            await updateModalCameraUI(true);
+            const count = modalAvailableCameras.length;
+            window.__scannerToast(
+                count > 0
+                    ? 'Detected ' + count + ' camera' + (count === 1 ? '' : 's') + '.'
+                    : 'No cameras detected. Check if your external camera is connected.',
+                count > 0 ? 'info' : 'error'
+            );
+        };
+
+        // Automatically refresh camera list when an external USB camera is plugged in or unplugged
+        if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function' && !window.__rmsCameraDeviceChangeBound) {
+            window.__rmsCameraDeviceChangeBound = true;
+            navigator.mediaDevices.addEventListener('devicechange', () => {
+                if (document.getElementById('modal-camera-select')) {
+                    updateModalCameraUI(false);
+                }
+            });
+        }
+
         /**
          * Initializes and starts camera optical scanning stream using Html5Qrcode.
-         * Tries candidate targets in priority: explicit target deviceId, last active camera,
-         * enumerated cameras, and facing modes (environment/user).
+         * Uses exact deviceId constraints so external USB / secondary cameras are opened
+         * reliably instead of silently falling back to the built-in webcam.
          *
          * @param {string} cameraTarget Device ID string or facingMode ('environment'|'user').
+         * @param {boolean} [explicitUserChoice=false] True when user manually picked a camera.
          * @returns {Promise<void>}
          * @throws {Error} If no compatible camera could be opened or permission was denied.
          */
-        async function startModalCamera(cameraTarget) {
+        async function startModalCamera(cameraTarget, explicitUserChoice = false) {
             const placeholder = document.getElementById('camera-loading-placeholder');
             if (placeholder) {
                 placeholder.innerHTML = `
@@ -3401,12 +3457,11 @@ new class extends Component {
             if (initPreview) {
                 initPreview.innerHTML = '';
             }
-            await new Promise(r => setTimeout(r, 80));
+            // Give USB / external camera drivers enough time to fully release the previous handle
+            await new Promise(r => setTimeout(r, 200));
 
-            // Enumerate cameras while NO stream is active: calling getCameras()
-            // (which opens a second getUserMedia) alongside a live scanning
-            // stream can interrupt the active feed on some camera drivers.
-            await updateModalCameraUI();
+            // Refresh device list without opening a competing stream
+            await enumerateModalCameras(false);
 
             const qrFormats = (typeof Html5QrcodeSupportedFormats !== 'undefined')
                 ? [Html5QrcodeSupportedFormats.QR_CODE]
@@ -3449,67 +3504,104 @@ new class extends Component {
             modalHtml5QrCode = createFreshModalDecoder();
 
             const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+            const isExplicitDeviceId = Boolean(
+                cameraTarget && typeof cameraTarget === 'string' && cameraTarget !== 'environment' && cameraTarget !== 'user'
+            );
 
+            // Build ordered list of { config, deviceId } candidates.
+            // IMPORTANT: Always use { deviceId: { exact: id } } (not { deviceId: id })
+            // so the browser strictly opens the selected external camera rather than
+            // silently falling back to the default built-in webcam.
             let candidates = [];
+            const pushDeviceCandidate = (id) => {
+                if (!id || candidates.some(c => c.deviceId === id)) return;
+                candidates.push({ config: { deviceId: { exact: id } }, deviceId: id });
+            };
+            const pushFacingCandidate = (mode) => {
+                if (candidates.some(c => c.facingMode === mode)) return;
+                candidates.push({ config: { facingMode: mode }, facingMode: mode });
+            };
 
-            // 1. Explicit camera device target passed
-            if (cameraTarget && typeof cameraTarget === 'string' && cameraTarget !== 'environment' && cameraTarget !== 'user') {
-                modalActiveCameraId = cameraTarget;
-                candidates.push({ deviceId: cameraTarget });
+            // 1. Explicit camera device target passed (e.g. user selected an external USB camera)
+            if (isExplicitDeviceId) {
+                pushDeviceCandidate(cameraTarget);
             }
 
-            // 2. Previously selected active camera
-            if (modalActiveCameraId && !candidates.some(c => c.deviceId === modalActiveCameraId)) {
-                candidates.push({ deviceId: modalActiveCameraId });
+            // 2. Previously selected active camera (only if still present in enumerated list or list is empty)
+            if (modalActiveCameraId && (!modalAvailableCameras.length || modalAvailableCameras.some(c => c.id === modalActiveCameraId))) {
+                pushDeviceCandidate(modalActiveCameraId);
             }
 
-            // 3. Available enumerated system cameras (webcams, USB cameras, integrated laptop cameras)
+            // 3. Available enumerated system cameras (webcams, external USB cameras, integrated cameras)
             if (modalAvailableCameras && modalAvailableCameras.length > 0) {
                 if (isTouch) {
                     const backCam = modalAvailableCameras.find(c => /back|rear|environment/i.test(c.label || ''));
-                    if (backCam) candidates.push({ deviceId: backCam.id });
+                    if (backCam) pushDeviceCandidate(backCam.id);
                 } else {
-                    candidates.push({ deviceId: modalAvailableCameras[0].id });
+                    pushDeviceCandidate(modalAvailableCameras[0].id);
                 }
                 for (const c of modalAvailableCameras) {
-                    if (c.id && !candidates.some(cand => cand.deviceId === c.id)) {
-                        candidates.push({ deviceId: c.id });
-                    }
+                    pushDeviceCandidate(c.id);
                 }
             }
 
             // 4. Facing modes (environment for rear camera, user for front/selfie)
             if (isTouch) {
                 if (cameraTarget === 'user') {
-                    candidates.push({ facingMode: 'user' });
-                    candidates.push({ facingMode: 'environment' });
+                    pushFacingCandidate('user');
+                    pushFacingCandidate('environment');
                 } else {
-                    candidates.push({ facingMode: 'environment' });
-                    candidates.push({ facingMode: 'user' });
+                    pushFacingCandidate('environment');
+                    pushFacingCandidate('user');
                 }
             } else {
-                candidates.push({ facingMode: 'user' });
-                candidates.push({ facingMode: 'environment' });
+                pushFacingCandidate('user');
+                pushFacingCandidate('environment');
             }
 
             let started = false;
             let lastErr = null;
+            let explicitTargetFailedErr = null;
 
             for (const cand of candidates) {
                 try {
-                    await modalHtml5QrCode.start(cand, modalBareConfig, onModalScanSuccess, () => {});
+                    await modalHtml5QrCode.start(cand.config, modalBareConfig, onModalScanSuccess, () => {});
                     started = true;
-                    if (cand.deviceId) modalActiveCameraId = cand.deviceId;
+
+                    // Read the actual opened deviceId from the live video track
+                    let actualDeviceId = cand.deviceId || null;
+                    try {
+                        const liveVideo = document.querySelector('#modal-qr-preview video');
+                        const liveTrack = liveVideo && liveVideo.srcObject && typeof liveVideo.srcObject.getVideoTracks === 'function'
+                            ? liveVideo.srcObject.getVideoTracks()[0]
+                            : null;
+                        const trackSettings = liveTrack && typeof liveTrack.getSettings === 'function' ? liveTrack.getSettings() : null;
+                        if (trackSettings && trackSettings.deviceId) {
+                            actualDeviceId = trackSettings.deviceId;
+                        }
+                    } catch (e) {}
+
+                    if (actualDeviceId) {
+                        modalActiveCameraId = actualDeviceId;
+                        try { localStorage.setItem(MODAL_CAMERA_STORAGE_KEY, actualDeviceId); } catch (e) {}
+                    }
+                    if (cand.facingMode) {
+                        modalFacingMode = cand.facingMode;
+                    }
                     break;
                 } catch (err) {
                     lastErr = err;
-                    console.warn('Modal camera start attempt failed with candidate:', cand, err);
+                    if (explicitUserChoice && isExplicitDeviceId && cand.deviceId === cameraTarget) {
+                        explicitTargetFailedErr = err;
+                    }
+                    console.warn('Modal camera start attempt failed with candidate:', cand.config, err);
                     try { if (modalHtml5QrCode.isScanning) await modalHtml5QrCode.stop(); } catch(e) {}
                     try {
                         const clearing = modalHtml5QrCode.clear();
                         if (clearing && typeof clearing.catch === 'function') clearing.catch(() => {});
                     } catch(e) {}
                     releaseAllModalMediaTracks();
+                    await new Promise(r => setTimeout(r, 120));
                     modalHtml5QrCode = createFreshModalDecoder();
                 }
             }
@@ -3520,10 +3612,13 @@ new class extends Component {
 
             if (placeholder) placeholder.style.display = 'none';
 
-            // Refresh camera labels/ids now that permission may have just been granted
-            if (!modalAvailableCameras.length || modalAvailableCameras.some(c => !c.id)) {
-                try { await updateModalCameraUI(); } catch (e) { console.warn('Post-start camera refresh failed:', e); }
+            if (explicitTargetFailedErr && modalActiveCameraId !== cameraTarget) {
+                const reason = (explicitTargetFailedErr && (explicitTargetFailedErr.message || explicitTargetFailedErr.name)) || 'device unavailable';
+                window.__scannerToast('Selected camera could not be opened (' + reason + '). Fell back to another available camera.', 'error');
             }
+
+            // Always refresh camera list & sync dropdown selection now that permission is granted and active deviceId is known
+            try { await updateModalCameraUI(false); } catch (e) { console.warn('Post-start camera UI sync failed:', e); }
 
             startModalWatchdog();
         }
@@ -3540,7 +3635,7 @@ new class extends Component {
             isModalSwitching = true;
             modalAutoRestarts = 0;
             try {
-                await startModalCamera(cameraTarget);
+                await startModalCamera(cameraTarget, Boolean(cameraTarget));
             } catch (err) {
                 console.error('switchModalCamera failed:', err);
                 const placeholder = document.getElementById('camera-loading-placeholder');

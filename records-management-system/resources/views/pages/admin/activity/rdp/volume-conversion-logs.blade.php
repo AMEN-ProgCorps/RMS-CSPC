@@ -19,7 +19,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Volume Conversion Logs')
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_rdp_admin)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_rdp_admin)) {
             $this->redirect(route('portal'));
             return;
         }

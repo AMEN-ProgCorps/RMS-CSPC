@@ -224,7 +224,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
                 'unread_count' => 0, // Exception: Chatify has its own floating widget
             ];
         }
-        if ($perms?->is_sadm && $adminActive) {
+        if (($perms?->is_sadm || $perms?->is_developer) && $adminActive) {
             $personalItems[] = [
                 'id' => 'admin',
                 'route' => '/admin/console/',

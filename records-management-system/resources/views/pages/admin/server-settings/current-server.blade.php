@@ -46,6 +46,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Current Server')] class 
     public function boot(): void
     {
         $this->__alias = 'pages.admin.server-settings.current-server';
+        abort_unless(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_developer, 403, 'Unauthorized. Server management is restricted to Super Administrators and Developers.');
     }
 
     /**

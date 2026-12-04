@@ -13,6 +13,7 @@
  */
 
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
     public string $search = '';
 
     // ---- USER PROFILE FORM PROPERTIES ----
+    #[Locked]
     public ?int $selectedUserId = null; // -1 = Create Mode
     public string $firstName = '';
     public string $lastName = '';
@@ -395,6 +397,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
             return;
         }
 
+        // Prevent non-Super-Admins from assigning a Super Admin role or modifying an existing Super Admin account
+        if (! $currentUserPerms->is_sadm) {
+            $condDetailsTbl = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+            $targetRoleIsSadm = (bool) DB::table($condDetailsTbl)->where('key_id', $this->roleId)->value('is_sadm');
+            if ($targetRoleIsSadm) {
+                $this->errorMessage = 'Unauthorized: Only Super Administrators can assign a Super Administrator role.';
+                return;
+            }
+            if ($this->selectedUserId > 0) {
+                $targetUser = \App\Models\User::find($this->selectedUserId);
+                if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
+                    $this->errorMessage = 'Unauthorized: Only Super Administrators can modify a Super Administrator account.';
+                    return;
+                }
+            }
+        }
+
         $accDetailsTbl = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
         $condKeyTbl = Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key';
         $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
@@ -552,11 +571,25 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
     {
         $this->clearMessages();
 
+        $currentUserPerms = auth()->user()?->permissions;
+        if (! $currentUserPerms || (! $currentUserPerms->is_sadm && ! $currentUserPerms->can_sadm_modify_account)) {
+            $this->errorMessage = 'Unauthorized: You do not have permission to deactivate user accounts.';
+            return;
+        }
+
         if (!$this->selectedUserId || $this->selectedUserId <= 0) return;
 
         if ($this->selectedUserId === auth()->id()) {
             $this->errorMessage = 'You cannot delete your own logged-in account!';
             return;
+        }
+
+        if (! $currentUserPerms->is_sadm) {
+            $targetUser = \App\Models\User::find($this->selectedUserId);
+            if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
+                $this->errorMessage = 'Unauthorized: Only Super Administrators can deactivate a Super Administrator account.';
+                return;
+            }
         }
 
         $targetUserId = (int) $this->selectedUserId;
@@ -619,6 +652,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
         if (! $currentUserPerms || (! $currentUserPerms->is_sadm && ! $currentUserPerms->can_sadm_modify_account)) {
             $this->errorMessage = 'Unauthorized: You do not have permission to modify user accounts.';
             return;
+        }
+
+        // Prevent non-Super-Admins from modifying an existing Super Admin account
+        if (! $currentUserPerms->is_sadm) {
+            $targetUser = \App\Models\User::find($userId);
+            if ($targetUser && ($targetUser->permissions?->is_sadm ?? false)) {
+                $this->errorMessage = 'Unauthorized: Only Super Administrators can modify a Super Administrator account.';
+                return;
+            }
         }
 
         $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
@@ -1617,6 +1659,41 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
 
 @if($layoutMode === 'default')
 <div class="admin-users-outer">
+    {{-- Floating Top-Right Status Toast (z-index: 666) --}}
+    @if($successMessage || session('success') || $errorMessage || session('error'))
+        <div
+            wire:key="users-toast-{{ md5(($successMessage ?: session('success') ?: '') . '|' . ($errorMessage ?: session('error') ?: '')) }}"
+            x-data="{ open: true }"
+            x-init="setTimeout(() => { open = false; $wire.clearMessages(); }, 4500)"
+            x-show="open"
+            style="position: fixed; top: 82px; right: 24px; z-index: 666; display: flex; flex-direction: column; gap: 10px; max-width: 420px; pointer-events: auto;"
+        >
+            @if($successMessage || session('success'))
+                <div role="status" class="toast-alert success" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #10b981; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(16, 185, 129, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: adminToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-check" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $successMessage ?: session('success') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+            @if($errorMessage || session('error'))
+                <div role="alert" class="toast-alert error" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(239, 68, 68, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: adminToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-exclamation" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $errorMessage ?: session('error') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+        </div>
+        <style>
+            @keyframes adminToastIn {
+                from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+                to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+        </style>
+    @endif
     <!-- Tabs Header -->
     <div class="tabs-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
         <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -1841,20 +1918,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
 
             <!-- Body/Form -->
             <div class="details-body">
-                @if($successMessage || session('success'))
-                    <div class="toast-alert success">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ $successMessage ?: session('success') }}</span>
-                    </div>
-                @endif
-
-                @if($errorMessage || session('error'))
-                    <div class="toast-alert error">
-                        <i class="fa-solid fa-circle-exclamation"></i>
-                        <span>{{ $errorMessage ?: session('error') }}</span>
-                    </div>
-                @endif
-
                 <form wire:submit.prevent="saveUserChanges" class="form-grid-layout">
                     <!-- Email -->
                     <div class="form-group full-width">
@@ -2160,18 +2223,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                             <i class="fa-solid fa-xmark"></i>
                         </button>
                     </div>
-
-                    <!-- Alerts -->
-                    @if($successMessage)
-                        <div class="alert alert-success" style="margin: 12px 24px 0 24px; padding: 10px 14px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 8px; font-size: 13px;">
-                            <i class="fa-solid fa-circle-check"></i> {{ $successMessage }}
-                        </div>
-                    @endif
-                    @if($errorMessage)
-                        <div class="alert alert-error" style="margin: 12px 24px 0 24px; padding: 10px 14px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; font-size: 13px;">
-                            <i class="fa-solid fa-triangle-exclamation"></i> {{ $errorMessage }}
-                        </div>
-                    @endif
 
                     <!-- Body -->
                     <div class="details-body">

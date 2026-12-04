@@ -171,12 +171,8 @@
         [data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
             background: #64748b;
         }
-        @media screen and (min-width: 769px) {
-            :root {
-                zoom: clamp(0.72, calc(100vw / 1920), 1);
-            }
-        }
     </style>
+    <x-ui-viewport-scaler />
 
     @vite(['resources/css/dashboard.css', 'resources/css/notifications.css', 'resources/js/dashboard.js'])
     <title>CSPC - Document Tracking System</title>
@@ -206,7 +202,7 @@
             </button>
             <div class="drop_down-container" id="dropdown">
                 <span>Move To</span>
-                @if(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_admin)
+                @if(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_admin || auth()->user()?->permissions?->is_developer)
                 <button class="subSystem" onclick="window.location.href='/admin/console/'">
                     <img src="{{ asset('icons/user-admin.svg') }}" alt="Admin Console Icon">
                     <span>Admin Console</span>

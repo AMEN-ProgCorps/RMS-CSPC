@@ -32,7 +32,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Register & Update Subsys
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_subsystems)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_subsystems)) {
             $this->redirect(route('portal'));
             return;
         }

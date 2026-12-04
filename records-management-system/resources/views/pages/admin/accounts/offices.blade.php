@@ -209,10 +209,37 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
      */
     public function deleteSelectedOffices(): void
     {
+        $perms = auth()->user()?->permissions;
+        if (! $perms || (! $perms->is_sadm && ! $perms->is_admin && ! $perms->can_sadm_modify_accountlist)) {
+            $this->errorMessage = 'Unauthorized: You do not have permission to deactivate offices.';
+            return;
+        }
+
         if (empty($this->selectedOfficeIds)) {
             return;
         }
-        \App\Models\office::whereIn('id', $this->selectedOfficeIds)->update(['is_active' => false]);
+
+        $protectedCodes = ['ORIGIN', '[H]', '[HUB]', 'HUB'];
+        $officesToDeactivate = \App\Models\office::whereIn('id', $this->selectedOfficeIds)
+            ->whereNotIn('office_code', $protectedCodes)
+            ->get();
+
+        if ($officesToDeactivate->isEmpty()) {
+            $this->errorMessage = 'No eligible offices selected (system placeholder offices cannot be deactivated).';
+            return;
+        }
+
+        $ids = $officesToDeactivate->pluck('id')->all();
+        \App\Models\office::whereIn('id', $ids)->update(['is_active' => false]);
+
+        $adminLogsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+        \Illuminate\Support\Facades\DB::table($adminLogsTbl)->insert([
+            'changes' => 'Bulk deactivated ' . count($ids) . ' office(s): ' . $officesToDeactivate->pluck('office_code')->implode(', '),
+            'admin_id' => auth()->id(),
+            'what_system' => 3,
+            'when_changes' => now(),
+        ]);
+
         $this->selectedOfficeIds = [];
         $this->selectAllOffices = false;
         $this->successMessage = 'Selected offices have been deactivated.';
@@ -1531,6 +1558,41 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
 
 @if($layoutMode === 'default')
 <div class="activity-logs-container" wire:key="offices-layout-default">
+    {{-- Floating Top-Right Status Toast (z-index: 666) --}}
+    @if($successMessage || session('success') || $errorMessage || session('error'))
+        <div
+            wire:key="offices-toast-{{ md5(($successMessage ?: session('success') ?: '') . '|' . ($errorMessage ?: session('error') ?: '')) }}"
+            x-data="{ open: true }"
+            x-init="setTimeout(() => { open = false; $wire.clearMessages(); }, 4500)"
+            x-show="open"
+            style="position: fixed; top: 82px; right: 24px; z-index: 666; display: flex; flex-direction: column; gap: 10px; max-width: 420px; pointer-events: auto;"
+        >
+            @if($successMessage || session('success'))
+                <div role="status" class="toast-alert success" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #10b981; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(16, 185, 129, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: adminToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-check" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $successMessage ?: session('success') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+            @if($errorMessage || session('error'))
+                <div role="alert" class="toast-alert error" style="margin: 0; padding: 12px 16px; border-radius: 10px; background: #ef4444; color: #ffffff; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: 0 12px 28px -6px rgba(239, 68, 68, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14); animation: adminToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i class="fa-solid fa-circle-exclamation" style="font-size: 16px; flex-shrink: 0;"></i>
+                        <span>{{ $errorMessage ?: session('error') }}</span>
+                    </div>
+                    <button type="button" x-on:click="open = false" wire:click="clearMessages" style="background: none; border: none; color: rgba(255,255,255,0.85); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 2px;" title="Dismiss">&times;</button>
+                </div>
+            @endif
+        </div>
+        <style>
+            @keyframes adminToastIn {
+                from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+                to { opacity: 1; transform: translateY(0) scale(1); }
+            }
+        </style>
+    @endif
     <!-- Tabs Header -->
     <div class="tabs-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
         <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -1704,20 +1766,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
             <!-- Right Pane: Office Form Configurator -->
             @if($selectedOfficeId)
                 <div class="details-panel">
-                @if($successMessage)
-                    <div class="toast-alert success" style="margin: 20px 20px 0 20px;">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ $successMessage }}</span>
-                    </div>
-                @endif
-
-                @if($errorMessage)
-                    <div class="toast-alert error" style="margin: 20px 20px 0 20px;">
-                        <i class="fa-solid fa-circle-exclamation"></i>
-                        <span>{{ $errorMessage }}</span>
-                    </div>
-                @endif
-
                 @if($selectedOfficeId === -2)
                         <!-- Header -->
                         <div class="details-header">
@@ -2017,20 +2065,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
             <!-- Right Pane: Cluster Form Configurator -->
             @if($selectedClusterId)
                 <div class="details-panel">
-                @if($successMessage)
-                    <div class="toast-alert success" style="margin: 20px 20px 0 20px;">
-                        <i class="fa-solid fa-circle-check"></i>
-                        <span>{{ $successMessage }}</span>
-                    </div>
-                @endif
-
-                @if($errorMessage)
-                    <div class="toast-alert error" style="margin: 20px 20px 0 20px;">
-                        <i class="fa-solid fa-circle-exclamation"></i>
-                        <span>{{ $errorMessage }}</span>
-                    </div>
-                @endif
-
                 @if($selectedClusterId === -2)
                         <!-- Header -->
                         <div class="details-header">

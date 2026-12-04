@@ -3,6 +3,7 @@
 use App\Services\BackupService;
 use App\Services\ServerManagementService;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
@@ -17,6 +18,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
     public bool $isDocker = false;
 
     // Safety Backup Soft Protection
+    #[Locked]
     public bool $hasSafetyBackup = false;
     public ?array $latestBackup = null;
     public bool $isCreatingBackup = false;
@@ -29,6 +31,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
     public function boot(): void
     {
         $this->__alias = 'pages.admin.server-settings.terminal';
+        abort_unless(auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->is_developer, 403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators and Developers.');
     }
 
     /**
@@ -41,8 +44,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
     public function mount(ServerManagementService $service): void
     {
         $perms = auth()->user()?->permissions;
-        if (!($perms?->is_sadm ?? false)) {
-            abort(403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators.');
+        if (!($perms?->is_sadm ?? false) && !($perms?->is_developer ?? false)) {
+            abort(403, 'Unauthorized. Terminal console access is strictly restricted to Super Administrators and Developers.');
         }
 
         $metrics = $service->getHardwareMetrics();
@@ -119,7 +122,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
             return;
         }
 
-        if (!$this->hasSafetyBackup) {
+        if (!$this->hasSafetyBackup || !session()->get('terminal_safety_backup_done', false)) {
+            $this->hasSafetyBackup = false;
             $this->history[] = [
                 'command' => $cmdToRun,
                 'target' => $targetToUse,
@@ -169,7 +173,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Server Terminal')] class
      */
     public function runQuick(string $cmd, string $target, ServerManagementService $service): void
     {
-        if (!$this->hasSafetyBackup) {
+        if (!$this->hasSafetyBackup || !session()->get('terminal_safety_backup_done', false)) {
+            $this->hasSafetyBackup = false;
             return;
         }
         $this->target = $target;

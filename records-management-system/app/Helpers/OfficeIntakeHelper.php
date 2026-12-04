@@ -3243,6 +3243,9 @@ class OfficeIntakeHelper
     public static function storeDrf(Request $request): RedirectResponse
     {
         self::assertCanAccessIntake();
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
 
@@ -4075,6 +4078,9 @@ class OfficeIntakeHelper
     public static function storeDcn(Request $request): RedirectResponse
     {
         self::assertCanAccessIntake();
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
 
@@ -4245,6 +4251,9 @@ class OfficeIntakeHelper
     public static function updateDrf(Request $request, int $id): RedirectResponse
     {
         self::assertCanAccessIntake();
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
         abort_unless(self::canOfficeEditIntake('drf', $id), 403, self::IMMUTABLE_MESSAGE);
@@ -4440,6 +4449,9 @@ class OfficeIntakeHelper
     public static function updateDcn(Request $request, int $id): RedirectResponse
     {
         self::assertCanAccessIntake();
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        }
         RegisterPersistHelper::blankStringsToNull($request);
         self::mergeJoinedOriginator($request);
         abort_unless(self::canOfficeEditIntake('dcn', $id), 403, self::IMMUTABLE_MESSAGE);
@@ -9051,6 +9063,7 @@ class OfficeIntakeHelper
     public static function beginRegister(string $type, int $id): array
     {
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        abort_if(\App\Services\DcsWorkingHoursService::isRestrictedNow(), 422, \App\Services\DcsWorkingHoursService::restrictionMessage());
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
@@ -10059,6 +10072,7 @@ class OfficeIntakeHelper
     public static function notifyReadyForPrintSign(string $type, int $id): array
     {
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        abort_if(\App\Services\DcsWorkingHoursService::isRestrictedNow(), 422, \App\Services\DcsWorkingHoursService::restrictionMessage());
 
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
@@ -10665,6 +10679,7 @@ class OfficeIntakeHelper
     public static function markReceived(string $type, int $id): array
     {
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        abort_if(\App\Services\DcsWorkingHoursService::isRestrictedNow(), 422, \App\Services\DcsWorkingHoursService::restrictionMessage());
 
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
@@ -12474,6 +12489,9 @@ class OfficeIntakeHelper
     public static function markOfficeDocumentReceived(int $requestId): array
     {
         self::assertCanAccessIntake();
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return ['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()];
+        }
 
         $officeId = RegisterQueryHelper::currentOfficeId();
         if (! $officeId || $requestId <= 0) {

@@ -2183,12 +2183,13 @@ body.ofi-docno-use-open {
     background:
         radial-gradient(ellipse 80% 50% at 10% -10%, rgba(13, 42, 122, 0.06), transparent 55%),
         linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
-    min-height: calc(100vh - 64px);
+    min-height: calc(100vh / var(--rms-ui-scale, 1) - var(--dcs-header-height, 64px));
 }
 .ofi-request-review-shell {
-    max-width: 1320px;
-    margin: 0 auto;
-    padding: 20px 20px 0;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    padding: var(--dcs-page-pad-y, 28px) var(--dcs-page-pad-x, 32px) 0;
 }
 .ofi-request-review-top {
     display: flex;

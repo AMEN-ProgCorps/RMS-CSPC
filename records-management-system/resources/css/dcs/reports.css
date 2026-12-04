@@ -1494,14 +1494,8 @@ body {
    RESPONSIVE — Extra-wide screens
    ═══════════════════════════════════════════ */
 @media (min-width: 1600px) {
-    .rpt-page {
-        --rpt-page-pad: 36px 48px;
-    }
     .rpt-cats {
         grid-template-columns: repeat(5, 1fr);
-    }
-    .rpt-hdr h1 {
-        font-size: 2rem;
     }
     .rpt-results-head {
         padding: 16px 24px;

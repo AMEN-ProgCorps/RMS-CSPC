@@ -147,6 +147,7 @@
         }
     </style>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <x-ui-viewport-scaler />
     @vite([
         'resources/css/dcs/chrome.css',
         'resources/css/dcs/floating-calendar.css',
@@ -330,6 +331,13 @@
     <div class="dcs-top-tabs-host">
         <x-nav.top-tabs system="dcs" />
     </div>
+
+    @if(auth()->check() && \App\Services\DcsWorkingHoursService::isRestrictedNow())
+        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9990;max-width:680px;width:calc(100% - 32px);background:#fffbeb;border:1.5px solid #fde68a;border-left:4px solid #d97706;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.12);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#92400e;">
+            <i class="fa-solid fa-business-time" style="font-size:15px;color:#d97706;flex-shrink:0;" aria-hidden="true"></i>
+            <span><strong>Outside DCS Working Hours ({{ \App\Services\DcsWorkingHoursService::windowLabel() }})</strong> — Viewing documents and reports is available; submissions and processing resume during working hours.</span>
+        </div>
+    @endif
 
     {{ $slot }}
 

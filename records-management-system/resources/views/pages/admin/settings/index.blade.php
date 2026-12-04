@@ -33,6 +33,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $dtsWorkingHoursStart = '06:00';
     public string $dtsWorkingHoursEnd = '17:00';
     public string $dtsWorkingHoursDays = 'mon-fri';
+    public bool $dcsWorkingHoursEnabled = false;
+    public string $dcsWorkingHoursStart = '08:00';
+    public string $dcsWorkingHoursEnd = '17:00';
+    public string $dcsWorkingHoursDays = 'mon-fri';
     /** @var string Calculation mode for Elapsed Days: 'total_lifetime' or 'current_stage' */
     public string $dtsElapsedDaysMode = 'total_lifetime';
     public bool $rdpRequiredUploadFile = false;
@@ -604,6 +608,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $whDays = \DB::table($sysTable)->where('key', 'dts_working_hours_days')->value('value');
         $this->dtsWorkingHoursDays = in_array($whDays, ['mon-fri', 'all']) ? $whDays : 'mon-fri';
+
+        $dcsWh = \App\Services\DcsWorkingHoursService::config();
+        $this->dcsWorkingHoursEnabled = $dcsWh['enabled'];
+        $this->dcsWorkingHoursStart = $dcsWh['start'];
+        $this->dcsWorkingHoursEnd = $dcsWh['end'];
+        $this->dcsWorkingHoursDays = $dcsWh['days'];
 
         // Load Elapsed Days Mode: 'total_lifetime' (from inception) vs 'current_stage' (from active station receipt)
         $elapsedMode = \DB::table($sysTable)->where('key', 'dts_elapsed_days_mode')->value('value');
@@ -1817,6 +1827,36 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     ]
                 );
 
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => \App\Services\DcsWorkingHoursService::KEY_ENABLED],
+                    [
+                        'value' => $this->dcsWorkingHoursEnabled ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => \App\Services\DcsWorkingHoursService::KEY_START],
+                    [
+                        'value' => $this->dcsWorkingHoursStart ?: '08:00',
+                        'updated_at' => now(),
+                    ]
+                );
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => \App\Services\DcsWorkingHoursService::KEY_END],
+                    [
+                        'value' => $this->dcsWorkingHoursEnd ?: '17:00',
+                        'updated_at' => now(),
+                    ]
+                );
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => \App\Services\DcsWorkingHoursService::KEY_DAYS],
+                    [
+                        'value' => in_array($this->dcsWorkingHoursDays, ['mon-fri', 'all'], true) ? $this->dcsWorkingHoursDays : 'mon-fri',
+                        'updated_at' => now(),
+                    ]
+                );
+                \App\Services\DcsWorkingHoursService::clearCache();
+
                 // Persist DTS Elapsed Days Calculation Mode to sys_system_settings
                 // 'total_lifetime': counts cumulative days from document creation
                 // 'current_stage': counts days only while in custody of current active office
@@ -2859,6 +2899,68 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             @endif
 
             @if($settingsTab === 'dcs')
+            <div class="settings-card">
+                <div>
+                    <div class="settings-card-header">
+                        <i class="fa-solid fa-business-time" style="color: #0d2a7a;"></i>
+                        <h3>DCS Working Hours Restriction</h3>
+                    </div>
+
+                    <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 6px 0 4px;">
+                        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                            <div class="setting-details">
+                                <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                    <span>Restrict DCS Submissions &amp; Processing to Working Hours</span>
+                                    @if($dcsWorkingHoursEnabled)
+                                        <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Active</span>
+                                    @else
+                                        <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #64748b; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled (24/7)</span>
+                                    @endif
+                                </span>
+                                <span class="setting-desc">Independent from DTS working hours. When enabled, Office Intake DRF/DCN submissions, document receipt confirmations, and RFIU registration/processing actions are only allowed during the configured DCS working hours. Outside working hours, users can still view documents, Masterlist, and reports.</span>
+                            </div>
+                            <label class="switch" style="flex-shrink: 0;">
+                                <input type="checkbox" wire:model.live="dcsWorkingHoursEnabled">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+
+                        @if($dcsWorkingHoursEnabled)
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 4px;">
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-clock" style="color: #0d2a7a; margin-right: 4px;"></i> Start of Working Hours
+                                </label>
+                                <input type="time" wire:model="dcsWorkingHoursStart" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-clock" style="color: #0d2a7a; margin-right: 4px;"></i> End of Working Hours
+                                </label>
+                                <input type="time" wire:model="dcsWorkingHoursEnd" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-calendar-days" style="color: #0d2a7a; margin-right: 4px;"></i> Active Days
+                                </label>
+                                <select wire:model="dcsWorkingHoursDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                    <option value="mon-fri">Monday – Friday (Standard Work Week)</option>
+                                    <option value="all">All Days (Monday – Sunday)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div style="font-size: 12px; color: #0d2a7a; background: #eff6ff; padding: 10px 14px; border-radius: 8px; border-left: 4px solid #0d2a7a;">
+                            <i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>
+                            Configured DCS Window: <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursStart ?: '08:00')->format('g:i A') }}</strong> to <strong>{{ \Carbon\Carbon::createFromFormat('H:i', $dcsWorkingHoursEnd ?: '17:00')->format('g:i A') }}</strong> ({{ $dcsWorkingHoursDays === 'all' ? 'All 7 Days' : 'Monday to Friday' }}).
+                        </div>
+                        @endif
+                    </div>
+                </div>
+            </div>
+
             <div class="settings-card">
                 <div>
                     <div class="settings-card-header">

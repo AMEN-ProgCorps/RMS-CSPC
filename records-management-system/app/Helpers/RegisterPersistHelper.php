@@ -1685,6 +1685,9 @@ class RegisterPersistHelper
         RegisterQueryHelper::assertFullDcsUser('register');
 
         $autosave = self::isAutosaveRequest($request) && $request->boolean('save_as_draft');
+        if (! $request->boolean('save_as_draft') && \App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            return back()->withInput()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+        }
 
         if (! $autosave) {
             $rateCheck = \App\Services\RateLimiterService::check('dcs_create');

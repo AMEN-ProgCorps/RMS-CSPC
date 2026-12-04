@@ -116,6 +116,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             $this->layoutMode = $mode;
             session(['admin_tickets_layout_mode' => $mode]);
             session(['admin_management_layout_mode' => $mode]);
+            if ($mode === 'default') {
+                $this->showDetail = false;
+            } elseif (! $this->selectedId) {
+                $this->autoSelectFirstTicket();
+            }
         }
     }
 
@@ -170,6 +175,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      *
      * @return void
      */
+    public function openTicket(int $id): void
+    {
+        $this->selectTicket($id);
+    }
+
     public function selectTicket(int $id): void
     {
         if (! \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets')) {
@@ -206,6 +216,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      */
     public function autoSelectFirstTicket(): void
     {
+        if ($this->layoutMode === 'default') {
+            $this->showDetail = false;
+            return;
+        }
         if (! \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets')) {
             return;
         }
@@ -1260,6 +1274,169 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         [data-theme="dark"] .miller-path-tag {
             color: #f1f5f9;
         }
+        /* Default layout ticket detail modal */
+        .ticket-modal-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 10050;
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(3px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .ticket-modal {
+            width: 100%;
+            max-width: 640px;
+            max-height: calc(100vh - 48px);
+            overflow-y: auto;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 24px 26px;
+            box-shadow: 0 24px 50px -12px rgba(15, 23, 42, 0.28);
+            color: #0f172a;
+        }
+        .ticket-modal h2 {
+            margin: 0 0 4px;
+            font-size: 1.25rem;
+            font-weight: 800;
+            color: #0f172a;
+            letter-spacing: -0.01em;
+        }
+        .ticket-modal .sub {
+            margin: 0 0 16px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #475569;
+        }
+        .ticket-meta {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 14px 16px;
+            margin-bottom: 18px;
+            font-size: 0.82rem;
+            line-height: 1.55;
+            color: #334155;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            word-break: break-word;
+        }
+        .ticket-meta strong {
+            color: #0f172a;
+            font-weight: 700;
+        }
+        .ticket-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .ticket-grid label {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #475569;
+        }
+        .ticket-grid label.ticket-notes {
+            grid-column: 1 / -1;
+        }
+        .ticket-grid select,
+        .ticket-grid textarea {
+            width: 100%;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: #0f172a;
+            background: #ffffff;
+            font-family: inherit;
+            box-sizing: border-box;
+        }
+        .ticket-grid select {
+            height: 38px;
+        }
+        .ticket-grid select:focus,
+        .ticket-grid textarea:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+        .ticket-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+            padding-top: 14px;
+            border-top: 1px solid #e2e8f0;
+        }
+        .ticket-btn {
+            height: 38px;
+            padding: 0 16px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #334155;
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .ticket-btn:hover {
+            background: #f1f5f9;
+            border-color: #94a3b8;
+        }
+        .ticket-btn.primary {
+            background: #003699;
+            border-color: #003699;
+            color: #ffffff;
+        }
+        .ticket-btn.primary:hover {
+            background: #002a7a;
+            border-color: #002a7a;
+        }
+        .ticket-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        [data-theme="dark"] .ticket-modal {
+            background: #0f172a;
+            border-color: #1e293b;
+            color: #f1f5f9;
+        }
+        [data-theme="dark"] .ticket-modal h2 { color: #f8fafc; }
+        [data-theme="dark"] .ticket-modal .sub { color: #94a3b8; }
+        [data-theme="dark"] .ticket-meta {
+            background: #1e293b;
+            border-color: #334155;
+            color: #cbd5e1;
+        }
+        [data-theme="dark"] .ticket-meta strong { color: #f8fafc; }
+        [data-theme="dark"] .ticket-grid label { color: #94a3b8; }
+        [data-theme="dark"] .ticket-grid select,
+        [data-theme="dark"] .ticket-grid textarea {
+            background: #1e293b;
+            border-color: #334155;
+            color: #f1f5f9;
+        }
+        [data-theme="dark"] .ticket-actions { border-top-color: #1e293b; }
+        [data-theme="dark"] .ticket-btn {
+            background: #1e293b;
+            border-color: #334155;
+            color: #e2e8f0;
+        }
+        @media (max-width: 640px) {
+            .ticket-grid { grid-template-columns: 1fr; }
+        }
     </style>
 @endpush
 
@@ -1409,7 +1586,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                                 };
                                 $seen = $ticket->last_seen_at ? \Carbon\Carbon::parse($ticket->last_seen_at) : ($ticket->created_at ? \Carbon\Carbon::parse($ticket->created_at) : null);
                             @endphp
-                            <tr class="clickable-row" wire:key="ticket-{{ $ticket->id }}" wire:click="openTicket({{ $ticket->id }})">
+                            <tr class="clickable-row" wire:key="ticket-{{ $ticket->id }}" wire:click="selectTicket({{ $ticket->id }})">
                                 <td>
                                     <div class="admin-name-cell">
                                         <span class="name">{{ $ticket->ticket_number }}</span>

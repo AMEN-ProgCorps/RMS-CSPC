@@ -412,7 +412,8 @@
                         'url' => route('dcs.register.update'),
                         'active' => request()->routeIs('dcs.register.update')
                             || request()->routeIs('dcs.register.edit')
-                            || request()->routeIs('dcs.register.history'),
+                            || request()->routeIs('dcs.register.history')
+                            || request()->routeIs('dcs.register.historyByRequest'),
                     ],
             ];
             if ($isIntakeReviewer) {
@@ -763,6 +764,16 @@
                     'label' => 'Form Templates',
                     'url' => route('admin.dcs.form-templates'),
                     'active' => request()->routeIs('admin.dcs.form-templates'),
+                ],
+                [
+                    'label' => 'Audit & Edit History',
+                    'url' => route('admin.dcs.audit-history'),
+                    'active' => request()->routeIs('admin.dcs.audit-history'),
+                ],
+                [
+                    'label' => 'ISO & Storage Health',
+                    'url' => route('admin.dcs.compliance-health'),
+                    'active' => request()->routeIs('admin.dcs.compliance-health'),
                 ],
             ];
         }

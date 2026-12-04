@@ -1,0 +1,444 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Centralized, cached, fail-safe governance settings service for the Document Control System (DCS).
+ * Backed by `sys_system_settings` so Admin Console changes take effect immediately across DCS.
+ */
+class DcsGovernanceService
+{
+    public const KEY_INTAKE_FREEZE_ENABLED = 'dcs_intake_freeze_enabled';
+    public const KEY_INTAKE_FREEZE_MESSAGE = 'dcs_intake_freeze_message';
+
+    public const KEY_NON_ORIGIN_DCN_ALLOWED = 'dcs_non_origin_dcn_allowed';
+    public const KEY_NON_ORIGIN_APPROVAL_REQUIRED = 'dcs_non_origin_approval_required';
+
+    public const KEY_DRAFT_EXPIRY_DAYS = 'dcs_draft_expiry_days';
+    public const KEY_RECYCLE_RETENTION_DAYS = 'dcs_recycle_retention_days';
+
+    public const KEY_PDF_MAX_MB = 'dcs_pdf_max_mb';
+    public const KEY_OCR_ENABLED = 'dcs_ocr_enabled';
+    public const KEY_PDF_COMPARE_ENABLED = 'dcs_pdf_compare_enabled';
+
+    public const KEY_DOC_NO_PREFIX = 'dcs_doc_no_prefix';
+    public const KEY_DOC_NO_STRICT_UNIQUE = 'dcs_doc_no_strict_unique';
+    public const KEY_REV_NO_AUTO_INCREMENT = 'dcs_rev_no_auto_increment';
+
+    public const KEY_REMIND_UNPRINTED_DAYS = 'dcs_remind_unprinted_days';
+    public const KEY_REMIND_PENDING_APPROVAL_DAYS = 'dcs_remind_pending_approval_days';
+    public const KEY_REMIND_OVERDUE_REVIEW_DAYS = 'dcs_remind_overdue_review_days';
+
+    private const CACHE_KEY = 'sys_setting:dcs_governance_config:v1';
+
+    /** @var array<string, bool> */
+    private static array $ensured = [];
+
+    /**
+     * @return array{
+     *   intake_freeze_enabled: bool,
+     *   intake_freeze_message: string,
+     *   non_origin_dcn_allowed: bool,
+     *   non_origin_approval_required: bool,
+     *   draft_expiry_days: int,
+     *   recycle_retention_days: int,
+     *   pdf_max_mb: int,
+     *   ocr_enabled: bool,
+     *   pdf_compare_enabled: bool,
+     *   doc_no_prefix: string,
+     *   doc_no_strict_unique: bool,
+     *   rev_no_auto_increment: bool,
+     *   remind_unprinted_days: int,
+     *   remind_pending_approval_days: int,
+     *   remind_overdue_review_days: int
+     * }
+     */
+    public static function defaults(): array
+    {
+        return [
+            'intake_freeze_enabled' => false,
+            'intake_freeze_message' => 'Office Intake DRF/DCN submissions are temporarily paused for ISO audit / inventory reconciliation. Please contact RFIU for urgent requests.',
+            'non_origin_dcn_allowed' => true,
+            'non_origin_approval_required' => true,
+            'draft_expiry_days' => 30,
+            'recycle_retention_days' => 90,
+            'pdf_max_mb' => 25,
+            'ocr_enabled' => true,
+            'pdf_compare_enabled' => true,
+            'doc_no_prefix' => 'CSPC-',
+            'doc_no_strict_unique' => true,
+            'rev_no_auto_increment' => true,
+            'remind_unprinted_days' => 3,
+            'remind_pending_approval_days' => 2,
+            'remind_overdue_review_days' => 7,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function config(): array
+    {
+        $defaults = self::defaults();
+
+        try {
+            return Cache::remember(self::CACHE_KEY, 120, function () use ($defaults): array {
+                if (! Schema::hasTable('sys_system_settings')) {
+                    return $defaults;
+                }
+
+                $keys = [
+                    self::KEY_INTAKE_FREEZE_ENABLED,
+                    self::KEY_INTAKE_FREEZE_MESSAGE,
+                    self::KEY_NON_ORIGIN_DCN_ALLOWED,
+                    self::KEY_NON_ORIGIN_APPROVAL_REQUIRED,
+                    self::KEY_DRAFT_EXPIRY_DAYS,
+                    self::KEY_RECYCLE_RETENTION_DAYS,
+                    self::KEY_PDF_MAX_MB,
+                    self::KEY_OCR_ENABLED,
+                    self::KEY_PDF_COMPARE_ENABLED,
+                    self::KEY_DOC_NO_PREFIX,
+                    self::KEY_DOC_NO_STRICT_UNIQUE,
+                    self::KEY_REV_NO_AUTO_INCREMENT,
+                    self::KEY_REMIND_UNPRINTED_DAYS,
+                    self::KEY_REMIND_PENDING_APPROVAL_DAYS,
+                    self::KEY_REMIND_OVERDUE_REVIEW_DAYS,
+                ];
+
+                $rows = DB::table('sys_system_settings')
+                    ->whereIn('key', $keys)
+                    ->pluck('value', 'key');
+
+                $bool = static function (string $key, bool $fallback) use ($rows): bool {
+                    if (! isset($rows[$key])) {
+                        return $fallback;
+                    }
+                    $v = strtolower(trim((string) $rows[$key]));
+
+                    return in_array($v, ['1', 'true', 'yes', 'on'], true);
+                };
+
+                $int = static function (string $key, int $fallback, int $min, int $max) use ($rows): int {
+                    if (! isset($rows[$key]) || ! is_numeric($rows[$key])) {
+                        return $fallback;
+                    }
+
+                    return max($min, min($max, (int) $rows[$key]));
+                };
+
+                $msg = trim((string) ($rows[self::KEY_INTAKE_FREEZE_MESSAGE] ?? ''));
+                $prefix = trim((string) ($rows[self::KEY_DOC_NO_PREFIX] ?? $defaults['doc_no_prefix']));
+                $prefix = preg_replace('/[^A-Za-z0-9\-_\/]/', '', $prefix) ?? $defaults['doc_no_prefix'];
+                $prefix = substr($prefix, 0, 32);
+
+                return [
+                    'intake_freeze_enabled' => $bool(self::KEY_INTAKE_FREEZE_ENABLED, $defaults['intake_freeze_enabled']),
+                    'intake_freeze_message' => $msg !== '' ? mb_substr($msg, 0, 300) : $defaults['intake_freeze_message'],
+                    'non_origin_dcn_allowed' => $bool(self::KEY_NON_ORIGIN_DCN_ALLOWED, $defaults['non_origin_dcn_allowed']),
+                    'non_origin_approval_required' => $bool(self::KEY_NON_ORIGIN_APPROVAL_REQUIRED, $defaults['non_origin_approval_required']),
+                    'draft_expiry_days' => $int(self::KEY_DRAFT_EXPIRY_DAYS, $defaults['draft_expiry_days'], 0, 365),
+                    'recycle_retention_days' => $int(self::KEY_RECYCLE_RETENTION_DAYS, $defaults['recycle_retention_days'], 0, 365),
+                    'pdf_max_mb' => $int(self::KEY_PDF_MAX_MB, $defaults['pdf_max_mb'], 1, 100),
+                    'ocr_enabled' => $bool(self::KEY_OCR_ENABLED, $defaults['ocr_enabled']),
+                    'pdf_compare_enabled' => $bool(self::KEY_PDF_COMPARE_ENABLED, $defaults['pdf_compare_enabled']),
+                    'doc_no_prefix' => $prefix !== '' ? $prefix : $defaults['doc_no_prefix'],
+                    'doc_no_strict_unique' => $bool(self::KEY_DOC_NO_STRICT_UNIQUE, $defaults['doc_no_strict_unique']),
+                    'rev_no_auto_increment' => $bool(self::KEY_REV_NO_AUTO_INCREMENT, $defaults['rev_no_auto_increment']),
+                    'remind_unprinted_days' => $int(self::KEY_REMIND_UNPRINTED_DAYS, $defaults['remind_unprinted_days'], 1, 60),
+                    'remind_pending_approval_days' => $int(self::KEY_REMIND_PENDING_APPROVAL_DAYS, $defaults['remind_pending_approval_days'], 1, 60),
+                    'remind_overdue_review_days' => $int(self::KEY_REMIND_OVERDUE_REVIEW_DAYS, $defaults['remind_overdue_review_days'], 1, 90),
+                ];
+            });
+        } catch (\Throwable) {
+            return $defaults;
+        }
+    }
+
+    public static function clearCache(): void
+    {
+        try {
+            Cache::forget(self::CACHE_KEY);
+        } catch (\Throwable) {
+            // Non-fatal.
+        }
+    }
+
+    public static function isIntakeFrozen(): bool
+    {
+        return (bool) self::config()['intake_freeze_enabled'];
+    }
+
+    public static function intakeFreezeMessage(): string
+    {
+        return (string) self::config()['intake_freeze_message'];
+    }
+
+    public static function isNonOriginDcnAllowed(): bool
+    {
+        return (bool) self::config()['non_origin_dcn_allowed'];
+    }
+
+    public static function isNonOriginApprovalRequired(): bool
+    {
+        return (bool) self::config()['non_origin_approval_required'];
+    }
+
+    public static function pdfMaxKb(): int
+    {
+        return ((int) self::config()['pdf_max_mb']) * 1024;
+    }
+
+    public static function isOcrEnabled(): bool
+    {
+        return (bool) self::config()['ocr_enabled'];
+    }
+
+    public static function isPdfCompareEnabled(): bool
+    {
+        return (bool) self::config()['pdf_compare_enabled'];
+    }
+
+    /**
+     * Save a validated subset of governance keys into sys_system_settings.
+     *
+     * @param  array<string, string|int|bool>  $pairs
+     */
+    public static function savePairs(array $pairs, ?int $updatedBy = null): void
+    {
+        if (! Schema::hasTable('sys_system_settings')) {
+            return;
+        }
+
+        $now = now();
+        $hasUpdatedBy = Schema::hasColumn('sys_system_settings', 'updated_by');
+
+        foreach ($pairs as $key => $val) {
+            $strVal = is_bool($val) ? ($val ? 'true' : 'false') : (string) $val;
+            $payload = [
+                'value' => $strVal,
+                'updated_at' => $now,
+            ];
+            if ($hasUpdatedBy) {
+                $payload['updated_by'] = $updatedBy;
+            }
+            DB::table('sys_system_settings')->updateOrInsert(
+                ['key' => $key],
+                $payload
+            );
+        }
+
+        self::clearCache();
+    }
+
+    /**
+     * Runtime auto-ensure for new granular DCS clearance columns on sys_condition_details.
+     * Safe to call repeatedly; memoized per request.
+     */
+    public static function ensureGranularClearanceColumns(): void
+    {
+        if (! empty(self::$ensured['clearances'])) {
+            return;
+        }
+        self::$ensured['clearances'] = true;
+
+        try {
+            $table = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+            if (! Schema::hasTable($table)) {
+                return;
+            }
+            foreach (['dcs_can_approve_non_origin', 'dcs_can_edit_documents', 'dcs_can_delete_documents'] as $col) {
+                if (! Schema::hasColumn($table, $col)) {
+                    Schema::table($table, function ($blueprint) use ($col) {
+                        $blueprint->boolean($col)->nullable();
+                    });
+                }
+            }
+        } catch (\Throwable) {
+            // Non-fatal if DB user lacks DDL privileges; callers fall back gracefully.
+        }
+    }
+
+    /**
+     * Hardened, deduplicated, cache-locked runner for the 3 DCS Reminder / Escalation thresholds:
+     *  1. Unprinted "Ready to print" DRF/DCN reminders to submitting offices
+     *  2. Stale pending Non-Originating DCN approval escalations to RFIU
+     *  3. Overdue Document Review escalations to RFIU
+     *
+     * Runs automatically at most once every 6 hours during working hours (or immediately when $force = true).
+     * Each individual item is deduplicated for 24 hours so users are never spammed.
+     *
+     * @return array{ran: bool, unprinted_sent: int, approval_sent: int, review_sent: int}
+     */
+    public static function runReminderEscalationsIfDue(bool $force = false): array
+    {
+        $result = ['ran' => false, 'unprinted_sent' => 0, 'approval_sent' => 0, 'review_sent' => 0];
+
+        if (! $force && DcsWorkingHoursService::isRestrictedNow()) {
+            return $result;
+        }
+
+        try {
+            if (! $force && ! Cache::add('dcs_gov_escalations_lock:v1', 1, 21600)) {
+                return $result;
+            }
+            $result['ran'] = true;
+
+            $cfg = self::config();
+            $unprintedDays = max(1, (int) $cfg['remind_unprinted_days']);
+            $approvalDays = max(1, (int) $cfg['remind_pending_approval_days']);
+            $reviewDays = max(1, (int) $cfg['remind_overdue_review_days']);
+            $rfiuOffice = \App\Helpers\RegisterQueryHelper::rfioNotificationOfficeCode();
+
+            // 1. Unprinted "Ready to print" DRF/DCN reminders
+            $unprintedCutoff = now()->subDays($unprintedDays);
+            foreach (['drf' => 'dcs_office_intake_drf', 'dcn' => 'dcs_office_intake_dcn'] as $kind => $tbl) {
+                if (! Schema::hasTable($tbl) || ! Schema::hasColumn($tbl, 'rfio_print_notified_at') || ! Schema::hasColumn($tbl, 'office_printed_at')) {
+                    continue;
+                }
+                $q = DB::table($tbl)
+                    ->whereNotNull('rfio_print_notified_at')
+                    ->whereNull('office_printed_at')
+                    ->where('rfio_print_notified_at', '<=', $unprintedCutoff);
+                if (Schema::hasColumn($tbl, 'rfio_registered_at')) {
+                    $q->whereNull('rfio_registered_at');
+                }
+                if ($kind === 'dcn' && Schema::hasColumn($tbl, 'non_origin_approval_status')) {
+                    $q->where(function ($sub) {
+                        $sub->whereNull('non_origin_approval_status')
+                            ->orWhere('non_origin_approval_status', '!=', 'rejected');
+                    });
+                }
+                $titleCol = $kind === 'dcn' && Schema::hasColumn($tbl, 'document_title') ? 'document_title' : 'doc_title';
+                $rows = $q->limit(40)->get(['id', $titleCol . ' as title']);
+                foreach ($rows as $r) {
+                    $dedupKey = 'dcs_esc_unprinted:' . $kind . ':' . $r->id;
+                    if (! Cache::add($dedupKey, 1, 86400)) {
+                        continue;
+                    }
+                    $label = trim((string) ($r->title ?? '')) ?: (strtoupper($kind) . ' #' . $r->id);
+                    $url = $kind === 'dcn'
+                        ? route('dcs.office.dcn.show', ['id' => (int) $r->id], false)
+                        : route('dcs.office.drf.show', ['id' => (int) $r->id], false);
+                    $codes = \App\Helpers\OfficeIntakeHelper::intakeOfficeCodesForEscalation($kind, (int) $r->id);
+                    foreach ($codes as $code) {
+                        if (DcsNotificationService::createNotification(
+                            $code,
+                            'Reminder: Your ' . strtoupper($kind) . ' "' . $label . '" has been Ready to Print for over ' . $unprintedDays . ' day(s). Please print, sign, and submit the hard copy to RFIU.',
+                            $url
+                        )) {
+                            $result['unprinted_sent']++;
+                        }
+                    }
+                }
+            }
+
+            // 2. Stale Pending Non-Originating DCN Approval escalations to RFIU
+            if (
+                $rfiuOffice !== ''
+                && Schema::hasTable('dcs_office_intake_dcn')
+                && Schema::hasColumn('dcs_office_intake_dcn', 'non_origin_approval_status')
+            ) {
+                $approvalCutoff = now()->subDays($approvalDays);
+                $staleDcns = DB::table('dcs_office_intake_dcn')
+                    ->whereRaw("LOWER(TRIM(COALESCE(non_origin_approval_status, ''))) = 'pending'")
+                    ->where('created_at', '<=', $approvalCutoff)
+                    ->limit(30)
+                    ->get(['id', 'document_title', 'document_no']);
+
+                foreach ($staleDcns as $d) {
+                    $dedupKey = 'dcs_esc_nonorig:' . $d->id;
+                    if (! Cache::add($dedupKey, 1, 86400)) {
+                        continue;
+                    }
+                    $label = trim((string) ($d->document_no ?? '')) ?: trim((string) ($d->document_title ?? '')) ?: ('DCN #' . $d->id);
+                    $url = route('dcs.requests.show', ['type' => 'dcn', 'id' => (int) $d->id], false);
+                    if (DcsNotificationService::createNotification(
+                        $rfiuOffice,
+                        'Escalation: Non-originating DCN "' . $label . '" has been waiting for RFIU approval for over ' . $approvalDays . ' day(s).',
+                        $url
+                    )) {
+                        $result['approval_sent']++;
+                    }
+                }
+            }
+
+            // 3. Overdue Document Review escalations to RFIU
+            if ($rfiuOffice !== '' && Schema::hasTable('dcs_document_reviews')) {
+                $overdueCount = self::countOverdueReviews($reviewDays);
+                if ($overdueCount > 0 && Cache::add('dcs_esc_overdue_reviews:' . now('Asia/Manila')->toDateString(), 1, 86400)) {
+                    if (DcsNotificationService::createNotification(
+                        $rfiuOffice,
+                        'Escalation: ' . $overdueCount . ' controlled document review(s) are overdue by more than ' . $reviewDays . ' day(s).',
+                        route('dcs.review.index', absolute: false)
+                    )) {
+                        $result['review_sent']++;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Non-fatal: never interrupt page render.
+        }
+
+        return $result;
+    }
+
+    /**
+     * Safely count overdue DCS document reviews past $overdueDays.
+     */
+    public static function countOverdueReviews(?int $overdueDays = null): int
+    {
+        try {
+            if (! Schema::hasTable('dcs_document_reviews')) {
+                return 0;
+            }
+            $days = max(1, (int) ($overdueDays ?? self::config()['remind_overdue_review_days']));
+            $cutoff = now('Asia/Manila')->subDays($days)->toDateString();
+
+            $q = DB::table('dcs_document_reviews');
+            if (Schema::hasColumn('dcs_document_reviews', 'status')) {
+                $q->whereRaw("LOWER(TRIM(COALESCE(status, ''))) IN ('pending', 'overdue', 'for_review', 'in_progress')");
+            }
+            if (Schema::hasColumn('dcs_document_reviews', 'due_date')) {
+                $q->whereNotNull('due_date')->whereDate('due_date', '<=', $cutoff);
+            } elseif (Schema::hasColumn('dcs_document_reviews', 'next_review_date')) {
+                $q->whereNotNull('next_review_date')->whereDate('next_review_date', '<=', $cutoff);
+            } elseif (Schema::hasColumn('dcs_document_reviews', 'created_at')) {
+                $q->where('created_at', '<=', now()->subDays($days));
+            } else {
+                return 0;
+            }
+
+            return (int) $q->count();
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * Runtime auto-ensure for is_locked on dcs_distribution_office_groups.
+     */
+    public static function ensureDistributionGroupLockColumn(): void
+    {
+        if (! empty(self::$ensured['dist_lock'])) {
+            return;
+        }
+        self::$ensured['dist_lock'] = true;
+
+        try {
+            if (! Schema::hasTable('dcs_distribution_office_groups')) {
+                return;
+            }
+            if (! Schema::hasColumn('dcs_distribution_office_groups', 'is_locked')) {
+                Schema::table('dcs_distribution_office_groups', function ($blueprint) {
+                    $blueprint->boolean('is_locked')->default(false);
+                });
+            }
+        } catch (\Throwable) {
+            // Non-fatal.
+        }
+    }
+}

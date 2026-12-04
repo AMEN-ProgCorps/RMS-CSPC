@@ -31,6 +31,10 @@ new class extends Component {
     public function markDistributedBatch(int $requestId, array $officeIds, ?string $date = null): void
     {
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         $dateToUse = trim((string) ($date ?: $this->actionDate));
         $res = DistributionRetrievalMonitorHelper::markOfficesDistributed(
             $requestId,
@@ -50,6 +54,10 @@ new class extends Component {
     public function markRetrievedBatch(int $leadRequestId, array $oldRequestIds, array $officeIds, ?string $date = null): void
     {
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         $dateToUse = trim((string) ($date ?: $this->actionDate));
         $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
             $leadRequestId,

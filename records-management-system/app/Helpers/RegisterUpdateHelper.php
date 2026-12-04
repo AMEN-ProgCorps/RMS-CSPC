@@ -75,6 +75,13 @@ class RegisterUpdateHelper
 
         RegisterPersistHelper::blankStringsToNull($request);
         $saveAsDraft = $request->boolean('save_as_draft');
+        if (! $saveAsDraft && \App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $msg = \App\Services\DcsWorkingHoursService::restrictionMessage();
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['ok' => false, 'message' => $msg], 423);
+            }
+            return back()->withInput()->with('error', $msg);
+        }
 
         if ($redirect = RegisterPersistHelper::rejectInactiveOfficeIds($request)) {
             return $redirect;

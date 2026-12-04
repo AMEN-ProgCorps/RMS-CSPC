@@ -15,8 +15,8 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
 <script>
 (function () {
     var timer = null;
-    var activeMs = 1500;
-    var hiddenMs = 15000;
+    var activeMs = 10000 + Math.floor(Math.random() * 2000);
+    var hiddenMs = 30000;
 
     function printControl() {
         return document.getElementById('ofiPrintControl');

@@ -165,10 +165,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
-        @if(collect($rows->items())->contains(fn ($row) => !empty($row['appraisal_url']) || !empty($row['awaiting_appraisal'])))
-            <div class="ofi-alert">Received documents stay on Incoming until Appraisal is finished for your office.</div>
-        @endif
-
         @unless(auth()->user()?->enableTopTabs() ?? true)
         <nav class="ofi-doc-nav" aria-label="Document types">
             <button

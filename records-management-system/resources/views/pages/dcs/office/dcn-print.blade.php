@@ -701,7 +701,7 @@ DCS file: CSPC-F-DCC-01 print. Originator stays on the single signature line, co
     $printReadyUrl = $printReadyId > 0
         ? route('dcs.api.office-intake.print-ready', ['type' => 'dcn', 'ids' => $printReadyId], false)
         : '';
-    $markPrintedUrl = ($printReadyId > 0 && $allowPrint && ! $viewerMode)
+    $markPrintedUrl = ($printReadyId > 0 && ! $viewerMode)
         ? route('dcs.api.office-intake.printed', ['type' => 'dcn', 'id' => $printReadyId], false)
         : '';
 @endphp
@@ -772,6 +772,9 @@ window.print = function () {};
         <span style="font-size:12px;font-weight:600;color:#64748b;align-self:center;">{{ $printLockMessage }}</span>
         <button type="button" class="btn-close" onclick="window.close()">Close</button>
     @else
+        <p style="margin:0;margin-right:auto;font-size:12px;line-height:1.4;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;">
+            <strong>Print setup:</strong> Paper <strong>Short bond / Letter (8.5 × 11 in)</strong> · Orientation <strong>Portrait</strong> · <strong>Margins → None</strong> · Scale <strong>100%</strong> · <strong>Headers &amp; footers → Off</strong>.
+        </p>
         @if($isReviewer)
             <a href="{{ route('dcs.requests.index', absolute: false) }}" class="btn-close" style="text-decoration:none;display:inline-flex;align-items:center;">Back to Request</a>
         @endif
@@ -791,11 +794,6 @@ function ofiMarkPrinted() {
     var tokenEl = document.querySelector('meta[name="csrf-token"]');
     var token = tokenEl ? tokenEl.getAttribute('content') : '';
     try {
-        if (navigator.sendBeacon && token) {
-            var body = new FormData();
-            body.append('_token', token);
-            if (navigator.sendBeacon(url, body)) return;
-        }
         fetch(url, {
             method: 'POST',
             headers: {
@@ -805,11 +803,18 @@ function ofiMarkPrinted() {
             },
             credentials: 'same-origin',
             keepalive: true
-        }).catch(function () { ofiPrintedMarked = false; });
+        }).then(function (res) {
+            if (!res.ok) ofiPrintedMarked = false;
+        }).catch(function () {
+            ofiPrintedMarked = false;
+        });
     } catch (e) {
         ofiPrintedMarked = false;
     }
 }
+window.addEventListener('beforeprint', function () {
+    ofiMarkPrinted();
+});
 /**
  * Ofis print clean.
  */

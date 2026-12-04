@@ -282,6 +282,8 @@
     </div>
     <div class="functions-container">
         <div class="function-button {{ request()->routeIs('admin.dcs.form-templates') ? 'force-active' : '' }}" onclick="proccedto('{{ $defaultDcsRoute }}')">Form Templates</div>
+        <div class="function-button {{ request()->routeIs('admin.dcs.audit-history') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.audit-history') }}')">Audit &amp; Edit History</div>
+        <div class="function-button {{ request()->routeIs('admin.dcs.compliance-health') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.compliance-health') }}')">ISO &amp; Storage Health</div>
     </div>
 </div>
 @endif

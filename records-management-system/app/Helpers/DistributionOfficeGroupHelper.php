@@ -129,7 +129,15 @@ class DistributionOfficeGroupHelper
             return ['ok' => false, 'message' => 'Add at least one office before saving a group.'];
         }
 
-        $existingId = (int) (DB::table('dcs_distribution_office_groups')->where('name', $name)->value('id') ?? 0);
+        \App\Services\DcsGovernanceService::ensureDistributionGroupLockColumn();
+        $existingRow = DB::table('dcs_distribution_office_groups')->where('name', $name)->first();
+        $existingId = (int) ($existingRow->id ?? 0);
+        if ($existingId > 0 && ! empty($existingRow->is_locked)) {
+            return [
+                'ok' => false,
+                'message' => 'This official preset group is locked by Admin Console and cannot be overwritten here.',
+            ];
+        }
         $overwrite = (bool) $request->boolean('overwrite');
 
         if ($existingId > 0 && ! $overwrite) {
@@ -182,6 +190,15 @@ class DistributionOfficeGroupHelper
     {
         if (! self::tablesReady()) {
             return ['ok' => false, 'message' => 'Office groups are not available yet.'];
+        }
+
+        \App\Services\DcsGovernanceService::ensureDistributionGroupLockColumn();
+        $existing = DB::table('dcs_distribution_office_groups')->where('id', $id)->first();
+        if (! $existing) {
+            return ['ok' => false, 'message' => 'Group not found.'];
+        }
+        if (! empty($existing->is_locked)) {
+            return ['ok' => false, 'message' => 'This official preset group is locked by Admin Console and cannot be deleted here.'];
         }
 
         $deleted = DB::table('dcs_distribution_office_groups')->where('id', $id)->delete();

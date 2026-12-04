@@ -162,6 +162,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function selectDocument(string $docNo): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         $docNo = trim($docNo);
         if ($docNo === '' || strcasecmp($docNo, 'N/A') === 0) {
             $this->selectedDocNo = '';

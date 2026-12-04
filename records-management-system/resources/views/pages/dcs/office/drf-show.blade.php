@@ -177,6 +177,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endif
 
+        @php
+            $queuedUntil = ! empty($drf->visible_to_rfiu_at)
+                ? \Carbon\Carbon::parse($drf->visible_to_rfiu_at)->timezone('Asia/Manila')
+                : null;
+            $isQueuedForWorkingHours = \App\Services\DcsWorkingHoursService::isRestrictedNow()
+                && $queuedUntil
+                && $queuedUntil->isFuture()
+                && ! ($isRegistered ?? false);
+        @endphp
+        @if($isQueuedForWorkingHours)
+            <div class="ofi-alert" role="status" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;">
+                <i class="fa-solid fa-clock" aria-hidden="true" style="color:#0d2a7a;"></i>
+                <div class="ofi-alert-body">
+                    <strong>Submitted outside DCS working hours</strong>
+                    <span>Your DRF has been safely recorded. RFIU will be notified and begin processing on <strong>{{ $queuedUntil->format('l, M d, Y \a\t g:i A') }}</strong>.</span>
+                </div>
+            </div>
+        @endif
+
         @unless($canPrint ?? false)
             <div class="ofi-alert ofi-print-hint-alert" id="ofiPrintHint" role="status">
                 <i class="fa-solid fa-print" aria-hidden="true"></i>

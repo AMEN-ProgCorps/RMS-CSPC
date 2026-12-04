@@ -67,14 +67,14 @@ new class extends Component {
 
 {{-- Always keep a single root tag; Livewire cannot root on Blade @if markers. --}}
 <div
-    wire:poll.5s.keep-alive="tick"
+    wire:poll.20s="tick"
     class="dcs-incoming-live"
     hidden
     aria-hidden="true"
     x-data
     x-init="
-        const forceTick = () => { try { $wire.tick(true); } catch (e) {} };
-        window.addEventListener('pageshow', (e) => { if (e.persisted) forceTick(); });
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) forceTick(); });
+        const syncTick = () => { try { $wire.tick(false); } catch (e) {} };
+        window.addEventListener('pageshow', (e) => { if (e.persisted) syncTick(); });
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTick(); });
     "
 ></div>

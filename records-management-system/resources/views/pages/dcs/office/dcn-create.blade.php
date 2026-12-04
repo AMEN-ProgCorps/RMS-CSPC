@@ -32,8 +32,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $office = OfficeIntakeHelper::currentUserOfficeForDcn();
 
-        $prevSignatories = OfficeIntakeHelper::previousDcnSignatories();
-        $prevSignatories['source'] = 'previous';
+        $prevSignatories = ['reviewers' => [], 'approvals' => []];
 
         return [
             'userOfficeId' => $office['id'],
@@ -51,7 +50,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <a href="{{ route('dcs.office.dcn.index', absolute: false) }}" class="reg-btn reg-btn-cancel">
                 <i class="fa-solid fa-arrow-left"></i> Back to list
             </a>
-            <p class="ofi-toolbar-hint">Fill in the Document Change Notice ({{ \App\Helpers\DcsPrintTemplateHelper::get('office_dcn')->form_code ?? 'CSPC-F-DCC-01' }}) and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.</p>
+            <p class="ofi-toolbar-hint">Select the document to revise, fill out the Document Change Notice ({{ \App\Helpers\DcsPrintTemplateHelper::get('office_dcn')->form_code ?? 'CSPC-F-DCC-01' }}), and save to submit to RFIU. Print unlocks once RFIU reviews and notifies you.</p>
         </div>
 
         @if($errors->any())

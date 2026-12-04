@@ -187,6 +187,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         'print_ready' => 'Ready to print',
         'printed' => 'Printed',
         'submitted' => 'Awaiting RFIU',
+        'awaiting_approval' => 'Awaiting approval',
+        'rejected' => 'Rejected',
     ];
 @endphp
 <div
@@ -222,9 +224,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                 </div>
                 <div class="ofi-dash-hero-actions">
-                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary"><i class="fa-solid fa-plus"></i> New DRF</a>
-                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn primary"><i class="fa-solid fa-rotate"></i> Recurring DRF</a>
-                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary"><i class="fa-solid fa-plus"></i> New DCN</a>
+                    @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
+                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif><i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DRF</a>
+                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif><i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-rotate' }}"></i> Recurring DRF</a>
+                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif><i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN</a>
                 </div>
             </div>
         </div>
@@ -344,6 +347,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         $drfRegistered = (int) $drfPipe['registered'];
                         $dcnInProgress = (int) $dcnPipe['submitted'] + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
                         $dcnRegistered = (int) $dcnPipe['registered'];
+                        $dcnRejected = (int) ($dcnPipe['rejected'] ?? 0);
                     @endphp
                     <section class="ofi-dash-panel ofi-dash-activity">
                 <div class="ofi-dash-panel-head">
@@ -399,6 +403,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-dash-activity-pills">
                             <span class="ofi-dash-activity-pill is-progress"><strong>{{ $dcnInProgress }}</strong> in progress</span>
                             <span class="ofi-dash-activity-pill is-done"><strong>{{ $dcnRegistered }}</strong> registered</span>
+                            @if($dcnRejected > 0)
+                                <span class="ofi-dash-activity-pill is-rejected"><strong>{{ $dcnRejected }}</strong> rejected</span>
+                            @endif
                         </div>
                     </div>
                             <a href="{{ route('dcs.office.dcn.index', absolute: false) }}" class="ofi-dash-link">See all <i class="fa-solid fa-arrow-right"></i></a>

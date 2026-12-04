@@ -4,8 +4,11 @@ use App\Services\ManualService;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
+use Livewire\WithFileUploads;
 
 new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class extends Component {
+    use WithFileUploads;
+
     public string $search = '';
     public string $subsystemFilter = '';
     public string $typeFilter = '';
@@ -27,6 +30,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
     public string $newFileSubsystem = 'dts';
     public string $newFileTitle = '';
     public string $newFilePurpose = '';
+
+    // Upload PDF Modal state
+    public bool $showUploadPdfModal = false;
+    public $pdfUpload = null;
+    public string $pdfFileName = '';
+    public string $pdfSubsystem = 'dts';
 
     // Messages
     public ?string $successMessage = null;
@@ -320,6 +329,82 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
             }
         } else {
             $this->errorMessage = "Could not create manual file on disk.";
+        }
+    }
+
+    public function openUploadPdfModal(): void
+    {
+        $this->clearMessages();
+        $this->pdfUpload = null;
+        $this->resetValidation('pdfUpload');
+
+        if ($this->selectedTargetKey) {
+            $targets = ManualService::getAllSystemTargets();
+            $target = collect($targets)->firstWhere('key', $this->selectedTargetKey);
+            $sub = strtolower($target['subsystem'] ?? 'common');
+            $this->pdfSubsystem = in_array($sub, ['dts', 'rdp', 'dcs', 'admin', 'modal', 'common'], true) ? $sub : 'common';
+            $this->pdfFileName = strtolower(str_replace('.', '-', $this->selectedTargetKey)) . '.pdf';
+        } else {
+            $this->pdfSubsystem = 'common';
+            $this->pdfFileName = '';
+        }
+
+        $this->showUploadPdfModal = true;
+    }
+
+    public function closeUploadPdfModal(): void
+    {
+        $this->showUploadPdfModal = false;
+        $this->pdfUpload = null;
+        $this->resetValidation('pdfUpload');
+    }
+
+    public function submitUploadPdf(): void
+    {
+        $this->clearMessages();
+        $this->validate([
+            'pdfUpload' => 'required|file|mimes:pdf|max:20480',
+            'pdfSubsystem' => 'required|string|in:dts,rdp,dcs,admin,modal,common',
+            'pdfFileName' => 'nullable|string|max:120',
+        ], [
+            'pdfUpload.required' => 'Please choose a PDF file to upload.',
+            'pdfUpload.mimes' => 'Only PDF (.pdf) files are allowed.',
+            'pdfUpload.max' => 'PDF file must be 20 MB or smaller.',
+        ]);
+
+        try {
+            $binary = file_get_contents($this->pdfUpload->getRealPath());
+            if ($binary === false || $binary === '') {
+                $this->errorMessage = 'Could not read the uploaded PDF file.';
+                return;
+            }
+
+            $fileName = trim($this->pdfFileName);
+            if ($fileName === '') {
+                $fileName = $this->pdfUpload->getClientOriginalName();
+            }
+
+            $createdRel = ManualService::savePdfManual($this->pdfSubsystem, $fileName, $binary);
+            if (! $createdRel) {
+                $this->errorMessage = 'Failed to save PDF manual to storage.';
+                return;
+            }
+
+            if ($this->selectedTargetKey) {
+                ManualService::assignManual($this->selectedTargetKey, $createdRel);
+            }
+            ManualService::syncDatabaseCatalog();
+
+            $this->showUploadPdfModal = false;
+            $this->pdfUpload = null;
+            $this->viewMode = 'preview';
+            $this->successMessage = "Uploaded PDF manual '{$createdRel}'" . ($this->selectedTargetKey ? " and assigned to {$this->selectedTargetKey}." : '.');
+
+            if ($this->selectedTargetKey) {
+                $this->selectTarget($this->selectedTargetKey, loadFile: true);
+            }
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed uploading PDF manual: ' . $e->getMessage();
         }
     }
 
@@ -1541,9 +1626,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                             <code style="font-size: 0.72rem; color: #64748b;">{{ $target['key'] }}</code>
 
                             @if($target['has_manual'])
+                                @php $isPdfTarget = str_ends_with(strtolower((string) ($target['assigned_file'] ?? '')), '.pdf'); @endphp
                                 <span class="pmo-status-tag assigned" title="Assigned: {{ $target['assigned_file'] }}">
-                                    <i class="fa-solid fa-check-circle"></i>
-                                    {{ $target['step_count'] }} Steps
+                                    @if($isPdfTarget)
+                                        <i class="fa-solid fa-file-pdf" style="color: #dc2626;"></i>
+                                        PDF
+                                    @else
+                                        <i class="fa-solid fa-check-circle"></i>
+                                        {{ $target['step_count'] }} Steps
+                                    @endif
                                     @if($target['is_custom_mapped'])
                                         <i class="fa-solid fa-link" style="font-size: 0.65rem;" title="Custom Mapped"></i>
                                     @endif
@@ -1607,7 +1698,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                             <option value="">-- No File (Unassigned) --</option>
                             @foreach($allFiles as $file)
                                 <option value="{{ $file['relative_path'] }}">
-                                    [{{ $file['subsystem'] }}] {{ $file['relative_path'] }} ({{ $file['line_count'] }} steps)
+                                    [{{ $file['subsystem'] }}] {{ $file['relative_path'] }} ({{ ($file['format'] ?? 'md') === 'pdf' ? round(($file['size'] ?? 0) / 1024, 1) . ' KB PDF' : $file['line_count'] . ' steps' }})
                                 </option>
                             @endforeach
                         </select>
@@ -1619,15 +1710,25 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                         >
                             <i class="fa-solid fa-link"></i> Link
                         </button>
+                        <button
+                            type="button"
+                            class="pmo-btn"
+                            style="background: #dc2626; color: #ffffff; white-space: nowrap;"
+                            wire:click="openUploadPdfModal"
+                            title="Upload a PDF manual for this page"
+                        >
+                            <i class="fa-solid fa-file-pdf"></i> Upload PDF
+                        </button>
                         @if($activeTarget['has_manual'] && !$isManualLoaded)
+                            @php $assignedIsPdf = str_ends_with(strtolower((string) ($assignedRelativePath ?? '')), '.pdf'); @endphp
                             <button
                                 type="button"
                                 class="pmo-btn"
                                 style="background: #0284c7; color: #ffffff; white-space: nowrap;"
                                 wire:click="loadTargetManual"
-                                title="Load and read this specific MD file"
+                                title="Load and preview this assigned manual file"
                             >
-                                <i class="fa-solid fa-file-arrow-down"></i> Load MD File
+                                <i class="fa-solid fa-file-arrow-down"></i> {{ $assignedIsPdf ? 'Load PDF' : 'Load MD File' }}
                             </button>
                         @endif
                     </div>
@@ -1670,6 +1771,38 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                     @if($viewMode === 'preview')
                         <!-- Live Guide Preview -->
                         @if($currentParsedManual)
+                            @if(($currentParsedManual['format'] ?? 'md') === 'pdf')
+                                <div class="pmo-preview-wrap" style="height: 100%; display: flex; flex-direction: column; gap: 12px;">
+                                    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; flex-wrap: wrap; gap: 10px;">
+                                        <div>
+                                            <h3 style="margin: 0; font-size: 1.15rem; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                                                <i class="fa-solid fa-file-pdf" style="color: #dc2626;"></i>
+                                                {{ $currentParsedManual['title'] }}
+                                            </h3>
+                                            <span style="font-size: 0.75rem; color: #64748b;">
+                                                PDF Manual: <code>{{ $currentParsedManual['relative_path'] }}</code> &bull; {{ round(($currentParsedManual['file_size'] ?? 0) / 1024, 1) }} KB
+                                            </span>
+                                        </div>
+                                        <div style="display: flex; align-items: center; gap: 8px;">
+                                            <a href="{{ $currentParsedManual['pdf_url'] }}" target="_blank" rel="noopener" class="pmo-btn secondary" style="text-decoration: none;">
+                                                <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in New Tab
+                                            </a>
+                                            <button type="button" class="pmo-btn primary" wire:click="openUploadPdfModal">
+                                                <i class="fa-solid fa-upload"></i> Replace PDF
+                                            </button>
+                                            <button type="button" class="pmo-btn danger" onclick="confirm('Permanently delete this PDF manual file from disk?') || event.stopImmediatePropagation()" wire:click="deleteAssignedFile">
+                                                <i class="fa-solid fa-trash"></i> Delete
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <iframe
+                                        src="{{ $currentParsedManual['pdf_url'] }}#view=FitH"
+                                        title="{{ $currentParsedManual['title'] }}"
+                                        style="width: 100%; flex: 1; min-height: 580px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc;"
+                                    ></iframe>
+                                </div>
+                            @else
                             <div class="pmo-preview-wrap">
                                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
                                     <div>
@@ -1732,18 +1865,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                                     </div>
                                 @endif
                             </div>
+                            @endif
                         @elseif($activeTarget['has_manual'] && !$isManualLoaded)
+                            @php $assignedIsPdf = str_ends_with(strtolower((string) ($assignedRelativePath ?? '')), '.pdf'); @endphp
                             <!-- On-Demand Load Prompt -->
                             <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; text-align: center; color: #64748b; padding: 60px 20px;">
-                                <div style="width: 64px; height: 64px; border-radius: 999px; background: #f0f9ff; color: #0284c7; display: flex; align-items: center; justify-content: center; font-size: 1.75rem; margin-bottom: 14px;">
-                                    <i class="fa-regular fa-file-lines"></i>
+                                <div style="width: 64px; height: 64px; border-radius: 999px; background: {{ $assignedIsPdf ? '#fef2f2; color: #dc2626;' : '#f0f9ff; color: #0284c7;' }} display: flex; align-items: center; justify-content: center; font-size: 1.75rem; margin-bottom: 14px;">
+                                    <i class="fa-regular {{ $assignedIsPdf ? 'fa-file-pdf' : 'fa-file-lines' }}"></i>
                                 </div>
                                 <h3 style="margin: 0 0 6px 0; font-size: 1.15rem; color: #0f172a; font-weight: 700;">Manual File Assigned: <code>{{ $assignedRelativePath }}</code></h3>
                                 <p style="max-width: 460px; font-size: 0.85rem; line-height: 1.5; margin: 0 0 20px 0; color: #64748b;">
-                                    To keep the directory fast and save memory, content is loaded on demand. Click below to load and inspect this markdown file.
+                                    To keep the directory fast and save memory, content is loaded on demand. Click below to load and preview this {{ $assignedIsPdf ? 'PDF' : 'markdown' }} manual.
                                 </p>
-                                <button type="button" class="pmo-btn" style="background: #0284c7; color: #ffffff; padding: 10px 20px; font-size: 0.9rem;" wire:click="loadTargetManual">
-                                    <i class="fa-solid fa-file-arrow-down"></i> Load MD File
+                                <button type="button" class="pmo-btn" style="background: {{ $assignedIsPdf ? '#dc2626' : '#0284c7' }}; color: #ffffff; padding: 10px 20px; font-size: 0.9rem;" wire:click="loadTargetManual">
+                                    <i class="fa-solid fa-file-arrow-down"></i> {{ $assignedIsPdf ? 'Load PDF Preview' : 'Load MD File' }}
                                 </button>
                             </div>
                         @else
@@ -1754,18 +1889,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                                 </div>
                                 <h3 style="margin: 0 0 6px 0; font-size: 1.1rem; color: #0f172a; font-weight: 700;">No Manual Assigned to this Target</h3>
                                 <p style="max-width: 440px; font-size: 0.85rem; line-height: 1.45; margin: 0 0 20px 0;">
-                                    When users visit <code>{{ $activeTarget['key'] }}</code>, the floating Page Guide FAB button will be hidden because no manual markdown file is linked yet.
+                                    When users visit <code>{{ $activeTarget['key'] }}</code>, the Page Guide button will be hidden until a Markdown or PDF manual is linked.
                                 </p>
-                                <div style="display: flex; gap: 10px;">
+                                <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;">
                                     <button type="button" class="pmo-btn primary" wire:click="generateManualFromTemplate">
-                                        <i class="fa-solid fa-wand-magic-sparkles"></i> Generate Template Boilerplate
+                                        <i class="fa-solid fa-wand-magic-sparkles"></i> Generate MD Template
+                                    </button>
+                                    <button type="button" class="pmo-btn" style="background: #dc2626; color: #ffffff;" wire:click="openUploadPdfModal">
+                                        <i class="fa-solid fa-file-pdf"></i> Upload PDF Manual
                                     </button>
                                 </div>
                             </div>
                         @endif
                     @else
                         <!-- Markdown Code Editor -->
-                        @if($assignedRelativePath)
+                        @if($assignedRelativePath && str_ends_with(strtolower($assignedRelativePath), '.pdf'))
+                            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; text-align: center; color: #64748b; padding: 60px 20px;">
+                                <div style="width: 64px; height: 64px; border-radius: 999px; background: #fef2f2; color: #dc2626; display: flex; align-items: center; justify-content: center; font-size: 1.75rem; margin-bottom: 14px;">
+                                    <i class="fa-solid fa-file-pdf"></i>
+                                </div>
+                                <h3 style="margin: 0 0 6px 0; font-size: 1.1rem; color: #0f172a; font-weight: 700;">PDF Manual Assigned</h3>
+                                <p style="max-width: 440px; font-size: 0.85rem; line-height: 1.45; margin: 0 0 18px 0;">
+                                    <code>{{ $assignedRelativePath }}</code> is a PDF file and cannot be edited as Markdown. Switch to Rendered Preview to view it or upload a replacement PDF.
+                                </p>
+                                <div style="display: flex; gap: 10px;">
+                                    <button type="button" class="pmo-btn primary" wire:click="setViewMode('preview')">
+                                        <i class="fa-solid fa-eye"></i> View PDF Preview
+                                    </button>
+                                    <button type="button" class="pmo-btn" style="background: #dc2626; color: #ffffff;" wire:click="openUploadPdfModal">
+                                        <i class="fa-solid fa-upload"></i> Replace PDF
+                                    </button>
+                                </div>
+                            </div>
+                        @elseif($assignedRelativePath)
                             <div class="pmo-editor-wrap">
                                 <!-- Formatting Toolbar -->
                                 <div class="pmo-editor-toolbar">
@@ -1884,6 +2040,63 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                     <div class="pmo-modal-footer">
                         <button type="button" class="pmo-btn secondary" wire:click="closeCreateModal">Cancel</button>
                         <button type="submit" class="pmo-btn primary">Create & Assign File</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    <!-- Upload PDF Manual Modal -->
+    @if($showUploadPdfModal)
+        <div class="pmo-modal-overlay" wire:click.self="closeUploadPdfModal">
+            <div class="pmo-modal-card">
+                <div class="pmo-modal-header">
+                    <span style="font-weight: 700; font-size: 1rem;"><i class="fa-solid fa-file-pdf" style="color: #f87171; margin-right: 6px;"></i> Upload PDF Manual</span>
+                    <button type="button" wire:click="closeUploadPdfModal" style="background: transparent; border: none; color: #94a3b8; font-size: 1.25rem; cursor: pointer;">&times;</button>
+                </div>
+
+                <form wire:submit.prevent="submitUploadPdf">
+                    <div class="pmo-modal-body">
+                        <div class="pmo-field">
+                            <label>Subsystem Folder</label>
+                            <select wire:model="pdfSubsystem" required>
+                                <option value="dts">DTS (storage/app/manuals/dts/)</option>
+                                <option value="rdp">RDP (storage/app/manuals/rdp/)</option>
+                                <option value="dcs">DCS (storage/app/manuals/dcs/)</option>
+                                <option value="admin">Admin (storage/app/manuals/admin/)</option>
+                                <option value="modal">Modal (storage/app/manuals/modal/)</option>
+                                <option value="common">Common (storage/app/manuals/common/)</option>
+                            </select>
+                        </div>
+
+                        <div class="pmo-field">
+                            <label>PDF File (Max 20 MB)</label>
+                            <input type="file" wire:model="pdfUpload" accept="application/pdf,.pdf" required style="padding: 8px; border: 1.5px dashed #cbd5e1; border-radius: 8px; background: #f8fafc;">
+                            <div wire:loading wire:target="pdfUpload" style="font-size: 0.78rem; color: #0284c7; margin-top: 4px;">
+                                <i class="fa-solid fa-spinner fa-spin"></i> Uploading PDF...
+                            </div>
+                            @error('pdfUpload') <span style="color: #dc2626; font-size: 0.75rem;">{{ $message }}</span> @enderror
+                        </div>
+
+                        <div class="pmo-field">
+                            <label>Saved Filename (Optional)</label>
+                            <input type="text" wire:model="pdfFileName" placeholder="Leave blank to keep original filename">
+                            @error('pdfFileName') <span style="color: #dc2626; font-size: 0.75rem;">{{ $message }}</span> @enderror
+                        </div>
+
+                        @if($selectedTargetKey)
+                            <div style="background: #eff6ff; padding: 10px 12px; border-radius: 8px; font-size: 0.78rem; color: #1e40af;">
+                                <i class="fa-solid fa-info-circle"></i> This PDF will be automatically linked to <strong>{{ $selectedTargetKey }}</strong> once uploaded.
+                            </div>
+                        @endif
+                    </div>
+
+                    <div class="pmo-modal-footer">
+                        <button type="button" class="pmo-btn secondary" wire:click="closeUploadPdfModal">Cancel</button>
+                        <button type="submit" class="pmo-btn" style="background: #dc2626; color: #ffffff;" wire:loading.attr="disabled" wire:target="pdfUpload,submitUploadPdf">
+                            <span wire:loading.remove wire:target="submitUploadPdf"><i class="fa-solid fa-upload"></i> Upload &amp; Link PDF</span>
+                            <span wire:loading wire:target="submitUploadPdf"><i class="fa-solid fa-spinner fa-spin"></i> Saving...</span>
+                        </button>
                     </div>
                 </form>
             </div>

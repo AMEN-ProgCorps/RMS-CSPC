@@ -132,11 +132,12 @@ new class extends Component {
     </div>
     @endif
 
+    @php $isPdfManual = ($manual['format'] ?? 'md') === 'pdf' && !empty($manual['pdf_url']); @endphp
     <!-- Floating Manual Widget Card (Docked in bottom-right) -->
     <div
         x-show="isOpen"
         x-cloak
-        class="rms-manual-widget-card"
+        class="rms-manual-widget-card {{ $isPdfManual ? 'is-pdf' : '' }}"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rms-manual-title"
@@ -146,19 +147,28 @@ new class extends Component {
         @if($manual)
         <!-- Header Bar -->
         <div class="rms-manual-widget-header">
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <div class="rms-manual-indicator"></div>
-                <div style="display: flex; flex-direction: column; gap: 1px;">
-                    <span id="rms-manual-title" style="color: #f8fafc; font-weight: 700; font-size: 13.5px; letter-spacing: 0.2px;">
+            <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                <div class="rms-manual-indicator" style="{{ $isPdfManual ? 'background: #ef4444; box-shadow: 0 0 8px #ef4444;' : '' }}"></div>
+                <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0;">
+                    <span id="rms-manual-title" style="color: #f8fafc; font-weight: 700; font-size: 13.5px; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                         {{ $manual['title'] }}
                     </span>
                     <span style="color: #94a3b8; font-size: 11px;">
-                        Interactive Page Manual &bull; {{ $manual['line_count'] }} steps
+                        @if($isPdfManual)
+                            PDF User Manual &bull; {{ round(($manual['file_size'] ?? 0) / 1024, 1) }} KB
+                        @else
+                            Interactive Page Manual &bull; {{ $manual['line_count'] }} steps
+                        @endif
                     </span>
                 </div>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                @if($isPdfManual)
+                    <a href="{{ $manual['pdf_url'] }}" target="_blank" rel="noopener" title="Open PDF in New Tab" class="rms-manual-hdr-btn" style="text-decoration: none;">
+                        <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 13px;"></i>
+                    </a>
+                @endif
                 <button type="button" @click="$wire.closeModal()" title="Minimize" class="rms-manual-hdr-btn">
                     <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                 </button>
@@ -168,6 +178,16 @@ new class extends Component {
             </div>
         </div>
 
+        @if($isPdfManual)
+            <!-- Embedded PDF Viewer -->
+            <div class="rms-manual-pdf-body">
+                <iframe
+                    src="{{ $manual['pdf_url'] }}#view=FitH"
+                    title="{{ $manual['title'] }}"
+                    class="rms-manual-pdf-frame"
+                ></iframe>
+            </div>
+        @else
         <!-- Search Bar -->
         <div class="rms-manual-search-box">
             <div class="rms-manual-search-inner">
@@ -249,21 +269,52 @@ new class extends Component {
                 </div>
             @endif
         </div>
+        @endif
 
         <!-- Footer -->
         <div class="rms-manual-widget-footer">
-            <span style="font-size: 11.5px; color: #64748b; font-weight: 500;">
-                <i class="fa-regular fa-file-lines" style="margin-right: 4px;"></i> {{ $currentRoute }}.md
+            <span style="font-size: 11.5px; color: #64748b; font-weight: 500; display: inline-flex; align-items: center; gap: 5px;">
+                @if($isPdfManual)
+                    <i class="fa-solid fa-file-pdf" style="color: #dc2626;"></i> {{ basename($manual['relative_path'] ?? ($currentRoute . '.pdf')) }}
+                @else
+                    <i class="fa-regular fa-file-lines"></i> {{ basename($manual['relative_path'] ?? ($currentRoute . '.md')) }}
+                @endif
             </span>
-            <button type="button" class="rms-manual-btn primary" @click="isOpen = false; $wire.closeModal()">
-                Done
-            </button>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                @if($isPdfManual)
+                    <a href="{{ $manual['pdf_url'] }}" target="_blank" rel="noopener" class="rms-manual-btn" style="text-decoration: none; background: #f1f5f9; color: #0f172a; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;">
+                        <i class="fa-solid fa-arrow-up-right-from-square" style="margin-right: 4px;"></i> Expand
+                    </a>
+                @endif
+                <button type="button" class="rms-manual-btn primary" @click="isOpen = false; $wire.closeModal()">
+                    Done
+                </button>
+            </div>
         </div>
         @endif
     </div>
 </div>
 
 <style>
+    .rms-manual-widget-card.is-pdf {
+        width: 580px;
+        height: 680px;
+        max-width: calc(100vw - 32px);
+        max-height: calc(100vh - 100px);
+    }
+    .rms-manual-pdf-body {
+        flex: 1;
+        display: flex;
+        background: #0f172a;
+        overflow: hidden;
+    }
+    .rms-manual-pdf-frame {
+        width: 100%;
+        height: 100%;
+        border: none;
+        display: block;
+        background: #ffffff;
+    }
     /* Default state: Circular FAB positioned horizontally next to Report button */
     .rms-manual-fab {
         position: fixed;

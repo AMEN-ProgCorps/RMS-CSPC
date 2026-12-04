@@ -650,6 +650,20 @@ Route::middleware(['auth'])
     Volt::route('/profile/security-logs', 'pages.profile.security-logs')->name('profile.security-logs');
     Volt::route('/profile/notification-manager', 'pages.profile.notification-manager')->name('profile.notification-manager');
     Volt::route('/profile/patch-notes', 'pages.profile.patch-notes')->name('profile.patch-notes');
+
+    // Inline PDF Page Manuals viewer
+    Route::get('/manuals/pdf/{path}', function (string $path) {
+        $fullPath = \App\Services\ManualService::resolveFullPath($path);
+        if (! $fullPath || strtolower(pathinfo($fullPath, PATHINFO_EXTENSION)) !== 'pdf') {
+            abort(404);
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . basename($fullPath) . '"',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    })->where('path', '.*')->name('manuals.pdf');
     
     // Admin Console (requires is_sadm)
     Route::middleware(['can.access.admin'])->group(function () {

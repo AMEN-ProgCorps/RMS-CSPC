@@ -76,55 +76,98 @@ class ManualService
             return self::$fileIndexCache;
         }
 
-        $baseDir = resource_path('manuals');
+        $roots = [
+            resource_path('manuals'),
+            storage_path('app/manuals'),
+        ];
+
         $index = [
             'by_path' => [],       // relative path -> full path
             'by_name' => [],       // filename -> full path
-            'by_base' => [],       // name without .md -> full path
+            'by_base' => [],       // name without .md/.pdf -> full path
             'by_modal_base' => [], // name without .modal.md -> full path
             'all_files' => [],
         ];
 
-        if (!is_dir($baseDir)) {
-            return self::$fileIndexCache = $index;
-        }
+        $seenRelPaths = [];
 
-        $rdi = new \RecursiveDirectoryIterator($baseDir, \RecursiveDirectoryIterator::SKIP_DOTS);
-        $rii = new \RecursiveIteratorIterator($rdi);
+        foreach ($roots as $baseDir) {
+            if (!is_dir($baseDir)) {
+                continue;
+            }
 
-        foreach ($rii as $file) {
-            if ($file->isFile() && strtolower($file->getExtension()) === 'md') {
-                $filename = strtolower($file->getFilename());
-                if ($filename === 'nav-guides.md') {
-                    continue;
+            $rdi = new \RecursiveDirectoryIterator($baseDir, \RecursiveDirectoryIterator::SKIP_DOTS);
+            $rii = new \RecursiveIteratorIterator($rdi);
+
+            foreach ($rii as $file) {
+                $ext = strtolower($file->getExtension());
+                if ($file->isFile() && in_array($ext, ['md', 'pdf'], true)) {
+                    $filename = strtolower($file->getFilename());
+                    if ($filename === 'nav-guides.md') {
+                        continue;
+                    }
+
+                    $fullPath = $file->getPathname();
+                    $relPath = str_replace([$baseDir . DIRECTORY_SEPARATOR, $baseDir . '/'], '', $fullPath);
+                    $relClean = str_replace('\\', '/', ltrim($relPath, '/\\'));
+                    $relLower = strtolower($relClean);
+
+                    if (isset($seenRelPaths[$relLower])) {
+                        continue;
+                    }
+                    $seenRelPaths[$relLower] = true;
+
+                    $baseName = preg_replace('/\.(md|pdf)$/i', '', $filename);
+                    $modalBase = preg_replace('/\.modal$/i', '', $baseName);
+
+                    $index['by_path'][$relLower] = $fullPath;
+                    $index['by_name'][$filename] = $fullPath;
+                    if (!isset($index['by_base'][$baseName]) || $ext === 'md') {
+                        $index['by_base'][$baseName] = $fullPath;
+                    }
+                    if (!isset($index['by_modal_base'][$modalBase]) || $ext === 'md') {
+                        $index['by_modal_base'][$modalBase] = $fullPath;
+                    }
+
+                    $index['all_files'][] = [
+                        'name' => $file->getFilename(),
+                        'relative_path' => $relClean,
+                        'full_path' => $fullPath,
+                        'format' => $ext,
+                        'size' => $file->getSize(),
+                        'updated_at' => $file->getMTime(),
+                        'base_name' => $baseName,
+                        'modal_base' => $modalBase,
+                    ];
                 }
-
-                $fullPath = $file->getPathname();
-                $relPath = str_replace([$baseDir . DIRECTORY_SEPARATOR, $baseDir . '/'], '', $fullPath);
-                $relClean = str_replace('\\', '/', $relPath);
-                $relLower = strtolower($relClean);
-
-                $baseName = preg_replace('/\.md$/i', '', $filename);
-                $modalBase = preg_replace('/\.modal$/i', '', $baseName);
-
-                $index['by_path'][$relLower] = $fullPath;
-                $index['by_name'][$filename] = $fullPath;
-                $index['by_base'][$baseName] = $fullPath;
-                $index['by_modal_base'][$modalBase] = $fullPath;
-
-                $index['all_files'][] = [
-                    'name' => $file->getFilename(),
-                    'relative_path' => $relClean,
-                    'full_path' => $fullPath,
-                    'size' => $file->getSize(),
-                    'updated_at' => $file->getMTime(),
-                    'base_name' => $baseName,
-                    'modal_base' => $modalBase,
-                ];
             }
         }
 
         return self::$fileIndexCache = $index;
+    }
+
+    /**
+     * Resolve a relative manual path safely to its full disk path (checking storage/app/manuals and resources/manuals).
+     */
+    public static function resolveFullPath(string $relativePath): ?string
+    {
+        $clean = str_replace('\\', '/', ltrim(trim($relativePath), '/\\'));
+        if ($clean === '' || str_contains($clean, '..')) {
+            return null;
+        }
+
+        $candidates = [
+            storage_path('app/manuals') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $clean),
+            resource_path('manuals') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $clean),
+        ];
+
+        foreach ($candidates as $path) {
+            if (is_file($path)) {
+                return $path;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -171,8 +214,8 @@ class ManualService
             $cleanMapped = strtolower(ltrim(str_replace('\\', '/', $mappedPath), '/'));
             $targetFull = $index['by_path'][$cleanMapped]
                 ?? ($index['by_name'][$cleanMapped]
-                ?? ($baseDir . DIRECTORY_SEPARATOR . ltrim(str_replace(['\\', '/'], DIRECTORY_SEPARATOR, $mappedPath), DIRECTORY_SEPARATOR)));
-            if (is_file($targetFull)) {
+                ?? self::resolveFullPath($mappedPath));
+            if ($targetFull && is_file($targetFull)) {
                 return self::parseManualFile($targetFull);
             }
         }
@@ -236,6 +279,37 @@ class ManualService
 
         if (isset(self::$parsedManualCache[$filePath])) {
             return self::$parsedManualCache[$filePath];
+        }
+
+        $resBase = resource_path('manuals');
+        $storageBase = storage_path('app/manuals');
+        $relPath = str_replace(
+            [$storageBase . DIRECTORY_SEPARATOR, $storageBase . '/', $resBase . DIRECTORY_SEPARATOR, $resBase . '/'],
+            '',
+            $filePath
+        );
+        $relClean = str_replace('\\', '/', ltrim($relPath, '/\\'));
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+
+        if ($ext === 'pdf') {
+            $baseName = pathinfo($filePath, PATHINFO_FILENAME);
+            $humanTitle = Str::title(str_replace(['-', '_', '.'], ' ', $baseName));
+            $parsed = [
+                'format' => 'pdf',
+                'title' => $humanTitle ?: 'PDF User Manual',
+                'purpose' => 'PDF User Manual',
+                'sections' => [],
+                'callouts' => [],
+                'line_count' => 0,
+                'file_path' => $filePath,
+                'relative_path' => $relClean,
+                'raw_content' => '',
+                'pdf_url' => route('manuals.pdf', ['path' => $relClean]),
+                'file_size' => filesize($filePath) ?: 0,
+                'updated_at' => filemtime($filePath) ?: time(),
+            ];
+
+            return self::$parsedManualCache[$filePath] = $parsed;
         }
 
         $lines = file($filePath, FILE_IGNORE_NEW_LINES);
@@ -362,18 +436,18 @@ class ManualService
         }
 
         $rawContent = @file_get_contents($filePath) ?: '';
-        $baseDir = resource_path('manuals');
-        $relPath = str_replace([$baseDir . DIRECTORY_SEPARATOR, $baseDir . '/'], '', $filePath);
 
         $parsed = [
+            'format' => 'md',
             'title' => $title ?: 'Page Manual',
             'purpose' => $purpose,
             'sections' => $sections,
             'callouts' => $callouts,
             'line_count' => $lineCount,
             'file_path' => $filePath,
-            'relative_path' => str_replace('\\', '/', $relPath),
+            'relative_path' => $relClean,
             'raw_content' => $rawContent,
+            'pdf_url' => null,
             'file_size' => filesize($filePath) ?: 0,
             'updated_at' => filemtime($filePath) ?: time(),
         ];
@@ -854,15 +928,50 @@ class ManualService
     }
 
     /**
-     * Delete a manual markdown file.
+     * Save an uploaded PDF manual file into storage/app/manuals/{subsystem}/{fileName}.
+     *
+     * @return string|null Relative path (e.g. 'dts/dts-create-internal.pdf') or null on failure.
+     */
+    public static function savePdfManual(string $subsystem, string $fileName, string $binaryContent): ?string
+    {
+        $subsystem = preg_replace('/[^a-z0-9_\-]/', '', strtolower(trim($subsystem))) ?: 'common';
+        $safeName = preg_replace('/[^a-zA-Z0-9._\-]/', '-', trim($fileName));
+        $safeName = trim($safeName, '.-');
+        if ($safeName === '') {
+            $safeName = 'manual-' . time();
+        }
+        if (!str_ends_with(strtolower($safeName), '.pdf')) {
+            $safeName .= '.pdf';
+        }
+
+        $storageBase = storage_path('app/manuals');
+        $targetDir = $storageBase . DIRECTORY_SEPARATOR . $subsystem;
+
+        try {
+            if (!is_dir($targetDir)) {
+                @mkdir($targetDir, 0775, true);
+            }
+
+            $fullPath = $targetDir . DIRECTORY_SEPARATOR . $safeName;
+            if (@file_put_contents($fullPath, $binaryContent) !== false) {
+                self::clearFileIndexCache();
+                return $subsystem . '/' . $safeName;
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Delete a manual markdown or PDF file.
      */
     public static function deleteManualFile(string $relativePath): bool
     {
-        $baseDir = resource_path('manuals');
-        $fullPath = $baseDir . DIRECTORY_SEPARATOR . ltrim(str_replace(['\\', '/'], DIRECTORY_SEPARATOR, $relativePath), DIRECTORY_SEPARATOR);
-        if (is_file($fullPath)) {
+        $fullPath = self::resolveFullPath($relativePath);
+        if ($fullPath && is_file($fullPath)) {
             $ok = @unlink($fullPath);
-            // Also clean up mappings pointing to this deleted file
             $relClean = str_replace('\\', '/', ltrim($relativePath, '/\\'));
             $mappings = self::getManualMapping();
             $changed = false;
@@ -875,6 +984,7 @@ class ManualService
             if ($changed) {
                 self::saveManualMapping($mappings);
             }
+            self::clearFileIndexCache();
             return $ok;
         }
         return false;
@@ -899,35 +1009,43 @@ class ManualService
                     $subsystem = $segments[0] === 'modal' && isset($segments[1]) ? $segments[1] : $segments[0];
                 }
 
-                // Fast header read without loading all lines
+                $format = $f['format'] ?? strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
                 $title = $f['name'];
                 $purpose = '';
                 $lineCount = 0;
-                $handle = @fopen($f['full_path'], 'r');
-                if ($handle) {
-                    $linesRead = 0;
-                    while (($line = fgets($handle)) !== false) {
-                        $trimmed = trim($line);
-                        if ($trimmed !== '') {
-                            $lineCount++;
-                        }
-                        if ($linesRead < 15) {
-                            if (str_starts_with($trimmed, '# ') && $title === $f['name']) {
-                                $title = trim(substr($trimmed, 2));
+
+                if ($format === 'pdf') {
+                    $baseName = pathinfo($f['name'], PATHINFO_FILENAME);
+                    $title = Str::title(str_replace(['-', '_', '.'], ' ', $baseName));
+                    $purpose = 'PDF User Manual';
+                } else {
+                    $handle = @fopen($f['full_path'], 'r');
+                    if ($handle) {
+                        $linesRead = 0;
+                        while (($line = fgets($handle)) !== false) {
+                            $trimmed = trim($line);
+                            if ($trimmed !== '') {
+                                $lineCount++;
                             }
-                            if (preg_match('/^>\s*Purpose:\s*(.*)$/i', $trimmed, $m)) {
-                                $purpose = $m[1];
+                            if ($linesRead < 15) {
+                                if (str_starts_with($trimmed, '# ') && $title === $f['name']) {
+                                    $title = trim(substr($trimmed, 2));
+                                }
+                                if (preg_match('/^>\s*Purpose:\s*(.*)$/i', $trimmed, $m)) {
+                                    $purpose = $m[1];
+                                }
+                                $linesRead++;
                             }
-                            $linesRead++;
                         }
+                        fclose($handle);
                     }
-                    fclose($handle);
                 }
 
                 $files[] = [
                     'name' => $f['name'],
                     'relative_path' => $f['relative_path'],
                     'full_path' => $f['full_path'],
+                    'format' => $format,
                     'size' => $f['size'],
                     'updated_at' => $f['updated_at'],
                     'subsystem' => strtoupper($subsystem),

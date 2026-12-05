@@ -65,6 +65,17 @@ new #[Layout('layouts.dts')] #[Title('DTS - Logbook (CSPC-LB-REC-02)')] class ex
             'dts.logbook.issuances' => 'issuances',
             default => 'internal',
         };
+
+        if (! DtsLogbookService::isLogbookEnabled()) {
+            $fallback = match ($this->category) {
+                'external' => 'dts.history.external',
+                'application-letters' => 'dts.history.application-letters',
+                'issuances' => 'dts.history.issuances',
+                default => 'dts.history.internal',
+            };
+            $this->redirectRoute($fallback);
+            return;
+        }
         $catMeta = DtsLogbookService::resolveCategory($this->category);
         $this->categoryLabel = $catMeta['label'] ?? 'Internal Communication';
 
@@ -73,10 +84,8 @@ new #[Layout('layouts.dts')] #[Title('DTS - Logbook (CSPC-LB-REC-02)')] class ex
         $user = auth()->user();
         $perms = $user?->permissions;
         $userOfficeRaw = trim((string) ($user?->details?->office?->office_code ?? ''));
-        $userOfficeUpper = strtoupper($userOfficeRaw);
 
-        $isRecordsOffice = in_array($userOfficeUpper, ['RFIU', 'RFIO', 'RFOIU', 'RECORDS'], true);
-        $this->canSwitchOffices = (bool) (($perms?->is_sadm ?? false) || ($perms?->is_developer ?? false) || ($perms?->is_admin ?? false) || $isRecordsOffice);
+        $this->canSwitchOffices = (bool) (($perms?->is_sadm ?? false) || ($perms?->can_dts_logbook_view_all_offices ?? false));
         $this->canManualEntry = (bool) (($perms?->is_sadm ?? false) || ($perms?->can_dts_logbook_manual_entry ?? false));
 
         if ($this->canSwitchOffices) {

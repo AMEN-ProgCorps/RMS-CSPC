@@ -93,6 +93,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $canDtsModifyControlNo = false;
     public bool $canDtsModifyIssuanceControlNo = false;
     public bool $canDtsLogbookManualEntry = false;
+    public bool $canDtsLogbookViewAllOffices = false;
 
     // Admin Console Clearance flags
     public bool $canAccessActivityLogs = false;
@@ -234,6 +235,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canDtsModifyControlNo = false;
         $this->canDtsModifyIssuanceControlNo = false;
         $this->canDtsLogbookManualEntry = false;
+        $this->canDtsLogbookViewAllOffices = false;
         $this->canAccessActivityLogs = false;
         $this->canAccessSubsystems = false;
         $this->canAccessDtsAdmin = false;
@@ -333,6 +335,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canDtsModifyControlNo = (bool) ($perms->can_dts_modify_control_no ?? false);
                 $this->canDtsModifyIssuanceControlNo = (bool) ($perms->can_dts_modify_issuance_control_no ?? false);
                 $this->canDtsLogbookManualEntry = (bool) ($perms->can_dts_logbook_manual_entry ?? false);
+                $this->canDtsLogbookViewAllOffices = (bool) ($perms->can_dts_logbook_view_all_offices ?? false);
 
                 // Admin Console Clearance flags
                 $this->canAccessActivityLogs = (bool) ($perms->can_access_activity_logs ?? false);
@@ -409,6 +412,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             + ($this->canDtsModifyControlNo ? 1 : 0)
             + ($this->canDtsModifyIssuanceControlNo ? 1 : 0)
             + ($this->canDtsLogbookManualEntry ? 1 : 0)
+            + ($this->canDtsLogbookViewAllOffices ? 1 : 0)
             + ($this->canViewAllScannerCodes ? 1 : 0);
 
         // RDP (14)
@@ -499,6 +503,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canDtsModifyControlNo = true;
             $this->canDtsModifyIssuanceControlNo = true;
             $this->canDtsLogbookManualEntry = true;
+            $this->canDtsLogbookViewAllOffices = true;
         } elseif ($module === 'rdp') {
             $this->canAccessArchv = true;
             $this->canRdpAccessReceivedDocs = true;
@@ -574,6 +579,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canDtsModifyControlNo = false;
             $this->canDtsModifyIssuanceControlNo = false;
             $this->canDtsLogbookManualEntry = false;
+            $this->canDtsLogbookViewAllOffices = false;
             $this->canViewAllScannerCodes = false;
         } elseif ($module === 'rdp') {
             $this->canAccessArchv = false;
@@ -815,6 +821,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $perms->can_dts_modify_control_no = $this->canDtsModifyControlNo;
         $perms->can_dts_modify_issuance_control_no = $this->canDtsModifyIssuanceControlNo;
         $perms->can_dts_logbook_manual_entry = $this->canDtsLogbookManualEntry;
+        $perms->can_dts_logbook_view_all_offices = $this->canDtsLogbookViewAllOffices;
 
         // Admin Console Clearance flags
         $perms->can_access_activity_logs = $this->canAccessActivityLogs;
@@ -1071,6 +1078,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canDtsModifyControlNo = true;
         $this->canDtsModifyIssuanceControlNo = true;
         $this->canDtsLogbookManualEntry = true;
+        $this->canDtsLogbookViewAllOffices = true;
         $this->canAccessActivityLogs = true;
         $this->canAccessSubsystems = true;
         $this->canAccessDtsAdmin = true;
@@ -2295,6 +2303,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <span class="slider"></span>
                                         </label>
                                     </div>
+                                    <!-- View All Office Logbooks -->
+                                    <div class="permission-toggle-row">
+                                        <div class="permission-toggle-info">
+                                            <span class="permission-toggle-title">View All Office Logbooks</span>
+                                            <span class="permission-toggle-desc">Allows switching between all offices and viewing/exporting the All Offices (Master View) in the DTS Document Logbook. Without this clearance, users can only view and export their own office's logbook.</span>
+                                        </div>
+                                        <label class="switch">
+                                            <input type="checkbox" wire:model="canDtsLogbookViewAllOffices">
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
                                     <!-- View All Scanner Codes -->
                                     <div class="permission-toggle-row" style="{{ (!$isSadm && !$isAdmin) ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
                                         <div class="permission-toggle-info">
@@ -3241,6 +3260,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model="canDtsLogbookManualEntry">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
+
+                        @if(empty($permSearch) || str_contains(strtolower('View All Office Logbooks'), strtolower($permSearch)))
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">View All Office Logbooks</span>
+                                    <span class="m-permission-desc">Switch between all offices and view/export the All Offices (Master View) in the DTS Document Logbook.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model="canDtsLogbookViewAllOffices">
                                     <span class="slider"></span>
                                 </label>
                             </div>

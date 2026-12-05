@@ -26,6 +26,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dtsAllowCustomFlowScopeSelection = false;
     public bool $dtsEnableAvailableCodes = true;
     public bool $dtsEnableTransactionExport = true;
+    public bool $dtsEnableTransactionHistory = true;
+    public bool $dtsEnableLogbook = true;
     public bool $dtsUrgentMonitoringEnabled = true;
     public int $dtsUrgentWarningMinutes = 5;
     public int $dtsUrgentActionMinutes = 10;
@@ -110,6 +112,28 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $trackingSsoClientId = '';
     public string $trackingSsoClientSecret = '';
     public string $trackingSsoRedirectUri = 'dynamic';
+
+    /**
+     * Prevent disabling both Transaction History and Document Logbook at the same time.
+     * If Transaction History is already off and Logbook is turned off, Transaction History turns back on automatically.
+     */
+    public function updatedDtsEnableLogbook(bool $value): void
+    {
+        if (!$value && !$this->dtsEnableTransactionHistory) {
+            $this->dtsEnableTransactionHistory = true;
+        }
+    }
+
+    /**
+     * Prevent disabling both Transaction History and Document Logbook at the same time.
+     * If Logbook is already off and Transaction History is turned off, Logbook turns back on automatically.
+     */
+    public function updatedDtsEnableTransactionHistory(bool $value): void
+    {
+        if (!$value && !$this->dtsEnableLogbook) {
+            $this->dtsEnableLogbook = true;
+        }
+    }
 
     /**
      * Toggles the drive edit form setting or state.
@@ -583,6 +607,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $exportVal = \DB::table($sysTable)->where('key', 'dts_enable_transaction_export')->value('value');
         $this->dtsEnableTransactionExport = ($exportVal !== 'false');
+
+        $histVal = \DB::table($sysTable)->where('key', 'dts_enable_transaction_history')->value('value');
+        $logbookVal = \DB::table($sysTable)->where('key', 'dts_enable_logbook')->value('value');
+        $this->dtsEnableTransactionHistory = ($histVal !== 'false');
+        $this->dtsEnableLogbook = ($logbookVal !== 'false');
+        if (!$this->dtsEnableTransactionHistory && !$this->dtsEnableLogbook) {
+            $this->dtsEnableTransactionHistory = true;
+        }
 
         $urgentEnabled = \DB::table($sysTable)->where('key', 'dts_urgent_monitoring_enabled')->value('value');
         $this->dtsUrgentMonitoringEnabled = ($urgentEnabled !== 'false');
@@ -1758,6 +1790,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 );
                 \App\Helpers\DtsExportHelper::clearExportCache();
 
+                if (!$this->dtsEnableTransactionHistory && !$this->dtsEnableLogbook) {
+                    $this->dtsEnableTransactionHistory = true;
+                }
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => 'dts_enable_transaction_history'],
+                    [
+                        'value' => $this->dtsEnableTransactionHistory ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => 'dts_enable_logbook'],
+                    [
+                        'value' => $this->dtsEnableLogbook ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+
                 \DB::table($sysTable)->updateOrInsert(
                     ['key' => 'dts_urgent_monitoring_enabled'],
                     [
@@ -2765,6 +2815,29 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="dtsEnableTransactionExport">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: Transaction History & Document Logbook Modules -->
+                    <div class="setting-item" style="border-top: 1px solid #e2e8f0; padding-top: 18px; margin-top: 8px;">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable DTS Transaction History</span>
+                            <span class="setting-desc">Show the Transaction History pages (Internal, External, Application Letters, Issuances) in the DTS sidebar. Both Transaction History and Document Logbook can be active at the same time, but at least one must remain enabled &mdash; turning this off while Logbook is disabled will automatically re-enable Logbook.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model.live="dtsEnableTransactionHistory">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable DTS Document Logbook (CSPC-LB-REC-02)</span>
+                            <span class="setting-desc">Show the Document Logbook pages (Internal, External, Application Letters, Issuances) with Excel export and Google Drive Sheet sync in the DTS sidebar. Turning this off while Transaction History is disabled will automatically re-enable Transaction History.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model.live="dtsEnableLogbook">
                             <span class="slider"></span>
                         </label>
                     </div>

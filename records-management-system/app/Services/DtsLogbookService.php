@@ -74,6 +74,42 @@ class DtsLogbookService
     }
 
     /**
+     * Whether DTS Transaction History is enabled in Site Settings.
+     * Guarantees at least one of Transaction History or Logbook is always active.
+     */
+    public static function isTransactionHistoryEnabled(): bool
+    {
+        $tbl = Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $tbl) {
+            return true;
+        }
+        $vals = DB::table($tbl)
+            ->whereIn('key', ['dts_enable_transaction_history', 'dts_enable_logbook'])
+            ->pluck('value', 'key');
+
+        $historyEnabled = ($vals['dts_enable_transaction_history'] ?? 'true') !== 'false';
+        $logbookEnabled = ($vals['dts_enable_logbook'] ?? 'true') !== 'false';
+
+        if (! $historyEnabled && ! $logbookEnabled) {
+            return true;
+        }
+        return $historyEnabled;
+    }
+
+    /**
+     * Whether DTS Document Logbook is enabled in Site Settings.
+     */
+    public static function isLogbookEnabled(): bool
+    {
+        $tbl = Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $tbl) {
+            return true;
+        }
+        $val = DB::table($tbl)->where('key', 'dts_enable_logbook')->value('value');
+        return $val !== 'false';
+    }
+
+    /**
      * Get all active offices for office switcher and per-office worksheet tabs.
      *
      * @return array<int, array{office_code: string, office_name: string}>

@@ -1090,6 +1090,9 @@ Route::middleware(['auth'])
 
         // DTS Document Logbook (CSPC-LB-REC-02) — Per-Category Pages
         Route::get('/dts/logbook', function () {
+            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
+                return redirect()->route('dts.history.internal');
+            }
             return redirect()->route('dts.logbook.internal');
         })->name('dts.logbook');
         Volt::route('/dts/logbook/internal', 'pages.dts.logbook')->name('dts.logbook.internal');
@@ -1098,6 +1101,9 @@ Route::middleware(['auth'])
         Volt::route('/dts/logbook/issuances', 'pages.dts.logbook')->name('dts.logbook.issuances');
 
         Route::get('/dts/logbook/export', function (\Illuminate\Http\Request $request) {
+            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
+                abort(403, 'DTS Document Logbook is disabled in Site Settings.');
+            }
             $year = (int) $request->query('year', now()->year);
             $requestedOffice = trim((string) $request->query('office', 'ALL'));
             $category = trim((string) $request->query('category', 'internal'));
@@ -1106,9 +1112,7 @@ Route::middleware(['auth'])
             $perms = $user?->permissions;
             $userOffice = trim((string) ($user?->details?->office?->office_code ?? ''));
             $canSwitch = ($perms?->is_sadm ?? false)
-                || ($perms?->is_developer ?? false)
-                || ($perms?->is_admin ?? false)
-                || in_array(strtoupper($userOffice), ['RFIU', 'RFIO', 'RFOIU', 'RECORDS'], true);
+                || ($perms?->can_dts_logbook_view_all_offices ?? false);
 
             $onlyOffice = $canSwitch
                 ? (strtoupper($requestedOffice) === 'ALL' ? null : $requestedOffice)

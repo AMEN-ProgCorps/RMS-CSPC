@@ -3959,14 +3959,6 @@
       const statusSpan = document.createElement('span');
       statusSpan.textContent = 'Status: ' + statusLabel;
       header.appendChild(statusSpan);
-
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'dts-track-header-close';
-      closeBtn.setAttribute('aria-label', 'Close');
-      closeBtn.textContent = '\u00d7';
-      closeBtn.addEventListener('click', closeDtsTrackModal);
-      header.appendChild(closeBtn);
       card.appendChild(header);
 
       const codeBar = document.createElement('div');

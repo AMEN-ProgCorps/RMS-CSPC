@@ -612,6 +612,7 @@ class DtsChatShareService
                 'reply_to_msg_uuid' => null,
                 'reply_snippet'     => null,
                 'unread_count'      => $recipientUnread,
+                'source'            => 'dts_share',
             ];
 
             $pushRecipients = array_values(array_unique([$targetUserId, $senderId]));
@@ -668,6 +669,7 @@ class DtsChatShareService
                 'has_upload'        => false,
                 'reply_to_msg_uuid' => null,
                 'reply_snippet'     => null,
+                'source'            => 'dts_share',
             ];
 
             if (class_exists('\WsPush')) {

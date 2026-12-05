@@ -2294,6 +2294,155 @@
       letter-spacing: 0.01em;
     }
 
+    /* ── Shared DTS Transaction Card (exact same 140x140 size as .chat-image-broken) ─── */
+    .message-bubble.dts-tx-bubble {
+      background: transparent !important;
+      padding: 0 !important;
+      box-shadow: none !important;
+      border: none !important;
+      max-width: none !important;
+    }
+    .message-bubble.dts-tx-bubble .message-content {
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    .message-bubble.dts-tx-bubble .message-info {
+      padding: 3px 2px 0 2px;
+      color: var(--text-secondary, #65676b) !important;
+    }
+    .message-bubble.dts-tx-bubble .message-sender {
+      color: var(--text-secondary, #65676b) !important;
+    }
+    .dts-tx-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      width: 140px;
+      height: 140px;
+      max-width: 200px;
+      aspect-ratio: 1 / 1;
+      padding: 10px 9px 9px 9px;
+      background: var(--bg-secondary, #f0f2f5);
+      border: 1px solid var(--border-color, rgba(0, 0, 0, 0.14));
+      border-radius: 12px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+      box-sizing: border-box;
+      text-align: center;
+      user-select: none;
+      overflow: hidden;
+    }
+    .dts-tx-card-head {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      width: 100%;
+      min-width: 0;
+    }
+    .dts-tx-card-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: rgba(27, 116, 228, 0.12);
+      color: #1b74e4;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .dts-tx-card.is-unavailable .dts-tx-card-icon {
+      background: rgba(138, 141, 145, 0.14);
+      color: var(--text-secondary, #8a8d91);
+    }
+    .dts-tx-card-number {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-primary, #050505);
+      width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.25;
+      letter-spacing: 0.01em;
+    }
+    .dts-tx-card-status {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      max-width: 100%;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background: rgba(100, 116, 139, 0.14);
+      color: var(--text-secondary, #475569);
+    }
+    .dts-tx-card-status.status-completed {
+      background: rgba(22, 163, 74, 0.14);
+      color: #15803d;
+    }
+    .dts-tx-card-status.status-pending,
+    .dts-tx-card-status.status-in_progress,
+    .dts-tx-card-status.status-forwarded,
+    .dts-tx-card-status.status-received {
+      background: rgba(27, 116, 228, 0.14);
+      color: #1b74e4;
+    }
+    .dts-tx-card-status.status-revision {
+      background: rgba(234, 88, 12, 0.14);
+      color: #c2410c;
+    }
+    .dts-tx-card-status.status-cancelled {
+      background: rgba(220, 38, 38, 0.14);
+      color: #b91c1c;
+    }
+    [data-theme="dark"] .dts-tx-card-status.status-completed { color: #4ade80; }
+    [data-theme="dark"] .dts-tx-card-status.status-pending,
+    [data-theme="dark"] .dts-tx-card-status.status-in_progress,
+    [data-theme="dark"] .dts-tx-card-status.status-forwarded,
+    [data-theme="dark"] .dts-tx-card-status.status-received { color: #60a5fa; }
+    [data-theme="dark"] .dts-tx-card-status.status-revision { color: #fb923c; }
+    [data-theme="dark"] .dts-tx-card-status.status-cancelled { color: #f87171; }
+    .dts-tx-btn {
+      width: 100%;
+      height: 26px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border: none;
+      text-decoration: none !important;
+      box-sizing: border-box;
+      transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+    .dts-tx-btn-redirect {
+      background: #1b74e4;
+      color: #ffffff !important;
+      cursor: pointer;
+    }
+    .dts-tx-btn-redirect:hover {
+      background: #1565c0;
+    }
+    .dts-tx-btn-unavailable {
+      background: rgba(138, 141, 145, 0.18);
+      color: var(--text-secondary, #8a8d91);
+      cursor: not-allowed;
+      opacity: 0.9;
+    }
+    .dts-tx-btn-loading {
+      background: rgba(138, 141, 145, 0.14);
+      color: var(--text-secondary, #8a8d91);
+      cursor: default;
+    }
+
     .reply-quote.reply-quote-image-container.reply-quote-broken {
       display: flex !important;
       align-items: center;

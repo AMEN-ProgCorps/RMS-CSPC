@@ -5,6 +5,8 @@
 
 // Track current page layout: 'portrait' or 'landscape'
 var _qrPageLayout = 'portrait';
+// Track current paper size: 'letter', 'a4', 'folio', or 'legal'
+var _qrPaperSize = 'letter';
 // Track current QR code size: 'small', 'medium', or 'big'
 var _qrCodeSize = 'big';
 // Track whether to include QR code text/digits below the QR image
@@ -12,11 +14,71 @@ var _includeQrCodeText = false;
 // Calculated font size to ensure text fits in a single line
 var _calculatedFontSize = '11px';
 
-// Paper dimensions at 96 DPI
-var PORTRAIT_W = 816;  // 8.5in
-var PORTRAIT_H = 1056; // 11in
-var LANDSCAPE_W = 1056; // 11in
-var LANDSCAPE_H = 816;  // 8.5in
+// Paper size definitions (at 96 DPI for preview canvas + exact CSS units for @page printing)
+var PAPER_SIZES = {
+    letter: {
+        portraitW: 816,   // 8.5in
+        portraitH: 1056,  // 11in
+        cssW: '8.5in',
+        cssH: '11in',
+        pagePortrait: 'letter portrait',
+        pageLandscape: 'letter landscape'
+    },
+    a4: {
+        portraitW: 794,   // 210mm
+        portraitH: 1123,  // 297mm
+        cssW: '210mm',
+        cssH: '297mm',
+        pagePortrait: 'A4 portrait',
+        pageLandscape: 'A4 landscape'
+    },
+    folio: {
+        portraitW: 816,   // 8.5in
+        portraitH: 1248,  // 13in (Long / Folio)
+        cssW: '8.5in',
+        cssH: '13in',
+        pagePortrait: '8.5in 13in',
+        pageLandscape: '13in 8.5in'
+    },
+    legal: {
+        portraitW: 816,   // 8.5in
+        portraitH: 1344,  // 14in
+        cssW: '8.5in',
+        cssH: '14in',
+        pagePortrait: 'legal portrait',
+        pageLandscape: 'legal landscape'
+    }
+};
+
+function applyPaperDimensions() {
+    var pc = document.getElementById('printPaperContainer');
+    var dc = document.getElementById('draggableQrContainer');
+    if (!pc) return;
+    var spec = PAPER_SIZES[_qrPaperSize] || PAPER_SIZES.letter;
+    var w = _qrPageLayout === 'portrait' ? spec.portraitW : spec.portraitH;
+    var h = _qrPageLayout === 'portrait' ? spec.portraitH : spec.portraitW;
+    pc.style.width = w + 'px';
+    pc.style.height = h + 'px';
+
+    if (dc) {
+        var maxLeft = Math.max(0, pc.offsetWidth - dc.offsetWidth);
+        var maxTop = Math.max(0, pc.offsetHeight - dc.offsetHeight);
+        var curLeft = parseFloat(dc.style.left) || 0;
+        var curTop = parseFloat(dc.style.top) || 0;
+        dc.style.left = Math.max(0, Math.min(curLeft, maxLeft)) + 'px';
+        dc.style.top = Math.max(0, Math.min(curTop, maxTop)) + 'px';
+    }
+}
+
+window.changePaperSize = function(paperKey) {
+    if (!PAPER_SIZES[paperKey]) return;
+    _qrPaperSize = paperKey;
+    var paperSelect = document.getElementById('qrPaperSizeSelect');
+    if (paperSelect && paperSelect.value !== paperKey) {
+        paperSelect.value = paperKey;
+    }
+    applyPaperDimensions();
+};
 
 // QR Code Sizing Configurations
 var SIZE_CONFIGS = {
@@ -55,26 +117,28 @@ window.updateQrTextFontSize = function() {
     if (!txt) return;
     var config = SIZE_CONFIGS[_qrCodeSize] || SIZE_CONFIGS['big'];
     var paddingVal = parseFloat(config.padding) || 0;
-    var maxTextWidth = config.containerW - (paddingVal * 2);
+    // Account for 2px dashed border on each side (4px) so the text fits cleanly inside the QR width
+    var maxTextWidth = Math.min(config.containerW - (paddingVal * 2) - 4, config.imgW);
     var baseFontSize = parseFloat(config.fontSize) || 11;
 
-    // Temporarily make element measurable if hidden
+    // Temporarily measure intrinsic text width as inline-block (width: auto) so width: 100% doesn't inflate scrollWidth
     var prevDisplay = txt.style.display;
     var prevVisibility = txt.style.visibility;
-    if (prevDisplay === 'none') {
-        txt.style.visibility = 'hidden';
-        txt.style.display = 'block';
-    }
+    var prevWidth = txt.style.width;
+    txt.style.visibility = 'hidden';
+    txt.style.display = 'inline-block';
+    txt.style.width = 'auto';
 
     var size = baseFontSize;
     txt.style.fontSize = size + 'px';
-    while (txt.scrollWidth > maxTextWidth && size > 5) {
-        size -= 0.5;
+    while (txt.offsetWidth > maxTextWidth && size > 4) {
+        size = Math.round((size - 0.25) * 100) / 100;
         txt.style.fontSize = size + 'px';
     }
     _calculatedFontSize = txt.style.fontSize;
 
-    // Restore display & visibility state
+    // Restore layout state
+    txt.style.width = prevWidth || '100%';
     txt.style.visibility = prevVisibility;
     txt.style.display = _includeQrCodeText ? 'block' : 'none';
 };
@@ -151,11 +215,12 @@ window.openDynamicPrintModal = function(qrCodeValue) {
         window.updateQrTextFontSize();
     }
 
-    // Reset to portrait layout
+    // Reset to default paper size & portrait layout
     _qrPageLayout = 'portrait';
-    var pc = document.getElementById('printPaperContainer');
-    pc.style.width = PORTRAIT_W + 'px';
-    pc.style.height = PORTRAIT_H + 'px';
+    _qrPaperSize = 'letter';
+    var paperSelect = document.getElementById('qrPaperSizeSelect');
+    if (paperSelect) paperSelect.value = 'letter';
+    applyPaperDimensions();
     var label = document.getElementById('layoutLabel');
     if (label) label.textContent = 'Landscape';
 
@@ -165,9 +230,10 @@ window.openDynamicPrintModal = function(qrCodeValue) {
     window.changeQrSize('big');
 
     // Reset position to top-right (respecting the size of the container)
+    var activePaper = PAPER_SIZES[_qrPaperSize] || PAPER_SIZES.letter;
     dragContainer.style.top = '40px';
     dragContainer.style.right = '';
-    dragContainer.style.left = (PORTRAIT_W - dragContainer.offsetWidth - 40) + 'px';
+    dragContainer.style.left = (activePaper.portraitW - dragContainer.offsetWidth - 40) + 'px';
 
     console.log('Modal opened successfully');
 };
@@ -217,31 +283,17 @@ window.changeQrSize = function(sizeValue) {
 
 // Toggle between Portrait and Landscape layouts
 window.togglePageLayout = function() {
-    var pc = document.getElementById('printPaperContainer');
-    var dc = document.getElementById('draggableQrContainer');
-    if (!pc || !dc) return;
-
     if (_qrPageLayout === 'portrait') {
         _qrPageLayout = 'landscape';
-        pc.style.width = LANDSCAPE_W + 'px';
-        pc.style.height = LANDSCAPE_H + 'px';
         var label = document.getElementById('layoutLabel');
         if (label) label.textContent = 'Portrait';
     } else {
         _qrPageLayout = 'portrait';
-        pc.style.width = PORTRAIT_W + 'px';
-        pc.style.height = PORTRAIT_H + 'px';
         var label = document.getElementById('layoutLabel');
         if (label) label.textContent = 'Landscape';
     }
 
-    // Clamp QR position to new paper bounds
-    var maxLeft = pc.offsetWidth - dc.offsetWidth;
-    var maxTop = pc.offsetHeight - dc.offsetHeight;
-    var curLeft = parseFloat(dc.style.left) || 0;
-    var curTop = parseFloat(dc.style.top) || 0;
-    dc.style.left = Math.max(0, Math.min(curLeft, maxLeft)) + 'px';
-    dc.style.top = Math.max(0, Math.min(curTop, maxTop)) + 'px';
+    applyPaperDimensions();
 };
 
 // Reset QR position to top-right corner
@@ -282,9 +334,10 @@ window.executeDynamicPrint = function() {
         }
     }
 
-    var pageSize = _qrPageLayout === 'portrait' ? 'letter portrait' : 'letter landscape';
-    var bodyW = _qrPageLayout === 'portrait' ? '8.5in' : '11in';
-    var bodyH = _qrPageLayout === 'portrait' ? '11in' : '8.5in';
+    var paperSpec = PAPER_SIZES[_qrPaperSize] || PAPER_SIZES.letter;
+    var pageSize = _qrPageLayout === 'portrait' ? paperSpec.pagePortrait : paperSpec.pageLandscape;
+    var bodyW = _qrPageLayout === 'portrait' ? paperSpec.cssW : paperSpec.cssH;
+    var bodyH = _qrPageLayout === 'portrait' ? paperSpec.cssH : paperSpec.cssW;
 
     var config = SIZE_CONFIGS[_qrCodeSize] || SIZE_CONFIGS['big'];
     var fontSize = _calculatedFontSize || config.fontSize || '11px';
@@ -311,7 +364,7 @@ window.executeDynamicPrint = function() {
         + 'body { margin: 0; padding: 0; width: ' + bodyW + '; height: ' + bodyH + '; position: relative; background: #ffffff; }'
         + '.qr-wrapper { position: absolute; top: ' + topPx + 'px; left: ' + leftPx + 'px; width: ' + config.containerW + 'px; display: flex; flex-direction: column; align-items: center; gap: ' + config.gap + '; padding: ' + config.padding + '; }'
         + '.qr-wrapper img { width: ' + config.imgW + 'px; height: ' + config.imgH + 'px; display: block; }'
-        + '.qr-wrapper span { font-family: monospace; font-weight: bold; font-size: ' + fontSize + '; color: #000000; text-align: center; white-space: nowrap; overflow: hidden; width: 100%; display: block; line-height: 1.2; margin-top: 2px; }'
+        + '.qr-wrapper span { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: bold; font-size: ' + fontSize + '; color: #000000; text-align: center; white-space: nowrap; width: 100%; display: block; line-height: 1.2; margin-top: 2px; }'
         + '</style>'
         + '</head>'
         + '<body>'

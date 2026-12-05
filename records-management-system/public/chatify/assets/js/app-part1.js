@@ -3878,7 +3878,7 @@
 
     function getDtsTxStorageKey() {
       const accId = (typeof wsConfig !== 'undefined' && wsConfig && wsConfig.accountId) ? String(wsConfig.accountId) : '0';
-      return 'chatify_dts_tx_cache_v4_' + accId;
+      return 'chatify_dts_tx_cache_v5_' + accId;
     }
 
     function hydrateDtsTxCacheFromStorage() {
@@ -4120,9 +4120,15 @@
 
       const query = encodeURIComponent(idsToFetch.join(','));
       fetch('check_dts_transaction.php?ids=' + query, { credentials: 'same-origin' })
-        .then(function(res) { return res.ok ? res.json() : null; })
+        .then(function(res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
         .then(function(payload) {
-          const map = (payload && payload.ok && payload.transactions) ? payload.transactions : {};
+          if (!payload || !payload.ok || !payload.transactions) {
+            throw new Error('Invalid DTS transaction payload');
+          }
+          const map = payload.transactions;
           const now = Date.now();
           snapshot.forEach(function(els, id) {
             const info = map[id] || {

@@ -664,7 +664,7 @@
         if (!stack) {
             stack = document.createElement('div');
             stack.id = 'rms-side-alert-stack';
-            stack.style.cssText = 'position:fixed;bottom:84px;right:24px;z-index:999999;display:flex;flex-direction:column;gap:10px;max-width:380px;width:calc(100vw - 48px);pointer-events:none;';
+            stack.style.cssText = 'position:fixed;bottom:24px;left:24px;z-index:999999;display:flex;flex-direction:column;gap:10px;max-width:380px;width:calc(100vw - 48px);pointer-events:none;';
             document.body.appendChild(stack);
         }
         return stack;

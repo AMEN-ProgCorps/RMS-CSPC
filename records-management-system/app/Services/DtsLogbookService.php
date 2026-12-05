@@ -170,43 +170,59 @@ class DtsLogbookService
         if (Schema::hasTable('dts_transactions') && Schema::hasTable('dts_transaction_details')) {
             $logsTbl = Schema::hasTable('dts_transaction_logs') ? 'dts_transaction_logs' : 'sub_document_tracking_system_logs';
             $hasLogsTbl = Schema::hasTable($logsTbl);
+            $hasFlowTbl = Schema::hasTable('dts_transaction_flow');
+            $hasSeqTbl = Schema::hasTable('dts_sequence_list');
+            $officeLower = strtolower(trim($officeCode));
+            $filterMonth = ($month !== null && $month >= 1 && $month <= 12) ? $month : null;
 
             $txQuery = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
-                ->where('dtd.is_active', 1)
-                ->whereRaw('EXTRACT(YEAR FROM dtd.date_created) = ?', [$year])
-                ->select([
-                    'dt.transaction_id',
-                    'dt.trans_type',
-                    'dt.qr_code',
-                    'dt.current_office',
-                    'dt.status as tx_status',
-                    'dt.sequence',
-                    'dtd.control_number',
-                    'dtd.subject',
-                    'dtd.originated_from',
-                    'dtd.source_office',
-                    'dtd.date_created',
-                    'dtd.status as detail_status',
-                    'dtd.action_needed',
-                    'dtd.type as detail_type',
-                ]);
+                ->where('dtd.is_active', 1);
+
+            if ($hasFlowTbl) {
+                $txQuery->leftJoin('dts_transaction_flow as flow', 'flow.flow_code', '=', 'dtd.transaction_flow');
+            }
+
+            $selectCols = [
+                'dt.transaction_id',
+                'dt.trans_type',
+                'dt.qr_code',
+                'dt.current_office',
+                'dt.status as tx_status',
+                'dt.sequence',
+                'dtd.control_number',
+                'dtd.subject',
+                'dtd.originated_from',
+                'dtd.source_office',
+                'dtd.date_created',
+                'dtd.status as detail_status',
+                'dtd.action_needed',
+                'dtd.type as detail_type',
+                'dtd.transaction_flow',
+            ];
+            if ($hasFlowTbl) {
+                $selectCols[] = 'flow.id as flow_id';
+            }
+            $txQuery->select($selectCols);
 
             if ($cat !== null) {
                 $txQuery->where('dt.trans_type', $cat['trans_type']);
             }
 
             if (! $isAll) {
-                $officeLower = strtolower(trim($officeCode));
-                $txQuery->where(function ($q) use ($officeLower, $hasLogsTbl, $logsTbl) {
+                $txQuery->where(function ($q) use ($officeLower, $hasLogsTbl, $logsTbl, $hasFlowTbl, $hasSeqTbl) {
                     $q->whereRaw('LOWER(TRIM(COALESCE(dtd.originated_from, \'\'))) = ?', [$officeLower])
-                        ->orWhereRaw('LOWER(TRIM(COALESCE(dt.current_office, \'\'))) = ?', [$officeLower])
-                        ->orWhereExists(function ($sub) use ($officeLower) {
+                        ->orWhereRaw('LOWER(TRIM(COALESCE(dt.current_office, \'\'))) = ?', [$officeLower]);
+
+                    if ($hasFlowTbl && $hasSeqTbl) {
+                        $q->orWhereExists(function ($sub) use ($officeLower) {
                             $sub->select(DB::raw(1))
                                 ->from('dts_sequence_list as sl')
-                                ->whereColumn('sl.control_id', 'dt.sequence')
+                                ->whereColumn('sl.control_id', 'flow.id')
                                 ->whereRaw('LOWER(TRIM(COALESCE(sl.office_code, \'\'))) = ?', [$officeLower]);
                         });
+                    }
+
                     if ($hasLogsTbl) {
                         $q->orWhereExists(function ($sub) use ($officeLower, $logsTbl) {
                             $sub->select(DB::raw(1))
@@ -223,9 +239,67 @@ class DtsLogbookService
                 });
             }
 
-            if ($month !== null && $month >= 1 && $month <= 12) {
-                $txQuery->whereRaw('EXTRACT(MONTH FROM dtd.date_created) = ?', [$month]);
-            }
+            // Match transactions created, received, or forwarded in the selected year (and month)
+            $txQuery->where(function ($dq) use ($year, $filterMonth, $isAll, $officeLower, $hasLogsTbl, $logsTbl, $hasFlowTbl, $hasSeqTbl) {
+                $dq->where(function ($c) use ($year, $filterMonth) {
+                    $c->whereRaw('EXTRACT(YEAR FROM dtd.date_created) = ?', [$year]);
+                    if ($filterMonth !== null) {
+                        $c->whereRaw('EXTRACT(MONTH FROM dtd.date_created) = ?', [$filterMonth]);
+                    }
+                });
+
+                if ($hasLogsTbl) {
+                    $dq->orWhereExists(function ($sub) use ($year, $filterMonth, $isAll, $officeLower, $logsTbl) {
+                        $sub->select(DB::raw(1))
+                            ->from($logsTbl . ' as log')
+                            ->whereColumn('log.transaction_id', 'dt.transaction_id');
+                        if (! $isAll) {
+                            $sub->whereRaw('LOWER(TRIM(COALESCE(log.office_code, \'\'))) = ?', [$officeLower]);
+                        }
+                        $sub->where(function ($ts) use ($year, $filterMonth) {
+                            $ts->where(function ($in) use ($year, $filterMonth) {
+                                $in->whereNotNull('log.date_in')
+                                    ->whereRaw('EXTRACT(YEAR FROM log.date_in) = ?', [$year]);
+                                if ($filterMonth !== null) {
+                                    $in->whereRaw('EXTRACT(MONTH FROM log.date_in) = ?', [$filterMonth]);
+                                }
+                            })->orWhere(function ($out) use ($year, $filterMonth) {
+                                $out->whereNotNull('log.date_out')
+                                    ->whereRaw('EXTRACT(YEAR FROM log.date_out) = ?', [$year]);
+                                if ($filterMonth !== null) {
+                                    $out->whereRaw('EXTRACT(MONTH FROM log.date_out) = ?', [$filterMonth]);
+                                }
+                            });
+                        });
+                    });
+                }
+
+                if ($hasFlowTbl && $hasSeqTbl) {
+                    $dq->orWhereExists(function ($sub) use ($year, $filterMonth, $isAll, $officeLower) {
+                        $sub->select(DB::raw(1))
+                            ->from('dts_sequence_list as sl')
+                            ->whereColumn('sl.control_id', 'flow.id');
+                        if (! $isAll) {
+                            $sub->whereRaw('LOWER(TRIM(COALESCE(sl.office_code, \'\'))) = ?', [$officeLower]);
+                        }
+                        $sub->where(function ($ts) use ($year, $filterMonth) {
+                            $ts->where(function ($in) use ($year, $filterMonth) {
+                                $in->whereNotNull('sl.date_in')
+                                    ->whereRaw('EXTRACT(YEAR FROM sl.date_in) = ?', [$year]);
+                                if ($filterMonth !== null) {
+                                    $in->whereRaw('EXTRACT(MONTH FROM sl.date_in) = ?', [$filterMonth]);
+                                }
+                            })->orWhere(function ($out) use ($year, $filterMonth) {
+                                $out->whereNotNull('sl.date_out')
+                                    ->whereRaw('EXTRACT(YEAR FROM sl.date_out) = ?', [$year]);
+                                if ($filterMonth !== null) {
+                                    $out->whereRaw('EXTRACT(MONTH FROM sl.date_out) = ?', [$filterMonth]);
+                                }
+                            });
+                        });
+                    });
+                }
+            });
 
             $txList = $txQuery->orderBy('dtd.date_created', 'asc')->limit(2000)->get();
 
@@ -242,13 +316,13 @@ class DtsLogbookService
                 }
             }
 
-            // Preload sequence stops for all returned transactions
-            $seqIds = $txList->pluck('sequence')->filter()->unique()->values()->all();
+            // Preload sequence stops for all returned transactions (dts_sequence_list.control_id = dts_transaction_flow.id)
+            $flowIds = $hasFlowTbl ? $txList->pluck('flow_id')->filter()->unique()->values()->all() : [];
             $seqByControl = [];
             $userIds = [];
-            if (! empty($seqIds) && Schema::hasTable('dts_sequence_list')) {
+            if (! empty($flowIds) && $hasSeqTbl) {
                 $seqRows = DB::table('dts_sequence_list')
-                    ->whereIn('control_id', $seqIds)
+                    ->whereIn('control_id', $flowIds)
                     ->orderBy('sequence_ranking', 'asc')
                     ->get();
                 foreach ($seqRows as $sr) {
@@ -290,8 +364,7 @@ class DtsLogbookService
 
             foreach ($txList as $tx) {
                 $createdAt = $tx->date_created ? Carbon::parse($tx->date_created) : Carbon::create($year, 1, 1);
-                $rowMonth = (int) $createdAt->month;
-                $stops = $seqByControl[(int) ($tx->sequence ?? 0)] ?? [];
+                $stops = $seqByControl[(int) ($tx->flow_id ?? 0)] ?? [];
 
                 // Find this office's stop & next/action stop in sequence
                 $myStop = null;
@@ -299,10 +372,11 @@ class DtsLogbookService
                 $finalStop = ! empty($stops) ? $stops[count($stops) - 1] : null;
                 if (! $isAll && ! empty($stops)) {
                     foreach ($stops as $idx => $st) {
-                        if (strtoupper((string) $st->office_code) === $officeCode) {
-                            $myStop = $st;
-                            $nextStop = $stops[$idx + 1] ?? null;
-                            break;
+                        if (strtoupper(trim((string) $st->office_code)) === $officeCode) {
+                            if ($myStop === null || ! empty($st->date_in) || ! empty($st->date_out)) {
+                                $myStop = $st;
+                                $nextStop = $stops[$idx + 1] ?? null;
+                            }
                         }
                     }
                 } elseif (! empty($stops)) {
@@ -314,22 +388,49 @@ class DtsLogbookService
 
                 // Fallback to Transaction History logs (dts_transaction_logs) if sequence stop timestamps are missing
                 $txLogs = $logsByTx[$tx->transaction_id] ?? [];
-                $myLog = null;
+                $logDateIn = null;
+                $logDateOut = null;
                 foreach ($txLogs as $lr) {
-                    if ($isAll || strtoupper((string) ($lr->office_code ?? '')) === $officeCode) {
-                        $myLog = $lr;
-                        if (! empty($lr->date_in) || ! empty($lr->date_out)) {
-                            break;
+                    if ($isAll || strtoupper(trim((string) ($lr->office_code ?? ''))) === $officeCode) {
+                        if (! empty($lr->date_in)) {
+                            $logDateIn = $lr->date_in;
+                        }
+                        if (! empty($lr->date_out)) {
+                            $logDateOut = $lr->date_out;
                         }
                     }
                 }
 
                 $regRmsAt = $myStop && $myStop->date_in
                     ? Carbon::parse($myStop->date_in)
-                    : ($myLog && ! empty($myLog->date_in) ? Carbon::parse($myLog->date_in) : $createdAt);
+                    : ($logDateIn ? Carbon::parse($logDateIn) : $createdAt);
                 $approvalReleasedRmsAt = $myStop && $myStop->date_out
                     ? Carbon::parse($myStop->date_out)
-                    : ($myLog && ! empty($myLog->date_out) ? Carbon::parse($myLog->date_out) : null);
+                    : ($logDateOut ? Carbon::parse($logDateOut) : null);
+
+                // Determine the effective logbook date for month grouping & sorting:
+                // prefer receive/forward activity date matching the active year/month filter so
+                // transactions received or forwarded in a later month appear in that month's logbook.
+                $matchesFilter = static function (?Carbon $dt) use ($year, $filterMonth): bool {
+                    if (! $dt || (int) $dt->year !== $year) {
+                        return false;
+                    }
+                    return $filterMonth === null || (int) $dt->month === $filterMonth;
+                };
+                if ($matchesFilter($regRmsAt)) {
+                    $effectiveDate = $regRmsAt;
+                } elseif ($matchesFilter($approvalReleasedRmsAt)) {
+                    $effectiveDate = $approvalReleasedRmsAt;
+                } elseif ($matchesFilter($createdAt)) {
+                    $effectiveDate = $createdAt;
+                } elseif ((int) $regRmsAt->year === $year) {
+                    $effectiveDate = $regRmsAt;
+                } elseif ($approvalReleasedRmsAt && (int) $approvalReleasedRmsAt->year === $year) {
+                    $effectiveDate = $approvalReleasedRmsAt;
+                } else {
+                    $effectiveDate = $createdAt;
+                }
+                $rowMonth = (int) $effectiveDate->month;
 
                 $actionStop = $nextStop ?: ($finalStop !== $myStop ? $finalStop : null);
                 $actionStopHasAction = $actionStop !== null
@@ -395,7 +496,7 @@ class DtsLogbookService
                     // Red section
                     'date_filed' => $lb && $lb->date_filed ? Carbon::parse($lb->date_filed)->format('Y-m-d') : '',
                     'date_filed_display' => $lb && $lb->date_filed ? Carbon::parse($lb->date_filed)->format('m/d/Y') : '',
-                    'sort_ts' => $createdAt->getTimestamp(),
+                    'sort_ts' => $effectiveDate->getTimestamp(),
                 ];
 
                 $rows[] = $row;

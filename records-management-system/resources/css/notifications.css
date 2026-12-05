@@ -575,13 +575,13 @@ body.manual-widget-open .guide-container {
 }
 
 /* ==========================================================================
-   Dual-Slot Notification & Error Stack (Side Positioned)
+   Dual-Slot Notification & Error Stack (Bottom-Left Positioned)
    ========================================================================== */
 
 .rms-side-alert-stack {
     position: fixed;
-    bottom: 84px;
-    right: 24px;
+    bottom: 24px;
+    left: 24px;
     z-index: 999999;
     display: flex;
     flex-direction: column;
@@ -609,8 +609,8 @@ body.manual-widget-open .guide-container {
 
 .notif-overlay-container {
     position: fixed;
-    bottom: 84px;
-    right: 24px;
+    bottom: 24px;
+    left: 24px;
     z-index: 999999;
     max-width: 440px;
     width: calc(100vw - 48px);
@@ -1024,12 +1024,21 @@ body.manual-widget-open .guide-container {
 }
 
 @media (max-width: 640px) {
+    .rms-side-alert-stack,
     .notif-overlay-container {
         bottom: 16px;
         left: 16px;
         right: 16px;
         width: auto;
         max-width: calc(100vw - 32px);
+    }
+
+    .rms-side-alert-stack .notif-overlay-container {
+        bottom: auto;
+        left: auto;
+        right: auto;
+        width: 100%;
+        max-width: 100%;
     }
 }
 

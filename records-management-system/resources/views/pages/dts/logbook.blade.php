@@ -7,13 +7,22 @@
  * and free native Google Sheet syncing in Google Drive.
  */
 
+use App\Services\DocumentStorageService;
 use App\Services\DtsLogbookService;
 use Carbon\Carbon;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dts')] #[Title('DTS - Logbook (CSPC-LB-REC-02)')] class extends Component {
+    #[On('dts-transaction-updated')]
+    #[On('refresh-transactions')]
+    public function refreshLogbook(): void
+    {
+        // Triggers Livewire re-render when a transaction is received/forwarded via scanner modal
+    }
+
     public string $category = 'internal';
     public string $categoryLabel = 'Internal Communication';
     public int $year = 2026;
@@ -83,7 +92,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Logbook (CSPC-LB-REC-02)')] class ex
         $this->monthFilter = (string) now()->month;
         $user = auth()->user();
         $perms = $user?->permissions;
-        $userOfficeRaw = trim((string) ($user?->details?->office?->office_code ?? ''));
+        $userOfficeRaw = trim((string) (
+            $user?->details?->office?->office_code
+            ?? DocumentStorageService::resolveOfficeCode($user)
+            ?? ''
+        ));
 
         $this->canSwitchOffices = (bool) (($perms?->is_sadm ?? false) || ($perms?->can_dts_logbook_view_all_offices ?? false));
         $this->canManualEntry = (bool) (($perms?->is_sadm ?? false) || ($perms?->can_dts_logbook_manual_entry ?? false));

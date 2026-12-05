@@ -79,6 +79,7 @@ new class extends Component {
 <div
     x-data="{
         isOpen: @entangle('open'),
+        isMaximized: false,
         unseenCount: @entangle('unseenCount'),
         searchQuery: '',
         fabRight: 160,
@@ -111,8 +112,12 @@ new class extends Component {
         toggleWidget() {
             this.isOpen = !this.isOpen;
         },
+        toggleMaximize() {
+            this.isMaximized = !this.isMaximized;
+        },
         closeWidget() {
             this.isOpen = false;
+            this.isMaximized = false;
         },
         matchesSearch(text, label) {
             if (!this.searchQuery || this.searchQuery.trim() === '') return true;
@@ -192,6 +197,7 @@ new class extends Component {
         x-show="isOpen"
         x-cloak
         class="rms-pw"
+        :class="{ 'is-maximized': isMaximized }"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rms-patch-title"
@@ -200,14 +206,25 @@ new class extends Component {
     >
         <!-- Header -->
         <div class="rms-pw-head">
-            <div class="rms-pw-head-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+            <div class="rms-pw-head-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                    <path d="M19 3v4M21 5h-4M5 17v4M7 19H3"/>
+                </svg>
+            </div>
             <div class="rms-pw-head-text">
                 <h3 id="rms-patch-title">What's New</h3>
                 <p>{{ count($releases) }} {{ \Illuminate\Support\Str::plural('release', count($releases)) }} &middot; updates, fixes &amp; improvements</p>
             </div>
-            <button type="button" @click="closeWidget()" title="Close" class="rms-pw-x" aria-label="Close">
-                <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
-            </button>
+            <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                <button type="button" @click="toggleMaximize()" :title="isMaximized ? 'Restore Normal Size' : 'Expand Patch Notes'" class="rms-pw-x" :aria-label="isMaximized ? 'Restore Normal Size' : 'Expand Patch Notes'">
+                    <svg x-show="!isMaximized" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+                    <svg x-show="isMaximized" x-cloak width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 3H5a2 2 0 00-2 2v4m0 6v4a2 2 0 002 2h4m6 0h4a2 2 0 002-2v-4m0-6V5a2 2 0 00-2-2h-4"/></svg>
+                </button>
+                <button type="button" @click="closeWidget()" title="Close" class="rms-pw-x" aria-label="Close">
+                    <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
         </div>
 
         <!-- Release picker + search -->
@@ -228,7 +245,9 @@ new class extends Component {
                 @endforelse
             </div>
             <label class="rms-pw-search">
-                <i class="fa-solid fa-magnifying-glass"></i>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0;">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
                 <input type="text" x-model="searchQuery" placeholder="Search changes...">
                 <button type="button" x-show="searchQuery.length > 0" x-cloak @click.prevent="searchQuery = ''" aria-label="Clear search">&times;</button>
             </label>
@@ -244,7 +263,12 @@ new class extends Component {
                     </div>
                     <div class="rms-pw-hero-row">
                         <span class="rms-pw-hero-ver">{{ $selectedRelease['version'] }}</span>
-                        <span class="rms-pw-hero-date"><i class="fa-regular fa-calendar"></i> {{ $selectedRelease['date'] ?: 'Current version' }}</span>
+                        <span class="rms-pw-hero-date" style="display: inline-flex; align-items: center; gap: 5px;">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+                            </svg>
+                            {{ $selectedRelease['date'] ?: 'Current version' }}
+                        </span>
                     </div>
                     @if(!empty($selectedRelease['summary']))
                         <p class="rms-pw-hero-summary">{{ $selectedRelease['summary'] }}</p>
@@ -255,12 +279,18 @@ new class extends Component {
                     <section class="rms-pw-section" x-show="categoryHasMatches(@js($cat['items']))">
                         <div class="rms-pw-section-head {{ $cat['type'] }}">
                             <span class="rms-pw-section-ico">
-                                @if($cat['type'] === 'added') <i class="fa-solid fa-plus"></i>
-                                @elseif($cat['type'] === 'fixed') <i class="fa-solid fa-wrench"></i>
-                                @elseif($cat['type'] === 'changed') <i class="fa-solid fa-arrows-rotate"></i>
-                                @elseif($cat['type'] === 'security') <i class="fa-solid fa-shield"></i>
-                                @elseif($cat['type'] === 'removed') <i class="fa-solid fa-minus"></i>
-                                @else <i class="fa-solid fa-circle-info"></i>
+                                @if($cat['type'] === 'added')
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                                @elseif($cat['type'] === 'fixed')
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                                @elseif($cat['type'] === 'changed')
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                                @elseif($cat['type'] === 'security')
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                                @elseif($cat['type'] === 'removed')
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                                @else
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                                 @endif
                             </span>
                             <span class="rms-pw-section-name">{{ $cat['name'] }}</span>
@@ -280,7 +310,9 @@ new class extends Component {
                 @endforelse
             @else
                 <div class="rms-pw-empty">
-                    <i class="fa-regular fa-folder-open"></i>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
                     <span>No release notes available.</span>
                 </div>
             @endif
@@ -290,7 +322,10 @@ new class extends Component {
         <div class="rms-pw-foot">
             @auth
                 <a href="{{ route('profile.patch-notes') }}" class="rms-pw-link" @click="closeWidget()">
-                    <i class="fa-solid fa-clock-rotate-left"></i> Full history
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>
+                    </svg>
+                    Full history
                 </a>
             @else
                 <span class="rms-pw-muted">System release notes</span>
@@ -415,6 +450,20 @@ new class extends Component {
         pointer-events: auto;
         font-family: 'Inter', system-ui, -apple-system, sans-serif;
         animation: rmsPatchSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: top 0.2s ease, left 0.2s ease, right 0.2s ease, bottom 0.2s ease, border-radius 0.2s ease;
+    }
+
+    .rms-pw.is-maximized {
+        top: 24px !important;
+        left: 24px !important;
+        right: 24px !important;
+        bottom: 92px !important;
+        width: auto !important;
+        height: auto !important;
+        max-width: none !important;
+        max-height: none !important;
+        border-radius: 16px !important;
+        z-index: 1000030 !important;
     }
 
     @keyframes rmsPatchSlideUp {

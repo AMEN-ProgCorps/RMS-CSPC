@@ -559,7 +559,7 @@
     <x-dts.scanner-widget />
     <livewire:components.scanner-modal />
     @auth
-        @if(request()->routeIs('dcs', 'dcs.dashboard'))
+        @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser() || request()->routeIs('dcs', 'dcs.dashboard'))
             <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
         @endif
         @if(\App\Helpers\RegisterQueryHelper::canAccessOfficeIntake())

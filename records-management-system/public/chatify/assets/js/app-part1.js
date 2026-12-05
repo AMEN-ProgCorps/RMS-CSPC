@@ -3948,9 +3948,6 @@
       const backdrop = document.createElement('div');
       backdrop.id = 'dtsInternalTrackModal';
       backdrop.className = 'dts-track-modal-backdrop';
-      backdrop.addEventListener('click', function(ev) {
-        if (ev.target === backdrop) closeDtsTrackModal();
-      });
 
       const card = document.createElement('div');
       card.className = 'dts-track-modal-card';

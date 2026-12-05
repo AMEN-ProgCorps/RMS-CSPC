@@ -186,13 +186,9 @@
         right: 24px;
     }
 
-    @media (max-width: 767px) {
+    @media (max-width: 768px) {
         .rms-scanner-fab {
-            right: 80px;
-            bottom: 24px;
-        }
-        body.no-messify-widget .rms-scanner-fab {
-            right: 16px;
+            display: none !important;
         }
     }
 

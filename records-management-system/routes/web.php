@@ -1707,6 +1707,9 @@ Route::middleware(['auth'])
                             if ($request->expectsJson() || $request->ajax()) {
                                 return response()->json(['ok' => false, 'message' => $msg], 423);
                             }
+                            if ($request->boolean('preview') || $request->boolean('embed') || $request->input('format') === 'print') {
+                                return response('<!DOCTYPE html><html><body style="font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#334155;padding:24px;text-align:center;"><div><h3 style="margin:0 0 8px;color:#0f172a;">Outside DCS Working Hours</h3><p style="margin:0;font-size:14px;color:#64748b;">' . e($msg) . '</p></div></body></html>', 423);
+                            }
                             return back()->with('error', $msg);
                         }
                         return app(ReportHelper::class)->export($request);

@@ -446,8 +446,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      * Begins new signatory assignment.
      * @return void
      */
+    private function blockIfOutsideWorkingHours(): bool
+    {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return true;
+        }
+        return false;
+    }
+
     public function beginNewSignatoryAssignment(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->sigEditingId = null;
         $this->sigEditingDateRange = '';
         $this->sigEffectiveFrom = '';
@@ -517,6 +527,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function editSignatoryTemplate(int $id): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
 
         $row = OfficeIntakeHelper::findSignatoryTemplateById($id);
@@ -606,6 +617,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function confirmReplaceSignatoryAssignment(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         if (trim($this->sigClusterCode) === '') {
             $this->fail('Select a cluster for this signatory timeline.');
@@ -676,6 +688,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function saveSignatoryTemplate(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
 
         if ($this->sigFormKind === 'drf') {
@@ -910,6 +923,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openDocType(?int $id = null, ?int $parentId = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('docType', $id);
         $this->parentId = $parentId;
         $this->docTypeSubRows = [['name' => '']];
@@ -964,6 +978,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openOriginator(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         abort_unless(Schema::hasTable('dcs_originators'), 404);
         $this->resetFormFor('originator', $id);
         if ($id) {
@@ -982,6 +997,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openFaculty(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('faculty', $id);
         $this->facultyCollegeIds = [];
         if ($id) {
@@ -1004,6 +1020,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openCollege(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('college', $id);
         $this->officeId = '';
         $this->collegeName = '';
@@ -1084,6 +1101,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openProgram(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('program', $id);
         $this->collegeId = '';
         $this->programName = '';
@@ -1108,6 +1126,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openProgramForCollege(int $collegeId): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         abort_unless(DB::table('dcs_colleges')->where('id', $collegeId)->exists(), 404);
         $this->collegeDetailId = $collegeId;
         $this->openProgram(null);
@@ -1123,6 +1142,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openSemester(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('semester', $id);
         if ($id) {
             $row = DB::table('dcs_semesters')->where('id', $id)->first();
@@ -1140,6 +1160,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openSchoolYear(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('schoolYear', $id);
         $this->schoolYearIsActive = false;
         if ($id) {
@@ -1156,6 +1177,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function activateSchoolYear(int $id): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         if (! Schema::hasTable('dcs_school_years') || ! Schema::hasColumn('dcs_school_years', 'is_active')) {
             $this->fail('School year activation is not available yet. Run migrations first.');
             return;
@@ -1181,6 +1203,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openProgramCourse(?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         if ($id !== null) {
             $selected = array_values(array_unique(array_filter(array_map('intval', $this->selectedCourseIds))));
             if (count($selected) > 1 && in_array($id, $selected, true)) {
@@ -1364,6 +1387,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openProgramCoursesBulk(?string $collegeId = null, ?string $programId = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('programCoursesBulk', null);
         $this->bulkSelectionMode = false;
         $this->bulkCollegeId = $collegeId && $collegeId !== 'all' ? (string) $collegeId : '';
@@ -1507,6 +1531,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openImportOriginators(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         abort_unless(Schema::hasTable('dcs_originators'), 404);
         $this->csvFile = null;
         $this->resetFormFor('importOriginators', null);
@@ -1518,6 +1543,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openImportFaculties(?string $collegeId = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->csvFile = null;
         $this->importFacultyCollegeId = ($collegeId !== null && $collegeId !== '' && $collegeId !== 'all')
             ? (string) (int) $collegeId
@@ -1552,6 +1578,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function openSelectedFacultiesBulk(?array $ids = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         if (is_array($ids)) {
             $this->selectedFacultyIds = $ids;
@@ -1656,6 +1683,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function confirmDestroySelectedFaculties(?array $ids = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
             $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
             return;
@@ -1711,6 +1739,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function runCsvImport(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         match ($this->modalKind) {
             'importOriginators' => $this->importOriginatorsFromCsv(),
@@ -1731,6 +1760,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function confirmDelete(string $kind, int $id, string $title, string $message): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
             $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
 
@@ -1772,6 +1802,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function save(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         match ($this->modalKind) {
             'docType' => $this->saveDocType(),
@@ -1799,6 +1830,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openYearLevel(?string $existing = null, ?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $this->resetFormFor('yearLevel', $existing !== null || $id !== null ? ($id ?: 1) : null);
         $this->yearLevelEditingId = $id;
         $this->yearLevelOriginal = $existing !== null ? trim($existing) : '';
@@ -1906,6 +1938,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function confirmDeleteYearLevel(string $label, ?int $id = null): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         $this->resetValidation();
         $this->editingId = $id ?: 1;
@@ -1937,6 +1970,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function destroy(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
         if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
             $this->closeModal();
@@ -3550,6 +3584,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function openSelectedCoursesBulk(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         $ids = array_values(array_unique(array_filter(
             array_map('intval', $this->selectedCourseIds),
             fn ($id) => $id > 0
@@ -3624,6 +3659,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function openCopyCoursesSchoolYear(bool $selectedOnly = false): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
 
         if (! Schema::hasTable('dcs_program_courses') || ! Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
@@ -4262,6 +4298,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function confirmDestroySelectedProgramCourses(): void
     {
+        if ($this->blockIfOutsideWorkingHours()) return;
         if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
             $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
 

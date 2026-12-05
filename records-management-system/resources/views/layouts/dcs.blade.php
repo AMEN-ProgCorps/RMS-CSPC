@@ -452,7 +452,7 @@
                     +     '<div style="min-width:0;flex:1;">'
                     +       '<span style="display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:' + (isDark ? 'rgba(217,119,6,0.2)' : '#fef3c7') + ';color:' + (isDark ? '#fcd34d' : '#b45309') + ';margin-bottom:8px;">Working Hours Policy</span>'
                     +       '<h3 style="margin:0 0 6px;font-size:1.08rem;font-weight:800;line-height:1.3;color:' + titleColor + ';letter-spacing:-0.015em;">Outside DCS Working Hours</h3>'
-                    +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">DCS processing actions (registration, stamping, document review, random check, distribution, report generation, and exports) are only available during active DCS working hours.</p>'
+                    +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">DCS processing actions (registration, stamping, document review, random check, distribution, settings, report generation, and exports) are only available during active DCS working hours.</p>'
                     +     '</div>'
                     +   '</div>'
                     +   '<div style="background:' + boxBg + ';border:1px solid ' + boxBorder + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:9px;font-size:0.81rem;">'
@@ -501,12 +501,27 @@
                 setTimeout(clearRedundantWhToasts, 160);
                 setTimeout(clearRedundantWhToasts, 350);
             }
+            var settingsWhActionRe = /\b(openDocType|openSubType|openOriginator|openFaculty|openCollege|openCollegeModal|openProgram|openProgramForCollege|openSemester|openSchoolYear|activateSchoolYear|openProgramCourse|openProgramCoursesBulk|openSelectedCoursesBulk|openCopyCoursesSchoolYear|openImportOriginators|openImportFaculties|openSelectedFacultiesBulk|openYearLevel|confirmDelete|confirmDeleteYearLevel|confirmDestroySelectedFaculties|confirmDestroySelectedProgramCourses|beginNewSignatoryAssignment|editSignatoryTemplate|confirmReplaceSignatoryAssignment|saveSignatoryTemplate|runCsvImport|destroy|save)\b/;
             document.addEventListener('click', function (e) {
                 var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen') : null;
-                if (!a) return;
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                showExportBlockedModal();
+                if (a) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    showExportBlockedModal();
+                    return;
+                }
+                if (window.location.pathname.indexOf('/dcs/settings') === 0) {
+                    var btn = e.target && e.target.closest ? e.target.closest('button, a, [role="button"]') : null;
+                    if (btn && !btn.closest('#dcsWhExportBlockedModal')) {
+                        var expr = (btn.getAttribute('wire:click') || '') + ' ' + (btn.getAttribute('x-on:click') || '') + ' ' + (btn.getAttribute('@click') || '');
+                        if (expr.trim() !== '' && settingsWhActionRe.test(expr)) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            showExportBlockedModal();
+                            return;
+                        }
+                    }
+                }
             }, true);
 
             window.addEventListener('dcs-working-hours-blocked', function () {

@@ -777,11 +777,20 @@
                     markRead(curConvId);
                   }
                 } else {
-                  // Echo of our own sent message — XHR optimistic path already rendered it in place.
+                  // Echo of our own sent message — normally rendered optimistically by Chatify's
+                  // XHR send path, EXCEPT when sent from outside Chatify (e.g. RMS DTS Share modal
+                  // or another open tab/device). Render immediately if not already in DOM.
                   if (data.has_upload) {
                     if (typeof channelMessageCache !== 'undefined' && msgConvId) channelMessageCache.delete(msgConvId);
                     isLoadingGC = false;
                     loadGlobalChat(false, false, true);
+                  } else {
+                    const msgUuid = data.msg_uuid || data.id;
+                    const alreadyRendered = Boolean(msgUuid && chatBox && chatBox.querySelector(`.message-container[data-msg-id="${msgUuid}"]`));
+                    const hasOptimistic = Boolean(chatBox && chatBox.querySelector('.message-container.is-optimistic-sending'));
+                    if (!alreadyRendered && (data.source === 'dts_share' || !hasOptimistic)) {
+                      renderAndAppendWsMessage(data);
+                    }
                   }
                 }
               } else if (msgConvId) {
@@ -887,20 +896,25 @@
                     }
                   }
                 } else {
-                  // This is an echo of our own sent message (WS server broadcasts back to sender).
-                  // The XHR optimistic path already rendered it — skip renderAndAppendWsMessage
-                  // to avoid duplicate bubbles. Only do a forced reload if somehow the optimistic
-                  // bubble is missing (e.g. attachment upload where has_upload=true).
+                  // Echo of our own sent message (WS server broadcasts back to sender).
+                  // Normally rendered optimistically by Chatify's XHR send path, EXCEPT when
+                  // sent from outside Chatify (e.g. RMS DTS Share modal or another tab/device).
+                  const msgUuid = data.msg_uuid || data.id;
                   if (data.has_upload) {
                     if (typeof dmMessageCache !== 'undefined' && activeDM) {
                       dmMessageCache.delete(activeDM);
                     }
                     if (curPartnerId) dmMessageCache.delete(String(curPartnerId));
                     if (!dmViewingOlder) {
-                      const msgUuid = data.msg_uuid || data.id;
                       if (!msgUuid || !chatBox || !chatBox.querySelector(`.message-container[data-msg-id="${msgUuid}"]`)) {
                         loadChatForced();
                       }
+                    }
+                  } else {
+                    const alreadyRendered = Boolean(msgUuid && chatBox && chatBox.querySelector(`.message-container[data-msg-id="${msgUuid}"]`));
+                    const hasOptimistic = Boolean(chatBox && chatBox.querySelector('.message-container.is-optimistic-sending'));
+                    if (!alreadyRendered && (data.source === 'dts_share' || !hasOptimistic)) {
+                      renderAndAppendWsMessage(data);
                     }
                   }
                 }
@@ -928,6 +942,16 @@
                   : ((otherUser.unreadCount || 0) + 1);
                 bumpSidebarUser(otherUser.account_id || otherUser.username, {
                   unreadCount: exactUnread,
+                  lastMessage: data.message
+                });
+              } else {
+                fetchUsers();
+              }
+            } else if (Number(data.sender_id) === wsConfig.accountId && Number(data.recipient_id) > 0 && Number(data.recipient_id) !== wsConfig.accountId) {
+              // Message sent by us from RMS Share modal or another tab: bump recipient in sidebar immediately
+              const targetUser = allUsersData.find(u => Number(u.account_id) === Number(data.recipient_id));
+              if (targetUser) {
+                bumpSidebarUser(targetUser.account_id || targetUser.username, {
                   lastMessage: data.message
                 });
               } else {
@@ -3850,15 +3874,22 @@
     const dtsTxPendingEls = new Map(); // txId -> Set<HTMLElement>
     let dtsTxFetchTimer = null;
 
-    function navigateToDtsTransaction(url) {
-      if (!url) return;
+    function buildSafeDtsRedirectUrl(txId) {
+      const cleanId = String(txId || '').trim();
+      if (!cleanId || !/^[A-Za-z0-9._:/ -]+$/.test(cleanId)) return null;
+      return window.location.origin + '/dts?open=' + encodeURIComponent(cleanId);
+    }
+
+    function navigateToDtsTransaction(txId) {
+      const safeUrl = buildSafeDtsRedirectUrl(txId);
+      if (!safeUrl) return;
       try {
         if (window.self !== window.top && window.top) {
-          window.top.location.href = url;
+          window.top.location.assign(safeUrl);
           return;
         }
       } catch (e) {}
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
     }
     window.navigateToDtsTransaction = navigateToDtsTransaction;
 
@@ -3868,11 +3899,12 @@
       const statusEl = cardEl.querySelector('.dts-tx-card-status');
       const actionSlot = cardEl.querySelector('.dts-tx-card-action');
 
+      const resolvedTxId = (info && info.transaction_id) ? String(info.transaction_id) : String(txId);
       const displayNo = (info && info.transaction_number) ? String(info.transaction_number) : String(txId);
       const statusLabel = (info && info.status) ? String(info.status) : 'Unknown';
-      const statusKey = (info && info.status_key) ? String(info.status_key) : 'unknown';
-      const isAvailable = Boolean(info && info.available);
-      const targetUrl = (info && info.url) ? String(info.url) : (cardEl.getAttribute('data-dts-url') || ('/dts?open=' + encodeURIComponent(txId)));
+      const statusKey = (info && info.status_key) ? String(info.status_key).replace(/[^a-z0-9_]/gi, '_') : 'unknown';
+      const safeTargetUrl = buildSafeDtsRedirectUrl(resolvedTxId);
+      const isAvailable = Boolean(info && info.available && safeTargetUrl);
 
       if (numEl) {
         numEl.textContent = displayNo;
@@ -3891,7 +3923,7 @@
         if (isAvailable) {
           const btn = document.createElement('a');
           btn.className = 'dts-tx-btn dts-tx-btn-redirect';
-          btn.href = targetUrl;
+          btn.setAttribute('href', safeTargetUrl);
           btn.target = (window.self !== window.top) ? '_top' : '_blank';
           btn.rel = 'noopener noreferrer';
           btn.textContent = 'Redirect';
@@ -3900,10 +3932,10 @@
             ev.stopPropagation();
             if (window.self !== window.top) {
               ev.preventDefault();
-              navigateToDtsTransaction(targetUrl);
+              navigateToDtsTransaction(resolvedTxId);
             }
           });
-          actionSlot.innerHTML = '';
+          actionSlot.textContent = '';
           actionSlot.appendChild(btn);
         } else {
           const btn = document.createElement('button');
@@ -3915,7 +3947,7 @@
           btn.addEventListener('click', function(ev) {
             ev.stopPropagation();
           });
-          actionSlot.innerHTML = '';
+          actionSlot.textContent = '';
           actionSlot.appendChild(btn);
         }
       }
@@ -3979,7 +4011,8 @@
       }
       dtsTxPendingEls.get(txId).add(cardEl);
       if (!dtsTxFetchTimer) {
-        dtsTxFetchTimer = setTimeout(flushDtsTxCardBatch, 30);
+        dtsTxFetchTimer = true;
+        Promise.resolve().then(flushDtsTxCardBatch);
       }
     }
 
@@ -4002,7 +4035,6 @@
       const card = document.createElement('div');
       card.className = 'dts-tx-card';
       card.setAttribute('data-dts-tx-id', txId);
-      card.setAttribute('data-dts-url', rawText);
       card.innerHTML =
         '<div class="dts-tx-card-head">' +
           '<div class="dts-tx-card-icon" aria-hidden="true">' +
@@ -4013,12 +4045,18 @@
               '<line x1="16" y1="17" x2="8" y2="17"></line>' +
             '</svg>' +
           '</div>' +
-          '<div class="dts-tx-card-number" title="' + escapeHtml(txId) + '">' + escapeHtml(txId) + '</div>' +
+          '<div class="dts-tx-card-number"></div>' +
         '</div>' +
         '<div class="dts-tx-card-status">Checking...</div>' +
         '<div class="dts-tx-card-action" style="width:100%;">' +
           '<button type="button" class="dts-tx-btn dts-tx-btn-loading" disabled>Loading...</button>' +
         '</div>';
+
+      const initNumEl = card.querySelector('.dts-tx-card-number');
+      if (initNumEl) {
+        initNumEl.textContent = txId;
+        initNumEl.title = txId;
+      }
 
       contentEl.textContent = '';
       contentEl.appendChild(card);

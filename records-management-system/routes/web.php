@@ -112,6 +112,70 @@ Route::get('/auth/google/callback', function () use ($resolveGoogleSsoCredential
         };
 
         if (!$accountDetail) {
+            $bootstrapAdminEmail = strtolower(trim((string) config('app.admin_email', '')));
+            if ($bootstrapAdminEmail !== '' && $email === $bootstrapAdminEmail && \Illuminate\Support\Facades\DB::table($accountTbl)->count() === 0) {
+                $condKeyTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key';
+                $condDetTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+
+                $superAdminRoleId = \Illuminate\Support\Facades\DB::table($condKeyTbl . ' as k')
+                    ->join($condDetTbl . ' as d', 'd.key_id', '=', 'k.modifier_key')
+                    ->where('d.is_sadm', true)
+                    ->orderBy('k.id')
+                    ->value('k.id');
+
+                if (!$superAdminRoleId) {
+                    $superAdminRoleId = \Illuminate\Support\Facades\DB::table($condKeyTbl)
+                        ->whereRaw('LOWER(key_name) = ?', ['super admin'])
+                        ->value('id')
+                        ?? \Illuminate\Support\Facades\DB::table($condKeyTbl)->orderBy('id')->value('id');
+                }
+
+                $rawUser = $googleUser->getRaw();
+                $givenName = trim((string) ($rawUser['given_name'] ?? $googleUser->getName() ?? ''));
+                $familyName = trim((string) ($rawUser['family_name'] ?? ''));
+                $username = preg_replace('/[^a-zA-Z0-9._-]/', '', explode('@', $email)[0] ?? '') ?: 'admin';
+
+                \Illuminate\Support\Facades\DB::transaction(function () use (
+                    $accountTbl,
+                    $accDetailsTbl,
+                    $username,
+                    $superAdminRoleId,
+                    $givenName,
+                    $familyName,
+                    $email
+                ) {
+                    if (\Illuminate\Support\Facades\DB::table($accountTbl)->count() > 0) {
+                        return;
+                    }
+
+                    $newAccountId = \Illuminate\Support\Facades\DB::table($accountTbl)->insertGetId([
+                        'username'       => $username,
+                        'password'       => \Illuminate\Support\Facades\Hash::make(\Illuminate\Support\Str::random(32)),
+                        'account_status' => 1,
+                        'account_active' => true,
+                        'account_role'   => $superAdminRoleId,
+                        'date_created'   => now(),
+                        'date_updated'   => now(),
+                    ]);
+
+                    \Illuminate\Support\Facades\DB::table($accDetailsTbl)->insert([
+                        'account_id'          => $newAccountId,
+                        'first_name'          => $givenName !== '' ? $givenName : 'Admin',
+                        'last_name'           => $familyName !== '' ? $familyName : 'Administrator',
+                        'middle_name'         => null,
+                        'office_id'           => null,
+                        'email'               => $email,
+                        'contact_number'      => null,
+                        'is_currently_online' => true,
+                        'last_online_time'    => now(),
+                    ]);
+                });
+
+                $accountDetail = \Illuminate\Support\Facades\DB::table($accDetailsTbl)->whereRaw('LOWER(email) = ?', [$email])->first();
+            }
+        }
+
+        if (!$accountDetail) {
             $logSecurityEvent(2, null); // Failed Login
 
             return redirect('/')->with('error', "No registered RMS account found for '{$email}'. Please contact your administrator.");

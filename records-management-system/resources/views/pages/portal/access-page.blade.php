@@ -355,6 +355,9 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
 @push('styles')
     @vite(['resources/css/accesspoint.css'])
     <style data-navigate-track>
+        html {
+            height: 100%;
+        }
         body {
             background-image: url('{{ asset('images/1cw2k34d.webp') }}');
             background-repeat: no-repeat !important;
@@ -373,6 +376,9 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
         
         /* Device Segregation Classes */
         @media (max-width: 768px) {
+            body {
+                min-height: 100dvh !important;
+            }
             .desktop-only {
                 display: none !important;
             }

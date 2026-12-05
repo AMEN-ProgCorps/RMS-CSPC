@@ -30,6 +30,7 @@ $cachedLogsTable     = $_SESSION['_dts_card_logs_table'] ?? null;
 $cachedHasCopyFilled = isset($_SESSION['_dts_card_has_cf']) ? (bool) $_SESSION['_dts_card_has_cf'] : null;
 $cachedOfficeCode    = isset($_SESSION['_dts_card_office_code']) ? (string) $_SESSION['_dts_card_office_code'] : null;
 $cachedOfficeAt      = (int) ($_SESSION['_dts_card_office_at'] ?? 0);
+$isSuperAdmin        = Auth::isAdmin($myAccountId);
 
 $rawIds = [];
 if (isset($_GET['ids']) && is_string($_GET['ids'])) {
@@ -61,33 +62,50 @@ function formatDtsStatusLabel(?string $rawStatus): array
 {
     $key = strtolower(trim((string) ($rawStatus ?? '')));
     static $map = [
-        'pending'      => ['Pending', 'pending'],
-        'in_progress'  => ['In Progress', 'in_progress'],
-        'in progress'  => ['In Progress', 'in_progress'],
-        'ongoing'      => ['Ongoing', 'in_progress'],
-        'forwarded'    => ['Forwarded', 'forwarded'],
-        'received'     => ['Received', 'received'],
-        'completed'    => ['Completed', 'completed'],
-        'approved'     => ['Approved', 'completed'],
-        'revision'     => ['For Revision', 'revision'],
-        'for_revision' => ['For Revision', 'revision'],
-        'returned'     => ['Returned', 'revision'],
-        'cancelled'    => ['Cancelled', 'cancelled'],
-        'canceled'     => ['Cancelled', 'cancelled'],
-        'rejected'     => ['Rejected', 'cancelled'],
-        'drafted'      => ['Drafted', 'drafted'],
+        'pending'      => ['Pending', 'pending', '#2563EB'],
+        'in_progress'  => ['In Progress', 'in_progress', '#2563EB'],
+        'in progress'  => ['In Progress', 'in_progress', '#2563EB'],
+        'ongoing'      => ['Ongoing', 'in_progress', '#2563EB'],
+        'forwarded'    => ['Forwarded', 'forwarded', '#2563EB'],
+        'received'     => ['Received', 'received', '#2563EB'],
+        'completed'    => ['Completed', 'completed', '#33A04B'],
+        'approved'     => ['Approved', 'completed', '#33A04B'],
+        'revision'     => ['For Revision', 'revision', '#D97706'],
+        'for_revision' => ['For Revision', 'revision', '#D97706'],
+        'returned'     => ['Returned', 'revision', '#D97706'],
+        'cancelled'    => ['Cancelled', 'cancelled', '#DC2626'],
+        'canceled'     => ['Cancelled', 'cancelled', '#DC2626'],
+        'rejected'     => ['Rejected', 'cancelled', '#DC2626'],
+        'drafted'      => ['Drafted', 'drafted', '#6B7280'],
     ];
 
     if (isset($map[$key])) {
-        return ['label' => $map[$key][0], 'key' => $map[$key][1]];
+        return ['label' => $map[$key][0], 'key' => $map[$key][1], 'color' => $map[$key][2]];
     }
     if ($key === '') {
-        return ['label' => 'Unknown', 'key' => 'unknown'];
+        return ['label' => 'Unknown', 'key' => 'unknown', 'color' => '#6B7280'];
     }
     return [
         'label' => ucwords(str_replace(['_', '-'], ' ', $key)),
         'key'   => preg_replace('/[^a-z0-9_]/', '_', $key),
+        'color' => '#2563EB',
     ];
+}
+
+function formatDtsDocType(?string $rawType): string
+{
+    $key = strtolower(trim((string) ($rawType ?? '')));
+    static $types = [
+        'internal'   => 'Internal',
+        'external'   => 'External',
+        'memorandom' => 'Memorandum',
+        'memorandum' => 'Memorandum',
+        'others'     => 'Others',
+    ];
+    if (isset($types[$key])) {
+        return $types[$key];
+    }
+    return $key !== '' ? ucwords(str_replace(['_', '-'], ' ', $key)) : 'N/A';
 }
 
 try {
@@ -165,7 +183,8 @@ try {
     // 1. Single batched lookup for ALL requested transaction IDs / control numbers
     $placeholders = implode(',', array_fill(0, count($requestedIds), '?'));
     $batchSql = "SELECT dt.transaction_id, dt.status, dt.current_office, dt.trans_type,
-                        dtd.control_number, dtd.originated_from, dtd.created_by, dtd.is_active
+                        dtd.control_number, dtd.originated_from, dtd.created_by, dtd.is_active,
+                        dtd.type AS doc_type, dtd.date_created
                  FROM dts_transactions dt
                  INNER JOIN dts_transaction_details dtd ON dtd.id = dt.transaction_id
                  WHERE dt.transaction_id IN ({$placeholders})
@@ -194,7 +213,7 @@ try {
         if (!$row) continue;
 
         $isActive = !in_array($row['is_active'] ?? 1, [false, 0, '0', 'f', 'false'], true);
-        if (!$isActive || $userOfficeCode === '') continue;
+        if (!$isActive || $isSuperAdmin || $userOfficeCode === '') continue;
 
         $createdBy     = (int) ($row['created_by'] ?? 0);
         $currentOffice = trim((string) ($row['current_office'] ?? ''));
@@ -268,6 +287,11 @@ try {
                 'transaction_number' => $reqId,
                 'status'             => 'Not Found',
                 'status_key'         => 'not_found',
+                'status_color'       => '#6B7280',
+                'doc_type'           => 'N/A',
+                'date_received'      => 'N/A',
+                'sender_office'      => 'N/A',
+                'current_location'   => 'N/A',
                 'url'                => '/dts?open=' . urlencode($reqId),
             ];
             continue;
@@ -278,16 +302,24 @@ try {
         $displayNumber = $controlNumber !== '' ? $controlNumber : $txId;
         $currentOffice = trim((string) ($row['current_office'] ?? ''));
         $originOffice  = trim((string) ($row['originated_from'] ?? ''));
+        $effCurrent    = (strcasecmp($currentOffice, 'ORIGIN') === 0) ? $originOffice : $currentOffice;
         $createdBy     = (int) ($row['created_by'] ?? 0);
         $isActive      = !in_array($row['is_active'] ?? 1, [false, 0, '0', 'f', 'false'], true);
         $statusInfo    = formatDtsStatusLabel($row['status'] ?? '');
+        $docTypeLabel  = formatDtsDocType($row['doc_type'] ?? ($row['trans_type'] ?? ''));
+        $dateReceived  = 'N/A';
+        if (!empty($row['date_created'])) {
+            $ts = strtotime((string) $row['date_created']);
+            if ($ts !== false) {
+                $dateReceived = date('F j, Y', $ts);
+            }
+        }
 
         $available = false;
         if ($isActive) {
-            if ($createdBy > 0 && $createdBy === $myAccountId) {
+            if ($isSuperAdmin || ($createdBy > 0 && $createdBy === $myAccountId)) {
                 $available = true;
             } elseif ($userOfficeCode !== '') {
-                $effCurrent = (strcasecmp($currentOffice, 'ORIGIN') === 0) ? $originOffice : $currentOffice;
                 if (
                     ($effCurrent !== '' && strcasecmp($effCurrent, $userOfficeCode) === 0) ||
                     ($originOffice !== '' && strcasecmp($originOffice, $userOfficeCode) === 0) ||
@@ -306,6 +338,11 @@ try {
             'transaction_number' => $displayNumber,
             'status'             => $statusInfo['label'],
             'status_key'         => $statusInfo['key'],
+            'status_color'       => $statusInfo['color'],
+            'doc_type'           => $docTypeLabel,
+            'date_received'      => $dateReceived,
+            'sender_office'      => $originOffice !== '' ? $originOffice : 'N/A',
+            'current_location'   => $effCurrent !== '' ? $effCurrent : 'N/A',
             'url'                => '/dts?open=' . urlencode($txId),
         ];
     }

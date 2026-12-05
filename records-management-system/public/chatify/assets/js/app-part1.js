@@ -3878,7 +3878,7 @@
 
     function getDtsTxStorageKey() {
       const accId = (typeof wsConfig !== 'undefined' && wsConfig && wsConfig.accountId) ? String(wsConfig.accountId) : '0';
-      return 'chatify_dts_tx_cache_v2_' + accId;
+      return 'chatify_dts_tx_cache_v4_' + accId;
     }
 
     function hydrateDtsTxCacheFromStorage() {
@@ -3930,6 +3930,126 @@
     }
     window.navigateToDtsTransaction = navigateToDtsTransaction;
 
+    function closeDtsTrackModal() {
+      const existing = document.getElementById('dtsInternalTrackModal');
+      if (existing) existing.remove();
+    }
+
+    function openDtsTrackModal(txId, info) {
+      closeDtsTrackModal();
+      const resolvedTxId = (info && info.transaction_id) ? String(info.transaction_id) : String(txId);
+      const displayNo = (info && info.transaction_number) ? String(info.transaction_number) : String(txId);
+      const statusLabel = (info && info.status) ? String(info.status) : 'Unknown';
+      const rawColor = (info && info.status_color) ? String(info.status_color) : '#2563EB';
+      const safeColor = /^#[0-9A-Fa-f]{3,6}$/.test(rawColor) ? rawColor : '#2563EB';
+      const safeTargetUrl = buildSafeDtsRedirectUrl(resolvedTxId);
+      const isAvailable = Boolean(info && info.available && safeTargetUrl);
+
+      const backdrop = document.createElement('div');
+      backdrop.id = 'dtsInternalTrackModal';
+      backdrop.className = 'dts-track-modal-backdrop';
+      backdrop.addEventListener('click', function(ev) {
+        if (ev.target === backdrop) closeDtsTrackModal();
+      });
+
+      const card = document.createElement('div');
+      card.className = 'dts-track-modal-card';
+
+      const header = document.createElement('div');
+      header.className = 'dts-track-status-header';
+      header.style.backgroundColor = safeColor;
+
+      const statusSpan = document.createElement('span');
+      statusSpan.textContent = 'Status: ' + statusLabel;
+      header.appendChild(statusSpan);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'dts-track-header-close';
+      closeBtn.setAttribute('aria-label', 'Close');
+      closeBtn.textContent = '\u00d7';
+      closeBtn.addEventListener('click', closeDtsTrackModal);
+      header.appendChild(closeBtn);
+      card.appendChild(header);
+
+      const codeBar = document.createElement('div');
+      codeBar.className = 'dts-track-code-bar';
+      const codeLabel = document.createElement('span');
+      codeLabel.className = 'dts-track-code-label';
+      codeLabel.textContent = 'Transaction No.';
+      const codePill = document.createElement('span');
+      codePill.className = 'dts-track-code-pill';
+      codePill.textContent = displayNo;
+      codePill.title = displayNo;
+      codeBar.appendChild(codeLabel);
+      codeBar.appendChild(codePill);
+      card.appendChild(codeBar);
+
+      const grid = document.createElement('div');
+      grid.className = 'dts-track-details-grid';
+      const rows = [
+        ['Document Type', (info && info.doc_type) ? String(info.doc_type) : 'N/A'],
+        ['Date Received', (info && info.date_received) ? String(info.date_received) : 'N/A'],
+        ['Sender', (info && info.sender_office) ? String(info.sender_office) : 'N/A'],
+        ['Current Location', (info && info.current_location) ? String(info.current_location) : 'N/A']
+      ];
+      rows.forEach(function(pair) {
+        const row = document.createElement('div');
+        row.className = 'dts-track-detail-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'dts-track-detail-label';
+        lbl.textContent = pair[0];
+        const val = document.createElement('span');
+        val.className = 'dts-track-detail-value';
+        val.textContent = pair[1];
+        row.appendChild(lbl);
+        row.appendChild(val);
+        grid.appendChild(row);
+      });
+      card.appendChild(grid);
+
+      const footer = document.createElement('div');
+      footer.className = 'dts-track-modal-footer';
+
+      if (isAvailable) {
+        const redir = document.createElement('a');
+        redir.className = 'dts-track-footer-btn primary';
+        redir.setAttribute('href', safeTargetUrl);
+        redir.target = (window.self !== window.top) ? '_top' : '_blank';
+        redir.rel = 'noopener noreferrer';
+        redir.textContent = 'Redirect to DTS';
+        redir.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          if (window.self !== window.top) {
+            ev.preventDefault();
+            closeDtsTrackModal();
+            navigateToDtsTransaction(resolvedTxId);
+          }
+        });
+        footer.appendChild(redir);
+      } else {
+        const unavail = document.createElement('button');
+        unavail.type = 'button';
+        unavail.className = 'dts-track-footer-btn unavailable';
+        unavail.disabled = true;
+        unavail.textContent = 'Unavailable';
+        unavail.title = 'This transaction is not available to your office';
+        footer.appendChild(unavail);
+      }
+
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'dts-track-footer-btn secondary';
+      doneBtn.textContent = 'Close';
+      doneBtn.addEventListener('click', closeDtsTrackModal);
+      footer.appendChild(doneBtn);
+
+      card.appendChild(footer);
+      backdrop.appendChild(card);
+      document.body.appendChild(backdrop);
+    }
+    window.openDtsTrackModal = openDtsTrackModal;
+
     function renderDtsTxCardState(cardEl, txId, info) {
       if (!cardEl) return;
       const numEl = cardEl.querySelector('.dts-tx-card-number');
@@ -3941,6 +4061,7 @@
       const statusLabel = (info && info.status) ? String(info.status) : 'Unknown';
       const statusKey = (info && info.status_key) ? String(info.status_key).replace(/[^a-z0-9_]/gi, '_') : 'unknown';
       const safeTargetUrl = buildSafeDtsRedirectUrl(resolvedTxId);
+      const exists = Boolean(info && info.exists);
       const isAvailable = Boolean(info && info.available && safeTargetUrl);
 
       if (numEl) {
@@ -3958,20 +4079,15 @@
       cardEl.dataset.dtsLoaded = '1';
 
       if (actionSlot) {
-        if (isAvailable) {
-          const btn = document.createElement('a');
+        if (exists) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
           btn.className = 'dts-tx-btn dts-tx-btn-redirect';
-          btn.setAttribute('href', safeTargetUrl);
-          btn.target = (window.self !== window.top) ? '_top' : '_blank';
-          btn.rel = 'noopener noreferrer';
-          btn.textContent = 'Redirect';
-          btn.title = 'Open transaction in DTS';
+          btn.textContent = 'Track';
+          btn.title = isAvailable ? 'Track document & redirect to DTS' : 'Track document status';
           btn.addEventListener('click', function(ev) {
             ev.stopPropagation();
-            if (window.self !== window.top) {
-              ev.preventDefault();
-              navigateToDtsTransaction(resolvedTxId);
-            }
+            openDtsTrackModal(resolvedTxId, info);
           });
           actionSlot.textContent = '';
           actionSlot.appendChild(btn);
@@ -3981,7 +4097,7 @@
           btn.className = 'dts-tx-btn dts-tx-btn-unavailable';
           btn.disabled = true;
           btn.textContent = 'Unavailable';
-          btn.title = 'This document is not available to your office';
+          btn.title = 'Document not found';
           btn.addEventListener('click', function(ev) {
             ev.stopPropagation();
           });

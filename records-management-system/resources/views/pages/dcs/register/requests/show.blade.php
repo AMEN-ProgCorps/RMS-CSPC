@@ -122,32 +122,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
         $proceedUrl = $proceedPayload['registerUrl'] ?? '';
 
-        $actionPanels = [[
-            'key' => $payload['type'] ?? $this->type,
-            'payload' => $payload,
-            'pairReceived' => empty($linkedPayload) || ! empty($linkedPayload['received']),
-            'pairNotified' => empty($linkedPayload) || ! empty($linkedPayload['printNotified']),
-            'pairLabel' => $linkedPayload ? strtoupper((string) ($linkedPayload['type'] ?? '')) : '',
-            'proceedType' => $proceedType,
-            'proceedId' => $proceedId,
-            'registerUrl' => $proceedUrl,
-        ]];
         if ($linkedPayload) {
-            $linkedPanel = [
-                'key' => $linkedPayload['type'],
-                'payload' => $linkedPayload,
-                'pairReceived' => ! empty($payload['received']),
-                'pairNotified' => ! empty($payload['printNotified']),
-                'pairLabel' => strtoupper($this->type),
+            $primaryPanelPayload = ($payload['type'] ?? $this->type) === 'dcn' ? $payload : $linkedPayload;
+            $peerPanelPayload = ($payload['type'] ?? $this->type) === 'dcn' ? $linkedPayload : $payload;
+            $combinedPayload = $primaryPanelPayload;
+            $combinedPayload['received'] = ! empty($primaryPanelPayload['received']) && ! empty($peerPanelPayload['received']);
+            $combinedPayload['printNotified'] = ! empty($primaryPanelPayload['printNotified']) && ! empty($peerPanelPayload['printNotified']);
+            $combinedPayload['editUnlocked'] = ! empty($primaryPanelPayload['editUnlocked']) || ! empty($peerPanelPayload['editUnlocked']);
+            $combinedPayload['editUnlockReason'] = trim((string) ($primaryPanelPayload['editUnlockReason'] ?? '')) !== ''
+                ? $primaryPanelPayload['editUnlockReason']
+                : ($peerPanelPayload['editUnlockReason'] ?? '');
+            $combinedPayload['editUnlockedAt'] = $primaryPanelPayload['editUnlockedAt'] ?? ($peerPanelPayload['editUnlockedAt'] ?? null);
+            $combinedPayload['canRegister'] = ! empty($proceedPayload['canRegister']);
+
+            $actionPanels = [[
+                'key' => 'all',
+                'payload' => $combinedPayload,
+                'isPaired' => true,
+                'displayLabel' => 'DCN & DRF',
+                'pairType' => (string) ($peerPanelPayload['type'] ?? ''),
+                'pairId' => (int) ($peerPanelPayload['id'] ?? 0),
+                'pairReceived' => true,
+                'pairNotified' => true,
+                'pairLabel' => '',
                 'proceedType' => $proceedType,
                 'proceedId' => $proceedId,
                 'registerUrl' => $proceedUrl,
-            ];
-            if (($linkedPayload['type'] ?? '') === 'dcn') {
-                array_unshift($actionPanels, $linkedPanel);
-            } else {
-                $actionPanels[] = $linkedPanel;
-            }
+            ]];
+        } else {
+            $actionPanels = [[
+                'key' => $payload['type'] ?? $this->type,
+                'payload' => $payload,
+                'isPaired' => false,
+                'displayLabel' => strtoupper((string) ($payload['type'] ?? $this->type)),
+                'pairType' => '',
+                'pairId' => 0,
+                'pairReceived' => true,
+                'pairNotified' => true,
+                'pairLabel' => '',
+                'proceedType' => $proceedType,
+                'proceedId' => $proceedId,
+                'registerUrl' => $proceedUrl,
+            ]];
         }
 
         return [
@@ -176,15 +192,31 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </a>
 
             <div class="ofi-request-review-heading">
+                @php $hasPairedForm = !empty($linkedDrfId) || !empty($linkedDcnId); @endphp
                 <div class="ofi-request-review-badges">
-                    <span class="ofi-type-pill is-{{ $type }}">{{ strtoupper($type) }}</span>
+                    @if($hasPairedForm)
+                        <span class="ofi-type-pill is-dcn">DCN</span>
+                        <span class="ofi-type-pill is-drf">DRF</span>
+                    @else
+                        <span class="ofi-type-pill is-{{ $type }}">{{ strtoupper($type) }}</span>
+                    @endif
+                    @php
+                        $headerNonOriginStatus = (string) ($actionPanels[0]['payload']['nonOriginStatus'] ?? '');
+                    @endphp
+                    @if($headerNonOriginStatus === 'pending')
+                        <span class="ofi-status-pill is-pending">Non-originating · Needs approval</span>
+                    @elseif($headerNonOriginStatus === 'approved')
+                        <span class="ofi-status-pill is-received">Non-originating · Approved</span>
+                    @elseif($headerNonOriginStatus === 'rejected')
+                        <span class="ofi-status-pill is-correction">Non-originating · Rejected</span>
+                    @endif
                     @if($isReceived)
                         <span class="ofi-status-pill is-received">Received</span>
                     @else
                         <span class="ofi-status-pill is-pending">Awaiting receive</span>
                     @endif
                 </div>
-                <h1>{{ $p['title'] ?? 'Office submission' }}</h1>
+                <h1>{{ $hasPairedForm ? 'Office DCN & DRF Submission' : ($p['title'] ?? 'Office submission') }}</h1>
                 <p>{{ $p['subtitle'] ?? 'Review the submitted form, confirm receipt, then proceed to registration.' }}</p>
             </div>
         </header>
@@ -225,17 +257,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @php
                     $ap = $panel['payload'];
                     $panelType = (string) ($ap['type'] ?? $panel['key']);
+                    $panelIsPaired = ! empty($panel['isPaired']);
+                    $panelDisplayLabel = (string) ($panel['displayLabel'] ?? strtoupper($panelType));
+                    $panelPairType = (string) ($panel['pairType'] ?? '');
+                    $panelPairId = (int) ($panel['pairId'] ?? 0);
                     $panelReceived = ! empty($ap['received']);
                     $panelNotified = ! empty($ap['printNotified']);
                     $panelEditUnlocked = ! empty($ap['editUnlocked']);
+                    $panelNonOriginStatus = (string) ($ap['nonOriginStatus'] ?? '');
+                    $panelNonOriginPending = $panelNonOriginStatus === 'pending';
+                    $panelNonOriginApproved = $panelNonOriginStatus === 'approved';
+                    $panelNonOriginRejected = $panelNonOriginStatus === 'rejected';
+                    $panelNonOriginBlocked = $panelNonOriginPending || $panelNonOriginRejected;
+                    $panelNonOriginDcnId = $panelType === 'dcn' ? (int) ($ap['id'] ?? 0) : ($panelPairType === 'dcn' ? $panelPairId : 0);
                     $panelPairPending = empty($panel['pairReceived']) && ($panel['pairLabel'] ?? '') !== '';
                     $panelPairNotifyPending = empty($panel['pairNotified']) && ($panel['pairLabel'] ?? '') !== '';
-                    $panelCanProceed = $panelReceived && $panelNotified && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
+                    $panelCanProceed = ! $panelNonOriginBlocked && $panelReceived && $panelNotified && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
                 @endphp
                 <aside class="ofi-request-actions" data-ofi-actions data-preview-key="{{ $panel['key'] }}"
-                    @if($panel['key'] !== $activePreviewKey) hidden @endif
+                    @if($panel['key'] !== 'all' && $panel['key'] !== $activePreviewKey) hidden @endif
                     data-type="{{ $panelType }}"
                     data-id="{{ (int) ($ap['id'] ?? 0) }}"
+                    data-pair-type="{{ $panelPairType }}"
+                    data-pair-id="{{ $panelPairId > 0 ? $panelPairId : '' }}"
+                    data-display-label="{{ $panelDisplayLabel }}"
                     data-proceed-type="{{ $panel['proceedType'] }}"
                     data-proceed-id="{{ (int) $panel['proceedId'] }}"
                     data-register-url="{{ $panel['registerUrl'] ?? '' }}"
@@ -248,12 +293,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     data-edit-unlocked="{{ $panelEditUnlocked ? '1' : '0' }}"
                 >
                     <div class="ofi-request-actions-head">
-                        <h2>{{ strtoupper($panelType) }} actions</h2>
-                        <p>Notify the office when this {{ strtoupper($panelType) }} is correct, confirm you have the signed hard copy, then proceed to registration.</p>
+                        <h2>{{ $panelDisplayLabel }} actions</h2>
+                        <p>Notify the office when {{ $panelIsPaired ? 'these forms are' : 'this ' . $panelDisplayLabel . ' is' }} correct, confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed to registration.</p>
                     </div>
 
-                    @php $panelReviewLink = \App\Helpers\OfficeIntakeHelper::intakeReviewLink($panelType, (int) ($ap['id'] ?? 0)); @endphp
-                    @if($panelReviewLink !== '')
+                    @php
+                        $panelReviewLinks = array_values(array_unique(array_filter([
+                            \App\Helpers\OfficeIntakeHelper::intakeReviewLink($panelType, (int) ($ap['id'] ?? 0)),
+                            ($panelPairType !== '' && $panelPairId > 0) ? \App\Helpers\OfficeIntakeHelper::intakeReviewLink($panelPairType, $panelPairId) : '',
+                        ])));
+                    @endphp
+                    @foreach($panelReviewLinks as $panelReviewLink)
                         <div style="border:1.5px solid #dbe6f7;border-radius:10px;background:#f8fbff;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
                             <div style="display:flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:700;color:#0d2a7a;text-transform:uppercase;letter-spacing:0.03em;">
                                 <i class="fa-solid fa-link"></i>
@@ -270,6 +320,67 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <i class="fa-solid fa-reply" style="margin-right:4px;"></i>Insert link in Return for correction
                             </button>
                         </div>
+                    @endforeach
+
+                    @if($panelNonOriginStatus !== '' && $panelNonOriginDcnId > 0)
+                        <div class="ofi-non-origin-card {{ $panelNonOriginRejected ? 'is-rejected' : ($panelNonOriginApproved ? 'is-approved' : '') }}">
+                            <div class="ofi-non-origin-head">
+                                <span class="ofi-non-origin-icon" aria-hidden="true">
+                                    <i class="fa-solid fa-{{ $panelNonOriginRejected ? 'xmark' : ($panelNonOriginApproved ? 'check' : 'shield-halved') }}"></i>
+                                </span>
+                                <span>
+                                    @if($panelNonOriginPending)
+                                        Non-originating revision · Approval required
+                                    @elseif($panelNonOriginApproved)
+                                        Non-originating revision approved
+                                    @else
+                                        Non-originating revision rejected
+                                    @endif
+                                </span>
+                            </div>
+                            <p class="ofi-non-origin-copy">
+                                @if(!empty($ap['nonOriginOriginalOffices']))
+                                    Originally created by <strong>{{ $ap['nonOriginOriginalOffices'] }}</strong>.
+                                @else
+                                    Submitted by a non-originating office.
+                                @endif
+                                @if($panelNonOriginPending)
+                                    Approve or reject before unlocking print &amp; sign.
+                                @elseif($panelNonOriginApproved)
+                                    Approved
+                                    @if(!empty($ap['nonOriginApprovedAt'])) on {{ $ap['nonOriginApprovedAt'] }} @endif
+                                    @if(!empty($ap['nonOriginApprovedBy'])) by {{ $ap['nonOriginApprovedBy'] }} @endif.
+                                @elseif(!empty($ap['nonOriginRejectionReason']))
+                                    <br><strong>Reason:</strong> {{ $ap['nonOriginRejectionReason'] }}
+                                @endif
+                            </p>
+                            @if($panelNonOriginPending)
+                                <div id="ofiNonOriginErr" class="ofi-alert err" hidden role="alert"></div>
+                                <textarea
+                                    id="ofiNonOriginRejectReason"
+                                    class="ofi-unlock-reason"
+                                    rows="2"
+                                    maxlength="1000"
+                                    placeholder="Required only if rejecting — explain why…"
+                                ></textarea>
+                                <div class="ofi-non-origin-actions">
+                                    <button
+                                        type="button"
+                                        class="ofi-non-origin-btn is-approve"
+                                        onclick="(async function(btn){ btn.disabled = true; var err = document.getElementById('ofiNonOriginErr'); if (err) err.hidden = true; try { var res = await fetch(@js(route('dcs.api.office-intake.dcn.approve-non-origin', $panelNonOriginDcnId, false)), { method: 'POST', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' }); var data = await res.json().catch(function(){ return {}; }); if (!res.ok) { if (err) { err.textContent = data.message || 'Could not approve.'; err.hidden = false; } btn.disabled = false; return; } window.location.reload(); } catch (e) { if (err) { err.textContent = 'Network error. Try again.'; err.hidden = false; } btn.disabled = false; } })(this)"
+                                    >
+                                        <i class="fa-solid fa-check"></i> Approve
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ofi-non-origin-btn is-reject"
+                                        onclick="(async function(btn){ var ta = document.getElementById('ofiNonOriginRejectReason'); var reason = (ta ? ta.value : '').trim(); var err = document.getElementById('ofiNonOriginErr'); if (!reason) { if (err) { err.textContent = 'Please enter a reason before rejecting.'; err.hidden = false; } if (ta) ta.focus(); return; } btn.disabled = true; if (err) err.hidden = true; try { var res = await fetch(@js(route('dcs.api.office-intake.dcn.reject-non-origin', $panelNonOriginDcnId, false)), { method: 'POST', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin', body: JSON.stringify({ reason: reason }) }); var data = await res.json().catch(function(){ return {}; }); if (!res.ok) { if (err) { err.textContent = data.message || 'Could not reject.'; err.hidden = false; } btn.disabled = false; return; } window.location.href = @js(route('dcs.requests.index', absolute: false)); } catch (e) { if (err) { err.textContent = 'Network error. Try again.'; err.hidden = false; } btn.disabled = false; } })(this)"
+                                    >
+                                        <i class="fa-solid fa-xmark"></i> Reject
+                                    </button>
+                                </div>
+                            @endif
+                        </div>
                     @endif
 
                     <div class="ofi-request-step" data-ofi-notify-block>
@@ -277,11 +388,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-request-step-body">
                             <p class="ofi-request-step-label">Notify office — ready to print &amp; sign</p>
                             <p class="ofi-request-step-hint">
-                                Tell the submitting office this {{ strtoupper($panelType) }} looks correct so they can print, sign, and bring the hard copy to the Records Office.
+                                Tell the submitting office {{ $panelIsPaired ? 'both DCN & DRF look' : 'this ' . $panelDisplayLabel . ' looks' }} correct so they can print, sign, and bring the hard {{ $panelIsPaired ? 'copies' : 'copy' }} to the Records Office.
                             </p>
                             <button type="button" class="ofi-notify-print-btn" data-ofi-notify-btn
-                                @disabled($panelEditUnlocked)
-                                title="{{ $panelEditUnlocked ? 'Wait for the office to edit and resubmit before notifying them to print and sign.' : '' }}">
+                                @disabled($panelEditUnlocked || $panelNonOriginBlocked)
+                                title="{{ $panelNonOriginBlocked ? 'Approve the non-originating office revision request first.' : ($panelEditUnlocked ? 'Wait for the office to edit and resubmit before notifying them to print and sign.' : '') }}">
                                 <i class="fa-regular fa-bell"></i>
                                 <span data-ofi-notify-label>{{ $panelNotified ? 'Resend print & sign notice' : 'Notify client to print & sign' }}</span>
                             </button>
@@ -302,12 +413,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-request-step-num" aria-hidden="true">2</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-receive-check">
-                                <input type="checkbox" data-ofi-received @checked($panelReceived) @disabled($panelEditUnlocked)>
-                                <span>I have received the signed {{ strtoupper($panelType) }} and verified that the data matches this submission.</span>
+                                <input type="checkbox" data-ofi-received @checked($panelReceived) @disabled($panelEditUnlocked || $panelNonOriginBlocked)>
+                                <span>I have received the signed {{ $panelDisplayLabel }} and verified that the data matches this submission.</span>
                             </label>
                             <p class="ofi-receive-meta" data-ofi-receive-meta @if(! $panelReceived) hidden @endif>
                                 @if($panelReceived)
-                                    {{ strtoupper($panelType) }} received
+                                    {{ $panelDisplayLabel }} received
                                     @if(!empty($ap['receivedAt'])) on {{ $ap['receivedAt'] }} @endif
                                     @if(!empty($ap['receivedBy'])) by {{ $ap['receivedBy'] }} @endif
                                 @endif
@@ -454,7 +565,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             el.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         document.querySelectorAll('[data-ofi-actions]').forEach(function (panel) {
-            panel.hidden = panel.getAttribute('data-preview-key') !== key;
+            const pKey = panel.getAttribute('data-preview-key');
+            panel.hidden = pKey !== 'all' && pKey !== key;
         });
     });
 })();

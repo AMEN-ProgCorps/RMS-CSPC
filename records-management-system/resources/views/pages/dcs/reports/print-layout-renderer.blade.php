@@ -558,9 +558,16 @@ document.addEventListener('keydown', function (e) {
 @if(empty($embed) && empty($hideToolbar))
 <div class="print-toolbar">
     @if($canPrint)
-        @if($isBatchRender)
-            <span style="align-self:center;font-size:12px;color:#334155;font-weight:600;">Batch · {{ count($renderItems) }} DRFs (prints 2 per Long bond sheet — set Margins → None)</span>
-        @endif
+        @php
+            $paperLabel = ($isDrfTheme || ((float) $heightIn >= 12.5))
+                ? 'Long bond (8.5 × 13 in' . ($isBatchRender ? ', 2 per sheet' : ', half-sheet') . ')'
+                : ((abs((float) $widthIn - 8.5) < 0.2 && abs((float) $heightIn - 11.0) < 0.2)
+                    ? 'Short bond / Letter (8.5 × 11 in)'
+                    : ($widthIn . ' × ' . $heightIn . ' in'));
+        @endphp
+        <p style="margin:0;margin-right:auto;font-size:12px;line-height:1.4;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;">
+            @if($isBatchRender)<strong>Batch ({{ count($renderItems) }} DRFs) · </strong>@endif<strong>Print setup:</strong> Paper <strong>{{ $paperLabel }}</strong> · Orientation <strong>Portrait</strong> · <strong>Margins → None</strong> · Scale <strong>100%</strong> · <strong>Headers &amp; footers → Off</strong>.
+        </p>
         <button type="button" class="btn-print" onclick="ofiPrintBatchClean()">{{ $isBatchRender ? ('Print All (' . count($renderItems) . ' DRFs)') : 'Print' }}</button>
         <button type="button" onclick="window.close()">Close</button>
     @else
@@ -1224,7 +1231,10 @@ document.addEventListener('keydown', function (e) {
     document.addEventListener('DOMContentLoaded', ofiFitAll);
     window.addEventListener('load', ofiFitAll);
     window.addEventListener('resize', ofiFitAll);
-    window.addEventListener('beforeprint', ofiFitAll);
+    window.addEventListener('beforeprint', function () {
+        ofiFitAll();
+        if (typeof markPrinted === 'function') markPrinted();
+    });
     ofiFitAll();
 
     var markPrintedUrl = @json($markPrintedUrl ?? '');
@@ -1242,6 +1252,8 @@ document.addEventListener('keydown', function (e) {
                 },
                 credentials: 'same-origin',
                 keepalive: true
+            }).then(function (res) {
+                if (!res.ok) printedMarked = false;
             }).catch(function () { printedMarked = false; });
         } catch (e) {
             printedMarked = false;

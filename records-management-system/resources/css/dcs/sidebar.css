@@ -82,10 +82,10 @@ body:has(#dcs-nav-open:checked) .nav-backdrop {
 .side-nav {
     position: fixed;
     top: var(--nav-top);
+    bottom: 0;
     left: 0;
     width: var(--nav-width);
-    height: calc(100vh - var(--nav-top));
-    height: calc(100dvh - var(--nav-top));
+    height: auto;
     background: var(--surface);
     border-right: 1px solid var(--border);
     display: flex;

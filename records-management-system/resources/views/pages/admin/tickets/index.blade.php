@@ -116,6 +116,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             $this->layoutMode = $mode;
             session(['admin_tickets_layout_mode' => $mode]);
             session(['admin_management_layout_mode' => $mode]);
+            if ($mode === 'default') {
+                $this->showDetail = false;
+            } elseif (! $this->selectedId) {
+                $this->autoSelectFirstTicket();
+            }
         }
     }
 
@@ -170,6 +175,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      *
      * @return void
      */
+    public function openTicket(int $id): void
+    {
+        $this->selectTicket($id);
+    }
+
     public function selectTicket(int $id): void
     {
         if (! \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets')) {
@@ -211,6 +221,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      */
     public function autoSelectFirstTicket(): void
     {
+        if ($this->layoutMode === 'default') {
+            $this->showDetail = false;
+            return;
+        }
         if (! \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets')) {
             return;
         }

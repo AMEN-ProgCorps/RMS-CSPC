@@ -18,8 +18,8 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
 
     var timer = null;
     var busy = false;
-    var activeMs = 1500;
-    var hiddenMs = 10000;
+    var activeMs = 10000 + Math.floor(Math.random() * 2000);
+    var hiddenMs = 30000;
 
     function pendingPrint() {
         return Array.prototype.slice.call(document.querySelectorAll('[data-print-locked]'));

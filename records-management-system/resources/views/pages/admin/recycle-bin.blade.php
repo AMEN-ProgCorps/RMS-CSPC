@@ -2041,21 +2041,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                     <span class="recycle-item-sub" style="font-size: 11px; white-space: normal;">Reason: {{ $doc['deleted_reason'] }}</span>
                                 @endif
                             </div>
-                            <div style="display:flex; flex-direction:column; gap:6px; flex-shrink:0;">
+                            <div style="display:flex; flex-direction:column; justify-content:center; align-self:center; gap:6px; flex-shrink:0;">
                                 <button type="button"
                                         wire:click="restoreDcsDocument({{ $doc['request_id'] }})"
                                         wire:confirm="Restore this document to the active DCS list?"
                                         class="recycle-btn-restore">
                                     <i class="fa-solid fa-rotate-left"></i> Restore
                                 </button>
-                                @if($canPermanentlyDeleteDcs)
-                                    <button type="button"
-                                            wire:click="confirmDcsDelete({{ $doc['request_id'] }}, @js($doc['title']), @js($doc['doc_no']), '')"
-                                            class="recycle-btn-restore"
-                                            style="background:#dc2626;">
-                                        <i class="fa-solid fa-trash"></i> Delete
-                                    </button>
-                                @endif
                             </div>
                         </div>
                     @empty
@@ -2129,21 +2121,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                     &bull; Expires {{ $item['expires_at'] }}
                                 </span>
                             </div>
-                            <div style="display:flex; flex-direction:column; gap:6px; flex-shrink:0;">
+                            <div style="display:flex; flex-direction:column; justify-content:center; align-self:center; gap:6px; flex-shrink:0;">
                                 <button type="button"
                                         wire:click="restoreDcsSetting(@js($item['kind']), {{ $item['id'] }})"
                                         wire:confirm="Restore this settings item to DCS Settings?"
                                         class="recycle-btn-restore">
                                     <i class="fa-solid fa-rotate-left"></i> Restore
                                 </button>
-                                @if($canPermanentlyDeleteDcs)
-                                    <button type="button"
-                                            wire:click="confirmDcsDelete({{ $item['id'] }}, @js($item['title']), '—', @js($item['kind']))"
-                                            class="recycle-btn-restore"
-                                            style="background:#dc2626;">
-                                        <i class="fa-solid fa-trash"></i> Delete
-                                    </button>
-                                @endif
                             </div>
                         </div>
                     @empty

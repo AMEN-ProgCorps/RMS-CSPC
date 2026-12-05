@@ -17,6 +17,10 @@
 
     const type = root.getAttribute('data-type');
     const id = root.getAttribute('data-id');
+    const pairType = root.getAttribute('data-pair-type') || '';
+    const pairId = root.getAttribute('data-pair-id') || '';
+    const hasPair = !!(pairType && pairId);
+    const displayLabel = root.getAttribute('data-display-label') || String(type || '').toUpperCase();
     const proceedType = root.getAttribute('data-proceed-type') || type;
     const proceedId = root.getAttribute('data-proceed-id') || id;
     const check = root.querySelector('[data-ofi-received]');
@@ -259,16 +263,17 @@
         if (busy) return;
         busy = true;
         try {
+            const headers = {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken(),
+            };
             const response = await fetch(
                 '/dcs/api/office-intake/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + '/received',
                 {
                     method: 'POST',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN': csrfToken(),
-                    },
+                    headers,
                     credentials: 'same-origin',
                     body: JSON.stringify({}),
                 }
@@ -278,9 +283,10 @@
             if (data.registerUrl) registerUrl = data.registerUrl;
             if (typeof data.canRegister === 'boolean') canRegister = data.canRegister;
             root.setAttribute('data-received', '1');
+            root.setAttribute('data-pair-received', '1');
             if (check) check.checked = true;
             if (receiveMeta) {
-                let text = 'Received';
+                let text = displayLabel + ' received';
                 if (data.receivedAt) text += ' on ' + data.receivedAt;
                 if (data.receivedBy) text += ' by ' + data.receivedBy;
                 receiveMeta.textContent = text;
@@ -301,15 +307,16 @@
         if (busy) return;
         busy = true;
         try {
+            const headers = {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken(),
+            };
             const response = await fetch(
                 '/dcs/api/office-intake/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + '/received',
                 {
                     method: 'DELETE',
-                    headers: {
-                        Accept: 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN': csrfToken(),
-                    },
+                    headers,
                     credentials: 'same-origin',
                 }
             );
@@ -344,16 +351,17 @@
         busy = true;
         if (unlockBtn) unlockBtn.disabled = true;
         try {
+            const headers = {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken(),
+            };
             const response = await fetch(
                 '/dcs/api/office-intake/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + '/unlock-edit',
                 {
                     method: 'POST',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN': csrfToken(),
-                    },
+                    headers,
                     credentials: 'same-origin',
                     body: JSON.stringify({ reason }),
                 }
@@ -379,7 +387,9 @@
             if (unlockBtnLabel) unlockBtnLabel.textContent = 'Edit enabled for office';
             if (unlockSent) {
                 if (unlockSentDetail) {
-                    unlockSentDetail.textContent = 'They can edit and resubmit this form.';
+                    unlockSentDetail.textContent = hasPair
+                        ? 'They can edit and resubmit both the DCN and DRF.'
+                        : 'They can edit and resubmit this form.';
                 }
                 unlockSent.hidden = false;
             }
@@ -459,16 +469,17 @@
         busy = true;
         if (notifyBtn) notifyBtn.disabled = true;
         try {
+            const headers = {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken(),
+            };
             const response = await fetch(
                 '/dcs/api/office-intake/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + '/notify-print-ready',
                 {
                     method: 'POST',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN': csrfToken(),
-                    },
+                    headers,
                     credentials: 'same-origin',
                     body: JSON.stringify({}),
                 }
@@ -481,15 +492,38 @@
                 } catch (_) { /* ignore */ }
                 throw new Error(message);
             }
-            const data = await response.json();
+            let data = await response.json();
+            if (hasPair) {
+                const pairRes = await fetch(
+                    '/dcs/api/office-intake/' + encodeURIComponent(pairType) + '/' + encodeURIComponent(pairId) + '/notify-print-ready',
+                    {
+                        method: 'POST',
+                        headers,
+                        credentials: 'same-origin',
+                        body: JSON.stringify({}),
+                    }
+                );
+                if (!pairRes.ok) {
+                    let message = 'Could not notify the office for the linked form.';
+                    try {
+                        const err = await pairRes.json();
+                        message = err.message || err.error || message;
+                    } catch (_) { /* ignore */ }
+                    throw new Error(message);
+                }
+                data = await pairRes.json();
+            }
             lockUnlockAfterPrintNotify();
+            root.setAttribute('data-pair-notified', '1');
             if (notifyLabel) notifyLabel.textContent = 'Resend print & sign notice';
             if (notifyMeta) {
-                let text = data.noticeHeld
-                    ? ('Print unlocked. The office is notified after the linked ' + (data.pairLabel || pairLabel) + ' is also confirmed.')
-                    : (data.peerAlsoNotified
-                        ? ('Client notified for this form and the linked ' + (data.pairLabel || pairLabel))
-                        : 'Client notified');
+                let text = hasPair
+                    ? 'Client notified for both DCN & DRF'
+                    : (data.noticeHeld
+                        ? ('Print unlocked. The office is notified after the linked ' + (data.pairLabel || pairLabel) + ' is also confirmed.')
+                        : (data.peerAlsoNotified
+                            ? ('Client notified for this form and the linked ' + (data.pairLabel || pairLabel))
+                            : 'Client notified'));
                 if (!data.noticeHeld && data.printNotifiedAt) text += ' on ' + data.printNotifiedAt;
                 if (!data.noticeHeld && data.printNotifiedBy) text += ' by ' + data.printNotifiedBy;
                 notifyMeta.textContent = text;

@@ -1589,7 +1589,62 @@ class RegisterQueryHelper
             return true;
         }
 
-        return self::isFullDcsUser();
+        if (! self::isFullDcsUser()) {
+            return false;
+        }
+
+        $col = $columns[$module];
+        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (Schema::hasColumn($details, $col)) {
+            return ! empty($perms->{$col});
+        }
+
+        return true;
+    }
+
+    /**
+     * Granular DCS clearance: approve/reject cross-office (non-originating) DCN revision requests.
+     */
+    public static function canApproveNonOriginatingDcn(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_approve_non_origin');
+    }
+
+    /**
+     * Granular DCS clearance: edit registered documents and view edit history.
+     */
+    public static function canEditDcsDocuments(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_edit_documents');
+    }
+
+    /**
+     * Granular DCS clearance: soft-delete registered documents to the DCS Recycle Bin.
+     */
+    public static function canDeleteDcsDocuments(): bool
+    {
+        return self::checkGranularDcsClearance('dcs_can_delete_documents');
+    }
+
+    private static function checkGranularDcsClearance(string $column): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm)) {
+            return true;
+        }
+        if (! self::isFullDcsUser()) {
+            return false;
+        }
+        \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
+        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (Schema::hasColumn($details, $column) && $perms->{$column} !== null) {
+            return (bool) $perms->{$column};
+        }
+
+        return true;
     }
 
     /**
@@ -6432,23 +6487,20 @@ class RegisterQueryHelper
     }
 
     /**
-     * History link for Update list rows (works even when Document No. is empty / N/A).
+     * History link for Update list rows — keyed by request_id so stacked children
+     * and older revisions sharing the same Document No. open their own edit history.
      */
     public static function editHistoryUrlForRow(int $requestId, string $docNo): ?string
     {
         if ($requestId < 1) {
             return null;
         }
-        $docNo = trim($docNo);
-        if ($docNo !== '' && strcasecmp($docNo, 'N/A') !== 0) {
-            return route('dcs.register.history', $docNo);
-        }
 
         return route('dcs.register.historyByRequest', $requestId);
     }
 
     /**
-     * Field-level edit history for a registration without a usable document number.
+     * Field-level edit history for a specific registration request_id.
      * @return array{docNo:string,docTitle:string,lineageDocNos:list<string>,latestRequestId:?int,canEdit:bool,entries:list<array<string,mixed>>}
      */
     public static function editHistoryPageByRequest(int $requestId): array
@@ -6481,9 +6533,6 @@ class RegisterQueryHelper
         }
 
         $docNo = trim((string) ($ml->doc_no ?? ''));
-        if ($docNo !== '' && strcasecmp($docNo, 'N/A') !== 0) {
-            return self::editHistoryPage($docNo);
-        }
 
         $entries = self::filterEditHistoryEntries(
             RegisterEditHistoryHelper::listForRequest($requestId),

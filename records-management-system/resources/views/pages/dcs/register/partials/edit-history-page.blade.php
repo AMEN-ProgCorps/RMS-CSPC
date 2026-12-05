@@ -83,7 +83,7 @@
                             <div class="hst-eh-diff-list">
                                 @foreach($entry['changes'] as $change)
                                     @php
-                                        $isOfficeField = in_array(($change['field'] ?? ''), ['distribution_offices', 'source_offices'], true);
+                                        $isOfficeField = in_array(($change['field'] ?? ''), ['distribution_offices', 'source_offices', 'drf_source_offices', 'dcn_source_offices', 'retrieval_offices'], true);
                                         $isSummary = ! empty($change['summary'])
                                             || $isOfficeField
                                             || str_starts_with((string) ($change['new'] ?? ''), 'Office added')

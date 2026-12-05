@@ -104,6 +104,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function markDistributedBatch(int $requestId, array $officeIds, ?string $date = null): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
         $dateToUse = trim((string) ($date ?: $this->actionDate));
         $res = DistributionRetrievalMonitorHelper::markOfficesDistributed(
@@ -119,6 +123,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function unmarkDistributedOffice(int $requestId, int $officeId): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
         $res = DistributionRetrievalMonitorHelper::unmarkOfficesDistributed($requestId, [$officeId]);
         if (empty($res['ok'])) {
@@ -135,6 +143,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function markRetrievedBatch(int $leadRequestId, array $oldRequestIds, array $officeIds, ?string $date = null): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
         $dateToUse = trim((string) ($date ?: $this->actionDate));
         $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
@@ -157,6 +169,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function unmarkRetrievedOffice(int $leadRequestId, array $oldRequestIds, int $officeId): void
     {
+        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch('dcs-working-hours-blocked');
+            return;
+        }
         abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
         $res = DistributionRetrievalMonitorHelper::syncRetrievalForFamily(
             $leadRequestId,

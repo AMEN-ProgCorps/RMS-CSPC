@@ -64,6 +64,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $dcsCanOfficeIntake = false;
     public bool $dcsCanAdmin = false;
     public bool $dcsCanRecycleBin = false;
+    // Granular DCS Admin sub-clearances (enabled together when dcsCanAdmin turns on, individually tunable)
+    public bool $dcsCanRegister = false;
+    public bool $dcsCanReviewIntake = false;
+    public bool $dcsCanStamping = false;
+    public bool $dcsCanDatabase = false;
+    public bool $dcsCanReports = false;
+    public bool $dcsCanReview = false;
+    public bool $dcsCanRandomCheck = false;
+    public bool $dcsCanManageFiles = false;
+    public bool $dcsCanSettings = false;
+    public bool $dcsCanApproveNonOrigin = false;
+    public bool $dcsCanEditDocuments = false;
+    public bool $dcsCanDeleteDocuments = false;
     public bool $canModifyDocflow = false;
     public bool $canModifyAccountlist = false;
     public bool $canModifyPass = false;
@@ -302,6 +315,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->dcsCanOfficeIntake = (bool) ($perms->dcs_can_office_intake ?? false);
                 $this->dcsCanAdmin = $this->roleHasDcsAdminPages($perms);
                 $this->dcsCanRecycleBin = (bool) ($perms->dcs_can_recycle_bin ?? false);
+                $this->dcsCanRegister = (bool) ($perms->dcs_can_register ?? false);
+                $this->dcsCanReviewIntake = (bool) ($perms->dcs_can_review_intake ?? false);
+                $this->dcsCanStamping = (bool) ($perms->dcs_can_stamping ?? false);
+                $this->dcsCanDatabase = (bool) ($perms->dcs_can_database ?? false);
+                $this->dcsCanReports = (bool) ($perms->dcs_can_reports ?? false);
+                $this->dcsCanReview = (bool) ($perms->dcs_can_review ?? false);
+                $this->dcsCanRandomCheck = (bool) ($perms->dcs_can_random_check ?? false);
+                $this->dcsCanManageFiles = (bool) ($perms->dcs_can_manage_files ?? false);
+                $this->dcsCanSettings = (bool) ($perms->dcs_can_settings ?? false);
+                $this->dcsCanApproveNonOrigin = $perms->dcs_can_approve_non_origin !== null
+                    ? (bool) $perms->dcs_can_approve_non_origin
+                    : $this->dcsCanAdmin;
+                $this->dcsCanEditDocuments = $perms->dcs_can_edit_documents !== null
+                    ? (bool) $perms->dcs_can_edit_documents
+                    : $this->dcsCanAdmin;
+                $this->dcsCanDeleteDocuments = $perms->dcs_can_delete_documents !== null
+                    ? (bool) $perms->dcs_can_delete_documents
+                    : $this->dcsCanAdmin;
                 $this->applyDcsClearanceExclusivity();
                 $this->canModifyDocflow = (bool) $perms->can_dts_modify_docflow;
                 $this->canModifyAccountlist = (bool) $perms->can_sadm_modify_accountlist;
@@ -645,6 +676,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             'keyDescription' => 'nullable|string',
         ]);
 
+        if ($this->canAccessDcs && ! $this->isSadm && ! $this->dcsCanOfficeIntake && ! $this->dcsCanAdmin) {
+            $this->errorMessage = 'When Access DCS Subsystem is enabled, you must enable either Office Intake (Client Path) or Document Controller (Admin DCS) before saving.';
+            return;
+        }
+
         try {
             \DB::transaction(function () {
                 if ($this->selectedRoleId === -1) {
@@ -775,20 +811,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $perms->can_access_rdp = $this->canAccessArchv;
         $perms->can_access_dcs = $this->canAccessDcs;
         $this->applyDcsClearanceExclusivity();
+        \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
         $adminPages = $this->canAccessDcs && $this->dcsCanAdmin;
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_office_intake')) {
             $perms->dcs_can_office_intake = $this->canAccessDcs && $this->dcsCanOfficeIntake;
         }
-        $perms->dcs_can_register = $adminPages;
-        $perms->dcs_can_settings = $adminPages;
+        $perms->dcs_can_register = $adminPages && $this->dcsCanRegister;
+        $perms->dcs_can_settings = $adminPages && $this->dcsCanSettings;
         $perms->dcs_can_recycle_bin = $this->canAccessDcs && $this->dcsCanRecycleBin;
-        $perms->dcs_can_review_intake = $adminPages;
-        $perms->dcs_can_reports = $adminPages;
-        $perms->dcs_can_review = $adminPages;
-        $perms->dcs_can_stamping = $adminPages;
-        $perms->dcs_can_database = $adminPages;
-        $perms->dcs_can_manage_files = $adminPages;
-        $perms->dcs_can_random_check = $adminPages;
+        $perms->dcs_can_review_intake = $adminPages && $this->dcsCanReviewIntake;
+        $perms->dcs_can_reports = $adminPages && $this->dcsCanReports;
+        $perms->dcs_can_review = $adminPages && $this->dcsCanReview;
+        $perms->dcs_can_stamping = $adminPages && $this->dcsCanStamping;
+        $perms->dcs_can_database = $adminPages && $this->dcsCanDatabase;
+        $perms->dcs_can_manage_files = $adminPages && $this->dcsCanManageFiles;
+        $perms->dcs_can_random_check = $adminPages && $this->dcsCanRandomCheck;
+        foreach ([
+            'dcs_can_approve_non_origin' => $adminPages && $this->dcsCanApproveNonOrigin,
+            'dcs_can_edit_documents' => $adminPages && $this->dcsCanEditDocuments,
+            'dcs_can_delete_documents' => $adminPages && $this->dcsCanDeleteDocuments,
+        ] as $granCol => $granVal) {
+            if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), $granCol)) {
+                $perms->{$granCol} = $granVal;
+            }
+        }
         $perms->can_dts_modify_docflow = $this->canModifyDocflow;
         $perms->can_sadm_modify_accountlist = $this->canModifyAccountlist;
         $perms->can_sadm_modify_pass = $this->canModifyPass;
@@ -947,7 +993,26 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if ($value) {
             $this->dcsCanOfficeIntake = false;
+            $this->setAllGranularDcsAdminFlags(true);
+        } else {
+            $this->setAllGranularDcsAdminFlags(false);
         }
+    }
+
+    private function setAllGranularDcsAdminFlags(bool $state): void
+    {
+        $this->dcsCanRegister = $state;
+        $this->dcsCanReviewIntake = $state;
+        $this->dcsCanStamping = $state;
+        $this->dcsCanDatabase = $state;
+        $this->dcsCanReports = $state;
+        $this->dcsCanReview = $state;
+        $this->dcsCanRandomCheck = $state;
+        $this->dcsCanManageFiles = $state;
+        $this->dcsCanSettings = $state;
+        $this->dcsCanApproveNonOrigin = $state;
+        $this->dcsCanEditDocuments = $state;
+        $this->dcsCanDeleteDocuments = $state;
     }
 
     /**
@@ -2493,6 +2558,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <div class="permissions-section-card">
                                 <span class="permissions-section-title"><i class="fa-solid fa-stamp"></i> Document Control System (DCS) Clearances</span>
                                 <p class="permission-toggle-desc" style="margin: 0 0 0.75rem;">Access DCS turns Office Intake on by default. Switch to Admin DCS when needed — they cannot be on together. Super Admin already has Admin DCS pages. Recycle Bin is Head Admin only and also cannot combine with Office Intake.</p>
+                                @if($canAccessDcs && !$isSadm && !$dcsCanOfficeIntake && !$dcsCanAdmin)
+                                    <div style="margin: 0 0 0.85rem; padding: 0.65rem 0.9rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.8rem; font-weight: 600;">
+                                        <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i> Required: Select either <strong>Office Intake (Client)</strong> or <strong>Document Controller (Admin DCS)</strong> before saving this role.
+                                    </div>
+                                @endif
                                 <div class="permissions-grid-layout">
                                     <div class="permission-toggle-row" style="{{ (!$canAccessDcs || $dcsCanAdmin || $dcsCanRecycleBin) ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
                                         <div class="permission-toggle-info">
@@ -2525,6 +2595,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                         </label>
                                     </div>
                                 </div>
+
+                                @if($canAccessDcs && $dcsCanAdmin)
+                                    <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px dashed #cbd5e1;">
+                                        <span class="permissions-section-title" style="font-size: 0.82rem; margin-bottom: 0.5rem; display: block;"><i class="fa-solid fa-sliders"></i> Granular Document Controller Clearances</span>
+                                        <div class="permissions-grid-layout">
+                                            @foreach([
+                                                ['prop' => 'dcsCanRegister', 'title' => 'Document Registration', 'desc' => 'Create new registrations, manage drafts, and process incoming intake registrations.'],
+                                                ['prop' => 'dcsCanReviewIntake', 'title' => 'Review Office Intake Requests', 'desc' => 'Review submitted DRF/DCN requests, unlock printing, and return forms for correction.'],
+                                                ['prop' => 'dcsCanApproveNonOrigin', 'title' => 'Approve / Reject Non-Originating Revisions', 'desc' => 'Approve or reject cross-office DCN revision requests before printing or registration.'],
+                                                ['prop' => 'dcsCanEditDocuments', 'title' => 'Edit Registered Documents & History', 'desc' => 'Modify already-registered masterlist records and inspect full field-level edit history.'],
+                                                ['prop' => 'dcsCanDeleteDocuments', 'title' => 'Soft-Delete Documents', 'desc' => 'Send registered documents to the DCS Recycle Bin (separate from permanent delete).'],
+                                                ['prop' => 'dcsCanStamping', 'title' => 'Stamp & Release Documents', 'desc' => 'Apply controlled, uncontrolled, and obsolete stamps and release stamped PDFs.'],
+                                                ['prop' => 'dcsCanDatabase', 'title' => 'Document Database', 'desc' => 'Browse, search, and inspect the campus-wide DCS masterlist database.'],
+                                                ['prop' => 'dcsCanReports', 'title' => 'Generate Reports & Monitoring', 'desc' => 'Run DCS reports, monitoring dashboards, and ISO audit exports.'],
+                                                ['prop' => 'dcsCanReview', 'title' => 'Document Review', 'desc' => 'Conduct periodic document review cycles and record review decisions.'],
+                                                ['prop' => 'dcsCanRandomCheck', 'title' => 'Random Check / Audit Sampling', 'desc' => 'Perform random compliance checks across registered controlled documents.'],
+                                                ['prop' => 'dcsCanManageFiles', 'title' => 'Manage DCS Files', 'desc' => 'Browse and organize scanned PDF attachments and DCS file directories.'],
+                                                ['prop' => 'dcsCanSettings', 'title' => 'Manage DCS Settings & Catalogs', 'desc' => 'Edit DCS catalogs, document types, office groups, and DCS preferences.'],
+                                            ] as $dcsSub)
+                                                <div class="permission-toggle-row">
+                                                    <div class="permission-toggle-info">
+                                                        <span class="permission-toggle-title">{{ $dcsSub['title'] }}</span>
+                                                        <span class="permission-toggle-desc">{{ $dcsSub['desc'] }}</span>
+                                                    </div>
+                                                    <label class="switch">
+                                                        <input type="checkbox" wire:model="{{ $dcsSub['prop'] }}">
+                                                        <span class="slider"></span>
+                                                    </label>
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endif
                             </div>
 
                             <!-- Category 3: Security & Accounts Control -->
@@ -3486,6 +3589,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                         <div style="padding: 10px 14px; background: #f0fdf4; border-bottom: 1px solid #bbf7d0; font-size: 11.5px; color: #166534; font-weight: 500;">
                             <i class="fa-solid fa-circle-info" style="margin-right: 4px;"></i> Note: <strong>Office Intake</strong> (client path) and <strong>Document Controller</strong> (admin path) are mutually exclusive.
                         </div>
+                        @if($canAccessDcs && !$isSadm && !$dcsCanOfficeIntake && !$dcsCanAdmin)
+                            <div style="padding: 10px 14px; background: #fef2f2; border-bottom: 1px solid #fecaca; font-size: 11.5px; color: #b91c1c; font-weight: 600;">
+                                <i class="fa-solid fa-triangle-exclamation" style="margin-right: 4px;"></i> Required: Select either <strong>Office Intake (Client Path)</strong> or <strong>Document Controller (Admin DCS)</strong> before saving.
+                            </div>
+                        @endif
 
                         @if(empty($permSearch) || str_contains(strtolower('Access DCS Subsystem'), strtolower($permSearch)))
                             <div class="m-permission-card">
@@ -3537,6 +3645,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                     <span class="slider"></span>
                                 </label>
                             </div>
+                        @endif
+
+                        @if($canAccessDcs && $dcsCanAdmin)
+                            <div style="grid-column: 1 / -1; margin-top: 0.5rem; padding-top: 0.75rem; border-top: 1px dashed #cbd5e1; font-size: 0.78rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.04em;">
+                                <i class="fa-solid fa-sliders" style="margin-right: 4px;"></i> Granular Document Controller Clearances
+                            </div>
+                            @foreach([
+                                ['prop' => 'dcsCanRegister', 'title' => 'Document Registration', 'desc' => 'Create registrations, drafts, and process intake registrations.'],
+                                ['prop' => 'dcsCanReviewIntake', 'title' => 'Review Office Intake Requests', 'desc' => 'Review DRF/DCN requests, unlock printing, and return for correction.'],
+                                ['prop' => 'dcsCanApproveNonOrigin', 'title' => 'Approve / Reject Non-Originating Revisions', 'desc' => 'Approve or reject cross-office DCN revision requests.'],
+                                ['prop' => 'dcsCanEditDocuments', 'title' => 'Edit Registered Documents & History', 'desc' => 'Edit registered masterlist records and inspect edit history.'],
+                                ['prop' => 'dcsCanDeleteDocuments', 'title' => 'Soft-Delete Documents', 'desc' => 'Send registered documents to the DCS Recycle Bin.'],
+                                ['prop' => 'dcsCanStamping', 'title' => 'Stamp & Release Documents', 'desc' => 'Apply controlled/uncontrolled/obsolete stamps and release PDFs.'],
+                                ['prop' => 'dcsCanDatabase', 'title' => 'Document Database', 'desc' => 'Browse and search the campus-wide DCS masterlist database.'],
+                                ['prop' => 'dcsCanReports', 'title' => 'Generate Reports & Monitoring', 'desc' => 'Run DCS reports, monitoring, and ISO audit exports.'],
+                                ['prop' => 'dcsCanReview', 'title' => 'Document Review', 'desc' => 'Conduct periodic document review cycles.'],
+                                ['prop' => 'dcsCanRandomCheck', 'title' => 'Random Check / Audit Sampling', 'desc' => 'Perform random compliance checks on controlled documents.'],
+                                ['prop' => 'dcsCanManageFiles', 'title' => 'Manage DCS Files', 'desc' => 'Browse and manage scanned PDF attachments and directories.'],
+                                ['prop' => 'dcsCanSettings', 'title' => 'Manage DCS Settings & Catalogs', 'desc' => 'Edit DCS catalogs, document types, and office groups.'],
+                            ] as $dcsSub)
+                                @if(empty($permSearch) || str_contains(strtolower($dcsSub['title'] . ' ' . $dcsSub['desc']), strtolower($permSearch)))
+                                    <div class="m-permission-card">
+                                        <div class="m-permission-info">
+                                            <span class="m-permission-title">{{ $dcsSub['title'] }}</span>
+                                            <span class="m-permission-desc">{{ $dcsSub['desc'] }}</span>
+                                        </div>
+                                        <label class="switch">
+                                            <input type="checkbox" wire:model="{{ $dcsSub['prop'] }}">
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                @endif
+                            @endforeach
                         @endif
                     @endif
 

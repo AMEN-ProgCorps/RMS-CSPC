@@ -147,6 +147,7 @@
         }
     </style>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <x-ui-viewport-scaler />
     @vite([
         'resources/css/dcs/chrome.css',
         'resources/css/dcs/floating-calendar.css',
@@ -266,6 +267,11 @@
         })();
     </script>
 
+    <script>
+        window.__RMS_SERVER_NOW_MS = {{ (int) now('Asia/Manila')->valueOf() }};
+        window.__RMS_SERVER_TZ = @json(config('app.timezone', 'Asia/Manila'));
+        window.__RMS_PERF_ANCHOR = performance.now();
+    </script>
     <header class="rms-app-header">
         <label class="mobile-nav-toggle" for="dcs-nav-open" aria-label="Open navigation">
             <i class="fa-solid fa-bars"></i>
@@ -277,36 +283,37 @@
             <span class="subtitle">Camarines Sur Polytechnic Colleges</span>
             <span class="title">Records Management System</span>
         </div>
-        <div class="guide-container">
-            <livewire:components.page-manual />
-            <livewire:components.patch-logs />
-        </div>
-        @if(
-            auth()->check()
-            && !\App\Helpers\RegisterQueryHelper::isLimitedDcsUser()
-            && !\App\Helpers\RegisterQueryHelper::isDcsPathPending()
-        )
-            {{-- Fallback when top tabs are off / empty (hidden via CSS if .top-nav-cal-btn exists). --}}
-            <div class="dcs-calendar-trigger-host" x-data>
-                <button
-                    type="button"
-                    class="dcs-header-cal-btn"
-                    @click.stop="$store.dcsCal?.toggle?.()"
-                    :aria-expanded="($store.dcsCal?.open || false).toString()"
-                    :title="($store.dcsCal?.open ? 'Hide calendar' : 'Show calendar')"
-                    aria-label="Calendar"
-                >
-                    <i
-                        class="fa-solid"
-                        :class="$store.dcsCal?.open ? 'fa-xmark' : 'fa-calendar-plus'"
-                        aria-hidden="true"
-                    ></i>
-                </button>
+        <div class="rms-header-tools">
+            <div class="guide-container">
+                <livewire:components.page-manual />
             </div>
-        @endif
-        <div class="notification-container">
-            <livewire:components.notification.notifications />
-            <livewire:components.notification.urgent-notices />
+            @if(
+                auth()->check()
+                && !\App\Helpers\RegisterQueryHelper::isLimitedDcsUser()
+                && !\App\Helpers\RegisterQueryHelper::isDcsPathPending()
+            )
+                {{-- Fallback when top tabs are off / empty (hidden via CSS if .top-nav-cal-btn exists). --}}
+                <div class="dcs-calendar-trigger-host" x-data>
+                    <button
+                        type="button"
+                        class="dcs-header-cal-btn"
+                        @click.stop="$store.dcsCal?.toggle?.()"
+                        :aria-expanded="($store.dcsCal?.open || false).toString()"
+                        :title="($store.dcsCal?.open ? 'Hide calendar' : 'Show calendar')"
+                        aria-label="Calendar"
+                    >
+                        <i
+                            class="fa-solid"
+                            :class="$store.dcsCal?.open ? 'fa-xmark' : 'fa-calendar-plus'"
+                            aria-hidden="true"
+                        ></i>
+                    </button>
+                </div>
+            @endif
+            <div class="notification-container">
+                <livewire:components.notification.notifications />
+                <livewire:components.notification.urgent-notices />
+            </div>
         </div>
         <x-actions.dropdown />
     </header>
@@ -324,6 +331,203 @@
     <div class="dcs-top-tabs-host">
         <x-nav.top-tabs system="dcs" />
     </div>
+
+    @php
+        $dcsGovLayout = \App\Services\DcsGovernanceService::config();
+        if (auth()->check()) {
+            \App\Services\DcsWorkingHoursService::flushDeferredRfiuNotificationsIfOpen();
+            \App\Services\DcsGovernanceService::runReminderEscalationsIfDue(false);
+        }
+        $dcsIntakeFreezeOn = auth()->check() && \App\Services\DcsGovernanceService::isIntakeFrozen() && \App\Helpers\RegisterQueryHelper::isLimitedDcsUser();
+        $dcsIntakeHoursHint = auth()->check() && \App\Helpers\RegisterQueryHelper::isLimitedDcsUser()
+            ? \App\Services\DcsWorkingHoursService::intakeNoticeMessage()
+            : null;
+    @endphp
+    <script>window.__dcsGov = @json($dcsGovLayout);</script>
+    @if(empty($dcsGovLayout['pdf_compare_enabled']))
+        <style>.dcs-pdf-compare-btn, #btnComparePdf, #pdfCompareBtn, [data-pdf-compare-trigger] { display: none !important; }</style>
+    @endif
+    @if($dcsIntakeFreezeOn)
+        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9991;max-width:680px;width:calc(100% - 32px);background:#fef2f2;border:1.5px solid #fecaca;border-left:4px solid #dc2626;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.14);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#991b1b;">
+            <i class="fa-solid fa-snowflake" style="font-size:15px;color:#dc2626;flex-shrink:0;" aria-hidden="true"></i>
+            <span><strong>Office Intake Submissions Paused</strong> — {{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}</span>
+        </div>
+        <script>
+        (function () {
+            if (window.__dcsFreezeInterceptorBound) return;
+            window.__dcsFreezeInterceptorBound = true;
+            var freezeMsg = @json(\App\Services\DcsGovernanceService::intakeFreezeMessage());
+            function showFreezeModal() {
+                var old = document.getElementById('dcsFreezeNoticeModal');
+                if (old) old.remove();
+                var ov = document.createElement('div');
+                ov.id = 'dcsFreezeNoticeModal';
+                ov.style.cssText = 'position:fixed;inset:0;z-index:100060;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+                var card = document.createElement('div');
+                card.style.cssText = 'width:100%;max-width:420px;background:#fff;border:1px solid #fecaca;border-radius:14px;padding:22px 24px;box-shadow:0 24px 50px -12px rgba(15,23,42,0.32);font-family:Inter,system-ui,sans-serif;';
+                card.innerHTML = '<div style="width:40px;height:40px;border-radius:10px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;display:flex;align-items:center;justify-content:center;font-size:17px;margin-bottom:14px;"><i class="fa-solid fa-snowflake"></i></div>'
+                    + '<h3 style="margin:0 0 6px;font-size:1rem;font-weight:800;color:#0f172a;">Office Intake Submissions Paused</h3>'
+                    + '<p style="margin:0 0 18px;font-size:0.86rem;line-height:1.5;color:#475569;"></p>'
+                    + '<div style="display:flex;justify-content:flex-end;"><button type="button" id="dcsFreezeNoticeOk" style="height:36px;padding:0 16px;border-radius:8px;border:1px solid #0d2a7a;background:#0d2a7a;color:#fff;font-size:0.82rem;font-weight:700;cursor:pointer;">Understood</button></div>';
+                card.querySelector('p').textContent = freezeMsg;
+                ov.appendChild(card);
+                document.body.appendChild(ov);
+                var close = function () { ov.remove(); };
+                ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+                card.querySelector('#dcsFreezeNoticeOk').addEventListener('click', close);
+            }
+            document.addEventListener('click', function (e) {
+                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/office/drf/create"], a[href*="/dcs/office/dcn/create"], .ofi-btn-frozen') : null;
+                if (!a) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showFreezeModal();
+            }, true);
+        })();
+        </script>
+    @elseif($dcsIntakeHoursHint !== null)
+        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9990;max-width:720px;width:calc(100% - 32px);background:#eff6ff;border:1.5px solid #bfdbfe;border-left:4px solid #0d2a7a;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.12);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#1e3a8a;">
+            <i class="fa-solid fa-clock" style="font-size:15px;color:#0d2a7a;flex-shrink:0;" aria-hidden="true"></i>
+            <span>{{ $dcsIntakeHoursHint }}</span>
+        </div>
+    @elseif(auth()->check() && \App\Services\DcsWorkingHoursService::isRestrictedNow())
+        @php
+            $whCfgBanner = \App\Services\DcsWorkingHoursService::config();
+            $whBannerHours = \Carbon\Carbon::createFromFormat('H:i', $whCfgBanner['start'])->format('g:i A')
+                . ' – '
+                . \Carbon\Carbon::createFromFormat('H:i', $whCfgBanner['end'])->format('g:i A');
+            $whBannerDays = \App\Services\DcsWorkingHoursService::formatActiveDays($whCfgBanner['active_days']);
+            $whBannerNext = ucfirst(\App\Services\DcsWorkingHoursService::nextWorkingDayLabel());
+        @endphp
+        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9990;max-width:720px;width:calc(100% - 32px);background:#fffbeb;border:1.5px solid #fde68a;border-left:4px solid #d97706;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.12);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#92400e;">
+            <i class="fa-solid fa-business-time" style="font-size:15px;color:#d97706;flex-shrink:0;" aria-hidden="true"></i>
+            <span><strong>Outside DCS Working Hours ({{ \App\Services\DcsWorkingHoursService::windowLabel() }})</strong> — Viewing documents is available; RFIU registration, processing, report generation, and exports resume during working hours.</span>
+        </div>
+        <style>
+            html.dcs-wh-modal-open .toast,
+            html.dcs-wh-modal-open .rms-toast,
+            html.dcs-wh-modal-open .dcs-toast,
+            html.dcs-wh-modal-open [id*="toast"]:not(#dcsWhExportBlockedModal),
+            html.dcs-wh-modal-open [class*="toast"]:not(#dcsWhExportBlockedModal) {
+                display: none !important;
+                opacity: 0 !important;
+                visibility: hidden !important;
+            }
+        </style>
+        <script>
+        (function () {
+            if (window.__dcsExportWhInterceptorBound) return;
+            window.__dcsExportWhInterceptorBound = true;
+            var whHours = @json($whBannerHours);
+            var whDays = @json($whBannerDays);
+            var whNext = @json($whBannerNext);
+            function showExportBlockedModal() {
+                document.documentElement.classList.add('dcs-wh-modal-open');
+                var old = document.getElementById('dcsWhExportBlockedModal');
+                if (old) old.remove();
+                var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+                var cardBg = isDark ? '#0f172a' : '#ffffff';
+                var cardBorder = isDark ? '#1e293b' : '#e2e8f0';
+                var titleColor = isDark ? '#f8fafc' : '#0f172a';
+                var bodyColor = isDark ? '#cbd5e1' : '#475569';
+                var boxBg = isDark ? '#1e293b' : '#f8fafc';
+                var boxBorder = isDark ? '#334155' : '#e2e8f0';
+                var footerBg = isDark ? '#111827' : '#f8fafc';
+                var footerBorder = isDark ? '#1e293b' : '#f1f5f9';
+
+                var ov = document.createElement('div');
+                ov.id = 'dcsWhExportBlockedModal';
+                ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+                var card = document.createElement('div');
+                card.setAttribute('role', 'dialog');
+                card.setAttribute('aria-modal', 'true');
+                card.style.cssText = 'width:100%;max-width:440px;background:' + cardBg + ';border:1px solid ' + cardBorder + ';border-radius:16px;overflow:hidden;box-shadow:0 24px 50px -12px rgba(15,23,42,0.32);font-family:Inter,system-ui,sans-serif;';
+                card.innerHTML = ''
+                    + '<div style="padding:24px 24px 20px;">'
+                    +   '<div style="display:flex;align-items:flex-start;gap:14px;margin-bottom:18px;">'
+                    +     '<div style="width:44px;height:44px;border-radius:12px;background:' + (isDark ? 'rgba(217,119,6,0.16)' : '#fffbeb') + ';border:1px solid ' + (isDark ? 'rgba(251,191,36,0.35)' : '#fde68a') + ';color:#d97706;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">'
+                    +       '<i class="fa-solid fa-business-time" aria-hidden="true"></i>'
+                    +     '</div>'
+                    +     '<div style="min-width:0;flex:1;">'
+                    +       '<span style="display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:' + (isDark ? 'rgba(217,119,6,0.2)' : '#fef3c7') + ';color:' + (isDark ? '#fcd34d' : '#b45309') + ';margin-bottom:8px;">Working Hours Policy</span>'
+                    +       '<h3 style="margin:0 0 6px;font-size:1.08rem;font-weight:800;line-height:1.3;color:' + titleColor + ';letter-spacing:-0.015em;">Outside DCS Working Hours</h3>'
+                    +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">DCS processing actions (registration, stamping, document review, random check, distribution, report generation, and exports) are only available during active DCS working hours.</p>'
+                    +     '</div>'
+                    +   '</div>'
+                    +   '<div style="background:' + boxBg + ';border:1px solid ' + boxBorder + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:9px;font-size:0.81rem;">'
+                    +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-clock" style="color:#0d2a7a;"></i>Active Hours</span><strong id="dcsWhExpH" style="color:' + titleColor + ';"></strong></div>'
+                    +     '<div style="height:1px;background:' + boxBorder + ';"></div>'
+                    +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-calendar" style="color:#0d2a7a;"></i>Active Days</span><strong id="dcsWhExpD" style="color:' + titleColor + ';"></strong></div>'
+                    +     '<div style="height:1px;background:' + boxBorder + ';"></div>'
+                    +     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;"><span style="color:#64748b;font-weight:600;display:inline-flex;align-items:center;gap:6px;"><i class="fa-solid fa-play" style="color:#059669;font-size:0.7rem;"></i>Resumes</span><strong id="dcsWhExpN" style="color:#0d2a7a;"></strong></div>'
+                    +   '</div>'
+                    + '</div>'
+                    + '<div style="padding:14px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;justify-content:flex-end;">'
+                    +   '<button type="button" id="dcsWhExpOk" style="height:36px;padding:0 20px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">OK</button>'
+                    + '</div>';
+                card.querySelector('#dcsWhExpH').textContent = whHours;
+                card.querySelector('#dcsWhExpD').textContent = whDays;
+                card.querySelector('#dcsWhExpN').textContent = whNext;
+                ov.appendChild(card);
+                document.body.appendChild(ov);
+                function close() {
+                    document.removeEventListener('keydown', onKey);
+                    clearRedundantWhToasts();
+                    ov.remove();
+                    setTimeout(function () {
+                        clearRedundantWhToasts();
+                        document.documentElement.classList.remove('dcs-wh-modal-open');
+                    }, 50);
+                }
+                function onKey(e) { if (e.key === 'Escape') close(); }
+                document.addEventListener('keydown', onKey);
+                ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+                card.querySelector('#dcsWhExpOk').addEventListener('click', close);
+                card.querySelector('#dcsWhExpOk').focus();
+
+                // Suppress any redundant red error toast behind the modal for the same working-hours block.
+                var clearRedundantWhToasts = function () {
+                    document.querySelectorAll('.toast, .rms-toast, .dcs-toast, [role="alert"], [id*="toast"], [class*="toast"]').forEach(function (el) {
+                        if (el.id === 'dcsWhExportBlockedModal' || ov.contains(el)) return;
+                        var txt = (el.textContent || '').toLowerCase();
+                        if (txt.indexOf('dcs working hours') !== -1 && (txt.indexOf('error') !== -1 || txt.indexOf('only allowed') !== -1)) {
+                            el.remove();
+                        }
+                    });
+                };
+                clearRedundantWhToasts();
+                setTimeout(clearRedundantWhToasts, 40);
+                setTimeout(clearRedundantWhToasts, 160);
+                setTimeout(clearRedundantWhToasts, 350);
+            }
+            document.addEventListener('click', function (e) {
+                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen') : null;
+                if (!a) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showExportBlockedModal();
+            }, true);
+
+            window.addEventListener('dcs-working-hours-blocked', function () {
+                showExportBlockedModal();
+            });
+
+            if (typeof window.fetch === 'function' && !window.__dcsWhFetchWrapped) {
+                window.__dcsWhFetchWrapped = true;
+                var origFetch = window.fetch.bind(window);
+                window.fetch = function () {
+                    return origFetch.apply(window, arguments).then(function (res) {
+                        if (res && res.status === 423) {
+                            showExportBlockedModal();
+                        }
+                        return res;
+                    });
+                };
+            }
+        })();
+        </script>
+    @endif
 
     {{ $slot }}
 

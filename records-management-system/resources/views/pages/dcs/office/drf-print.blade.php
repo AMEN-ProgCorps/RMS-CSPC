@@ -915,7 +915,7 @@ DCS file: CSPC-F-DCC-06 print. Title prefers one line (shrinks down to 8pt); if 
     $printReadyUrl = $printReadyId > 0
         ? route('dcs.api.office-intake.print-ready', ['type' => 'drf', 'ids' => $printReadyId], false)
         : '';
-    $markPrintedUrl = ($printReadyId > 0 && $allowPrint && ! $viewerMode)
+    $markPrintedUrl = ($printReadyId > 0 && ! $viewerMode)
         ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $printReadyId], false)
         : '';
 @endphp
@@ -987,8 +987,7 @@ window.print = function () {};
         <button type="button" class="btn-close" onclick="window.close()">Close</button>
     @else
         <p class="print-toolbar-tip">
-            Important: in the print dialog set <strong>Margins → None.</strong>
-            Keep paper <strong>Long bond (8.5 × 13 in)</strong>, and leave Headers and footers off.
+            <strong>Print setup:</strong> Paper <strong>Long bond (8.5 × 13 in, half-sheet)</strong> · Orientation <strong>Portrait</strong> · <strong>Margins → None</strong> · Scale <strong>100%</strong> · <strong>Headers &amp; footers → Off</strong>.
         </p>
         @if($isReviewer)
             <a href="{{ route('dcs.requests.index', absolute: false) }}" class="btn-close" style="text-decoration:none;display:inline-flex;align-items:center;">Back to Request</a>
@@ -1336,11 +1335,6 @@ function ofiMarkPrinted() {
     var tokenEl = document.querySelector('meta[name="csrf-token"]');
     var token = tokenEl ? tokenEl.getAttribute('content') : '';
     try {
-        if (navigator.sendBeacon && token) {
-            var body = new FormData();
-            body.append('_token', token);
-            if (navigator.sendBeacon(url, body)) return;
-        }
         fetch(url, {
             method: 'POST',
             headers: {
@@ -1350,7 +1344,11 @@ function ofiMarkPrinted() {
             },
             credentials: 'same-origin',
             keepalive: true
-        }).catch(function () { ofiPrintedMarked = false; });
+        }).then(function (res) {
+            if (!res.ok) ofiPrintedMarked = false;
+        }).catch(function () {
+            ofiPrintedMarked = false;
+        });
     } catch (e) {
         ofiPrintedMarked = false;
     }
@@ -1395,6 +1393,7 @@ window.addEventListener('resize', function () {
 window.addEventListener('beforeprint', function () {
     ofiFitDocTitles();
     ofiFitSigText();
+    ofiMarkPrinted();
 });
 ofiFitDocTitles();
 window.addEventListener('load', ofiFitDocTitles);

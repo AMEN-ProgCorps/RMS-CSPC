@@ -183,8 +183,38 @@
         @endforeach
     </main>
     @if($canPrintBatch)
+    @php
+        $batchMarkPrintedUrl = (! empty($drfId) && (int) $drfId > 0)
+            ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => (int) $drfId], false)
+            : '';
+    @endphp
     <script>
+    var batchPrintedMarked = false;
+    function markBatchPrinted() {
+        var url = @json($batchMarkPrintedUrl);
+        if (!url || batchPrintedMarked) return;
+        batchPrintedMarked = true;
+        try {
+            fetch(url, {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                credentials: 'same-origin',
+                keepalive: true
+            }).then(function (res) {
+                if (!res.ok) batchPrintedMarked = false;
+            }).catch(function () {
+                batchPrintedMarked = false;
+            });
+        } catch (e) {
+            batchPrintedMarked = false;
+        }
+    }
     function printBatchFrame(id) {
+        markBatchPrinted();
         var frame = document.getElementById(id);
         if (!frame || !frame.contentWindow) return;
         try {
@@ -192,6 +222,7 @@
             frame.contentWindow.print();
         } catch (e) {}
     }
+    window.addEventListener('beforeprint', markBatchPrinted);
     </script>
     @endif
 </body>

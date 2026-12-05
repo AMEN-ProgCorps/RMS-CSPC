@@ -702,6 +702,8 @@ Route::middleware(['auth'])
 
         Route::redirect('/admin/dcs', '/admin/dcs/form-templates')->name('admin.dcs.index');
         Volt::route('/admin/dcs/form-templates', 'pages.admin.dcs.form-templates')->name('admin.dcs.form-templates');
+        Volt::route('/admin/dcs/audit-history', 'pages.admin.dcs.audit-history')->name('admin.dcs.audit-history');
+        Volt::route('/admin/dcs/compliance-health', 'pages.admin.dcs.compliance-health')->name('admin.dcs.compliance-health');
         Route::get('/admin/dcs/form-templates/live-preview', function () {
             $perms = auth()->user()?->permissions;
             if (! $perms || (! $perms->is_sadm && ! ($perms->can_access_dcs_admin ?? false))) {
@@ -1383,6 +1385,11 @@ Route::middleware(['auth'])
                         ])->render();
                     }
 
+                    $targetDrfId = (int) ($targetDrf->id ?? 0);
+                    $singleMarkPrintedUrl = ($targetDrfId > 0 && ! $viewerMode && ! $embedFlag)
+                        ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $targetDrfId], false)
+                        : '';
+
                     return view('pages.dcs.reports.print-layout-renderer', [
                         'tpl' => $tpl,
                         'values' => \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($targetDrf, $distributeOffices, $sourceOffices),
@@ -1395,6 +1402,7 @@ Route::middleware(['auth'])
                         'viewerMode' => $viewerMode,
                         'allowPrint' => $allowPrint,
                         'printLockMessage' => $printLockMessage,
+                        'markPrintedUrl' => $singleMarkPrintedUrl,
                     ])->render();
                 };
 
@@ -1408,7 +1416,7 @@ Route::middleware(['auth'])
                             $itemDrf->description_reason = (string) ($bItem['descriptionReason'] ?? $drf->description_reason ?? '');
                             $batchItemsValues[] = \App\Helpers\DcsPrintTemplateHelper::drfLayoutValues($itemDrf, $distributeOffices, $sourceOffices);
                         }
-                        $markPrintedUrl = ($id > 0 && $allowPrint && ! $viewerMode)
+                        $markPrintedUrl = ($id > 0 && ! $viewerMode)
                             ? route('dcs.api.office-intake.printed', ['type' => 'drf', 'id' => $id], false)
                             : '';
 
@@ -1554,6 +1562,14 @@ Route::middleware(['auth'])
                 return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.notify-print-ready');
 
+            Route::post('/api/office-intake/dcn/{id}/approve-non-origin', function (int $id) {
+                return response()->json(OfficeIntakeHelper::approveNonOriginatingDcn($id));
+            })->whereNumber('id')->name('api.office-intake.dcn.approve-non-origin');
+
+            Route::post('/api/office-intake/dcn/{id}/reject-non-origin', function (int $id, Request $request) {
+                return response()->json(OfficeIntakeHelper::rejectNonOriginatingDcn($id, (string) $request->input('reason', '')));
+            })->whereNumber('id')->name('api.office-intake.dcn.reject-non-origin');
+
             Route::post('/api/office-intake/{type}/{id}/printed', function (string $type, int $id) {
                 return response()->json(OfficeIntakeHelper::markOfficeIntakePrinted($type, $id));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.printed');
@@ -1659,8 +1675,15 @@ Route::middleware(['auth'])
                     ->name('requests.show');
 
                 Route::middleware(['dcs.module:review'])->group(function () {
-                    Route::post('/api/drr/ocr-pages', fn (Request $request) => response()->json(\App\Services\DrrOcrService::ocrPages($request)))
-                        ->name('drr.ocrPages');
+                    Route::post('/api/drr/ocr-pages', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        if (! \App\Services\DcsGovernanceService::isOcrEnabled()) {
+                            return response()->json(['ok' => false, 'message' => 'Scanned PDF OCR extraction is currently disabled by Admin Console policy.'], 403);
+                        }
+                        return response()->json(\App\Services\DrrOcrService::ocrPages($request));
+                    })->name('drr.ocrPages');
                     Volt::route('/review', 'pages.dcs.review.index')->name('review');
                 });
 
@@ -1678,20 +1701,62 @@ Route::middleware(['auth'])
                     Volt::route('/monitoring', 'pages.dcs.monitoring.index')->name('reports.monitoring');
                     Volt::route('/monitoring/distribution-retrieval', 'pages.dcs.monitoring.distribution-retrieval')->name('reports.distributionRetrieval');
                     Volt::route('/monitoring/syllabi-tos', 'pages.dcs.monitoring.syllabi-tos')->name('reports.syllabiTos');
-                    Route::get('/reports/export', fn (Request $request) => app(ReportHelper::class)->export($request))->name('reports.export');
-                    Route::match(['get', 'post'], '/reports/distribution-template', fn (Request $request) => ReportTemplateHelper::render($request))
-                        ->name('reports.distributionTemplate');
+                    Route::get('/reports/export', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            $msg = \App\Services\DcsWorkingHoursService::restrictionMessage();
+                            if ($request->expectsJson() || $request->ajax()) {
+                                return response()->json(['ok' => false, 'message' => $msg], 423);
+                            }
+                            return back()->with('error', $msg);
+                        }
+                        return app(ReportHelper::class)->export($request);
+                    })->name('reports.export');
+                    Route::match(['get', 'post'], '/reports/distribution-template', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            $msg = \App\Services\DcsWorkingHoursService::restrictionMessage();
+                            if ($request->expectsJson() || $request->ajax()) {
+                                return response()->json(['ok' => false, 'message' => $msg], 423);
+                            }
+                            return back()->with('error', $msg);
+                        }
+                        return ReportTemplateHelper::render($request);
+                    })->name('reports.distributionTemplate');
                 });
 
                 Route::middleware(['dcs.module:stamping'])->group(function () {
                     Volt::route('/stamping', 'pages.dcs.stamping.index')->name('stamping.index');
                     Route::get('/stamp/custom', fn () => app(StampService::class)->listCustomStamps())->name('stamp.custom.index');
-                    Route::post('/stamp/custom', fn (Request $request) => app(StampService::class)->uploadCustomStamp($request))->name('stamp.custom.store');
-                    Route::delete('/stamp/custom/{id}', fn (string $id) => app(StampService::class)->deleteCustomStamp($id))->name('stamp.custom.destroy');
+                    Route::post('/stamp/custom', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        return app(StampService::class)->uploadCustomStamp($request);
+                    })->name('stamp.custom.store');
+                    Route::delete('/stamp/custom/{id}', function (string $id) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        return app(StampService::class)->deleteCustomStamp($id);
+                    })->name('stamp.custom.destroy');
                     Route::get('/stamp/custom/{id}/image', fn (string $id) => app(StampService::class)->serveCustomStampImage($id))->name('stamp.custom.image');
-                    Route::post('/stamp/apply', fn (Request $request) => app(StampService::class)->apply($request))->name('stamp.apply');
-                    Route::post('/stamp/remove', fn (Request $request) => app(StampService::class)->remove($request))->name('stamp.remove');
-                    Route::post('/stamp/download', fn (Request $request) => app(StampService::class)->download($request))->name('stamp.download');
+                    Route::post('/stamp/apply', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        return app(StampService::class)->apply($request);
+                    })->name('stamp.apply');
+                    Route::post('/stamp/remove', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        return app(StampService::class)->remove($request);
+                    })->name('stamp.remove');
+                    Route::post('/stamp/download', function (Request $request) {
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return response()->json(['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()], 423);
+                        }
+                        return app(StampService::class)->download($request);
+                    })->name('stamp.download');
                     Route::post('/stamp/preview', fn (Request $request) => app(StampService::class)->preview($request))->name('stamp.preview');
                 });
 
@@ -1707,6 +1772,9 @@ Route::middleware(['auth'])
                     Volt::route('/random-check', 'pages.dcs.random-check.index')->name('random-check');
                     Route::get('/random-check/{id}/report', function (\Illuminate\Http\Request $request, int $id) {
                         \App\Helpers\RandomCheckHelper::assertCanAccess();
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return back()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+                        }
                         $filter = in_array($request->input('filter'), ['all', 'actions', 'not_complied'], true)
                             ? $request->input('filter')
                             : 'actions';
@@ -1725,6 +1793,9 @@ Route::middleware(['auth'])
                     // Plain GET download — Livewire cannot return binary files (UTF-8 / middleware crash).
                     Route::get('/random-check/{id}/export-pdf', function (\Illuminate\Http\Request $request, int $id) {
                         \App\Helpers\RandomCheckHelper::assertCanAccess();
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return back()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+                        }
                         $filter = in_array($request->input('filter'), ['all', 'actions', 'not_complied'], true)
                             ? $request->input('filter')
                             : 'all';
@@ -1735,6 +1806,9 @@ Route::middleware(['auth'])
                     })->name('random-check.export-pdf');
                     Route::get('/random-check/{id}/export-excel', function (\Illuminate\Http\Request $request, int $id) {
                         \App\Helpers\RandomCheckHelper::assertCanAccess();
+                        if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                            return back()->with('error', \App\Services\DcsWorkingHoursService::restrictionMessage());
+                        }
                         $filter = in_array($request->input('filter'), ['all', 'actions', 'not_complied'], true)
                             ? $request->input('filter')
                             : 'all';

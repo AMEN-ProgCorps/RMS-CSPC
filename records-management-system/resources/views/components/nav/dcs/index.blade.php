@@ -191,7 +191,7 @@
                                     <a href="{{ route('dcs.register.drafts', absolute: false) }}" class="{{ request()->routeIs('dcs.register.drafts') ? 'active-sub' : '' }}">Drafts</a>
                                 </li>
                                 <li>
-                                    <a href="{{ route('dcs.register.update', absolute: false) }}" class="{{ request()->routeIs('dcs.register.update') || request()->routeIs('dcs.register.edit') || request()->routeIs('dcs.register.history') ? 'active-sub' : '' }}">Update</a>
+                                    <a href="{{ route('dcs.register.update', absolute: false) }}" class="{{ request()->routeIs('dcs.register.update') || request()->routeIs('dcs.register.edit') || request()->routeIs('dcs.register.history') || request()->routeIs('dcs.register.historyByRequest') ? 'active-sub' : '' }}">Update</a>
                                 </li>
                                 @if($canReviewIntake)
                                     <li>

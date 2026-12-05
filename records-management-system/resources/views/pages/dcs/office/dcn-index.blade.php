@@ -69,9 +69,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @endif
             </div>
             @unless($isReviewer ?? false)
+                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
                 <div class="ofi-header-actions">
-                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary">
-                        <i class="fa-solid fa-plus"></i> New DCN
+                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
                     </a>
                 </div>
             @endunless
@@ -124,6 +125,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <thead>
                             <tr>
                                 <th>Title</th>
+                                <th>Originator</th>
                                 @if($isReviewer ?? false)
                                     <th>Office</th>
                                     <th>Submitted by</th>
@@ -131,7 +133,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <th class="ofi-status-col">Status</th>
                                 <th class="ofi-nowrap">Date</th>
                                 <th class="ofi-nowrap">Date Created</th>
-                                <th>Originator</th>
                                 <th class="ofi-actions-col">Actions</th>
                             </tr>
                         </thead>
@@ -143,13 +144,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             {{ ($row->document_title ?? '') !== '' ? $row->document_title : 'Untitled DCN' }}
                                         </a>
                                     </td>
+                                    <td class="ofi-originator-cell"><x-dcs.originator-lines :name="data_get($row, 'originator_name', '')" /></td>
                                     @if($isReviewer ?? false)
                                         <td>{{ $row->submitting_office ?? '—' }}</td>
                                         <td>{{ $row->submitter_name ?? '—' }}</td>
                                     @endif
                                     <td class="ofi-status-col">
+                                        @php $nonOriginSt = strtolower(trim((string) ($row->non_origin_approval_status ?? ''))); @endphp
                                         @if(!empty($row->is_registered))
                                             <span class="ofi-status-pill is-registered">Registered</span>
+                                        @elseif($nonOriginSt === 'rejected')
+                                            <span class="ofi-status-pill is-correction" title="{{ $row->non_origin_rejection_reason ?? 'Rejected by Admin' }}">Rejected</span>
+                                        @elseif($nonOriginSt === 'pending')
+                                            <span class="ofi-status-pill is-pending" title="Waiting for Admin approval for non-originating office revision">Pending approval</span>
                                         @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
                                             <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
                                         @else
@@ -158,7 +165,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </td>
                                     <td class="ofi-nowrap">{{ $row->dcn_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->dcn_date) : '—' }}</td>
                                     <td class="ofi-nowrap">{{ $row->created_at ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A') : '—' }}</td>
-                                    <td><x-dcs.originator-lines :name="data_get($row, 'originator_name', '')" /></td>
                                     <td class="ofi-actions"
                                         @if(! ($isReviewer ?? false) && empty($row->is_registered) && empty($row->edit_unlocked_at))
                                             data-edit-watch

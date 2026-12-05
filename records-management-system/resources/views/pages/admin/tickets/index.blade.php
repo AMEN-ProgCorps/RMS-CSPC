@@ -1786,6 +1786,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 ticketsMap: @js($ticketsClientMap),
                 selectedId: @json($initialSelectedId),
                 openTimelineId: @json($initialTimelineId),
+                selectedEventKey: null,
+                selectedEvent: null,
                 editStatus: '',
                 editPriority: '',
                 editAssignedTo: '',
@@ -1817,6 +1819,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                     this.selectedId = id;
                     const t = this.ticketsMap[id];
                     this.openTimelineId = groupId ?? (t ? t.group_id : id);
+                    this.selectedEventKey = null;
+                    this.selectedEvent = null;
+                    this.syncFormFromSelected();
+                },
+                selectOccurrence(id, groupId, eventKey, eventData) {
+                    this.selectedId = id;
+                    const t = this.ticketsMap[id];
+                    this.openTimelineId = groupId ?? (t ? t.group_id : id);
+                    this.selectedEventKey = eventKey;
+                    this.selectedEvent = eventData || null;
                     this.syncFormFromSelected();
                 },
                 async saveLocal() {
@@ -2091,19 +2103,29 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                                         <span>{{ count($rowTimeline) }} {{ \Illuminate\Support\Str::plural('event', count($rowTimeline)) }}</span>
                                     </div>
                                     <div class="gh-timeline">
-                                        @foreach($rowTimeline as $ev)
+                                        @foreach($rowTimeline as $evIdx => $ev)
                                             @php
                                                 $nodeClass = $ev['source'] === 'user' ? 'is-user' : ($ev['source'] === 'resolved' ? 'is-resolved' : 'is-auto');
                                                 $verb = $ev['source'] === 'resolved'
                                                     ? 'resolved this ticket'
                                                     : ($ev['source'] === 'user' ? 'submitted report' : 'triggered error');
                                                 $evTicketId = (int) ($ev['ticket_id'] ?? $groupId);
+                                                $evKey = $groupId . ':' . $evIdx;
+                                                $evPayload = [
+                                                    'ref' => (string) ($ev['ref'] ?? ''),
+                                                    'label' => (string) ($ev['label'] ?? ''),
+                                                    'user' => (string) ($ev['user'] ?? ''),
+                                                    'url' => (string) ($ev['url'] ?? ''),
+                                                    'note' => (string) ($ev['note'] ?? ''),
+                                                    'at_fmt' => $ev['at']->format('M d, Y h:i:s A'),
+                                                    'at_human' => $ev['at']->diffForHumans(),
+                                                ];
                                             @endphp
                                             <div
                                                 class="gh-tl-row"
-                                                @click="selectLocal({{ $evTicketId }}, {{ $groupId }})"
+                                                @click="selectOccurrence({{ $evTicketId }}, {{ $groupId }}, {{ \Illuminate\Support\Js::from($evKey) }}, {{ \Illuminate\Support\Js::from($evPayload) }})"
                                                 style="cursor: pointer; border-radius: 8px; padding-left: 4px; padding-right: 6px; transition: background 0.15s;"
-                                                :style="selectedId === {{ $evTicketId }} ? 'background: rgba(0, 54, 153, 0.08);' : ''"
+                                                :style="selectedEventKey === {{ \Illuminate\Support\Js::from($evKey) }} ? 'background: rgba(0, 54, 153, 0.10); outline: 1px solid rgba(0, 54, 153, 0.25);' : ''"
                                                 title="Click to inspect {{ $ev['ref'] ?? '' }} in the right panel"
                                             >
                                                 <span class="gh-tl-node {{ $nodeClass }}">
@@ -2125,7 +2147,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                                                         </div>
                                                         <div class="gh-tl-right">
                                                             @if(!empty($ev['ref']))
-                                                                <span class="gh-tl-sha" :style="selectedId === {{ $evTicketId }} ? 'background: #003699; color: #ffffff; border-color: #003699;' : ''">{{ $ev['ref'] }}</span>
+                                                                <span class="gh-tl-sha" :style="selectedEventKey === {{ \Illuminate\Support\Js::from($evKey) }} ? 'background: #003699; color: #ffffff; border-color: #003699;' : ''">{{ $ev['ref'] }}</span>
                                                             @endif
                                                         </div>
                                                     </div>
@@ -2204,7 +2226,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
 
                         <div class="m-inspector-prop">
                             <span>Reference Code</span>
-                            <strong><code x-text="selected.ref_display"></code></strong>
+                            <strong><code x-text="(selectedEvent && selectedEvent.ref) ? selectedEvent.ref : selected.ref_display"></code></strong>
+                        </div>
+
+                        <div class="m-inspector-prop" x-show="selectedEvent" x-cloak>
+                            <span>Selected Event</span>
+                            <strong style="color: #003699; font-size: 11px;" x-text="selectedEvent ? (selectedEvent.label + ' · ' + selectedEvent.at_fmt) : ''"></strong>
                         </div>
 
                         <div class="m-inspector-prop">
@@ -2224,7 +2251,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
 
                         <div class="m-inspector-prop">
                             <span>Reporter</span>
-                            <strong x-text="selected.reporter"></strong>
+                            <strong x-text="(selectedEvent && selectedEvent.user) ? selectedEvent.user : selected.reporter"></strong>
                         </div>
 
                         <div class="m-inspector-prop">
@@ -2232,9 +2259,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                             <strong x-text="selected.assignee"></strong>
                         </div>
 
-                        <div class="m-inspector-prop" x-show="selected.url">
+                        <div class="m-inspector-prop" x-show="(selectedEvent && selectedEvent.url) || selected.url">
                             <span>Request URL</span>
-                            <strong style="max-width: 220px; font-size: 11px;" x-text="selected.url"></strong>
+                            <strong style="max-width: 220px; font-size: 11px;" x-text="(selectedEvent && selectedEvent.url) ? selectedEvent.url : selected.url"></strong>
                         </div>
 
                         <div class="m-inspector-prop" x-show="selected.exception">

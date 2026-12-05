@@ -3371,8 +3371,8 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
              wire:key="dts-modal-{{ $selectedTransactionId }}-{{ $modalOpenNonce }}"
              x-data="{ open: true }"
              x-show="open"
-             x-on:keydown.escape.window="if (open) { open = false; $wire.set('selectedTransactionId', '', false); }"
-             x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
+             x-on:keydown.escape.window="if (open && !$wire.showUploadModal && !$wire.showViewFileModal && !$wire.showPdfPreviewModal && !$wire.showCompletionConfirmModal && !$wire.showForwardHubModal) { open = false; $wire.closeTransaction(); }"
+             x-on:click="open = false; $wire.closeTransaction();">
             <div class="dts-im-card" x-on:click.stop>
                 
                 <!-- ══ Header Banner ══ -->
@@ -3398,7 +3398,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                 <span>{{ $statusConfig['label'] }}</span>
                             </div>
                         </div>
-                        <button type="button" class="dts-im-close-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);" title="Close modal">&times;</button>
+                        <button type="button" class="dts-im-close-btn" x-on:click="open = false; $wire.closeTransaction();" title="Close modal">&times;</button>
                     </div>
 
                     <div class="dts-im-header-main">
@@ -4100,7 +4100,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                 <i class="fa-solid fa-file-pdf" style="color: #dc2626;"></i>
                                 <span>Preview Document</span>
                             </button>
-                        @elseif ($this->canUploadDocument())
+                        @elseif ($this->canUploadDocument() && !$editingAll)
                             <button type="button" class="dts-im-btn" wire:click="triggerUploadFileModal" style="color: #16a34a; border-color: #bbf7d0; background: #f0fdf4;">
                                 <i class="fa-solid fa-cloud-arrow-up"></i>
                                 <span>Upload Document</span>
@@ -4227,7 +4227,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                         @endif
 
                         <!-- Close Modal Button -->
-                        <button type="button" class="dts-im-btn" x-on:click="open = false; $wire.set('selectedTransactionId', '', false);">
+                        <button type="button" class="dts-im-btn" x-on:click="open = false; $wire.closeTransaction();">
                             <span>Close</span>
                         </button>
                     </div>
@@ -4300,7 +4300,15 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
 
     <!-- Upload File Modal -->
     @if ($showUploadModal)
-        <div style="position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 16px;">
+        <div class="dts-im-backdrop"
+             wire:key="dts-upload-modal"
+             role="dialog"
+             aria-modal="true"
+             x-data="{ open: true }"
+             x-show="open"
+             x-on:keydown.escape.window="if (open) { open = false; $wire.cancelUploadModal(); }"
+             x-on:click.self="open = false; $wire.cancelUploadModal();"
+             style="z-index: 99999; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px);">
             <div style="background: #ffffff; width: 100%; max-width: 500px; border-radius: 16px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1); overflow: hidden; font-family: 'Inter', sans-serif;">
                 
                 <!-- Header -->
@@ -4314,7 +4322,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                             <span style="font-size: 12px; color: #64748b;">Attach PDF file for this transaction</span>
                         </div>
                     </div>
-                    <button type="button" wire:click="cancelUploadModal" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer; border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='transparent'">&times;</button>
+                    <button type="button" x-on:click="open = false; $wire.cancelUploadModal();" style="background: none; border: none; font-size: 20px; color: #94a3b8; cursor: pointer; border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='transparent'">&times;</button>
                 </div>
 
                 <!-- Body -->
@@ -4355,7 +4363,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
 
                     <!-- Footer -->
                     <div style="padding: 16px 24px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: flex-end; gap: 12px;">
-                        <button type="button" wire:click="cancelUploadModal" style="padding: 9px 18px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer;">
+                        <button type="button" x-on:click="open = false; $wire.cancelUploadModal();" style="padding: 9px 18px; border-radius: 8px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer;">
                             Cancel
                         </button>
                         <button type="submit" style="padding: 9px 20px; border-radius: 8px; border: none; background: #0284c7; color: #ffffff; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 4px 10px rgba(2, 132, 199, 0.25);">

@@ -2980,11 +2980,11 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
                 }
             }
         </style>
-        <div class="modal-overlay" style="overflow-y: auto; z-index: 99999; padding: 20px; box-sizing: border-box;">
-            <div class="modal-card" style="width: {{ $isNap1 ? '1280px' : '980px' }}; max-width: 96%; max-height: 92vh; overflow-y: auto; padding: 24px; background: #94a3b8; border-radius: 12px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35); position: relative;">
+        <div class="modal-overlay" style="overflow-y: auto; z-index: 99999; padding: 16px; box-sizing: border-box;">
+            <div class="modal-card" style="width: 100%; max-width: {{ $isNap1 ? 'min(1440px, 100%)' : 'min(1120px, 100%)' }}; height: 100%; max-height: 100%; overflow-y: auto; padding: 24px; box-sizing: border-box; background: #94a3b8; border-radius: 12px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35); position: relative;">
                 {{-- Sticky action header so Download, Print Now, and Close stay reachable even when scrolling --}}
-                <div style="position: sticky; top: -24px; z-index: 50; background: #94a3b8; padding: 14px 24px; margin: -24px -24px 20px -24px; border-bottom: 1px solid rgba(255,255,255,0.25); box-shadow: 0 4px 12px rgba(0,0,0,0.08); display: flex; justify-content: space-between; align-items: center; border-top-left-radius: 12px; border-top-right-radius: 12px;" class="no-print">
-                    <div>
+                <div style="position: sticky; top: -24px; z-index: 50; background: #94a3b8; padding: 14px 24px; margin: -24px -24px 20px -24px; border-bottom: 1px solid rgba(255,255,255,0.25); box-shadow: 0 4px 12px rgba(0,0,0,0.08); display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top-left-radius: 12px; border-top-right-radius: 12px;" class="no-print">
+                    <div style="min-width: 0; flex: 1;">
                         <h3 style="font-size: 18px; font-weight: 800; color: #ffffff; margin: 0;">
                             Print Preview — {{ str_ireplace('cluster', 'form', $printCluster->cluster_name) }}
                         </h3>
@@ -2992,7 +2992,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
                             Form: <strong>{{ $printCluster->form_label }}</strong> &bull; Print Font: <strong>{{ $rdpPrintFontFamily }}</strong> (<strong>{{ $rdpPrintFontSize }}</strong>) &bull; Configure details and signatures before printing.
                         </p>
                     </div>
-                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-shrink: 0; flex-wrap: nowrap; white-space: nowrap;">
                         {{-- Single Download Split Button with Dropdown --}}
                         <div x-data="{ open: false }" @click.outside="open = false" style="position: relative; display: inline-flex; vertical-align: middle;">
                             <button type="button" wire:click="downloadAsPdf" wire:loading.attr="disabled"

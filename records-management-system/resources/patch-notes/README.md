@@ -2,6 +2,39 @@
 
 All notable updates, fixes, improvements, and changes across the Records Management System (RMS) are documented here.
 
+## [DTS v2.4.3] - 2026-12-06
+### Added
+- **QR Print Paper Size Selector**: Added paper size options (`Short / Letter`, `A4`, `Long / Folio`, and `Legal`) in the **Arrange QR Code for Printing** editor with matching Portrait/Landscape orientation and `@page` print output.
+
+### Fixed
+- **Logbook Received & Forwarded Visibility**: Fixed DTS Logbook queries so transactions created in earlier months appear in the month they were received or forwarded, and corrected the `dts_sequence_list` join to match `dts_transaction_flow.id`.
+- **Edit Info 500 Error**: Resolved server error when opening **Edit Info** on Transaction Dossier modals by guarding `dts_classifications` lookups with a built-in fallback list (`Simple`, `Complex`, `Highly Technical`).
+- **Unclosable Upload Modal & Locked Property Spam**: Fixed client-side `$wire.set('selectedTransactionId', ...)` calls on the `#[Locked]` property that caused `CannotUpdateLockedPropertyException` polling errors and blocked closing the **Upload Circulated Document** modal; closing is now instant on the client side.
+- **QR Code Text Clipping & Viewport Zoom Scaling**: Fixed auto-fit text sizing for Big, Medium, and Small QR codes, corrected QR drag deltas under CSS viewport `zoom`, and switched modal backdrops to `inset: 0` so they cover the full screen.
+- **Duplicate Upload Button**: Hid the duplicate footer **Upload Document** button while editing transaction metadata.
+
+### Changed
+- **Notification Toast Position**: Relocated the popout notification and alert stack to the bottom-left corner so it no longer crowds the bottom-right floating action buttons.
+
+---
+
+## [RDP v1.1.1] - 2026-12-06
+### Fixed
+- **NAP Form 1–3 & Pending Print Preview Fitting**: Updated Print Preview modals across NAP Form 1, 2, 3, and Pending List to fill the viewport cleanly under CSS `zoom`, prevented action button wrapping, and reset `#article-container` in `@media print` for edge-to-edge printing.
+
+---
+
+## [Admin v1.5.1] - 2026-12-06
+### Added
+- **Expandable Patch Notes Widget**: Added an **Expand / Restore** button to the floating **What's New** widget with zoom-safe full-viewport expansion.
+
+### Fixed
+- **Error Tickets Occurrence Timeline Selection**: Added per-event selection so individual hits in the Occurrence Timeline highlight independently and display their specific reference code, timestamp, reporter, and URL in the Inspector panel.
+- **Chatify Expand Sizing**: Switched maximized Chatify widget dimensions to zoom-safe inset positioning so it expands across the full viewport.
+- **Patch Notes Missing Icons**: Replaced Font Awesome icons with inline SVGs in the Patch Notes widget so all icons render reliably on the Portal and across all subsystems.
+
+---
+
 ## [DTS v2.4.2] - 2026-11-21
 ### Added
 - **Interactive Patch Notes Console**: Integrated floating release notes widget accessible across the university portal and subsystem sidebars.

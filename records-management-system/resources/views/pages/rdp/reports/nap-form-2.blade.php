@@ -1236,8 +1236,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')
         }
 
         /* Modal Overlay & Card Styling */
-        .modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 20px; }
-        .modal-content { background: #94a3b8; width: 100%; max-width: 900px; max-height: 94vh; border-radius: 14px; overflow-y: auto; box-shadow: 0 20px 40px rgba(0,0,0,0.3); padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(4px); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+        .modal-content { background: #94a3b8; width: 100%; max-width: min(1040px, 100%); height: 100%; max-height: 100%; border-radius: 14px; overflow-y: auto; box-shadow: 0 20px 40px rgba(0,0,0,0.3); padding: 20px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
         .modal-dialog { background: #ffffff; width: 100%; max-width: 580px; border-radius: 14px; box-shadow: 0 20px 40px rgba(0,0,0,0.2); padding: 24px; }
 
         /* Printable Document Styling - NAP Form 2 Official 2008 2-Page Layout */
@@ -1260,10 +1260,11 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')
 
         @media print {
             body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
-            header, #navigation, .navigation, nav, .top-nav-tabs-wrapper, .dcs-top-tabs-host, .messify-floating-widget, .no-print, .nap-page-header, .nap-stat-grid, .nap-card, footer { display: none !important; }
+            header, #navigation, .navigation, nav, .top-nav-tabs-wrapper, .dcs-top-tabs-host, .messify-floating-widget, .rms-scanner-fab-wrap, .rms-patch-fab-wrap, .rms-side-alert-stack, .no-print, .nap-page-header, .nap-stat-grid, .nap-card, footer { display: none !important; }
+            section, #article-container, .article-container { width: 100% !important; max-width: 100% !important; height: auto !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; display: block !important; }
             .modal-overlay { position: static !important; background: none !important; padding: 0 !important; display: block !important; }
-            .modal-content { background: none !important; max-width: 100% !important; max-height: none !important; padding: 0 !important; box-shadow: none !important; overflow: visible !important; }
-            .print-sheet { box-shadow: none !important; padding: 0 !important; width: 100% !important; margin-bottom: 0 !important; page-break-after: always; break-after: page; overflow: visible !important; }
+            .modal-content { background: none !important; width: 100% !important; max-width: 100% !important; height: auto !important; max-height: none !important; padding: 0 !important; box-shadow: none !important; overflow: visible !important; }
+            .print-sheet { box-shadow: none !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; margin-bottom: 0 !important; page-break-after: always; break-after: page; overflow: visible !important; }
             .print-sheet:last-child { page-break-after: auto; break-after: auto; }
             @page { size: portrait; margin: 0.4in; }
         }

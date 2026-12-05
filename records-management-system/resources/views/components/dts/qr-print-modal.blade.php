@@ -11,7 +11,7 @@
         $dtsQrIncludeDefault = false;
     }
 @endphp
-<div id="dynamicQrPrintModal" data-default-include-code="{{ $dtsQrIncludeDefault ? 'true' : 'false' }}" wire:ignore style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.7); z-index: 99999; flex-direction: column;">
+<div id="dynamicQrPrintModal" data-default-include-code="{{ $dtsQrIncludeDefault ? 'true' : 'false' }}" wire:ignore style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 99999; flex-direction: column;">
     <script>
         window.DTS_DEFAULT_INCLUDE_QR_CODE = {{ $dtsQrIncludeDefault ? 'true' : 'false' }};
     </script>
@@ -113,7 +113,17 @@
             </label>
             <div class="qr-toolbar-divider"></div>
             <div style="display: flex; align-items: center; gap: 6px;">
-                <span class="qr-toolbar-label">Size:</span>
+                <span class="qr-toolbar-label">Paper:</span>
+                <select id="qrPaperSizeSelect" onchange="changePaperSize(this.value)" style="background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 6px 10px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; outline: none;">
+                    <option value="letter" selected>Short / Letter (8.5&quot; × 11&quot;)</option>
+                    <option value="a4">A4 (8.27&quot; × 11.69&quot;)</option>
+                    <option value="folio">Long / Folio (8.5&quot; × 13&quot;)</option>
+                    <option value="legal">Legal (8.5&quot; × 14&quot;)</option>
+                </select>
+            </div>
+            <div class="qr-toolbar-divider"></div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+                <span class="qr-toolbar-label">QR Size:</span>
                 <select id="qrSizeSelect" onchange="changeQrSize(this.value)" style="background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; padding: 6px 12px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; outline: none;">
                     <option value="small">Small</option>
                     <option value="medium">Medium</option>
@@ -155,7 +165,7 @@
             <!-- Draggable QR Code -->
             <div id="draggableQrContainer" style="position: absolute; top: 40px; right: 40px; width: 150px; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: grab; padding: 8px; border: 2px dashed #94a3b8; background: rgba(255,255,255,0.8); border-radius: 8px; user-select: none; z-index: 10; box-sizing: border-box;">
                 <img id="dynamicQrImage" crossorigin="anonymous" src="" alt="QR Code" style="width: 130px; height: 130px; pointer-events: none;">
-                <span id="dynamicQrText" style="display: none; font-family: monospace; font-weight: bold; font-size: 11px; color: #0f172a !important; text-align: center; white-space: nowrap; overflow: hidden; width: 100%; pointer-events: none; line-height: 1.2;"></span>
+                <span id="dynamicQrText" style="display: none; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important; font-weight: bold; font-size: 11px; color: #0f172a !important; text-align: center; white-space: nowrap; width: 100%; pointer-events: none; line-height: 1.2;"></span>
             </div>
 
         </div>

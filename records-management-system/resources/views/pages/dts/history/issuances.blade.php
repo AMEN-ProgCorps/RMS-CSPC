@@ -36,6 +36,10 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances History')] class extends C
      */
     public function mount(): void
     {
+        if (! \App\Services\DtsLogbookService::isTransactionHistoryEnabled()) {
+            $this->redirectRoute('dts.logbook.issuances');
+            return;
+        }
         $perms = auth()->user()?->permissions;
         if ($perms && !$perms->is_sadm && !($perms->can_dts_create_issuance || $perms->can_dts_receive_issuance || $perms->can_dts_use_issuance)) {
             abort(403, 'Unauthorized access to Issuances history.');

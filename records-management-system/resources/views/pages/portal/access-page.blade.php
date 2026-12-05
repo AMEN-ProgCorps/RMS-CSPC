@@ -361,7 +361,14 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             background-size: cover !important;
             background-attachment: fixed !important;
             background-position: center !important;
-            min-height: 100vh !important;
+            min-height: calc(100vh / var(--rms-ui-scale, 1)) !important;
+            height: auto !important;
+        }
+        footer {
+            position: fixed !important;
+            bottom: 0;
+            left: 0;
+            right: 0;
         }
         
         /* Device Segregation Classes */
@@ -373,9 +380,6 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
         @media (min-width: 769px) {
             .mobile-only {
                 display: none !important;
-            }
-            :root {
-                zoom: clamp(0.72, calc(100vw / 1920), 1);
             }
         }
 

@@ -1,33 +1,50 @@
-<?php
+﻿<?php
 
 use App\Services\PatchNoteService;
 use Livewire\Volt\Component;
 
 new class extends Component {
     public bool $open = false;
-    public string $selectedVersion = '';
+    public bool $showFab = false;
+    public int $unseenCount = 0;
+    public string $selectedReleaseKey = '';
     public string $subsystemFilter = 'ALL';
 
     public function mount(): void
     {
         $latest = PatchNoteService::getLatestRelease();
-        $this->selectedVersion = $latest['version'] ?? '';
+        $this->selectedReleaseKey = $latest['release_key'] ?? '';
+
+        $userId = auth()->id();
+        if ($userId) {
+            $this->unseenCount = PatchNoteService::getUnseenCount($userId);
+            $this->showFab = PatchNoteService::shouldShowWidgetFab($userId);
+        }
     }
 
-    public function selectVersion(string $version): void
+    public function selectRelease(string $releaseKey): void
     {
-        $this->selectedVersion = $version;
+        $this->selectedReleaseKey = $releaseKey;
     }
 
     public function setSubsystem(string $code): void
     {
         $code = strtoupper(trim($code));
-        $this->subsystemFilter = $code;
-        $releases = PatchNoteService::getReleases($code === 'ALL' ? null : $code);
-        if (!empty($releases)) {
-            $this->selectedVersion = $releases[0]['version'];
-        } else {
-            $this->selectedVersion = '';
+        $this->subsystemFilter = 'ALL';
+        $matching = PatchNoteService::getReleases($code === 'ALL' ? null : $code);
+        if (!empty($matching)) {
+            $this->selectedReleaseKey = $matching[0]['release_key'];
+        }
+    }
+
+    public function markSeen(): void
+    {
+        $userId = auth()->id();
+        if ($userId && $this->unseenCount > 0) {
+            PatchNoteService::markLatestSeen($userId);
+            session(['rms_patch_widget_session_active' => true]);
+            $this->unseenCount = 0;
+            $this->showFab = true;
         }
     }
 
@@ -36,9 +53,9 @@ new class extends Component {
         $releases = PatchNoteService::getReleases($this->subsystemFilter === 'ALL' ? null : $this->subsystemFilter);
         $selected = null;
 
-        if ($this->selectedVersion !== '') {
+        if ($this->selectedReleaseKey !== '') {
             foreach ($releases as $r) {
-                if ($r['version'] === $this->selectedVersion) {
+                if (($r['release_key'] ?? '') === $this->selectedReleaseKey) {
                     $selected = $r;
                     break;
                 }
@@ -47,7 +64,7 @@ new class extends Component {
 
         if (!$selected && !empty($releases)) {
             $selected = $releases[0];
-            $this->selectedVersion = $selected['version'];
+            $this->selectedReleaseKey = $selected['release_key'] ?? '';
         }
 
         return [
@@ -62,23 +79,51 @@ new class extends Component {
 <div
     x-data="{
         isOpen: @entangle('open'),
+        unseenCount: @entangle('unseenCount'),
         searchQuery: '',
+        fabRight: 160,
+        computeFabPosition() {
+            const hasMessify = !!document.getElementById('messify-global-widget');
+            const hasScanner = !!document.getElementById('rms-scanner-fab-btn');
+            const count = (hasMessify ? 1 : 0) + (hasScanner ? 1 : 0);
+            this.fabRight = 24 + (count * 68);
+        },
         init() {
+            this.computeFabPosition();
+            setTimeout(() => this.computeFabPosition(), 350);
             this.$watch('isOpen', val => {
                 if (val) {
                     document.body.classList.add('patch-widget-open');
                     window.dispatchEvent(new CustomEvent('rms-widget-opened', { detail: { widget: 'patch-logs' } }));
+                    if (typeof window.closeMessifyWidget === 'function') {
+                        window.closeMessifyWidget();
+                    }
+                    if (this.unseenCount > 0) {
+                        this.unseenCount = 0;
+                        $wire.markSeen();
+                    }
                 } else {
                     document.body.classList.remove('patch-widget-open');
                     window.dispatchEvent(new CustomEvent('rms-widget-closed', { detail: { widget: 'patch-logs' } }));
                 }
             });
         },
+        toggleWidget() {
+            this.isOpen = !this.isOpen;
+        },
+        closeWidget() {
+            this.isOpen = false;
+        },
         matchesSearch(text, label) {
             if (!this.searchQuery || this.searchQuery.trim() === '') return true;
             var q = this.searchQuery.toLowerCase().trim();
             var hay = ((label || '') + ' ' + (text || '')).toLowerCase();
             return hay.indexOf(q) !== -1;
+        },
+        categoryHasMatches(items) {
+            if (!this.searchQuery || this.searchQuery.trim() === '') return true;
+            if (!Array.isArray(items) || items.length === 0) return false;
+            return items.some(it => this.matchesSearch(it.text || '', it.label || ''));
         }
     }"
     x-on:open-patch-logs.window="
@@ -96,188 +141,273 @@ new class extends Component {
     x-on:rms-widget-opened.window="if ($event.detail && ($event.detail.widget || (Array.isArray($event.detail) ? $event.detail[0]?.widget : null)) !== 'patch-logs' && isOpen) { isOpen = false; }"
     x-on:scanner-modal-opened.window="if (isOpen) { isOpen = false; }"
 >
-    <!-- Floating Patch Notes Widget Card (Docked in bottom-right) -->
+    @auth
+    @if($showFab)
+    @unless(request()->routeIs('login', 'track-document', 'tracked') || request()->is('/', 'track-document', 'tracked'))
+        <!-- Floating Patch Notes Launcher FAB (Docked beside Scanner & Chatify) -->
+        <div
+            id="rms-patch-fab-wrap"
+            class="rms-patch-fab-wrap"
+            :style="'right: ' + fabRight + 'px;'"
+        >
+            <span
+                x-show="unseenCount > 0"
+                x-cloak
+                class="rms-patch-fab-badge"
+                x-text="unseenCount > 99 ? '99+' : unseenCount"
+            ></span>
+
+            <button
+                type="button"
+                id="rms-patch-fab-btn"
+                class="rms-patch-fab"
+                :class="{ 'is-active': isOpen }"
+                @click.stop="toggleWidget()"
+                aria-label="Toggle Patch Notes"
+                :title="isOpen ? 'Close Patch Notes' : (unseenCount > 0 ? unseenCount + ' new release note(s)' : 'Patch Notes & Release Updates')"
+            >
+                <span class="rms-patch-fab-icon" aria-hidden="true">
+                    <!-- Release Notes / Sparkles Icon -->
+                    <svg x-show="!isOpen" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="16" y1="13" x2="8" y2="13"></line>
+                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                        <polyline points="10 9 9 9 8 9"></polyline>
+                    </svg>
+                    <!-- Close Icon -->
+                    <svg x-show="isOpen" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </span>
+            </button>
+        </div>
+    @endunless
+    @endif
+    @endauth
+
+    <!-- Patch Notes Card (anchored above bottom-right FABs) -->
     <div
         x-show="isOpen"
         x-cloak
-        class="rms-patch-widget-card"
+        class="rms-pw"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rms-patch-title"
-        @click.outside="isOpen = false"
-        @keydown.escape.window="isOpen = false"
+        @click.outside="closeWidget()"
+        @keydown.escape.window="if (isOpen) closeWidget()"
     >
-        <!-- Header Bar -->
-        <div class="rms-patch-widget-header">
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <div class="rms-patch-indicator"></div>
-                <div style="display: flex; flex-direction: column; gap: 1px;">
-                    <span id="rms-patch-title" style="color: #f8fafc; font-weight: 700; font-size: 13.5px; letter-spacing: 0.2px; display: flex; align-items: center; gap: 6px;">
-                        <i class="fa-solid fa-sparkles" style="color: #38bdf8; font-size: 12px;"></i>
-                        System Update Logs & Patches
-                    </span>
-                    <span style="color: #94a3b8; font-size: 11px;">
-                        Release Notes &bull; {{ count($releases) }} versions tracked
-                    </span>
-                </div>
+        <!-- Header -->
+        <div class="rms-pw-head">
+            <div class="rms-pw-head-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+            <div class="rms-pw-head-text">
+                <h3 id="rms-patch-title">What's New</h3>
+                <p>{{ count($releases) }} {{ \Illuminate\Support\Str::plural('release', count($releases)) }} &middot; updates, fixes &amp; improvements</p>
             </div>
-
-            <div style="display: flex; align-items: center; gap: 8px;">
-                <button type="button" @click="isOpen = false" title="Close" class="rms-patch-hdr-btn">
-                    <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
+            <button type="button" @click="closeWidget()" title="Close" class="rms-pw-x" aria-label="Close">
+                <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
         </div>
 
-        <!-- Subsystems Filter Row -->
-        <div class="rms-patch-sub-tabs">
-            <button type="button" class="rms-patch-sub-tab {{ $subsystemFilter === 'ALL' ? 'active' : '' }}" wire:click="setSubsystem('ALL')">All</button>
-            <button type="button" class="rms-patch-sub-tab {{ $subsystemFilter === 'DTS' ? 'active' : '' }}" wire:click="setSubsystem('DTS')">DTS</button>
-            <button type="button" class="rms-patch-sub-tab {{ $subsystemFilter === 'RDP' ? 'active' : '' }}" wire:click="setSubsystem('RDP')">RDP</button>
-            <button type="button" class="rms-patch-sub-tab {{ $subsystemFilter === 'ADMIN' ? 'active' : '' }}" wire:click="setSubsystem('ADMIN')">Admin</button>
-        </div>
-
-        <!-- Versions Bar -->
-        <div class="rms-patch-versions-bar">
-            <div class="rms-patch-versions-scroll">
+        <!-- Release picker + search -->
+        <div class="rms-pw-toolbar">
+            <div class="rms-pw-versions">
                 @forelse($releases as $rel)
                     <button
                         type="button"
-                        class="rms-patch-ver-pill {{ $selectedVersion === $rel['version'] ? 'active' : '' }}"
-                        wire:click="selectVersion('{{ $rel['version'] }}')"
+                        class="rms-pw-ver {{ $selectedReleaseKey === ($rel['release_key'] ?? '') ? 'is-active' : '' }}"
+                        wire:click="selectRelease('{{ $rel['release_key'] }}')"
                     >
-                        @if($subsystemFilter === 'ALL')
-                            <span style="font-size: 0.65rem; font-weight: 700; opacity: 0.75;">{{ $rel['subsystem_code'] }}</span>
-                        @endif
-                        <span>{{ $rel['version'] }}</span>
-                        @if($rel['is_latest'])
-                            <span class="rms-patch-pill-badge">Latest</span>
-                        @endif
+                        <span class="rms-pw-ver-sub">{{ $rel['subsystem_code'] }}</span>
+                        {{ $rel['version'] }}
+                        @if($rel['is_latest'])<span class="rms-pw-dot" title="Latest"></span>@endif
                     </button>
                 @empty
-                    <span style="font-size: 0.78rem; color: #94a3b8; padding: 4px 8px;">No updates found for this subsystem.</span>
+                    <span class="rms-pw-muted">No releases yet.</span>
                 @endforelse
             </div>
+            <label class="rms-pw-search">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" x-model="searchQuery" placeholder="Search changes...">
+                <button type="button" x-show="searchQuery.length > 0" x-cloak @click.prevent="searchQuery = ''" aria-label="Clear search">&times;</button>
+            </label>
         </div>
 
-        <!-- Search Bar -->
-        <div class="rms-patch-search-box">
-            <div class="rms-patch-search-inner">
-                <i class="fa-solid fa-magnifying-glass" style="color: #94a3b8; font-size: 12px;"></i>
-                <input
-                    type="text"
-                    x-model="searchQuery"
-                    placeholder="Search update items, fixes, or changes..."
-                    class="rms-patch-search-input"
-                >
-                <button
-                    type="button"
-                    x-show="searchQuery.length > 0"
-                    @click="searchQuery = ''"
-                    style="border: none; background: transparent; color: #94a3b8; font-size: 12px; cursor: pointer;"
-                >&times;</button>
-            </div>
-        </div>
-
-        <!-- Body: Release Details -->
-        <div class="rms-patch-widget-body">
+        <!-- Body -->
+        <div class="rms-pw-body">
             @if($selectedRelease)
-                <div class="rms-patch-rel-meta">
-                    <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-size: 0.72rem; font-weight: 700; background: {{ $selectedRelease['subsystem_code'] === 'DTS' ? '#e0e7ff; color: #3730a3;' : ($selectedRelease['subsystem_code'] === 'RDP' ? '#e0f2fe; color: #0369a1;' : ($selectedRelease['subsystem_code'] === 'ADMIN' ? '#f1f5f9; color: #334155;' : '#ecfdf5; color: #065f46;')) }}; padding: 2px 7px; border-radius: 4px; text-transform: uppercase;">
-                                {{ $selectedRelease['subsystem_name'] }}
-                            </span>
-                            <span style="font-size: 1.1rem; font-weight: 800; color: #0f172a; font-family: monospace;">
-                                {{ $selectedRelease['version'] }}
-                            </span>
-                        </div>
-                        <span style="font-size: 0.8rem; color: #64748b; display: flex; align-items: center; gap: 5px;">
-                            <i class="fa-regular fa-calendar"></i>
-                            {{ $selectedRelease['date'] ?: 'Current Version' }}
-                        </span>
+                <div class="rms-pw-hero">
+                    <div class="rms-pw-hero-top">
+                        <span class="rms-pw-sub sub-{{ strtolower($selectedRelease['subsystem_code']) }}">{{ $selectedRelease['subsystem_name'] }}</span>
+                        @if($selectedRelease['is_latest'])<span class="rms-pw-latest">Latest</span>@endif
                     </div>
-
+                    <div class="rms-pw-hero-row">
+                        <span class="rms-pw-hero-ver">{{ $selectedRelease['version'] }}</span>
+                        <span class="rms-pw-hero-date"><i class="fa-regular fa-calendar"></i> {{ $selectedRelease['date'] ?: 'Current version' }}</span>
+                    </div>
                     @if(!empty($selectedRelease['summary']))
-                        <div class="rms-patch-purpose">
-                            <i class="fa-solid fa-circle-info" style="color: #3b82f6; font-size: 13px; flex-shrink: 0; margin-top: 2px;"></i>
-                            <span>{{ $selectedRelease['summary'] }}</span>
-                        </div>
+                        <p class="rms-pw-hero-summary">{{ $selectedRelease['summary'] }}</p>
                     @endif
                 </div>
 
                 @forelse($selectedRelease['categories'] as $cat)
-                    <div class="rms-patch-cat-card">
-                        <div class="rms-patch-cat-hdr">
-                            <span class="rms-patch-cat-chip {{ $cat['type'] }}">
+                    <section class="rms-pw-section" x-show="categoryHasMatches(@js($cat['items']))">
+                        <div class="rms-pw-section-head {{ $cat['type'] }}">
+                            <span class="rms-pw-section-ico">
                                 @if($cat['type'] === 'added') <i class="fa-solid fa-plus"></i>
                                 @elseif($cat['type'] === 'fixed') <i class="fa-solid fa-wrench"></i>
                                 @elseif($cat['type'] === 'changed') <i class="fa-solid fa-arrows-rotate"></i>
                                 @elseif($cat['type'] === 'security') <i class="fa-solid fa-shield"></i>
+                                @elseif($cat['type'] === 'removed') <i class="fa-solid fa-minus"></i>
+                                @else <i class="fa-solid fa-circle-info"></i>
                                 @endif
-                                {{ $cat['name'] }}
                             </span>
-                            <span style="font-size: 0.75rem; color: #94a3b8;">{{ count($cat['items']) }} items</span>
+                            <span class="rms-pw-section-name">{{ $cat['name'] }}</span>
+                            <span class="rms-pw-section-count">{{ count($cat['items']) }}</span>
                         </div>
-
-                        <div class="rms-patch-items-list">
+                        <ul class="rms-pw-list {{ $cat['type'] }}">
                             @foreach($cat['items'] as $item)
-                                <div
-                                    class="rms-patch-item-row"
-                                    x-show="matchesSearch(@js($item['text']), @js($item['label']))"
-                                >
-                                    <span class="rms-patch-dot">&bull;</span>
-                                    <div class="rms-patch-item-content">
-                                        @if(!empty($item['label']))
-                                            <strong class="rms-patch-label">{{ $item['label'] }}:</strong>
-                                        @endif
-                                        <span class="rms-patch-text">{{ $item['text'] }}</span>
-                                    </div>
-                                </div>
+                                <li x-show="matchesSearch(@js($item['text']), @js($item['label']))">
+                                    @if(!empty($item['label']))<strong>{{ $item['label'] }}</strong>@endif
+                                    <span>{{ $item['text'] }}</span>
+                                </li>
                             @endforeach
-                        </div>
-                    </div>
+                        </ul>
+                    </section>
                 @empty
-                    <div style="padding: 24px; text-align: center; color: #94a3b8; font-size: 0.85rem;">
-                        No categorized items found for this release.
-                    </div>
+                    <div class="rms-pw-empty">No itemized changes in this release.</div>
                 @endforelse
             @else
-                <div style="padding: 32px; text-align: center; color: #94a3b8;">
-                    No release notes available.
+                <div class="rms-pw-empty">
+                    <i class="fa-regular fa-folder-open"></i>
+                    <span>No release notes available.</span>
                 </div>
             @endif
         </div>
 
         <!-- Footer -->
-        <div class="rms-patch-widget-footer">
-            <span style="font-size: 11px; color: #94a3b8;">
-                Updates are maintained in <code>resources/patch-notes/README.md</code>
-            </span>
-            <button
-                type="button"
-                @click="isOpen = false"
-                class="rms-patch-close-btn"
-            >
-                Done
-            </button>
+        <div class="rms-pw-foot">
+            @auth
+                <a href="{{ route('profile.patch-notes') }}" class="rms-pw-link" @click="closeWidget()">
+                    <i class="fa-solid fa-clock-rotate-left"></i> Full history
+                </a>
+            @else
+                <span class="rms-pw-muted">System release notes</span>
+            @endauth
+            <button type="button" @click="closeWidget()" class="rms-pw-done">Done</button>
         </div>
     </div>
 </div>
 </div>
 
 <style>
-    .rms-patch-widget-card {
+    /* Floating Launcher FAB */
+    .rms-patch-fab-wrap {
+        position: fixed;
+        bottom: 24px;
+        right: 160px;
+        z-index: 1000000;
+        pointer-events: auto;
+        transition: right 0.25s ease, bottom 0.35s cubic-bezier(0.34, 1.25, 0.64, 1);
+    }
+
+    body.patch-widget-open header,
+    body.patch-widget-open header.rms-app-header,
+    body.patch-widget-open .guide-container {
+        z-index: 1000020 !important;
+    }
+
+    .rms-patch-fab-badge {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        background: #ef4444;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        min-width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        padding: 0 6px;
+        box-shadow: 0 4px 10px rgba(239, 68, 68, 0.5), 0 0 0 2px #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+        pointer-events: none;
+        animation: rmsPatchBadgePop 0.3s ease-out;
+    }
+
+    @keyframes rmsPatchBadgePop {
+        0% { transform: scale(0.5); opacity: 0; }
+        70% { transform: scale(1.15); }
+        100% { transform: scale(1); opacity: 1; }
+    }
+
+    .rms-patch-fab {
+        height: 56px;
+        min-width: 56px;
+        width: 56px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+        color: #ffffff;
+        box-shadow: 0 10px 28px rgba(79, 70, 229, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.2);
+        cursor: pointer;
+        pointer-events: auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s ease;
+    }
+
+    .rms-patch-fab:hover {
+        transform: translateY(-2px) scale(1.04);
+        box-shadow: 0 14px 32px rgba(79, 70, 229, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.3);
+    }
+
+    .rms-patch-fab.is-active {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.45);
+    }
+
+    .rms-patch-fab-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    @media print {
+        .rms-patch-fab-wrap,
+        .rms-patch-widget-card {
+            display: none !important;
+        }
+    }
+
+    /* ===== Patch Notes card ===== */
+    .rms-pw {
+        --pw-bg: #ffffff;
+        --pw-surface: #f6f7fb;
+        --pw-border: #e6e9f0;
+        --pw-text: #1b2233;
+        --pw-muted: #6b7489;
+        --pw-accent: #4f46e5;
+        --pw-accent-soft: #eef0ff;
+        --pw-hero: linear-gradient(135deg, #eef0ff 0%, #f3f8ff 100%);
+
         position: fixed;
         right: 24px;
-        bottom: 24px;
-        width: 460px;
+        bottom: 92px;
+        width: 430px;
         max-width: calc(100vw - 32px);
-        height: 640px;
-        max-height: calc(100vh - 48px);
-        background: #ffffff;
-        border-radius: 16px;
-        box-shadow: 0 25px 60px -15px rgba(15, 23, 42, 0.4), 0 0 0 1px rgba(15, 23, 42, 0.08);
+        height: 600px;
+        max-height: calc(100vh - 120px);
+        background: var(--pw-bg);
+        color: var(--pw-text);
+        border-radius: 20px;
+        box-shadow: 0 24px 60px -12px rgba(20, 28, 58, 0.35), 0 0 0 1px rgba(20, 28, 58, 0.06);
         z-index: 1000020;
         display: flex;
         flex-direction: column;
@@ -288,289 +418,231 @@ new class extends Component {
     }
 
     @keyframes rmsPatchSlideUp {
-        from {
-            opacity: 0;
-            transform: translateY(16px) scale(0.97);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-        }
+        from { opacity: 0; transform: translateY(14px) scale(0.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
-    .rms-patch-widget-header {
-        background: #0f172a;
-        padding: 14px 18px;
+    /* Header */
+    .rms-pw-head {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        gap: 12px;
+        padding: 16px 18px 12px;
         flex-shrink: 0;
     }
-
-    .rms-patch-indicator {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: #10b981;
-        box-shadow: 0 0 10px #10b981;
+    .rms-pw-head-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #6366f1, #4f46e5);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+        box-shadow: 0 6px 14px rgba(79, 70, 229, 0.35);
+        flex-shrink: 0;
     }
-
-    .rms-patch-hdr-btn {
-        background: transparent;
-        border: none;
-        color: #94a3b8;
+    .rms-pw-head-text { flex: 1; min-width: 0; }
+    .rms-pw-head-text h3 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; color: var(--pw-text); }
+    .rms-pw-head-text p { margin: 2px 0 0; font-size: 11.5px; color: var(--pw-muted); }
+    .rms-pw-x {
+        width: 30px; height: 30px;
+        border: none; border-radius: 9px;
+        background: var(--pw-surface);
+        color: var(--pw-muted);
+        display: grid; place-items: center;
         cursor: pointer;
-        padding: 6px;
-        border-radius: 6px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        transition: color 0.15s, background 0.15s;
+        transition: background .15s, color .15s;
     }
+    .rms-pw-x:hover { background: var(--pw-border); color: var(--pw-text); }
 
-    .rms-patch-hdr-btn:hover {
-        color: #f8fafc;
-        background: rgba(255, 255, 255, 0.1);
-    }
-
-    .rms-patch-sub-tabs {
-        background: #1e293b;
-        padding: 6px 14px;
+    /* Filters */
+    .rms-pw-filters {
         display: flex;
         gap: 6px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        flex-shrink: 0;
-    }
-
-    .rms-patch-sub-tab {
-        background: transparent;
-        border: 1px solid transparent;
-        color: #94a3b8;
-        font-size: 0.72rem;
-        font-weight: 700;
-        padding: 3px 10px;
-        border-radius: 6px;
-        cursor: pointer;
-        transition: all 0.15s ease;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-    }
-
-    .rms-patch-sub-tab:hover {
-        color: #f8fafc;
-        background: rgba(255, 255, 255, 0.08);
-    }
-
-    .rms-patch-sub-tab.active {
-        background: #003699;
-        color: #ffffff;
-        border-color: #3b82f6;
-    }
-
-    .rms-patch-versions-bar {
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
-        padding: 8px 14px;
-        flex-shrink: 0;
-    }
-
-    .rms-patch-versions-scroll {
-        display: flex;
-        align-items: center;
-        gap: 6px;
+        padding: 0 18px 10px;
         overflow-x: auto;
-        scrollbar-width: thin;
-    }
-
-    .rms-patch-ver-pill {
-        border: 1px solid #e2e8f0;
-        background: #ffffff;
-        color: #475569;
-        font-size: 0.78rem;
-        font-weight: 600;
-        padding: 5px 12px;
-        border-radius: 99px;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        white-space: nowrap;
-        transition: all 0.15s ease;
-    }
-
-    .rms-patch-ver-pill:hover {
-        background: #f1f5f9;
-        border-color: #cbd5e1;
-    }
-
-    .rms-patch-ver-pill.active {
-        background: #003699;
-        color: #ffffff;
-        border-color: #003699;
-        box-shadow: 0 2px 6px rgba(0, 54, 153, 0.25);
-    }
-
-    .rms-patch-pill-badge {
-        font-size: 0.65rem;
-        font-weight: 700;
-        background: #10b981;
-        color: #ffffff;
-        padding: 1px 6px;
-        border-radius: 99px;
-        text-transform: uppercase;
-    }
-
-    .rms-patch-search-box {
-        padding: 8px 14px;
-        background: #ffffff;
-        border-bottom: 1px solid #e2e8f0;
+        scrollbar-width: none;
         flex-shrink: 0;
     }
-
-    .rms-patch-search-inner {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        padding: 6px 12px;
-    }
-
-    .rms-patch-search-input {
+    .rms-pw-filters::-webkit-scrollbar { display: none; }
+    .rms-pw-filter {
         border: none;
-        outline: none;
         background: transparent;
-        width: 100%;
-        font-size: 12.5px;
-        color: #1e293b;
+        color: var(--pw-muted);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 11px;
+        border-radius: 99px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background .15s, color .15s;
     }
+    .rms-pw-filter:hover { background: var(--pw-surface); color: var(--pw-text); }
+    .rms-pw-filter.is-active { background: var(--pw-accent); color: #fff; }
 
-    .rms-patch-widget-body {
-        padding: 16px;
-        overflow-y: auto;
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        background: #f8fafc;
-    }
-
-    .rms-patch-rel-meta {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 12px 16px;
+    /* Toolbar */
+    .rms-pw-toolbar {
+        padding: 0 18px 12px;
         display: flex;
         flex-direction: column;
         gap: 8px;
-    }
-
-    .rms-patch-purpose {
-        background: #eff6ff;
-        border-left: 3px solid #3b82f6;
-        padding: 8px 12px;
-        border-radius: 6px;
-        font-size: 0.82rem;
-        color: #1e40af;
-        line-height: 1.45;
-        display: flex;
-        align-items: flex-start;
-        gap: 8px;
-    }
-
-    .rms-patch-cat-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        overflow: hidden;
-    }
-
-    .rms-patch-cat-hdr {
-        background: #f8fafc;
-        padding: 8px 14px;
-        border-bottom: 1px solid #e2e8f0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
-
-    .rms-patch-cat-chip {
-        font-size: 0.72rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        padding: 2px 8px;
-        border-radius: 6px;
-        letter-spacing: 0.04em;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-    }
-
-    .rms-patch-cat-chip.added { background: #dcfce7; color: #15803d; }
-    .rms-patch-cat-chip.fixed { background: #fef3c7; color: #b45309; }
-    .rms-patch-cat-chip.changed { background: #e0f2fe; color: #0369a1; }
-    .rms-patch-cat-chip.security { background: #f3e8ff; color: #7e22ce; }
-    .rms-patch-cat-chip.deprecated { background: #fee2e2; color: #b91c1c; }
-    .rms-patch-cat-chip.removed { background: #f1f5f9; color: #475569; }
-    .rms-patch-cat-chip.info { background: #f1f5f9; color: #334155; }
-
-    .rms-patch-items-list {
-        padding: 10px 14px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .rms-patch-item-row {
-        display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        font-size: 0.82rem;
-        line-height: 1.45;
-        color: #1e293b;
-    }
-
-    .rms-patch-dot {
-        color: #94a3b8;
-        font-size: 0.9rem;
-    }
-
-    .rms-patch-item-content {
-        flex: 1;
-    }
-
-    .rms-patch-label {
-        font-weight: 700;
-        color: #0f172a;
-    }
-
-    .rms-patch-widget-footer {
-        padding: 10px 16px;
-        background: #ffffff;
-        border-top: 1px solid #e2e8f0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
+        border-bottom: 1px solid var(--pw-border);
         flex-shrink: 0;
     }
-
-    .rms-patch-close-btn {
-        background: #0f172a;
-        color: #ffffff;
-        border: none;
-        padding: 6px 14px;
-        border-radius: 99px;
-        font-size: 0.78rem;
-        font-weight: 600;
+    .rms-pw-versions { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+    .rms-pw-ver {
+        display: inline-flex; align-items: center; gap: 6px;
+        border: 1px solid var(--pw-border);
+        background: var(--pw-bg);
+        color: var(--pw-text);
+        font-size: 12px; font-weight: 600;
+        padding: 5px 11px;
+        border-radius: 10px;
         cursor: pointer;
-        transition: background 0.15s;
+        white-space: nowrap;
+        transition: border-color .15s, background .15s;
+    }
+    .rms-pw-ver:hover { border-color: var(--pw-accent); }
+    .rms-pw-ver.is-active { background: var(--pw-accent-soft); border-color: var(--pw-accent); color: var(--pw-accent); }
+    .rms-pw-ver-sub { font-size: 10px; font-weight: 700; opacity: .65; letter-spacing: .04em; }
+    .rms-pw-dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.18); }
+    .rms-pw-search {
+        display: flex; align-items: center; gap: 8px;
+        background: var(--pw-surface);
+        border-radius: 10px;
+        padding: 7px 12px;
+        color: var(--pw-muted);
+        font-size: 12px;
+        cursor: text;
+    }
+    .rms-pw-search input { flex: 1; border: none; outline: none; background: transparent; color: var(--pw-text); font-size: 12.5px; min-width: 0; }
+    .rms-pw-search button { border: none; background: none; color: var(--pw-muted); cursor: pointer; font-size: 15px; line-height: 1; }
+    .rms-pw-muted { font-size: 12px; color: var(--pw-muted); }
+
+    /* Body */
+    .rms-pw-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px 18px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
     }
 
-    .rms-patch-close-btn:hover {
-        background: #1e293b;
+    .rms-pw-hero {
+        background: var(--pw-hero);
+        border: 1px solid var(--pw-border);
+        border-radius: 14px;
+        padding: 13px 15px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
     }
+    .rms-pw-hero-top { display: flex; align-items: center; gap: 8px; }
+    .rms-pw-sub {
+        font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+        padding: 3px 8px; border-radius: 6px;
+        background: #ecfdf5; color: #047857;
+    }
+    .rms-pw-sub.sub-dts { background: #e0e7ff; color: #3730a3; }
+    .rms-pw-sub.sub-rdp { background: #e0f2fe; color: #0369a1; }
+    .rms-pw-sub.sub-dcs { background: #f3e8ff; color: #6b21a8; }
+    .rms-pw-sub.sub-admin { background: #e8ecf3; color: #334155; }
+    .rms-pw-sub.sub-profile { background: #fef3c7; color: #92400e; }
+    .rms-pw-sub.sub-chatify { background: #ccfbf1; color: #115e59; }
+    .rms-pw-latest {
+        font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+        padding: 3px 8px; border-radius: 99px; background: #10b981; color: #fff;
+    }
+    .rms-pw-hero-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .rms-pw-hero-ver { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; color: var(--pw-text); }
+    .rms-pw-hero-date { font-size: 12px; color: var(--pw-muted); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .rms-pw-hero-summary { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--pw-muted); }
+
+    /* Sections */
+    .rms-pw-section { display: flex; flex-direction: column; gap: 8px; }
+    .rms-pw-section-head { display: flex; align-items: center; gap: 8px; --c: #64748b; --cs: #eef1f6; }
+    .rms-pw-section-head.added, .rms-pw-list.added { --c: #16a34a; --cs: #dcfce7; }
+    .rms-pw-section-head.fixed, .rms-pw-list.fixed { --c: #d97706; --cs: #fef3c7; }
+    .rms-pw-section-head.changed, .rms-pw-list.changed { --c: #0284c7; --cs: #e0f2fe; }
+    .rms-pw-section-head.security, .rms-pw-list.security { --c: #9333ea; --cs: #f3e8ff; }
+    .rms-pw-section-head.deprecated, .rms-pw-list.deprecated,
+    .rms-pw-section-head.removed, .rms-pw-list.removed { --c: #dc2626; --cs: #fee2e2; }
+    .rms-pw-section-ico {
+        width: 22px; height: 22px; border-radius: 7px;
+        background: var(--cs); color: var(--c);
+        display: grid; place-items: center; font-size: 10px;
+    }
+    .rms-pw-section-name { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--c); }
+    .rms-pw-section-count { margin-left: auto; font-size: 11px; color: var(--pw-muted); background: var(--pw-surface); padding: 1px 8px; border-radius: 99px; font-weight: 600; }
+
+    .rms-pw-list {
+        list-style: none; margin: 0; padding: 0 0 0 11px;
+        border-left: 2px solid var(--cs);
+        margin-left: 10px;
+        display: flex; flex-direction: column; gap: 10px;
+        --c: #64748b; --cs: #e6e9f0;
+    }
+    .rms-pw-list li { font-size: 12.5px; line-height: 1.5; color: var(--pw-muted); }
+    .rms-pw-list li strong { display: block; color: var(--pw-text); font-weight: 650; font-size: 12.8px; margin-bottom: 1px; }
+
+    .rms-pw-empty {
+        display: flex; flex-direction: column; align-items: center; gap: 8px;
+        padding: 36px 12px; color: var(--pw-muted); font-size: 13px; text-align: center;
+    }
+    .rms-pw-empty i { font-size: 26px; opacity: .6; }
+
+    /* Footer */
+    .rms-pw-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 11px 18px;
+        border-top: 1px solid var(--pw-border);
+        background: var(--pw-bg);
+        flex-shrink: 0;
+    }
+    .rms-pw-link {
+        font-size: 12px; font-weight: 600; color: var(--pw-accent);
+        text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .rms-pw-link:hover { text-decoration: underline; }
+    .rms-pw-done {
+        border: none; background: var(--pw-accent); color: #fff;
+        font-size: 12.5px; font-weight: 600;
+        padding: 7px 18px; border-radius: 10px; cursor: pointer;
+        transition: filter .15s, transform .1s;
+    }
+    .rms-pw-done:hover { filter: brightness(1.1); }
+    .rms-pw-done:active { transform: scale(.97); }
+
+    /* Dark mode */
+    [data-theme="dark"] .rms-pw {
+        --pw-bg: #151b2b;
+        --pw-surface: #1e2639;
+        --pw-border: #2a3450;
+        --pw-text: #eef1f8;
+        --pw-muted: #97a1b8;
+        --pw-accent: #7c83ff;
+        --pw-accent-soft: rgba(124, 131, 255, .16);
+        --pw-hero: linear-gradient(135deg, rgba(99,102,241,.16) 0%, rgba(56,189,248,.08) 100%);
+        box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(148, 163, 184, 0.14);
+    }
+    [data-theme="dark"] .rms-pw-done { color: #0f1424; }
+    [data-theme="dark"] .rms-pw-filter.is-active { color: #0f1424; }
+    [data-theme="dark"] .rms-pw-section-head.added, [data-theme="dark"] .rms-pw-list.added { --c: #4ade80; --cs: rgba(74,222,128,.16); }
+    [data-theme="dark"] .rms-pw-section-head.fixed, [data-theme="dark"] .rms-pw-list.fixed { --c: #fbbf24; --cs: rgba(251,191,36,.16); }
+    [data-theme="dark"] .rms-pw-section-head.changed, [data-theme="dark"] .rms-pw-list.changed { --c: #38bdf8; --cs: rgba(56,189,248,.16); }
+    [data-theme="dark"] .rms-pw-section-head.security, [data-theme="dark"] .rms-pw-list.security { --c: #c084fc; --cs: rgba(192,132,252,.16); }
+    [data-theme="dark"] .rms-pw-sub { background: rgba(16,185,129,.18); color: #6ee7b7; }
+    [data-theme="dark"] .rms-pw-sub.sub-dts { background: rgba(99,102,241,.2); color: #a5b4fc; }
+    [data-theme="dark"] .rms-pw-sub.sub-rdp { background: rgba(14,165,233,.2); color: #7dd3fc; }
+    [data-theme="dark"] .rms-pw-sub.sub-dcs { background: rgba(168,85,247,.2); color: #d8b4fe; }
+    [data-theme="dark"] .rms-pw-sub.sub-admin { background: rgba(148,163,184,.2); color: #cbd5e1; }
+    [data-theme="dark"] .rms-pw-sub.sub-profile { background: rgba(245,158,11,.2); color: #fcd34d; }
+    [data-theme="dark"] .rms-pw-sub.sub-chatify { background: rgba(20,184,166,.2); color: #5eead4; }
+    [data-theme="dark"] .rms-patch-fab-badge { box-shadow: 0 4px 10px rgba(239, 68, 68, 0.55), 0 0 0 2px #151b2b; }
+
+    @media print { .rms-pw { display: none !important; } }
 
     /* Subsystem version interactive trigger styling */
     .subsystem-version {
@@ -588,7 +660,7 @@ new class extends Component {
     }
 
     .subsystem-version:hover::after {
-        content: ' 🚀';
+        content: ' ðŸš€';
         font-size: 10px;
     }
 </style>

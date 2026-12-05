@@ -649,6 +649,21 @@ Route::middleware(['auth'])
     Volt::route('/profile/settings', 'pages.profile.settings')->name('profile.settings');
     Volt::route('/profile/security-logs', 'pages.profile.security-logs')->name('profile.security-logs');
     Volt::route('/profile/notification-manager', 'pages.profile.notification-manager')->name('profile.notification-manager');
+    Volt::route('/profile/patch-notes', 'pages.profile.patch-notes')->name('profile.patch-notes');
+
+    // Inline PDF Page Manuals viewer
+    Route::get('/manuals/pdf/{path}', function (string $path) {
+        $fullPath = \App\Services\ManualService::resolveFullPath($path);
+        if (! $fullPath || strtolower(pathinfo($fullPath, PATHINFO_EXTENSION)) !== 'pdf') {
+            abort(404);
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . basename($fullPath) . '"',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    })->where('path', '.*')->name('manuals.pdf');
     
     // Admin Console (requires is_sadm)
     Route::middleware(['can.access.admin'])->group(function () {
@@ -1074,6 +1089,48 @@ Route::middleware(['auth'])
         Volt::route('/dts/history/external', 'pages.dts.history.external')->name('dts.history.external');
         Volt::route('/dts/history/application-letters', 'pages.dts.history.application-letters')->name('dts.history.application-letters');
         Volt::route('/dts/history/issuances', 'pages.dts.history.issuances')->name('dts.history.issuances');
+
+        // DTS Document Logbook (CSPC-LB-REC-02) — Per-Category Pages
+        Route::get('/dts/logbook', function () {
+            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
+                return redirect()->route('dts.history.internal');
+            }
+            return redirect()->route('dts.logbook.internal');
+        })->name('dts.logbook');
+        Volt::route('/dts/logbook/internal', 'pages.dts.logbook')->name('dts.logbook.internal');
+        Volt::route('/dts/logbook/external', 'pages.dts.logbook')->name('dts.logbook.external');
+        Volt::route('/dts/logbook/application-letters', 'pages.dts.logbook')->name('dts.logbook.application-letters');
+        Volt::route('/dts/logbook/issuances', 'pages.dts.logbook')->name('dts.logbook.issuances');
+
+        Route::get('/dts/logbook/export', function (\Illuminate\Http\Request $request) {
+            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
+                abort(403, 'DTS Document Logbook is disabled in Site Settings.');
+            }
+            $year = (int) $request->query('year', now()->year);
+            $requestedOffice = trim((string) $request->query('office', 'ALL'));
+            $category = trim((string) $request->query('category', 'internal'));
+
+            $user = auth()->user();
+            $perms = $user?->permissions;
+            $userOffice = trim((string) ($user?->details?->office?->office_code ?? ''));
+            $canSwitch = ($perms?->is_sadm ?? false)
+                || ($perms?->can_dts_logbook_view_all_offices ?? false);
+
+            $onlyOffice = $canSwitch
+                ? (strtoupper($requestedOffice) === 'ALL' ? null : $requestedOffice)
+                : ($userOffice !== '' ? $userOffice : null);
+
+            $catMeta = \App\Services\DtsLogbookService::resolveCategory($category);
+            $catPart = $catMeta ? ('_' . strtoupper(str_replace('-', '_', $catMeta['key']))) : '';
+
+            $built = \App\Services\DtsLogbookService::buildYearlyWorkbook($year, $onlyOffice, $category);
+            $downloadName = \App\Services\DtsLogbookService::FORM_CODE
+                . "{$catPart}_Logbook_{$year}"
+                . ($onlyOffice ? ('_' . strtoupper($onlyOffice)) : '_ALL_OFFICES')
+                . '.xlsx';
+
+            return response()->download($built['path'], $downloadName)->deleteFileAfterSend(true);
+        })->name('dts.logbook.export');
 
         // DTS List of Transactions Printable Export Route
         Route::get('/dts/list/print', function (\Illuminate\Http\Request $request) {

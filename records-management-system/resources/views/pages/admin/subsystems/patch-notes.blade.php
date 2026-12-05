@@ -119,6 +119,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
         return $ver . '.1';
     }
 
+    public function syncFromMarkdown(): void
+    {
+        $this->clearMessages();
+        try {
+            $count = PatchNoteService::syncFromMarkdown(true);
+            $this->markdownContent = PatchNoteService::getRawContent();
+            $this->successMessage = "Synced {$count} release(s) from README.md into the database cache.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to sync markdown to database cache: ' . $e->getMessage();
+        }
+    }
+
     public function saveMarkdown(): void
     {
         $this->clearMessages();
@@ -241,6 +253,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
             'releases' => $releases,
             'latest' => PatchNoteService::getLatestRelease($this->subsystemFilter === 'ALL' ? null : $this->subsystemFilter),
             'subsystemsMap' => PatchNoteService::getSubsystemsMap(),
+            'syncStatus' => PatchNoteService::getSyncStatus(),
         ];
     }
 };
@@ -668,6 +681,116 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
             justify-content: flex-end;
             gap: 10px;
         }
+
+        .pne-sync-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 99px;
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            color: #475569;
+        }
+        .pne-sync-badge.is-synced {
+            background: #ecfdf5;
+            border-color: #a7f3d0;
+            color: #065f46;
+        }
+
+        .pne-sub-tag {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 6px;
+            letter-spacing: 0.04em;
+            background: #ecfdf5;
+            color: #065f46;
+        }
+        .pne-sub-tag.sub-dts { background: #e0e7ff; color: #3730a3; }
+        .pne-sub-tag.sub-rdp { background: #e0f2fe; color: #0369a1; }
+        .pne-sub-tag.sub-dcs { background: #f3e8ff; color: #6b21a8; }
+        .pne-sub-tag.sub-admin { background: #f1f5f9; color: #334155; }
+        .pne-sub-tag.sub-profile { background: #fef3c7; color: #92400e; }
+        .pne-sub-tag.sub-chatify { background: #ccfbf1; color: #115e59; }
+
+        /* Dark Mode Support */
+        [data-theme="dark"] .pne-title-area h1,
+        [data-theme="dark"] .pne-ver-tag,
+        [data-theme="dark"] .pne-item-label {
+            color: #f8fafc;
+        }
+        [data-theme="dark"] .pne-title-area p,
+        [data-theme="dark"] .pne-date-tag,
+        [data-theme="dark"] .pne-editor-toolbar {
+            color: #94a3b8;
+        }
+        [data-theme="dark"] .pne-view-tabs {
+            background: #1e293b;
+        }
+        [data-theme="dark"] .pne-tab-btn {
+            color: #94a3b8;
+        }
+        [data-theme="dark"] .pne-tab-btn.active {
+            background: #0f172a;
+            color: #60a5fa;
+        }
+        [data-theme="dark"] .pne-filter-pill {
+            background: #1e293b;
+            border-color: #334155;
+            color: #cbd5e1;
+        }
+        [data-theme="dark"] .pne-filter-pill.active {
+            background: #2563eb;
+            border-color: #3b82f6;
+            color: #ffffff;
+        }
+        [data-theme="dark"] .pne-search-box input,
+        [data-theme="dark"] .pne-field input,
+        [data-theme="dark"] .pne-field textarea,
+        [data-theme="dark"] .pne-field select {
+            background: #0f172a;
+            border-color: #334155;
+            color: #f8fafc;
+        }
+        [data-theme="dark"] .pne-release-card,
+        [data-theme="dark"] .pne-editor-card,
+        [data-theme="dark"] .pne-modal-card {
+            background: #1e293b;
+            border-color: #334155;
+        }
+        [data-theme="dark"] .pne-release-header,
+        [data-theme="dark"] .pne-editor-toolbar,
+        [data-theme="dark"] .pne-editor-footer,
+        [data-theme="dark"] .pne-modal-footer {
+            background: #162032;
+            border-color: #334155;
+        }
+        [data-theme="dark"] .pne-editor-textarea {
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        [data-theme="dark"] .pne-item-row,
+        [data-theme="dark"] .pne-field label {
+            color: #cbd5e1;
+        }
+        [data-theme="dark"] .pne-release-summary {
+            background: rgba(59, 130, 246, 0.14);
+            border-left-color: #60a5fa;
+            color: #bfdbfe;
+        }
+        [data-theme="dark"] .pne-sync-badge {
+            background: #1e293b;
+            border-color: #334155;
+            color: #cbd5e1;
+        }
+        [data-theme="dark"] .pne-sync-badge.is-synced {
+            background: rgba(16, 185, 129, 0.14);
+            border-color: rgba(16, 185, 129, 0.35);
+            color: #6ee7b7;
+        }
     </style>
 @endpush
 
@@ -682,7 +805,25 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
             <p>Publish, edit, and organize system changelog notes, version updates, and bug fixes for the user console.</p>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            @if(!empty($syncStatus['table_ready']))
+                <span class="pne-sync-badge {{ !empty($syncStatus['in_sync']) ? 'is-synced' : '' }}" title="Markdown changelog synced to sys_patch_notes DB cache">
+                    <i class="fa-solid {{ !empty($syncStatus['in_sync']) ? 'fa-database' : 'fa-rotate' }}"></i>
+                    {{ !empty($syncStatus['in_sync']) ? "DB Cache Synced ({$syncStatus['db_count']})" : 'Sync Needed' }}
+                </span>
+            @endif
+
+            <button
+                type="button"
+                class="btn-secondary"
+                wire:click="syncFromMarkdown"
+                title="Re-parse resources/patch-notes/README.md into the database cache"
+                style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px;"
+            >
+                <i class="fa-solid fa-arrows-rotate"></i>
+                Sync MD &rarr; DB
+            </button>
+
             <div class="pne-view-tabs">
                 <button
                     type="button"
@@ -748,8 +889,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
                 <button type="button" class="pne-filter-pill {{ $subsystemFilter === 'RDP' ? 'active' : '' }}" wire:click="setSubsystemFilter('RDP')">
                     <i class="fa-solid fa-box-archive" style="margin-right: 4px; color: #0284c7;"></i> RDP
                 </button>
+                <button type="button" class="pne-filter-pill {{ $subsystemFilter === 'DCS' ? 'active' : '' }}" wire:click="setSubsystemFilter('DCS')">
+                    <i class="fa-solid fa-file-shield" style="margin-right: 4px; color: #7c3aed;"></i> DCS
+                </button>
                 <button type="button" class="pne-filter-pill {{ $subsystemFilter === 'ADMIN' ? 'active' : '' }}" wire:click="setSubsystemFilter('ADMIN')">
                     <i class="fa-solid fa-shield-halved" style="margin-right: 4px; color: #475569;"></i> Admin
+                </button>
+                <button type="button" class="pne-filter-pill {{ $subsystemFilter === 'PROFILE' ? 'active' : '' }}" wire:click="setSubsystemFilter('PROFILE')">
+                    <i class="fa-solid fa-user-gear" style="margin-right: 4px; color: #d97706;"></i> Profile
+                </button>
+                <button type="button" class="pne-filter-pill {{ $subsystemFilter === 'CHATIFY' ? 'active' : '' }}" wire:click="setSubsystemFilter('CHATIFY')">
+                    <i class="fa-solid fa-comments" style="margin-right: 4px; color: #0d9488;"></i> Chatify
                 </button>
             </div>
 
@@ -776,7 +926,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
                 <div class="pne-release-card">
                     <div class="pne-release-header">
                         <div class="pne-ver-group">
-                            <span style="background: {{ $rel['subsystem_code'] === 'DTS' ? '#e0e7ff; color: #3730a3;' : ($rel['subsystem_code'] === 'RDP' ? '#e0f2fe; color: #0369a1;' : ($rel['subsystem_code'] === 'ADMIN' ? '#f1f5f9; color: #334155;' : '#ecfdf5; color: #065f46;')) }}; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; letter-spacing: 0.04em;">
+                            <span class="pne-sub-tag sub-{{ strtolower($rel['subsystem_code']) }}">
                                 {{ $rel['subsystem_code'] }}
                             </span>
                             <span class="pne-ver-tag">{{ $rel['version'] }}</span>
@@ -890,8 +1040,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Subsystem Patch Notes')]
                         <select wire:model.live="newSubsystem" style="padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #0f172a; background: #ffffff; outline: none; font-weight: 600;">
                             <option value="DTS">Document Tracking System (DTS)</option>
                             <option value="RDP">Records Disposition Program (RDP)</option>
+                            <option value="DCS">Document Control System (DCS)</option>
                             <option value="ADMIN">Admin Console</option>
                             <option value="PROFILE">Profile Manager</option>
+                            <option value="CHATIFY">Chatify</option>
                             <option value="ALL">All Subsystems / Core Platform</option>
                         </select>
                         <small>Associates this release notes entry with the selected subsystem</small>

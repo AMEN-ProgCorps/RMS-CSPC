@@ -1,5 +1,7 @@
 {
     "dts.received": "dts/dts.received.md",
     "dcs.register.index": "dcs/dcs-register-index.md",
-    "dcs.office.incoming": "dcs/dcs.office.incoming.md"
+    "dcs.office.incoming": "dcs/dcs.office.incoming.md",
+    "modal.dts.transaction.details": "modal/dts/transaction.details.modal.md",
+    "dts": "dts/dts.md"
 }

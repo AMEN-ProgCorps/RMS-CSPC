@@ -3519,15 +3519,29 @@ new #[Layout('layouts.dts')] #[Title('DTS - External Transactions')] class exten
                                 <span class="dts-im-tile-k"><i class="fa-solid fa-tags" style="color: #8b5cf6;"></i> Classification</span>
                                 @if ($editingAll)
                                     @php
-                                        $availableClassifications = DB::table('dts_classifications')
-                                            ->where('is_active', true)
-                                            ->orderBy('classification_name', 'asc')
-                                            ->get();
+                                        if (\Illuminate\Support\Facades\Schema::hasTable('dts_classifications')) {
+                                            $availableClassifications = DB::table('dts_classifications')
+                                                ->where('is_active', true)
+                                                ->orderBy('classification_name', 'asc')
+                                                ->get()
+                                                ->map(fn ($c) => ['value' => $c->classification_name, 'label' => $c->classification_name])
+                                                ->all();
+                                        } else {
+                                            $availableClassifications = [
+                                                ['value' => 'simple', 'label' => 'Simple'],
+                                                ['value' => 'complex', 'label' => 'Complex'],
+                                                ['value' => 'highly_technical', 'label' => 'Highly Technical'],
+                                            ];
+                                        }
+                                        $currentClassVal = trim((string) ($classification ?? ''));
+                                        if ($currentClassVal !== '' && !collect($availableClassifications)->contains('value', $currentClassVal)) {
+                                            $availableClassifications[] = ['value' => $currentClassVal, 'label' => ucwords(str_replace('_', ' ', $currentClassVal))];
+                                        }
                                     @endphp
                                     <select class="receive-field-input" wire:model="classification" style="height: 36px; padding: 0 8px; border-radius: 6px; font-size: 12px;">
                                         <option value="">Select Classification...</option>
                                         @foreach ($availableClassifications as $c)
-                                            <option value="{{ $c->classification_name }}">{{ $c->classification_name }}</option>
+                                            <option value="{{ $c['value'] }}">{{ $c['label'] }}</option>
                                         @endforeach
                                     </select>
                                 @else

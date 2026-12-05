@@ -366,8 +366,9 @@ window.executeDynamicPrint = function() {
         var dc = document.getElementById('draggableQrContainer');
         var pc = document.getElementById('printPaperContainer');
         if (!dc || !pc) return;
-        var nl = initLeft + (e.clientX - startX);
-        var nt = initTop + (e.clientY - startY);
+        var scale = parseFloat(document.documentElement.style.zoom) || 1;
+        var nl = initLeft + ((e.clientX - startX) / scale);
+        var nt = initTop + ((e.clientY - startY) / scale);
         var ml = pc.offsetWidth - dc.offsetWidth;
         var mt = pc.offsetHeight - dc.offsetHeight;
         dc.style.left = Math.max(0, Math.min(nl, ml)) + 'px';

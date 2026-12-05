@@ -11,7 +11,7 @@
         $dtsQrIncludeDefault = false;
     }
 @endphp
-<div id="dynamicQrPrintModal" data-default-include-code="{{ $dtsQrIncludeDefault ? 'true' : 'false' }}" wire:ignore style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.7); z-index: 99999; flex-direction: column;">
+<div id="dynamicQrPrintModal" data-default-include-code="{{ $dtsQrIncludeDefault ? 'true' : 'false' }}" wire:ignore style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 99999; flex-direction: column;">
     <script>
         window.DTS_DEFAULT_INCLUDE_QR_CODE = {{ $dtsQrIncludeDefault ? 'true' : 'false' }};
     </script>

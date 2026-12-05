@@ -16,6 +16,7 @@
         "livewire/livewire": "^4.3",
         "livewire/volt": "^1.10",
         "masbug/flysystem-google-drive-ext": "*",
+        "phpoffice/phpspreadsheet": "*",
         "setasign/fpdf": "^1.9",
         "setasign/fpdi": "^2.6",
         "spatie/pdf-to-image": "^3.3"

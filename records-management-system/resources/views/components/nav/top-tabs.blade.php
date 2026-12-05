@@ -159,6 +159,38 @@
                 ];
             }
         }
+        // 6. Document Logbook Section
+        elseif (request()->routeIs('dts.logbook.*')) {
+            $sectionTitle = 'Document Logbook';
+            if ($canListInternal) {
+                $tabs[] = [
+                    'label' => 'Internal Transaction',
+                    'url' => route('dts.logbook.internal'),
+                    'active' => request()->routeIs('dts.logbook.internal'),
+                ];
+            }
+            if ($canListExternal) {
+                $tabs[] = [
+                    'label' => 'External Transaction',
+                    'url' => route('dts.logbook.external'),
+                    'active' => request()->routeIs('dts.logbook.external'),
+                ];
+            }
+            if ($canListApplication) {
+                $tabs[] = [
+                    'label' => 'Application Letters',
+                    'url' => route('dts.logbook.application-letters'),
+                    'active' => request()->routeIs('dts.logbook.application-letters'),
+                ];
+            }
+            if ($canListIssuance) {
+                $tabs[] = [
+                    'label' => 'Issuances',
+                    'url' => route('dts.logbook.issuances'),
+                    'active' => request()->routeIs('dts.logbook.issuances'),
+                ];
+            }
+        }
     } elseif ($system === 'rdp') {
         // 1. Dashboard Section
         if (request()->routeIs('rdp')) {

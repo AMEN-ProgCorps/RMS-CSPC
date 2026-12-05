@@ -1088,6 +1088,44 @@ Route::middleware(['auth'])
         Volt::route('/dts/history/application-letters', 'pages.dts.history.application-letters')->name('dts.history.application-letters');
         Volt::route('/dts/history/issuances', 'pages.dts.history.issuances')->name('dts.history.issuances');
 
+        // DTS Document Logbook (CSPC-LB-REC-02) — Per-Category Pages
+        Route::get('/dts/logbook', function () {
+            return redirect()->route('dts.logbook.internal');
+        })->name('dts.logbook');
+        Volt::route('/dts/logbook/internal', 'pages.dts.logbook')->name('dts.logbook.internal');
+        Volt::route('/dts/logbook/external', 'pages.dts.logbook')->name('dts.logbook.external');
+        Volt::route('/dts/logbook/application-letters', 'pages.dts.logbook')->name('dts.logbook.application-letters');
+        Volt::route('/dts/logbook/issuances', 'pages.dts.logbook')->name('dts.logbook.issuances');
+
+        Route::get('/dts/logbook/export', function (\Illuminate\Http\Request $request) {
+            $year = (int) $request->query('year', now()->year);
+            $requestedOffice = trim((string) $request->query('office', 'ALL'));
+            $category = trim((string) $request->query('category', 'internal'));
+
+            $user = auth()->user();
+            $perms = $user?->permissions;
+            $userOffice = trim((string) ($user?->details?->office?->office_code ?? ''));
+            $canSwitch = ($perms?->is_sadm ?? false)
+                || ($perms?->is_developer ?? false)
+                || ($perms?->is_admin ?? false)
+                || in_array(strtoupper($userOffice), ['RFIU', 'RFIO', 'RFOIU', 'RECORDS'], true);
+
+            $onlyOffice = $canSwitch
+                ? (strtoupper($requestedOffice) === 'ALL' ? null : $requestedOffice)
+                : ($userOffice !== '' ? $userOffice : null);
+
+            $catMeta = \App\Services\DtsLogbookService::resolveCategory($category);
+            $catPart = $catMeta ? ('_' . strtoupper(str_replace('-', '_', $catMeta['key']))) : '';
+
+            $built = \App\Services\DtsLogbookService::buildYearlyWorkbook($year, $onlyOffice, $category);
+            $downloadName = \App\Services\DtsLogbookService::FORM_CODE
+                . "{$catPart}_Logbook_{$year}"
+                . ($onlyOffice ? ('_' . strtoupper($onlyOffice)) : '_ALL_OFFICES')
+                . '.xlsx';
+
+            return response()->download($built['path'], $downloadName)->deleteFileAfterSend(true);
+        })->name('dts.logbook.export');
+
         // DTS List of Transactions Printable Export Route
         Route::get('/dts/list/print', function (\Illuminate\Http\Request $request) {
             if (!\App\Helpers\DtsExportHelper::isExportEnabled()) {

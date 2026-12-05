@@ -35,3 +35,10 @@ Artisan::command('patch-notes:sync', function () {
     $count = \App\Services\PatchNoteService::syncFromMarkdown(true);
     $this->info("Synced {$count} patch note release(s) from resources/patch-notes/README.md into sys_patch_notes.");
 })->purpose('Sync patch notes from resources/patch-notes/README.md into the sys_patch_notes database cache');
+
+// DTS Logbook (CSPC-LB-REC-02) -> Google Drive Native Sheet Sync
+Artisan::command('dts:sync-logbook-drive {year?}', function (?int $year = null) {
+    $targetYear = $year ?: (int) now()->year;
+    $res = \App\Services\DtsLogbookService::syncYearToGoogleDrive($targetYear);
+    $this->info("Synced {$targetYear} DTS Logbook ({$res['tabs']} tab(s), {$res['rows']} row(s)) to Google Drive: {$res['url']}");
+})->purpose('Build and sync the yearly multi-office CSPC-LB-REC-02 DTS Logbook to Google Drive as a native Google Sheet');

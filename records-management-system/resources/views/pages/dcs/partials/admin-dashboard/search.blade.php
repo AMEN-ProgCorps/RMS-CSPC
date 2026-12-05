@@ -101,9 +101,46 @@
             <div class="dash-detail-modal" @click.stop role="dialog" aria-modal="true">
                 <div class="dash-cl-modal-head">
                     <div class="dash-cl-modal-head-text">
-                        <p class="dash-cl-modal-kicker">Document Detail</p>
+                        <div class="dash-cl-modal-eyebrow">
+                            <span class="dash-cl-modal-kicker">
+                                <i class="fa-solid fa-file-lines" aria-hidden="true"></i>
+                                Document Detail
+                            </span>
+                            <template x-if="detailDoc?.type_name || detailDoc?.sub_type_name">
+                                <span class="dash-cl-modal-type-badge">
+                                    <i class="fa-solid fa-folder-open" aria-hidden="true"></i>
+                                    <span x-text="detailDoc?.type_name || 'Document'"></span>
+                                    <template x-if="detailDoc?.sub_type_name">
+                                        <span class="dash-cl-modal-type-sep">
+                                            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                                            <span x-text="detailDoc.sub_type_name"></span>
+                                        </span>
+                                    </template>
+                                </span>
+                            </template>
+                        </div>
                         <h3 x-text="detailDoc?.doc_title || 'Untitled'"></h3>
-                        <p class="dash-cl-modal-doc" x-show="detailDocLabel" x-text="detailDocLabel"></p>
+                        <div class="dash-cl-modal-meta">
+                            <span class="dash-cl-modal-doc-pill" x-show="detailDoc?.doc_no">
+                                <i class="fa-solid fa-hashtag" aria-hidden="true"></i>
+                                <span x-text="detailDoc?.doc_no"></span>
+                            </span>
+                            <template x-if="revisions.find(r => r.request_id === activeRequestId) || detailDoc">
+                                <span
+                                    class="dash-cl-modal-rev-pill"
+                                    :class="{
+                                        'is-latest': !(revisions.find(r => r.request_id === activeRequestId)?.revision_status || detailDoc?.revision_status) || (revisions.find(r => r.request_id === activeRequestId)?.revision_status || detailDoc?.revision_status) === 'latest',
+                                        'is-superseded': (revisions.find(r => r.request_id === activeRequestId)?.revision_status || detailDoc?.revision_status) === 'superseded',
+                                        'is-obsolete': (revisions.find(r => r.request_id === activeRequestId)?.revision_status || detailDoc?.revision_status) === 'obsolete'
+                                    }"
+                                >
+                                    <span class="dash-cl-modal-rev-dot"></span>
+                                    <span x-text="'Rev ' + ((revisions.find(r => r.request_id === activeRequestId)?.revise_no) ?? (detailDoc?.revise_no ?? 0))"></span>
+                                    <span class="dash-cl-modal-rev-sep">·</span>
+                                    <span x-text="(() => { const s = revisions.find(r => r.request_id === activeRequestId)?.revision_status || detailDoc?.revision_status; return s === 'obsolete' ? 'Obsolete' : (s === 'superseded' ? 'Superseded' : 'Latest'); })()"></span>
+                                </span>
+                            </template>
+                        </div>
                     </div>
                     <button type="button" class="dash-cl-modal-close" @click="closeDetailModal()" aria-label="Close">
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
@@ -112,23 +149,41 @@
 
                 <div class="dash-detail-body">
                     <div class="dash-detail-main">
-                        <div class="dash-detail-checklist-tabs">
+                        <div class="dash-detail-checklist-tabs" role="tablist">
                             <template x-for="cl in detailChecklistOptions()" :key="cl.key">
                                 <button
                                     type="button"
+                                    role="tab"
                                     class="dash-cl-btn"
                                     :class="{ 'is-active': activeChecklistKey === cl.key }"
+                                    :aria-selected="activeChecklistKey === cl.key ? 'true' : 'false'"
                                     @click="loadChecklist(cl.key)"
-                                    x-text="cl.label"
-                                ></button>
+                                >
+                                    <i
+                                        class="fa-solid"
+                                        :class="{
+                                            'fa-file-signature': cl.key === 'drf',
+                                            'fa-file-pen': cl.key === 'dcn',
+                                            'fa-list-check': cl.key === 'masterlist',
+                                            'fa-circle-check': cl.key === 'approval',
+                                            'fa-share-nodes': cl.key === 'distribution',
+                                            'fa-box-archive': cl.key === 'retrieval',
+                                            'fa-file-pdf': cl.key === 'file'
+                                        }"
+                                        aria-hidden="true"
+                                    ></i>
+                                    <span x-text="cl.label"></span>
+                                </button>
                             </template>
                         </div>
 
                         <div class="dash-detail-preview">
                             <template x-if="checklistLoading">
                                 <div class="dash-cl-loading">
-                                    <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-                                    <span>Loading checklist data...</span>
+                                    <div class="dash-cl-spinner">
+                                        <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                                    </div>
+                                    <span>Loading checklist details...</span>
                                 </div>
                             </template>
 
@@ -136,6 +191,21 @@
                                 <div class="dash-cl-body">
                                     <template x-if="activeChecklistKey === 'file' && checklistPreview && checklistPreview.preview_url">
                                         <div class="dash-file-preview">
+                                            <div class="dash-file-preview-bar">
+                                                <span class="dash-file-preview-title">
+                                                    <i class="fa-solid fa-file-pdf" aria-hidden="true"></i>
+                                                    Scanned Document Preview
+                                                </span>
+                                                <a
+                                                    class="dash-file-preview-open"
+                                                    :href="checklistPreview.preview_url"
+                                                    target="_blank"
+                                                    rel="noopener"
+                                                >
+                                                    <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                                                    Open PDF
+                                                </a>
+                                            </div>
                                             <iframe
                                                 class="dash-file-preview-frame"
                                                 :src="checklistPreview.preview_url"
@@ -146,15 +216,21 @@
 
                                     <template x-if="activeChecklistKey === 'file' && checklistPreview && checklistPreview.can_verify">
                                         <div class="dash-file-verify">
-                                            <button
-                                                type="button"
-                                                class="dash-file-verify-btn"
-                                                :disabled="fileVerifyLoading"
-                                                @click="verifyFileChecksum()"
-                                            >
-                                                <i class="fa-solid" :class="fileVerifyLoading ? 'fa-spinner fa-spin' : 'fa-shield-halved'" aria-hidden="true"></i>
-                                                <span x-text="fileVerifyLoading ? 'Verifying…' : 'Verify checksum'"></span>
-                                            </button>
+                                            <div class="dash-file-verify-left">
+                                                <span class="dash-file-verify-label">
+                                                    <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+                                                    File Integrity
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    class="dash-file-verify-btn"
+                                                    :disabled="fileVerifyLoading"
+                                                    @click="verifyFileChecksum()"
+                                                >
+                                                    <i class="fa-solid" :class="fileVerifyLoading ? 'fa-spinner fa-spin' : 'fa-fingerprint'" aria-hidden="true"></i>
+                                                    <span x-text="fileVerifyLoading ? 'Verifying…' : 'Verify checksum'"></span>
+                                                </button>
+                                            </div>
                                             <p
                                                 class="dash-file-verify-msg"
                                                 :class="{
@@ -167,26 +243,62 @@
                                         </div>
                                     </template>
 
-                                    <table class="dash-cl-table">
-                                        <tbody>
-                                            <template x-for="field in checklistPreview.fields" :key="field.label">
-                                                <tr>
-                                                    <th x-text="field.label"></th>
-                                                    <td x-text="field.value"></td>
-                                                </tr>
+                                    <template x-if="checklistPreview.fields && checklistPreview.fields.length">
+                                        <div class="dash-cl-spec-sheet">
+                                            <template
+                                                x-for="field in checklistPreview.fields.filter(f => !((detailDoc?.type_name && /^document\s*type$/i.test(String(f.label || '').trim())) || (detailDoc?.sub_type_name && /^sub[\s-]*type$/i.test(String(f.label || '').trim()))))"
+                                                :key="field.label"
+                                            >
+                                                <div
+                                                    class="dash-cl-spec-item"
+                                                    :class="{
+                                                        'is-wide': /justification|purpose|remark|title|message|reason|description|note|file|path|hash|checksum|approv|signator|originator/i.test(field.label || '') || String(field.value || '').length > 44,
+                                                        'is-callout': /justification|purpose|remark|reason/i.test(field.label || '') && field.value && String(field.value).trim() !== '—' && String(field.value).trim() !== '-',
+                                                        'is-empty': !field.value || String(field.value).trim() === '—' || String(field.value).trim() === '-'
+                                                    }"
+                                                >
+                                                    <span class="dash-cl-field-label" x-text="field.label"></span>
+                                                    <span class="dash-cl-field-value" x-text="(!field.value || String(field.value).trim() === '—' || String(field.value).trim() === '-') ? 'Not recorded' : field.value"></span>
+                                                </div>
                                             </template>
-                                        </tbody>
-                                    </table>
+                                        </div>
+                                    </template>
 
                                     <template x-for="(section, idx) in (checklistPreview.sections || [])" :key="idx">
                                         <div class="dash-cl-section">
-                                            <h4 x-text="section.heading"></h4>
+                                            <div class="dash-cl-section-head">
+                                                <h4>
+                                                    <i
+                                                        class="fa-solid"
+                                                        :class="section.revisions ? 'fa-clock-rotate-left' : (section.offices ? 'fa-building-user' : 'fa-layer-group')"
+                                                        aria-hidden="true"
+                                                    ></i>
+                                                    <span x-text="section.heading"></span>
+                                                </h4>
+                                                <div class="dash-cl-section-badges">
+                                                    <span
+                                                        class="dash-cl-section-count"
+                                                        x-show="section.offices && section.offices.length"
+                                                        x-text="(section.offices ? section.offices.length : 0) + ((section.offices && section.offices.length === 1) ? ' office' : ' offices')"
+                                                    ></span>
+                                                    <span
+                                                        class="dash-cl-section-count is-subtle"
+                                                        x-show="section.with_copies && section.offices && section.offices.length"
+                                                        x-text="((section.offices || []).reduce((sum, o) => sum + (Number(o.copies) || 0), 0)) + ' total copies'"
+                                                    ></span>
+                                                    <span
+                                                        class="dash-cl-section-count"
+                                                        x-show="section.revisions && section.revisions.length"
+                                                        x-text="(section.revisions ? section.revisions.length : 0) + ((section.revisions && section.revisions.length === 1) ? ' entry' : ' entries')"
+                                                    ></span>
+                                                </div>
+                                            </div>
                                             <template x-if="section.offices && section.offices.length">
                                                 <div class="dash-cl-office-wrap" :class="{ 'has-copies': section.with_copies }">
                                                     <table class="dash-cl-office-table">
                                                         <thead>
                                                             <tr>
-                                                                <th class="dash-cl-office-col-name">Office</th>
+                                                                <th class="dash-cl-office-col-name">Office / Unit</th>
                                                                 <th class="dash-cl-office-col-copies" x-show="section.with_copies">Copies</th>
                                                             </tr>
                                                         </thead>
@@ -194,7 +306,9 @@
                                                             <template x-for="(office, officeIdx) in visibleSectionOffices(section)" :key="officeIdx">
                                                                 <tr>
                                                                     <td class="dash-cl-office-col-name" x-text="office.office"></td>
-                                                                    <td class="dash-cl-office-col-copies" x-show="section.with_copies" x-text="office.copies"></td>
+                                                                    <td class="dash-cl-office-col-copies" x-show="section.with_copies">
+                                                                        <span class="dash-cl-copies-pill" x-text="office.copies"></span>
+                                                                    </td>
                                                                 </tr>
                                                             </template>
                                                         </tbody>
@@ -204,7 +318,7 @@
                                                         class="dash-cl-office-more"
                                                         x-show="sectionOfficesNeedMore(section)"
                                                         @click="toggleSectionOffices(section)"
-                                                        x-text="officeListExpanded[section.heading] ? 'See less' : ('See more (' + (section.offices.length - 4) + ' more)')"
+                                                        x-text="officeListExpanded[section.heading] ? 'Show fewer offices' : ('Show ' + (section.offices.length - 4) + ' more offices')"
                                                     ></button>
                                                 </div>
                                             </template>
@@ -219,17 +333,22 @@
                                                 <div class="dash-cl-revisions">
                                                     <template x-for="(rev, revIdx) in section.revisions" :key="revIdx">
                                                         <div class="dash-cl-rev-card">
-                                                            <div class="dash-cl-rev-title">
-                                                                <strong x-text="rev.document_no"></strong>
-                                                                <span x-text="rev.title"></span>
-                                                            </div>
-                                                            <div class="dash-cl-rev-meta">
-                                                                <span x-text="'Rev ' + rev.revision_no"></span>
-                                                                <span x-text="rev.effectivity_date_label || rev.effectivity_date"></span>
+                                                            <div class="dash-cl-rev-card-top">
+                                                                <div class="dash-cl-rev-title">
+                                                                    <strong x-text="rev.document_no"></strong>
+                                                                    <span x-text="rev.title"></span>
+                                                                </div>
+                                                                <div class="dash-cl-rev-meta">
+                                                                    <span class="dash-cl-rev-pill" x-text="'Rev ' + rev.revision_no"></span>
+                                                                    <span class="dash-cl-rev-date-tag">
+                                                                        <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+                                                                        <span x-text="rev.effectivity_date_label || rev.effectivity_date"></span>
+                                                                    </span>
+                                                                </div>
                                                             </div>
                                                             <div class="dash-cl-rev-purpose">
                                                                 <span class="dash-cl-rev-purpose-label">Justification</span>
-                                                                <p x-text="(rev.brief_purpose && rev.brief_purpose !== '—') ? rev.brief_purpose : '—'"></p>
+                                                                <p x-text="(rev.brief_purpose && rev.brief_purpose !== '—') ? rev.brief_purpose : 'Not recorded'"></p>
                                                             </div>
                                                         </div>
                                                     </template>
@@ -243,33 +362,55 @@
                     </div>
 
                     <aside class="dash-detail-revisions">
-                        <h4>Revisions</h4>
+                        <div class="dash-detail-rev-head">
+                            <h4>
+                                <i class="fa-solid fa-code-branch" aria-hidden="true"></i>
+                                Revisions
+                            </h4>
+                            <span class="dash-detail-rev-count" x-show="!revisionsLoading && revisions.length > 0" x-text="revisions.length"></span>
+                        </div>
                         <template x-if="revisionsLoading">
-                            <div class="dash-detail-rev-loading">Loading...</div>
+                            <div class="dash-detail-rev-loading">
+                                <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                                <span>Loading revisions...</span>
+                            </div>
                         </template>
                         <template x-if="!revisionsLoading && revisions.length === 0">
                             <p class="dash-detail-rev-empty">No other revisions</p>
                         </template>
                         <template x-if="!revisionsLoading && revisions.length > 0">
-                            <div class="dash-detail-rev-list">
+                            <div class="dash-detail-rev-timeline">
                                 <template x-for="rev in revisions" :key="rev.request_id">
                                     <button
                                         type="button"
                                         class="dash-detail-rev-btn"
-                                        :class="{ 'is-active': activeRequestId === rev.request_id }"
+                                        :class="{
+                                            'is-active': activeRequestId === rev.request_id,
+                                            'is-latest': !rev.revision_status || rev.revision_status === 'latest',
+                                            'is-superseded': rev.revision_status === 'superseded',
+                                            'is-obsolete': rev.revision_status === 'obsolete'
+                                        }"
                                         @click="selectRevision(rev)"
                                     >
-                                        <span class="dash-detail-rev-no" x-text="'Rev ' + rev.revise_no"></span>
-                                        <span
-                                            class="dash-detail-rev-status"
-                                            :class="{
-                                                'is-latest': !rev.revision_status || rev.revision_status === 'latest',
-                                                'is-superseded': rev.revision_status === 'superseded',
-                                                'is-obsolete': rev.revision_status === 'obsolete'
-                                            }"
-                                            x-text="rev.revision_status === 'obsolete' ? 'Obsolete' : (rev.revision_status === 'superseded' ? 'Superseded' : 'Latest')"
-                                        ></span>
-                                        <span class="dash-detail-rev-date" x-text="rev.effectivity_date_label || rev.effectivity_date || '—'"></span>
+                                        <span class="dash-detail-rev-node" aria-hidden="true"></span>
+                                        <div class="dash-detail-rev-card-inner">
+                                            <div class="dash-detail-rev-row">
+                                                <span class="dash-detail-rev-no" x-text="'Rev ' + rev.revise_no"></span>
+                                                <span
+                                                    class="dash-detail-rev-status"
+                                                    :class="{
+                                                        'is-latest': !rev.revision_status || rev.revision_status === 'latest',
+                                                        'is-superseded': rev.revision_status === 'superseded',
+                                                        'is-obsolete': rev.revision_status === 'obsolete'
+                                                    }"
+                                                    x-text="rev.revision_status === 'obsolete' ? 'Obsolete' : (rev.revision_status === 'superseded' ? 'Superseded' : 'Latest')"
+                                                ></span>
+                                            </div>
+                                            <span class="dash-detail-rev-date">
+                                                <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+                                                <span x-text="rev.effectivity_date_label || rev.effectivity_date || '—'"></span>
+                                            </span>
+                                        </div>
                                     </button>
                                 </template>
                             </div>
@@ -278,9 +419,20 @@
                 </div>
 
                 <div class="dash-cl-modal-foot">
-                    <a class="dash-cl-close-btn" :href="checklistInventoryUrl" x-show="checklistInventoryUrl">Open in Database</a>
-                    <a class="dash-cl-close-btn" :href="checklistEditUrl" x-show="checklistEditUrl">Edit document</a>
-                    <a class="dash-cl-close-btn" :href="checklistStampUrl" x-show="checklistStampUrl">Stamp</a>
+                    <div class="dash-cl-foot-actions">
+                        <a class="dash-cl-action-btn" :href="checklistInventoryUrl" x-show="checklistInventoryUrl">
+                            <i class="fa-solid fa-database" aria-hidden="true"></i>
+                            <span>Open in Database</span>
+                        </a>
+                        <a class="dash-cl-action-btn" :href="checklistEditUrl" x-show="checklistEditUrl">
+                            <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                            <span>Edit Document</span>
+                        </a>
+                        <a class="dash-cl-action-btn" :href="checklistStampUrl" x-show="checklistStampUrl">
+                            <i class="fa-solid fa-stamp" aria-hidden="true"></i>
+                            <span>Stamp</span>
+                        </a>
+                    </div>
                     <button type="button" class="dash-cl-close-btn" @click="closeDetailModal()">Close</button>
                 </div>
             </div>

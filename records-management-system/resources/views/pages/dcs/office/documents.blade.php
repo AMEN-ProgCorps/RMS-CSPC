@@ -215,11 +215,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <tbody>
                             @foreach($rows as $row)
                                 <tr wire:key="masterlist-{{ (int) ($row['request_id'] ?? 0) }}-{{ $row['doc_no'] }}-{{ $row['rev_no'] }}">
-                                    <td class="ofi-nowrap">{{ $row['doc_no'] !== '' ? $row['doc_no'] : '—' }}</td>
-                                    <td>{{ $row['rev_no'] }}</td>
+                                    <td class="ofi-nowrap"><span class="ofi-doc-no-code">{{ $row['doc_no'] !== '' ? $row['doc_no'] : '—' }}</span></td>
+                                    <td><span class="ofi-rev-badge">Rev {{ $row['rev_no'] }}</span></td>
                                     <td class="ofi-title-cell">{{ $row['doc_title'] !== '' ? $row['doc_title'] : '—' }}</td>
                                     <td class="ofi-nowrap">{{ $row['effectivity_date'] ?? '—' }}</td>
-                                    <td>{{ ($row['pages'] ?? '') !== '' ? $row['pages'] : '—' }}</td>
+                                    <td><span class="ofi-pages-pill">{{ ($row['pages'] ?? '') !== '' ? $row['pages'] : '—' }}</span></td>
                                 </tr>
                             @endforeach
                         </tbody>

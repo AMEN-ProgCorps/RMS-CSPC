@@ -152,12 +152,39 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <p class="ofi-toolbar-hint">Update the flagged fields below and save to resubmit to RFIU. Editing will lock again after saving.</p>
         </div>
 
+        @php
+            $nonOriginRejReason = trim((string) ($dcn->non_origin_rejection_reason ?? ''));
+            $isNonOriginRejected = strtolower(trim((string) ($dcn->non_origin_approval_status ?? ''))) === 'rejected';
+        @endphp
+        @if($isNonOriginRejected && $nonOriginRejReason !== '')
+            <div class="ofi-review-callout is-rejected" role="status">
+                <div class="ofi-review-callout-icon">
+                    <i class="fa-solid fa-circle-xmark" aria-hidden="true"></i>
+                </div>
+                <div class="ofi-review-callout-body">
+                    <div class="ofi-review-callout-head">
+                        <strong>Non-Originating Revision Rejected</strong>
+                    </div>
+                    <p>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($nonOriginRejReason) !!}</p>
+                </div>
+            </div>
+        @endif
         @if($editReason !== '')
-            <div class="ofi-alert err ofi-correction-alert" role="status">
-                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-                <div class="ofi-alert-body">
-                    <strong>RFIU asked for corrections</strong>
-                    <span>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($editReason) !!}</span>
+            <div class="ofi-review-callout is-correction" role="status">
+                <div class="ofi-review-callout-icon">
+                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                </div>
+                <div class="ofi-review-callout-body">
+                    <div class="ofi-review-callout-head">
+                        <strong>RFIU Requested Corrections</strong>
+                        @if(! empty($dcn->edit_unlocked_at))
+                            <span class="ofi-review-callout-time">
+                                <i class="fa-regular fa-clock" aria-hidden="true"></i>
+                                {{ \Carbon\Carbon::parse($dcn->edit_unlocked_at)->timezone('Asia/Manila')->format('M d, Y g:i A') }}
+                            </span>
+                        @endif
+                    </div>
+                    <p>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($editReason) !!}</p>
                 </div>
             </div>
         @endif

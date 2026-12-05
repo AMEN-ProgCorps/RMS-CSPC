@@ -23,6 +23,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     #[Url]
     public string $search = '';
 
+    #[Url]
+    public string $status = 'all';
+
     /**
      * Initializes component state, authorization gates, and default configurations.
      * @return void
@@ -34,11 +37,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if (RegisterQueryHelper::canBrowseAllOfficeIntake()) {
             $this->redirect(route('dcs.requests.index', ['filter' => 'drf'], absolute: false));
         }
+
+        if (! in_array($this->status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+            $this->status = 'all';
+        }
     }
 
     public function updatedSearch(): void
     {
         $this->resetPage();
+    }
+
+    public function setStatus(string $status): void
+    {
+        if (in_array($status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+            $this->status = $status;
+            $this->resetPage();
+        }
     }
 
     /**
@@ -48,8 +63,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function with(): array
     {
         return [
-            'rows' => OfficeIntakeHelper::paginateMyDrf(25, false, $this->search),
+            'rows' => OfficeIntakeHelper::paginateMyDrf(25, false, $this->search, $this->status),
+            'counts' => OfficeIntakeHelper::officeIntakePipelineCounts('drf'),
             'search' => $this->search,
+            'status' => $this->status,
             'isLimited' => RegisterQueryHelper::isLimitedDcsUser(),
             'isReviewer' => false,
         ];
@@ -92,8 +109,33 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'placeholder' => 'Search by title, DRF no., document no., or originator…',
         ])
 
+        @php
+            $drfTabs = [
+                ['key' => 'all', 'label' => 'All', 'count' => (int) ($counts['total'] ?? 0)],
+                ['key' => 'submitted', 'label' => 'Submitted', 'count' => (int) ($counts['submitted'] ?? 0)],
+                ['key' => 'correction', 'label' => 'Needs Correction', 'count' => (int) ($counts['correction'] ?? 0)],
+                ['key' => 'print_ready', 'label' => 'Ready to Print', 'count' => (int) ($counts['print_ready'] ?? 0)],
+                ['key' => 'registered', 'label' => 'Registered', 'count' => (int) ($counts['registered'] ?? 0)],
+            ];
+            $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+        @endphp
+        <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DRFs by status">
+            @foreach($drfTabs as $tab)
+                <button
+                    type="button"
+                    role="tab"
+                    class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
+                    aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
+                    wire:click="setStatus('{{ $tab['key'] }}')"
+                >
+                    <span>{{ $tab['label'] }}</span>
+                    <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
+                </button>
+            @endforeach
+        </div>
+
         <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">
-            <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,previousPage,nextPage,gotoPage">
+            <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
                 <div class="dcs-loading-spinner" aria-hidden="true"></div>
                 <h4>Loading DRF…</h4>
                 <p>Fetching your document request forms.</p>
@@ -174,13 +216,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         <td>{{ $row->submitter_name ?? '—' }}</td>
                                     @endif
                                     <td class="ofi-status-col">
-                                        @if(!empty($row->is_registered))
-                                            <span class="ofi-status-pill is-registered">Registered</span>
-                                        @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
-                                            <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
-                                        @else
-                                            <span class="ofi-status-pill is-pending" data-status-pill>Submitted</span>
-                                        @endif
+                                        @php
+                                            $isQueuedRow = $whNowRestricted
+                                                && empty($row->is_registered)
+                                                && ! empty($row->visible_to_rfiu_at)
+                                                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
+                                        @endphp
+                                        <div class="ofi-status-stack">
+                                            @if(!empty($row->is_registered))
+                                                <span class="ofi-status-pill is-registered">Registered</span>
+                                            @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
+                                                <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
+                                            @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
+                                                <span class="ofi-status-pill is-print-ready" data-status-pill>Ready to print</span>
+                                            @else
+                                                <span class="ofi-status-pill is-pending" data-status-pill>Submitted</span>
+                                            @endif
+                                            @if($isQueuedRow)
+                                                <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">
+                                                    <i class="fa-regular fa-clock" aria-hidden="true"></i> Queued
+                                                </span>
+                                            @endif
+                                        </div>
                                     </td>
                                     <td class="ofi-nowrap">{{ $row->drf_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->drf_date) : '—' }}</td>
                                     <td class="ofi-nowrap">{{ $row->created_at ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A') : '—' }}</td>

@@ -135,11 +135,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
         @if($editReason !== '')
-            <div class="ofi-alert err ofi-correction-alert" role="status">
-                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-                <div class="ofi-alert-body">
-                    <strong>RFIU asked for corrections</strong>
-                    <span>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($editReason) !!}</span>
+            <div class="ofi-review-callout is-correction" role="status">
+                <div class="ofi-review-callout-icon">
+                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                </div>
+                <div class="ofi-review-callout-body">
+                    <div class="ofi-review-callout-head">
+                        <strong>RFIU Requested Corrections</strong>
+                        @if(! empty($drf->edit_unlocked_at))
+                            <span class="ofi-review-callout-time">
+                                <i class="fa-regular fa-clock" aria-hidden="true"></i>
+                                {{ \Carbon\Carbon::parse($drf->edit_unlocked_at)->timezone('Asia/Manila')->format('M d, Y g:i A') }}
+                            </span>
+                        @endif
+                    </div>
+                    <p>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($editReason) !!}</p>
                 </div>
             </div>
         @endif

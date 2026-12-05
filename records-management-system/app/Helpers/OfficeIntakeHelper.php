@@ -375,9 +375,9 @@ class OfficeIntakeHelper
      *
      * DEBUG: pagination/filter issues on My DRF → paginateMyIntakeRows.
      */
-    public static function paginateMyDrf(int $perPage = 25, bool $withSubmissionMeta = false, string $search = '')
+    public static function paginateMyDrf(int $perPage = 25, bool $withSubmissionMeta = false, string $search = '', string $status = 'all')
     {
-        return self::paginateMyIntakeRows('drf', $perPage, $withSubmissionMeta, $search);
+        return self::paginateMyIntakeRows('drf', $perPage, $withSubmissionMeta, $search, $status);
     }
 
     /**
@@ -385,9 +385,9 @@ class OfficeIntakeHelper
      *
      * DEBUG: My DCN index issues → paginateMyIntakeRows + hydrateIntakeOriginators.
      */
-    public static function paginateMyDcn(int $perPage = 25, bool $withSubmissionMeta = false, string $search = '')
+    public static function paginateMyDcn(int $perPage = 25, bool $withSubmissionMeta = false, string $search = '', string $status = 'all')
     {
-        return self::paginateMyIntakeRows('dcn', $perPage, $withSubmissionMeta, $search);
+        return self::paginateMyIntakeRows('dcn', $perPage, $withSubmissionMeta, $search, $status);
     }
 
     /**
@@ -452,11 +452,14 @@ class OfficeIntakeHelper
                 $isRejected = $hasNonOriginStatus
                     ? "(NOT {$isRegistered} AND LOWER(TRIM(COALESCE({$alias}.non_origin_approval_status, ''))) = 'rejected')"
                     : 'false';
+                $isPendingApproval = $hasNonOriginStatus
+                    ? "(NOT {$isRegistered} AND NOT {$isRejected} AND LOWER(TRIM(COALESCE({$alias}.non_origin_approval_status, ''))) = 'pending')"
+                    : 'false';
                 $isCorrection = $hasUnlock
-                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND '.$alias.'.edit_unlocked_at IS NOT NULL)'
+                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isPendingApproval.' AND '.$alias.'.edit_unlocked_at IS NOT NULL)'
                     : 'false';
                 $isPrintNotified = $hasPrint
-                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isCorrection.' AND '.$alias.'.rfio_print_notified_at IS NOT NULL)'
+                    ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isPendingApproval.' AND NOT '.$isCorrection.' AND '.$alias.'.rfio_print_notified_at IS NOT NULL)'
                     : 'false';
                 $isPrintReady = $hasPrinted
                     ? '('.$isPrintNotified.' AND '.$alias.'.office_printed_at IS NULL)'
@@ -468,6 +471,7 @@ class OfficeIntakeHelper
                 $row = $query->selectRaw('COUNT(*)::int as total')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isRegistered.')::int as registered')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isRejected.')::int as rejected')
+                    ->selectRaw('COUNT(*) FILTER (WHERE '.$isPendingApproval.')::int as pending_approval')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isCorrection.')::int as correction')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isPrintReady.')::int as print_ready')
                     ->selectRaw('COUNT(*) FILTER (WHERE '.$isPrinted.')::int as printed')
@@ -476,6 +480,7 @@ class OfficeIntakeHelper
                 $total = (int) ($row->total ?? 0);
                 $registered = (int) ($row->registered ?? 0);
                 $rejected = (int) ($row->rejected ?? 0);
+                $pendingApproval = (int) ($row->pending_approval ?? 0);
                 $correction = (int) ($row->correction ?? 0);
                 $printReady = (int) ($row->print_ready ?? 0);
                 $printed = (int) ($row->printed ?? 0);
@@ -484,10 +489,11 @@ class OfficeIntakeHelper
                     'total' => $total,
                     'registered' => $registered,
                     'rejected' => $rejected,
+                    'pending_approval' => $pendingApproval,
                     'correction' => $correction,
                     'print_ready' => $printReady,
                     'printed' => $printed,
-                    'submitted' => max(0, $total - $registered - $rejected - $correction - $printReady - $printed),
+                    'submitted' => max(0, $total - $registered - $rejected - $pendingApproval - $correction - $printReady - $printed),
                 ];
             },
             20
@@ -536,13 +542,15 @@ class OfficeIntakeHelper
         string $type,
         int $perPage = 25,
         bool $withSubmissionMeta = false,
-        string $search = ''
+        string $search = '',
+        string $status = 'all'
     ) {
         $type = strtolower($type) === 'dcn' ? 'dcn' : 'drf';
         $table = $type === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
         $alias = $type;
         $perPage = max(10, min(100, $perPage));
         $search = trim($search);
+        $status = strtolower(trim($status));
 
         if (! Schema::hasTable($table)) {
             return new \Illuminate\Pagination\LengthAwarePaginator([], 0, $perPage);
@@ -555,11 +563,71 @@ class OfficeIntakeHelper
         // Office boundary first — search only filters within the signed-in office.
         self::applyOwnOfficeIntakeScope($query, $alias, $type);
         self::applyOfficeIntakeListSearch($query, $type, $alias, $table, $search);
+        self::applyOfficeIntakeStatusFilter($query, $type, $alias, $table, $status);
         $paginator = $query->orderByDesc($alias.'.id')->paginate($perPage, self::intakeListColumns($type));
         $enriched = self::enrichIntakeListRows($type, collect($paginator->items()), $withSubmissionMeta);
         $paginator->setCollection($enriched);
 
         return $paginator;
+    }
+
+    private static function applyOfficeIntakeStatusFilter($query, string $type, string $alias, string $table, string $status): void
+    {
+        if ($status === '' || $status === 'all') {
+            return;
+        }
+
+        $hasReqId = Schema::hasColumn($table, 'registered_request_id');
+        $hasRegisteredAt = Schema::hasColumn($table, 'rfio_registered_at');
+        $hasUnlock = Schema::hasColumn($table, 'edit_unlocked_at');
+        $hasPrint = Schema::hasColumn($table, 'rfio_print_notified_at');
+        $hasPrinted = Schema::hasColumn($table, 'office_printed_at');
+        $hasDraftCol = $hasReqId
+            && Schema::hasTable('dcs_document_requests')
+            && Schema::hasColumn('dcs_document_requests', 'is_draft');
+        $hasNonOriginStatus = $type === 'dcn' && Schema::hasColumn($table, 'non_origin_approval_status');
+
+        if ($hasDraftCol) {
+            $query->leftJoin('dcs_document_requests as ofi_st_req', 'ofi_st_req.id', '=', $alias.'.registered_request_id');
+        }
+
+        $isDraft = $hasDraftCol
+            ? '(COALESCE('.$alias.'.registered_request_id, 0) > 0 AND COALESCE(ofi_st_req.is_draft, false) = true)'
+            : 'false';
+        $looksRegistered = 'false';
+        if ($hasRegisteredAt && $hasReqId) {
+            $looksRegistered = '('.$alias.'.rfio_registered_at IS NOT NULL OR COALESCE('.$alias.'.registered_request_id, 0) > 0)';
+        } elseif ($hasRegisteredAt) {
+            $looksRegistered = '('.$alias.'.rfio_registered_at IS NOT NULL)';
+        } elseif ($hasReqId) {
+            $looksRegistered = '(COALESCE('.$alias.'.registered_request_id, 0) > 0)';
+        }
+        $isRegistered = '('.$looksRegistered.' AND NOT '.$isDraft.')';
+        $isRejected = $hasNonOriginStatus
+            ? "(NOT {$isRegistered} AND LOWER(TRIM(COALESCE({$alias}.non_origin_approval_status, ''))) = 'rejected')"
+            : 'false';
+        $isPendingApproval = $hasNonOriginStatus
+            ? "(NOT {$isRegistered} AND NOT {$isRejected} AND LOWER(TRIM(COALESCE({$alias}.non_origin_approval_status, ''))) = 'pending')"
+            : 'false';
+        $isCorrection = $hasUnlock
+            ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isPendingApproval.' AND '.$alias.'.edit_unlocked_at IS NOT NULL)'
+            : 'false';
+        $isPrintNotified = $hasPrint
+            ? '(NOT '.$isRegistered.' AND NOT '.$isRejected.' AND NOT '.$isPendingApproval.' AND NOT '.$isCorrection.' AND '.$alias.'.rfio_print_notified_at IS NOT NULL)'
+            : 'false';
+        $isPrintReady = $hasPrinted
+            ? '('.$isPrintNotified.' AND '.$alias.'.office_printed_at IS NULL)'
+            : $isPrintNotified;
+
+        match ($status) {
+            'registered' => $query->whereRaw($isRegistered),
+            'rejected' => $query->whereRaw($isRejected),
+            'pending_approval' => $query->whereRaw($isPendingApproval),
+            'correction' => $query->whereRaw($isCorrection),
+            'print_ready' => $query->whereRaw($isPrintReady),
+            'submitted' => $query->whereRaw("NOT {$isRegistered} AND NOT {$isRejected} AND NOT {$isPendingApproval} AND NOT {$isCorrection} AND NOT {$isPrintNotified}"),
+            default => null,
+        };
     }
 
     /**
@@ -704,6 +772,7 @@ class OfficeIntakeHelper
             'non_origin_approval_status',
             'non_origin_rejection_reason',
             'original_office_names',
+            'visible_to_rfiu_at',
         ] as $column) {
             if (Schema::hasColumn($table, $column)) {
                 $cols[] = $alias.'.'.$column;

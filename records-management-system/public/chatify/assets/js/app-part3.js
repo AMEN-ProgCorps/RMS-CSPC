@@ -1962,9 +1962,14 @@
     function getReplySnippet(container) {
       const dtsCard = container.querySelector('.dts-tx-card');
       if (dtsCard) {
-        const numEl = dtsCard.querySelector('.dts-tx-card-number');
-        const txLabel = (numEl && numEl.textContent.trim()) || dtsCard.getAttribute('data-dts-tx-id') || '';
-        return txLabel ? ('Transaction ' + txLabel) : 'Shared Transaction';
+        const txId = (dtsCard.getAttribute('data-dts-tx-id') || '').trim();
+        if (txId) {
+          if (typeof window.buildSafeDtsRedirectUrl === 'function') {
+            const safeUrl = window.buildSafeDtsRedirectUrl(txId);
+            if (safeUrl) return safeUrl;
+          }
+          return window.location.origin + '/dts?open=' + encodeURIComponent(txId);
+        }
       }
       const contentEl = container.querySelector('.message-bubble .message-content');
       if (contentEl) {
@@ -5388,6 +5393,13 @@
                     sendingBubble.removeAttribute('id');
                     sendingBubble.removeAttribute('data-sending-uid');
                     sendingBubble.classList.remove('is-optimistic-sending');
+
+                    if (confirmedMsg.reply_snippet && !String(confirmedMsg.reply_snippet).startsWith('image:')) {
+                      const rqText = sendingBubble.querySelector('.reply-quote-text');
+                      if (rqText) {
+                        rqText.textContent = truncateForReply(String(confirmedMsg.reply_snippet), 120);
+                      }
+                    }
 
                     const serverContent = confirmedMsg.plaintext;
                     if (serverContent && serverContent !== message) {

@@ -3916,6 +3916,7 @@
       if (!cleanId || !/^[A-Za-z0-9._:/ -]+$/.test(cleanId)) return null;
       return window.location.origin + '/dts?open=' + encodeURIComponent(cleanId);
     }
+    window.buildSafeDtsRedirectUrl = buildSafeDtsRedirectUrl;
 
     function navigateToDtsTransaction(txId) {
       const safeUrl = buildSafeDtsRedirectUrl(txId);

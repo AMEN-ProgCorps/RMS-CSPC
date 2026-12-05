@@ -2313,9 +2313,14 @@
     .message-bubble.dts-tx-bubble .message-sender {
       color: var(--text-secondary, #65676b) !important;
     }
+    .bubble-wrapper:has(.dts-tx-bubble) {
+      max-width: calc(100% - 40px);
+    }
     .dts-tx-card {
-      width: 280px;
-      max-width: 100%;
+      width: 260px;
+      min-width: 260px;
+      max-width: 260px;
+      flex-shrink: 0;
       background: var(--bg-modal, var(--bg-secondary, #ffffff));
       color: var(--text-primary, #050505);
       border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));

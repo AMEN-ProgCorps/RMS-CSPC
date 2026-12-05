@@ -2443,6 +2443,160 @@
       cursor: default;
     }
 
+    /* ── Internal Track Document Modal (matches RMS Track Document layout) ─── */
+    .dts-track-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.52);
+      backdrop-filter: blur(2px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 9999;
+      animation: dtsTrackFadeIn 0.16s ease-out;
+    }
+    @keyframes dtsTrackFadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    .dts-track-modal-card {
+      width: 100%;
+      max-width: 360px;
+      background: var(--bg-secondary, #ffffff);
+      color: var(--text-primary, #050505);
+      border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+      border-radius: 14px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+    }
+    .dts-track-status-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 13px 16px;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .dts-track-header-close {
+      background: rgba(255, 255, 255, 0.18);
+      border: none;
+      color: #ffffff;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .dts-track-header-close:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+    .dts-track-code-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 16px;
+      background: var(--bg-primary, #f8fafc);
+      border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
+      font-size: 12px;
+    }
+    .dts-track-code-label {
+      color: var(--text-secondary, #64748b);
+      font-weight: 600;
+    }
+    .dts-track-code-pill {
+      font-weight: 700;
+      color: var(--text-primary, #0f172a);
+      background: var(--bg-secondary, #ffffff);
+      border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+      border-radius: 999px;
+      padding: 2px 10px;
+      max-width: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dts-track-details-grid {
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dts-track-detail-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed var(--border-color, rgba(0, 0, 0, 0.08));
+    }
+    .dts-track-detail-row:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+    .dts-track-detail-label {
+      color: var(--text-secondary, #64748b);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+    .dts-track-detail-value {
+      color: var(--text-primary, #0f172a);
+      font-weight: 600;
+      text-align: right;
+      word-break: break-word;
+    }
+    .dts-track-modal-footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px 14px 16px;
+      border-top: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
+    }
+    .dts-track-footer-btn {
+      flex: 1;
+      height: 36px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      text-decoration: none !important;
+      cursor: pointer;
+      box-sizing: border-box;
+    }
+    .dts-track-footer-btn.primary {
+      background: #1b74e4;
+      color: #ffffff !important;
+    }
+    .dts-track-footer-btn.primary:hover {
+      background: #1565c0;
+    }
+    .dts-track-footer-btn.unavailable {
+      background: rgba(138, 141, 145, 0.18);
+      color: var(--text-secondary, #64748b);
+      cursor: not-allowed;
+    }
+    .dts-track-footer-btn.secondary {
+      flex: 0 0 auto;
+      padding: 0 14px;
+      background: var(--bg-primary, #f0f2f5);
+      color: var(--text-primary, #050505);
+      border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+    }
+
     .reply-quote.reply-quote-image-container.reply-quote-broken {
       display: flex !important;
       align-items: center;

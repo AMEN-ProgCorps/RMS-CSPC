@@ -44,7 +44,7 @@ class RegisterQueryHelper
     private static array $schemaMemo = [];
 
     /**
-     * Cached Schema::hasTable() check (in-memory + 5-min file cache) to avoid repeated
+     * Cached self::hasTableCached() check (in-memory + 5-min file cache) to avoid repeated
      * pg_catalog round-trips on hot endpoints like dashboard document search.
      */
     private static function hasTableCached(string $table): bool
@@ -143,7 +143,7 @@ class RegisterQueryHelper
     public static function findDocumentRequest(int $id): ?object
     {
         $query = DB::table('dcs_document_requests')->where('id', $id);
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             $query->whereNull('deleted_at');
         }
 
@@ -155,7 +155,7 @@ class RegisterQueryHelper
      */
     public static function findTrashedDocumentRequest(int $id): ?object
     {
-        if (!Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (!self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             return null;
         }
 
@@ -710,12 +710,12 @@ class RegisterQueryHelper
     public static function syllabiStackByRequest(array $requestIds): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $requestIds))));
-        if ($ids === [] || ! \Illuminate\Support\Facades\Schema::hasTable('dcs_syllabi')) {
+        if ($ids === [] || ! self::hasTableCached('dcs_syllabi')) {
             return [];
         }
 
         $select = ['s.request_id', 's.college_id', 's.semester_id'];
-        $hasType = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'course_type');
+        $hasType = self::hasColumnCached('dcs_program_courses', 'course_type');
         if ($hasType) {
             $select[] = 'pc.course_type';
         }
@@ -780,7 +780,7 @@ class RegisterQueryHelper
             'next_school_year' => null,
             'missing_message' => null,
         ];
-        if ($schoolYearId < 1 || ! Schema::hasTable('dcs_school_years')) {
+        if ($schoolYearId < 1 || ! self::hasTableCached('dcs_school_years')) {
             return $base;
         }
 
@@ -837,11 +837,11 @@ class RegisterQueryHelper
      */
     public static function recurringSyllabiContextForRequest(int $requestId): ?array
     {
-        if ($requestId < 1 || ! Schema::hasTable('dcs_syllabi')) {
+        if ($requestId < 1 || ! self::hasTableCached('dcs_syllabi')) {
             return null;
         }
 
-        $hasCourseType = Schema::hasColumn('dcs_program_courses', 'course_type');
+        $hasCourseType = self::hasColumnCached('dcs_program_courses', 'course_type');
         $select = [
             's.college_id',
             's.program_id',
@@ -889,10 +889,10 @@ class RegisterQueryHelper
             ->values()
             ->all();
 
-        $collegeName = Schema::hasTable('dcs_colleges')
+        $collegeName = self::hasTableCached('dcs_colleges')
             ? trim((string) (DB::table('dcs_colleges')->where('id', $collegeId)->value('college_name') ?? ''))
             : '';
-        $semesterName = Schema::hasTable('dcs_semesters')
+        $semesterName = self::hasTableCached('dcs_semesters')
             ? trim((string) (DB::table('dcs_semesters')->where('id', $semesterId)->value('semester_name') ?? ''))
             : '';
         $nextSy = self::nextSchoolYearFor($schoolYearId);
@@ -923,7 +923,7 @@ class RegisterQueryHelper
     public static function recurringSyllabiNextYearCompletion(int $sourceRequestId, int $subTypeId): array
     {
         $open = ['total' => 0, 'done' => 0, 'remaining' => 1, 'all_completed' => false];
-        if ($sourceRequestId < 1 || $subTypeId < 1 || ! Schema::hasTable('dcs_program_courses')) {
+        if ($sourceRequestId < 1 || $subTypeId < 1 || ! self::hasTableCached('dcs_program_courses')) {
             return $open;
         }
         $ctx = self::recurringSyllabiContextForRequest($sourceRequestId);
@@ -943,10 +943,10 @@ class RegisterQueryHelper
             ->join('dcs_programs as p', 'p.id', '=', 'pc.program_id')
             ->where('p.college_id', $collegeId)
             ->where('pc.semester_id', $semesterId);
-        if (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+        if (self::hasColumnCached('dcs_program_courses', 'school_year_id')) {
             $q->where('pc.school_year_id', $nextSyId);
         }
-        if ($courseType !== '' && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+        if ($courseType !== '' && self::hasColumnCached('dcs_program_courses', 'course_type')) {
             $q->where('pc.course_type', $courseType);
         }
         SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses', 'pc');
@@ -1315,7 +1315,7 @@ class RegisterQueryHelper
      */
     public static function resolveSysOfficeCode(?string $codeOrName = null, ?int $officeId = null): ?string
     {
-        $officeTable = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $officeTable = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
         if ($officeId !== null && $officeId > 0) {
             $fromId = DB::table($officeTable)->where('id', $officeId)->value('office_code');
             if (is_string($fromId) && trim($fromId) !== '') {
@@ -1400,7 +1400,7 @@ class RegisterQueryHelper
             return $resolved;
         }
 
-        $officeTable = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $officeTable = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
         foreach (self::rfioOfficeCodes() as $code) {
             if (DB::table($officeTable)->whereRaw('UPPER(TRIM(office_code)) = ?', [$code])->exists()) {
                 return $resolved = $code;
@@ -1477,22 +1477,30 @@ class RegisterQueryHelper
      */
     public static function canAccessOfficeIntake(): bool
     {
-        $perms = auth()->user()?->permissions;
-        if (!$perms) {
-            return false;
-        }
-        if (!empty($perms->is_sadm) || self::isFullDcsUser()) {
-            return true;
-        }
-        if (empty($perms->can_access_dcs)) {
-            return false;
-        }
-        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
-        if (Schema::hasColumn($details, 'dcs_can_office_intake')) {
-            return !empty($perms->dcs_can_office_intake);
+        static $memo = [];
+        $uid = (int) auth()->id();
+        if ($uid > 0 && array_key_exists($uid, $memo)) {
+            return $memo[$uid];
         }
 
-        return self::isLimitedDcsUser();
+        $perms = auth()->user()?->permissions;
+        if (!$perms) {
+            return $uid > 0 ? ($memo[$uid] = false) : false;
+        }
+        if (!empty($perms->is_sadm) || self::isFullDcsUser()) {
+            return $uid > 0 ? ($memo[$uid] = true) : true;
+        }
+        if (empty($perms->can_access_dcs)) {
+            return $uid > 0 ? ($memo[$uid] = false) : false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (self::hasColumnCached($details, 'dcs_can_office_intake')) {
+            $res = !empty($perms->dcs_can_office_intake);
+            return $uid > 0 ? ($memo[$uid] = $res) : $res;
+        }
+
+        $res = self::isLimitedDcsUser();
+        return $uid > 0 ? ($memo[$uid] = $res) : $res;
     }
 
     /**
@@ -1502,22 +1510,29 @@ class RegisterQueryHelper
      */
     public static function isFullDcsUser(): bool
     {
-        $perms = auth()->user()?->permissions;
-        if (!$perms) {
-            return false;
-        }
-        if (!empty($perms->is_sadm)) {
-            return true;
-        }
-        if (empty($perms->can_access_dcs)) {
-            return false;
-        }
-        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
-        if (Schema::hasColumn($details, 'dcs_can_office_intake') && ! empty($perms->dcs_can_office_intake)) {
-            return false;
+        static $memo = [];
+        $uid = (int) auth()->id();
+        if ($uid > 0 && array_key_exists($uid, $memo)) {
+            return $memo[$uid];
         }
 
-        return self::hasDcsAdminAccess($perms);
+        $perms = auth()->user()?->permissions;
+        if (!$perms) {
+            return $uid > 0 ? ($memo[$uid] = false) : false;
+        }
+        if (!empty($perms->is_sadm)) {
+            return $uid > 0 ? ($memo[$uid] = true) : true;
+        }
+        if (empty($perms->can_access_dcs)) {
+            return $uid > 0 ? ($memo[$uid] = false) : false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (self::hasColumnCached($details, 'dcs_can_office_intake') && ! empty($perms->dcs_can_office_intake)) {
+            return $uid > 0 ? ($memo[$uid] = false) : false;
+        }
+
+        $res = self::hasDcsAdminAccess($perms);
+        return $uid > 0 ? ($memo[$uid] = $res) : $res;
     }
 
     /**
@@ -1594,8 +1609,8 @@ class RegisterQueryHelper
         }
 
         $col = $columns[$module];
-        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
-        if (Schema::hasColumn($details, $col)) {
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (self::hasColumnCached($details, $col)) {
             return ! empty($perms->{$col});
         }
 
@@ -1639,8 +1654,8 @@ class RegisterQueryHelper
             return false;
         }
         \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
-        $details = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
-        if (Schema::hasColumn($details, $column) && $perms->{$column} !== null) {
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (self::hasColumnCached($details, $column) && $perms->{$column} !== null) {
             return (bool) $perms->{$column};
         }
 
@@ -1907,10 +1922,10 @@ class RegisterQueryHelper
      */
     public static function bellNotificationsBaseQuery(int $userId, string $officeCode, array $allowedSubsystems)
     {
-        $notifTbl = Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
-        $notifContentTbl = Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
-        $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
-        $notifDivTbl = Schema::hasTable('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
+        $notifTbl = self::hasTableCached('sys_notifications') ? 'sys_notifications' : 'notifications';
+        $notifContentTbl = self::hasTableCached('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
+        $subsystemsTbl = self::hasTableCached('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
+        $notifDivTbl = self::hasTableCached('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
 
         $officeCodes = [];
         $pushOffice = static function (?string $code) use (&$officeCodes): void {
@@ -1957,7 +1972,7 @@ class RegisterQueryHelper
                     ->orWhere($notifDivTbl . '.is_in_user_list', 1);
             });
 
-        if (Schema::hasColumn($notifDivTbl, 'is_dismissed')) {
+        if (self::hasColumnCached($notifDivTbl, 'is_dismissed')) {
             $query->where(function ($q) use ($notifDivTbl) {
                 $q->whereNull($notifDivTbl . '.is_dismissed')
                     ->orWhere($notifDivTbl . '.is_dismissed', false);
@@ -1972,10 +1987,10 @@ class RegisterQueryHelper
      */
     public static function countVisibleUnreadNotifications(int $userId, string $officeCode, array $allowedSubsystems, bool $excludeMuted = false): int
     {
-        $notifTbl = Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
-        $notifContentTbl = Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
-        $notifDivTbl = Schema::hasTable('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
-        $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
+        $notifTbl = self::hasTableCached('sys_notifications') ? 'sys_notifications' : 'notifications';
+        $notifContentTbl = self::hasTableCached('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
+        $notifDivTbl = self::hasTableCached('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
+        $subsystemsTbl = self::hasTableCached('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
 
         $query = self::bellNotificationsBaseQuery($userId, $officeCode, $allowedSubsystems)
             ->where(function ($q) use ($notifDivTbl) {
@@ -2013,10 +2028,10 @@ class RegisterQueryHelper
      */
     public static function countVisibleUnreadNotificationsBySubsystem(int $userId, string $officeCode, array $allowedSubsystems): array
     {
-        $notifTbl = Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
-        $notifContentTbl = Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
-        $notifDivTbl = Schema::hasTable('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
-        $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
+        $notifTbl = self::hasTableCached('sys_notifications') ? 'sys_notifications' : 'notifications';
+        $notifContentTbl = self::hasTableCached('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
+        $notifDivTbl = self::hasTableCached('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
+        $subsystemsTbl = self::hasTableCached('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
 
         $query = self::bellNotificationsBaseQuery($userId, $officeCode, $allowedSubsystems)
             ->where(function ($q) use ($notifDivTbl) {
@@ -2059,10 +2074,10 @@ class RegisterQueryHelper
      */
     public static function latestVisibleUnreadNotification(int $userId, string $officeCode, array $allowedSubsystems, bool $excludeMuted = true): ?array
     {
-        $notifTbl = Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
-        $notifContentTbl = Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
-        $notifDivTbl = Schema::hasTable('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
-        $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
+        $notifTbl = self::hasTableCached('sys_notifications') ? 'sys_notifications' : 'notifications';
+        $notifContentTbl = self::hasTableCached('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
+        $notifDivTbl = self::hasTableCached('sys_notification_div') ? 'sys_notification_div' : 'notification_div';
+        $subsystemsTbl = self::hasTableCached('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
 
         $query = self::bellNotificationsBaseQuery($userId, $officeCode, $allowedSubsystems)
             ->where(function ($q) use ($notifDivTbl) {
@@ -2204,9 +2219,9 @@ class RegisterQueryHelper
     public static function isDocumentDeleteEnabled(): bool
     {
         try {
-            $table = Schema::hasTable('sys_system_settings')
+            $table = self::hasTableCached('sys_system_settings')
                 ? 'sys_system_settings'
-                : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+                : (self::hasTableCached('system_settings') ? 'system_settings' : null);
             if ($table === null) {
                 return false;
             }
@@ -2307,7 +2322,7 @@ class RegisterQueryHelper
         self::applyNotDeleted($query, 'dr');
 
         $query->where(function ($q) use ($userId, $selfName) {
-            $hasAccount = Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id');
+            $hasAccount = self::hasColumnCached('dcs_masterlist_registration', 'originator_account_id');
             if ($userId > 0 && $hasAccount) {
                 $q->where('ml.originator_account_id', $userId);
             }
@@ -2388,7 +2403,7 @@ class RegisterQueryHelper
     ): void {
         $alias = preg_replace('/[^A-Za-z0-9_]/', '', $mlAlias) ?: 'ml';
         $method = $or ? 'orWhereExists' : 'whereExists';
-        if (Schema::hasTable('dcs_masterlist_originators') && Schema::hasTable('dcs_originators')) {
+        if (self::hasTableCached('dcs_masterlist_originators') && self::hasTableCached('dcs_originators')) {
             $query->{$method}(function ($sub) use ($alias, $value, $exact, $caseInsensitive) {
                 $sub->select(DB::raw(1))
                     ->from('dcs_masterlist_originators as mo')
@@ -2399,7 +2414,7 @@ class RegisterQueryHelper
 
             return;
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'originator_id') && Schema::hasTable('dcs_originators')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'originator_id') && self::hasTableCached('dcs_originators')) {
             $query->{$method}(function ($sub) use ($alias, $value, $exact, $caseInsensitive) {
                 $sub->select(DB::raw(1))
                     ->from('dcs_originators as og')
@@ -2409,7 +2424,7 @@ class RegisterQueryHelper
 
             return;
         }
-        if (! Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
+        if (! self::hasColumnCached('dcs_masterlist_registration', 'originator_name')) {
             return;
         }
         $column = $alias.'.originator_name';
@@ -2441,7 +2456,7 @@ class RegisterQueryHelper
         }
 
         $byMasterlist = [];
-        if (Schema::hasTable('dcs_masterlist_originators') && Schema::hasTable('dcs_originators')) {
+        if (self::hasTableCached('dcs_masterlist_originators') && self::hasTableCached('dcs_originators')) {
             $ids = $list
                 ->map(fn ($row) => is_object($row) ? self::masterlistIdOf($row) : 0)
                 ->filter(fn (int $id) => $id > 0)
@@ -2474,7 +2489,7 @@ class RegisterQueryHelper
                 $legacyIds[] = $originatorId;
             }
         }
-        $legacyNames = ($legacyIds !== [] && Schema::hasTable('dcs_originators'))
+        $legacyNames = ($legacyIds !== [] && self::hasTableCached('dcs_originators'))
             ? DB::table('dcs_originators')->whereIn('id', array_values(array_unique($legacyIds)))->pluck('originator_name', 'id')
             : collect();
 
@@ -2505,7 +2520,7 @@ class RegisterQueryHelper
     public static function attachMasterlistKeywords(iterable $rows): void
     {
         $list = $rows instanceof Collection ? $rows : collect($rows);
-        if ($list->isEmpty() || ! Schema::hasTable('dcs_masterlist_keywords')) {
+        if ($list->isEmpty() || ! self::hasTableCached('dcs_masterlist_keywords')) {
             return;
         }
 
@@ -2688,7 +2703,7 @@ class RegisterQueryHelper
      */
     private static function userCanAccessGeneratedReportPath(string $path): bool
     {
-        if (! Schema::hasTable('dcs_generated_reports')) {
+        if (! self::hasTableCached('dcs_generated_reports')) {
             return false;
         }
 
@@ -2835,7 +2850,7 @@ class RegisterQueryHelper
                     ->where('reto_os.office_id', $officeId);
             })->orWhereExists(function ($sub) use ($drAlias, $officeId) {
                 $sub->select(DB::raw(1))
-                    ->from((\Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details') . ' as ad_os')
+                    ->from((self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details') . ' as ad_os')
                     ->whereColumn('ad_os.account_id', $drAlias . '.created_by')
                     ->where('ad_os.office_id', $officeId);
             });
@@ -2857,11 +2872,11 @@ class RegisterQueryHelper
             return false;
         }
 
-        if (Schema::hasColumn('dcs_document_request_form', 'is_office_intake')) {
+        if (self::hasColumnCached('dcs_document_request_form', 'is_office_intake')) {
             $drfQ = DB::table('dcs_document_request_form')
                 ->where('request_id', $requestId)
                 ->where('is_office_intake', true);
-            if (Schema::hasColumn('dcs_document_request_form', 'rfio_registered_at')) {
+            if (self::hasColumnCached('dcs_document_request_form', 'rfio_registered_at')) {
                 $drfQ->whereNull('rfio_registered_at');
             }
             if ($drfQ->exists()) {
@@ -2869,11 +2884,11 @@ class RegisterQueryHelper
             }
         }
 
-        if (Schema::hasColumn('dcs_document_change_notice', 'is_office_intake')) {
+        if (self::hasColumnCached('dcs_document_change_notice', 'is_office_intake')) {
             $dcnQ = DB::table('dcs_document_change_notice')
                 ->where('request_id', $requestId)
                 ->where('is_office_intake', true);
-            if (Schema::hasColumn('dcs_document_change_notice', 'rfio_registered_at')) {
+            if (self::hasColumnCached('dcs_document_change_notice', 'rfio_registered_at')) {
                 $dcnQ->whereNull('rfio_registered_at');
             }
             if ($dcnQ->exists()) {
@@ -2933,7 +2948,7 @@ class RegisterQueryHelper
      */
     public static function applyExcludeOfficeIntakeDrf($query, string $drfAlias = 'drf'): void
     {
-        if (! Schema::hasColumn('dcs_document_request_form', 'is_office_intake')) {
+        if (! self::hasColumnCached('dcs_document_request_form', 'is_office_intake')) {
             return;
         }
 
@@ -2950,7 +2965,7 @@ class RegisterQueryHelper
      */
     public static function applyExcludeOfficeIntakeDcn($query, string $dcnAlias = 'dcn'): void
     {
-        if (! Schema::hasColumn('dcs_document_change_notice', 'is_office_intake')) {
+        if (! self::hasColumnCached('dcs_document_change_notice', 'is_office_intake')) {
             return;
         }
 
@@ -2977,7 +2992,7 @@ class RegisterQueryHelper
      */
     public static function consolidatedDrfYears(): array
     {
-        if (! Schema::hasTable('dcs_document_request_form') || ! Schema::hasTable('dcs_document_requests')) {
+        if (! self::hasTableCached('dcs_document_request_form') || ! self::hasTableCached('dcs_document_requests')) {
             return [];
         }
 
@@ -2996,7 +3011,7 @@ class RegisterQueryHelper
      */
     public static function consolidatedDcnYears(): array
     {
-        if (! Schema::hasTable('dcs_document_change_notice') || ! Schema::hasTable('dcs_document_requests')) {
+        if (! self::hasTableCached('dcs_document_change_notice') || ! self::hasTableCached('dcs_document_requests')) {
             return [];
         }
 
@@ -3031,7 +3046,7 @@ class RegisterQueryHelper
             'logbooks' => 'Logbooks',
             default => null,
         };
-        if ($docTypeName === null || ! Schema::hasTable('dcs_document_request_form') || ! Schema::hasTable('dcs_document_requests')) {
+        if ($docTypeName === null || ! self::hasTableCached('dcs_document_request_form') || ! self::hasTableCached('dcs_document_requests')) {
             return [];
         }
 
@@ -3184,7 +3199,7 @@ class RegisterQueryHelper
                     if ($schoolYearId > 0) {
                         $q->where('s.school_year_id', $schoolYearId);
                     }
-                    if ($courseType !== '' && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+                    if ($courseType !== '' && self::hasColumnCached('dcs_program_courses', 'course_type')) {
                         $q->where('pc.course_type', $courseType);
                     }
                 });
@@ -3679,7 +3694,7 @@ class RegisterQueryHelper
         } else {
             $query->whereNull('dr.sub_type_id');
         }
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             $query->whereNull('dr.deleted_at');
         }
 
@@ -3887,7 +3902,7 @@ class RegisterQueryHelper
     public static function mergeUpdateListLineageGroups(Collection $groups, array $visibleIds): Collection
     {
         if ($groups->isEmpty()
-            || !Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            || !self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
             return $groups;
         }
 
@@ -4406,13 +4421,13 @@ class RegisterQueryHelper
         if (self::supportsAllowsRevisionColumn()) {
             $mlColumns[] = 'allows_revision';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             $mlColumns[] = 'stack_group';
         }
         if (self::supportsRevisedFromDocNo()) {
             $mlColumns[] = 'revised_from_doc_no';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'effectivity_date')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'effectivity_date')) {
             $mlColumns[] = 'effectivity_date';
         }
         self::joinLatestByRequest($query, 'dcs_masterlist_registration', 'ml', 'dr', 'id', $mlColumns);
@@ -4439,13 +4454,13 @@ class RegisterQueryHelper
         if (self::supportsAllowsRevisionColumn()) {
             $select[] = 'ml.allows_revision';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             $select[] = 'ml.stack_group';
         }
         if (self::supportsRevisedFromDocNo()) {
             $select[] = 'ml.revised_from_doc_no';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'effectivity_date')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'effectivity_date')) {
             $select[] = 'ml.effectivity_date';
         }
         if (self::supportsDrafts()) {
@@ -4814,7 +4829,7 @@ class RegisterQueryHelper
      */
     public static function recycleBinList(string $search, int $page, int $perPage = 15, bool $scopeByOffice = true): array
     {
-        if (!Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (!self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             return [
                 'rows' => [],
                 'total' => 0,
@@ -4847,10 +4862,10 @@ class RegisterQueryHelper
             'ml.revise_no',
             'drf.doc_title as drf_title',
         ];
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_by')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_by')) {
             $select[] = 'dr.deleted_by';
         }
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_reason')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_reason')) {
             $select[] = 'dr.deleted_reason';
         }
 
@@ -4896,8 +4911,8 @@ class RegisterQueryHelper
         }
 
         $deletedByIds = $documents->pluck('deleted_by')->filter()->unique()->all();
-        $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
-        $deletedByNames = $deletedByIds && Schema::hasColumn('dcs_document_requests', 'deleted_by')
+        $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+        $deletedByNames = $deletedByIds && self::hasColumnCached('dcs_document_requests', 'deleted_by')
             ? DB::table($accDetailsTbl)
                 ->whereIn('account_id', $deletedByIds)
                 ->get()
@@ -4979,7 +4994,7 @@ class RegisterQueryHelper
                     ->orWhereIn('ml.revision_status', ['latest', 'obsolete', 'superseded']);
             });
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'scanned_masterlist')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'scanned_masterlist')) {
             $revCounts->whereNotNull('ml.scanned_masterlist')
                 ->where('ml.scanned_masterlist', '!=', '');
         }
@@ -5185,7 +5200,7 @@ class RegisterQueryHelper
         $drfIds = $docs->map(fn ($d) => $d->documentRequestForm->id ?? null)->filter()->values()->all();
         $drfOffices = $drfIds
             ? DB::table('dcs_drf_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->whereIn('d.document_request_form_id', $drfIds)
                 ->get(['d.document_request_form_id', 'o.office_name'])
                 ->groupBy('document_request_form_id')
@@ -5194,7 +5209,7 @@ class RegisterQueryHelper
         $dcnIds = $docs->map(fn ($d) => $d->documentChangeNotice->id ?? null)->filter()->values()->all();
         $dcnOffices = $dcnIds
             ? DB::table('dcs_dcn_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->whereIn('d.dcn_id', $dcnIds)
                 ->get(['d.dcn_id', 'o.office_name'])
                 ->groupBy('dcn_id')
@@ -5221,7 +5236,7 @@ class RegisterQueryHelper
 
         $creatorIds = $mls->pluck('request_created_by')->merge($mls->pluck('created_by'))->filter()->unique()->all();
         if ($creatorIds) {
-            $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
             $lookups['creators'] = DB::table($accDetailsTbl)
                 ->whereIn('account_id', $creatorIds)
                 ->get()
@@ -6825,7 +6840,7 @@ class RegisterQueryHelper
                 return [];
             }
             $query->where(function ($q) use ($userId, $selfName) {
-                $hasAccount = Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id');
+                $hasAccount = self::hasColumnCached('dcs_masterlist_registration', 'originator_account_id');
                 if ($userId > 0 && $hasAccount) {
                     $q->where('ml.originator_account_id', $userId);
                 }
@@ -7341,7 +7356,7 @@ class RegisterQueryHelper
      */
     private static function expandRevisionsToStack(array $merged, int $docTypeId, ?int $subTypeId, array $visibleIds): array
     {
-        if ($merged === [] || ! Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if ($merged === [] || ! self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             return $merged;
         }
 
@@ -7495,7 +7510,7 @@ class RegisterQueryHelper
             $select[] = 'ml.revision_status';
         }
         if ($hasKeywords) {
-            $select[] = Schema::hasColumn('dcs_masterlist_registration', 'keywords')
+            $select[] = self::hasColumnCached('dcs_masterlist_registration', 'keywords')
                 ? 'ml.keywords'
                 : DB::raw(self::masterlistKeywordsSql('ml').' as keywords');
         }
@@ -7544,7 +7559,7 @@ class RegisterQueryHelper
         }
 
         $anchorSelect = ['ml.id as masterlist_id', 'ml.doc_no', 'ml.revise_no', 'dr.doc_type_id', 'dr.sub_type_id'];
-        if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             $anchorSelect[] = 'ml.stack_group';
         }
         $anchor = DB::table('dcs_masterlist_registration as ml')
@@ -7605,10 +7620,10 @@ class RegisterQueryHelper
             if (self::supportsRevisionStatus()) {
                 $cols[] = 'ml.revision_status';
             }
-            if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
+            if (self::hasColumnCached('dcs_masterlist_registration', 'originator_name')) {
                 $cols[] = 'ml.originator_name';
             }
-            if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+            if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
                 $cols[] = 'ml.stack_group';
             }
             $rows = $query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->get($cols);
@@ -7779,7 +7794,7 @@ class RegisterQueryHelper
      */
     public static function primaryDcnRevisionDocNo(int $requestId): ?string
     {
-        if ($requestId < 1 || !Schema::hasTable('dcs_doc_revision')) {
+        if ($requestId < 1 || !self::hasTableCached('dcs_doc_revision')) {
             return null;
         }
 
@@ -7813,7 +7828,7 @@ class RegisterQueryHelper
         if (array_key_exists($requestId, $memo)) {
             return $memo[$requestId];
         }
-        if ($requestId < 1 || !Schema::hasTable('dcs_doc_revision')) {
+        if ($requestId < 1 || !self::hasTableCached('dcs_doc_revision')) {
             return $memo[$requestId] = [];
         }
 
@@ -7849,7 +7864,7 @@ class RegisterQueryHelper
         int $docTypeId,
         ?int $subTypeId
     ): void {
-        if (!Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+        if (!self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
             return;
         }
 
@@ -7912,7 +7927,7 @@ class RegisterQueryHelper
         ?int $subTypeId,
         array $requestIds
     ): array {
-        if ($seed === [] || $requestIds === [] || !Schema::hasTable('dcs_doc_revision')) {
+        if ($seed === [] || $requestIds === [] || !self::hasTableCached('dcs_doc_revision')) {
             return $seed;
         }
 
@@ -7968,7 +7983,7 @@ class RegisterQueryHelper
     private static function dcnRevisionLinkMap(array $requestIds, int $docTypeId, ?int $subTypeId): array
     {
         $empty = ['refs' => [], 'by_ref' => [], 'doc_nos' => [], 'latest_doc_no' => []];
-        if ($requestIds === [] || ! Schema::hasTable('dcs_doc_revision') || ! Schema::hasTable('dcs_document_change_notice')) {
+        if ($requestIds === [] || ! self::hasTableCached('dcs_doc_revision') || ! self::hasTableCached('dcs_document_change_notice')) {
             return $empty;
         }
 
@@ -8053,7 +8068,7 @@ class RegisterQueryHelper
         bool $includeTrashed = false
     ): array {
         if ($docNos === []
-            || !Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            || !self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
             return [];
         }
 
@@ -8098,7 +8113,7 @@ class RegisterQueryHelper
     ): array {
         $lineageRoot = trim($lineageRoot);
         if ($lineageRoot === ''
-            || !Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            || !self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
             return [];
         }
 
@@ -8148,7 +8163,7 @@ class RegisterQueryHelper
     ): array {
         $fromDocNo = trim($fromDocNo);
         if ($fromDocNo === ''
-            || !Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            || !self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
             return [];
         }
 
@@ -8212,7 +8227,7 @@ class RegisterQueryHelper
             $seen[strtolower($current)] = true;
             $chain[] = $current;
 
-            if (!Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            if (!self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
                 break;
             }
 
@@ -8299,7 +8314,7 @@ class RegisterQueryHelper
                 }
             }
 
-            if (!Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
+            if (!self::hasColumnCached('dcs_masterlist_registration', 'revised_from_doc_no')) {
                 continue;
             }
 
@@ -8354,11 +8369,11 @@ class RegisterQueryHelper
             $query->whereNull('dr.sub_type_id');
         }
 
-        if (Schema::hasColumn('dcs_masterlist_registration', 'revision_status')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'revision_status')) {
             $query->whereIn('ml.revision_status', ['latest', 'obsolete', 'superseded']);
         }
         // Drafts use revision_status=obsolete — never treat them as occupying a Rev.
-        if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+        if (self::hasColumnCached('dcs_document_requests', 'is_draft')) {
             $query->where(function ($q) {
                 $q->where('dr.is_draft', false)->orWhereNull('dr.is_draft');
             });
@@ -8406,10 +8421,10 @@ class RegisterQueryHelper
             $query->whereNull('dr.sub_type_id');
         }
 
-        if (Schema::hasColumn('dcs_masterlist_registration', 'revision_status')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'revision_status')) {
             $query->whereIn('ml.revision_status', ['latest', 'obsolete', 'superseded']);
         }
-        if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+        if (self::hasColumnCached('dcs_document_requests', 'is_draft')) {
             $query->where(function ($q) {
                 $q->where('dr.is_draft', false)->orWhereNull('dr.is_draft');
             });
@@ -8500,13 +8515,13 @@ class RegisterQueryHelper
         if (self::supportsRevisionStatus()) {
             $cols[] = 'ml.revision_status';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'originator_name')) {
             $cols[] = 'ml.originator_name';
         }
         if (self::supportsAllowsRevisionColumn()) {
             $cols[] = 'ml.allows_revision';
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             $cols[] = 'ml.stack_group';
         }
 
@@ -8517,7 +8532,7 @@ class RegisterQueryHelper
         self::attachOriginatorNames($rows);
 
         $purposeByRequest = [];
-        if (Schema::hasColumn('dcs_document_change_notice', 'brief_purpose')) {
+        if (self::hasColumnCached('dcs_document_change_notice', 'brief_purpose')) {
             $purposeIds = $rows
                 ->filter(fn ($row) => (int) ($row->revise_no ?? 0) > 0)
                 ->pluck('request_id')
@@ -8671,10 +8686,10 @@ class RegisterQueryHelper
         }
 
         $path = trim((string) ($ml->scanned_masterlist ?? ''));
-        $stored = Schema::hasColumn('dcs_masterlist_registration', 'file_checksum')
+        $stored = self::hasColumnCached('dcs_masterlist_registration', 'file_checksum')
             ? (string) ($ml->file_checksum ?? '')
             : '';
-        $algo = Schema::hasColumn('dcs_masterlist_registration', 'file_checksum_algo')
+        $algo = self::hasColumnCached('dcs_masterlist_registration', 'file_checksum_algo')
             ? (string) ($ml->file_checksum_algo ?? 'sha256')
             : 'sha256';
 
@@ -8772,7 +8787,7 @@ class RegisterQueryHelper
 
         $offices = self::previewOfficeRows(
             DB::table('dcs_drf_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.document_request_form_id', $drf->id)
                 ->get(['o.office_name'])
         );
@@ -8807,15 +8822,15 @@ class RegisterQueryHelper
 
         $offices = self::previewOfficeRows(
             DB::table('dcs_dcn_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.dcn_id', $dcn->id)
                 ->get(['o.office_name'])
         );
 
-        $justification = Schema::hasColumn('dcs_document_change_notice', 'brief_purpose')
+        $justification = self::hasColumnCached('dcs_document_change_notice', 'brief_purpose')
             ? trim((string) ($dcn->brief_purpose ?? ''))
             : '';
-        if ($justification === '' && Schema::hasTable('dcs_doc_revision')) {
+        if ($justification === '' && self::hasTableCached('dcs_doc_revision')) {
             // Fall back to the first non-empty revision purpose (not shown as a section).
             $revPurpose = DB::table('dcs_doc_revision')
                 ->where('dcn_id', $dcn->id)
@@ -8859,7 +8874,7 @@ class RegisterQueryHelper
 
         $offices = self::previewOfficeRows(
             DB::table('dcs_masterlist_source_offices as s')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
                 ->where('s.masterlist_id', $ml->id)
                 ->get(['o.office_name'])
         );
@@ -8903,13 +8918,13 @@ class RegisterQueryHelper
 
         $path = trim((string) ($ml->scanned_masterlist ?? ''));
         $previewUrl = $path !== '' ? self::scanUrl($path, false) : null;
-        $checksum = Schema::hasColumn('dcs_masterlist_registration', 'file_checksum')
+        $checksum = self::hasColumnCached('dcs_masterlist_registration', 'file_checksum')
             ? trim((string) ($ml->file_checksum ?? ''))
             : '';
-        $algo = Schema::hasColumn('dcs_masterlist_registration', 'file_checksum_algo')
+        $algo = self::hasColumnCached('dcs_masterlist_registration', 'file_checksum_algo')
             ? trim((string) ($ml->file_checksum_algo ?? 'sha256'))
             : 'sha256';
-        $size = Schema::hasColumn('dcs_masterlist_registration', 'file_size')
+        $size = self::hasColumnCached('dcs_masterlist_registration', 'file_size')
             ? (int) ($ml->file_size ?? 0)
             : 0;
         // Older registrations (and some revises) store the scan path but never
@@ -8918,7 +8933,7 @@ class RegisterQueryHelper
             $size = DocumentStorageService::dcsPathFileSize($path);
             if (
                 $size > 0
-                && Schema::hasColumn('dcs_masterlist_registration', 'file_size')
+                && self::hasColumnCached('dcs_masterlist_registration', 'file_size')
                 && ! empty($ml->id)
             ) {
                 try {
@@ -8933,7 +8948,7 @@ class RegisterQueryHelper
                 }
             }
         }
-        if ($checksum === '' && $path !== '' && Schema::hasColumn('dcs_masterlist_registration', 'file_checksum')) {
+        if ($checksum === '' && $path !== '' && self::hasColumnCached('dcs_masterlist_registration', 'file_checksum')) {
             $scanBytes = DocumentStorageService::getFileContent($path, true);
             if (is_string($scanBytes) && $scanBytes !== '') {
                 $checksum = hash('sha256', $scanBytes);
@@ -8944,7 +8959,7 @@ class RegisterQueryHelper
                             'file_checksum' => $checksum,
                             'file_checksum_algo' => 'sha256',
                         ];
-                        if (Schema::hasColumn('dcs_masterlist_registration', 'file_mime')) {
+                        if (self::hasColumnCached('dcs_masterlist_registration', 'file_mime')) {
                             $existingMime = trim((string) ($ml->file_mime ?? ''));
                             if ($existingMime === '') {
                                 $patch['file_mime'] = 'application/pdf';
@@ -8962,7 +8977,7 @@ class RegisterQueryHelper
                 }
             }
         }
-        $mime = Schema::hasColumn('dcs_masterlist_registration', 'file_mime')
+        $mime = self::hasColumnCached('dcs_masterlist_registration', 'file_mime')
             ? trim((string) ($ml->file_mime ?? ''))
             : '';
         if ($mime === '' && $path !== '') {
@@ -8975,14 +8990,14 @@ class RegisterQueryHelper
             $creatorId = (int) (DB::table('dcs_document_requests')->where('id', $requestId)->value('created_by') ?? 0);
         }
         if ($creatorId > 0) {
-            $detailsTable = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
-            if (Schema::hasTable($detailsTable)) {
+            $detailsTable = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+            if (self::hasTableCached($detailsTable)) {
                 $details = DB::table($detailsTable)->where('account_id', $creatorId)->first(['first_name', 'last_name']);
                 $registrant = trim(trim((string) ($details->first_name ?? '')) . ' ' . trim((string) ($details->last_name ?? '')));
             }
             if ($registrant === null || $registrant === '') {
-                $accountTable = Schema::hasTable('sys_accounts') ? 'sys_accounts' : 'accounts';
-                if (Schema::hasTable($accountTable)) {
+                $accountTable = self::hasTableCached('sys_accounts') ? 'sys_accounts' : 'accounts';
+                if (self::hasTableCached($accountTable)) {
                     $registrant = trim((string) (DB::table($accountTable)->where('id', $creatorId)->value('username') ?? ''));
                 }
             }
@@ -9099,7 +9114,7 @@ class RegisterQueryHelper
 
         $offices = self::previewOfficeRows(
             DB::table('dcs_distribution_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.distribution_id', $dist->id)
                 ->orderBy('o.office_name')
                 ->get(['o.office_name', 'd.copies']),
@@ -9137,7 +9152,7 @@ class RegisterQueryHelper
 
         $offices = self::previewOfficeRows(
             DB::table('dcs_retrieval_offices as r')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
                 ->where('r.retrieval_id', $ret->id)
                 ->orderBy('o.office_name')
                 ->get(['o.office_name', 'r.copies']),
@@ -9198,7 +9213,7 @@ class RegisterQueryHelper
 
             self::attachOriginatorNames([$latest]);
             $sourceOffices = DB::table('dcs_masterlist_source_offices as s')
-                ->leftJoin((Schema::hasTable('sys_office') ? 'sys_office' : 'office').' as o', 'o.id', '=', 's.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office').' as o', 'o.id', '=', 's.office_id')
                 ->where('s.masterlist_id', $latest->id)
                 ->get(['o.office_name']);
             $latestDistribution = DB::table('dcs_document_distribution')
@@ -9207,7 +9222,7 @@ class RegisterQueryHelper
             $latestDistributionOffices = [];
             if ($latestDistribution) {
                 $latestDistributionOffices = DB::table('dcs_distribution_offices as d')
-                    ->leftJoin((Schema::hasTable('sys_office') ? 'sys_office' : 'office').' as o', 'o.id', '=', 'd.office_id')
+                    ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office').' as o', 'o.id', '=', 'd.office_id')
                     ->where('d.distribution_id', $latestDistribution->id)
                     ->orderBy('d.sort_order')
                     ->orderBy('d.id')
@@ -9389,7 +9404,7 @@ class RegisterQueryHelper
                 $latestDistributionOffices = [];
                 if ($latestDistribution) {
                     $latestDistributionOffices = DB::table('dcs_distribution_offices as d')
-                        ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                        ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                         ->where('d.distribution_id', $latestDistribution->id)
                         ->orderBy('d.sort_order')
                         ->orderBy('d.id')
@@ -9407,7 +9422,7 @@ class RegisterQueryHelper
                 }
 
                 $sourceOffices = DB::table('dcs_masterlist_source_offices as s')
-                    ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
+                    ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
                     ->where('s.masterlist_id', $latest->id)
                     ->get(['o.office_name']);
                 $latestSourceUnit = $sourceOffices->pluck('office_name')->filter()->implode(', ');
@@ -9685,15 +9700,15 @@ class RegisterQueryHelper
             ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
             ->whereIn('ml.request_id', $matches->pluck('id')->all())
             ->where('ml.doc_no', $docNo);
-        if (Schema::hasColumn('dcs_masterlist_registration', 'revision_status')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'revision_status')) {
             $takenQuery->whereIn('ml.revision_status', ['latest', 'obsolete', 'superseded']);
         }
-        if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+        if (self::hasColumnCached('dcs_document_requests', 'is_draft')) {
             $takenQuery->where(function ($q) {
                 $q->where('dr.is_draft', false)->orWhereNull('dr.is_draft');
             });
         }
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             $takenQuery->whereNull('dr.deleted_at');
         }
 
@@ -9804,7 +9819,7 @@ class RegisterQueryHelper
         $drf = DB::table('dcs_document_request_form')->where('request_id', $id)->first();
         $drfOffices = $drf
             ? DB::table('dcs_drf_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.document_request_form_id', $drf->id)
                 ->get(['d.office_id', 'o.office_name'])
             : collect();
@@ -9812,7 +9827,7 @@ class RegisterQueryHelper
         $dcn = DB::table('dcs_document_change_notice')->where('request_id', $id)->first();
         $dcnOffices = $dcn
             ? DB::table('dcs_dcn_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.dcn_id', $dcn->id)
                 ->get(['d.office_id', 'o.office_name'])
             : collect();
@@ -9841,18 +9856,18 @@ class RegisterQueryHelper
 
         $retrieval = DB::table('dcs_document_retrieval')->where('request_id', $id)->orderByDesc('id')->first();
         $retrievalOfficeColumns = ['r.office_id', 'r.copies', 'o.office_name'];
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_status')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_status')) {
             $retrievalOfficeColumns[] = 'r.retrieval_status';
         }
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_date')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_date')) {
             $retrievalOfficeColumns[] = 'r.retrieval_date';
         }
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_time')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_time')) {
             $retrievalOfficeColumns[] = 'r.retrieval_time';
         }
         $retrievalOffices = $retrieval
             ? DB::table('dcs_retrieval_offices as r')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
                 ->where('r.retrieval_id', $retrieval->id)
                 ->get($retrievalOfficeColumns)
             : collect();
@@ -9875,16 +9890,16 @@ class RegisterQueryHelper
 
         $distribution = DB::table('dcs_document_distribution')->where('request_id', $id)->first();
         $distributionOfficeColumns = ['d.office_id', 'd.copies', 'o.office_name'];
-        if (Schema::hasColumn('dcs_distribution_offices', 'distribution_date')) {
+        if (self::hasColumnCached('dcs_distribution_offices', 'distribution_date')) {
             $distributionOfficeColumns[] = 'd.distribution_date';
         }
-        if (Schema::hasColumn('dcs_distribution_offices', 'office_received_at')) {
+        if (self::hasColumnCached('dcs_distribution_offices', 'office_received_at')) {
             $distributionOfficeColumns[] = 'd.office_received_at';
             $distributionOfficeColumns[] = 'd.office_received_by';
         }
         $distributionOffices = $distribution
             ? DB::table('dcs_distribution_offices as d')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'd.office_id')
                 ->where('d.distribution_id', $distribution->id)
                 ->orderBy('d.sort_order')
                 ->orderBy('d.id')
@@ -9966,7 +9981,7 @@ class RegisterQueryHelper
         $sourceOffices = collect();
         if ($ml) {
             $sourceOffices = DB::table('dcs_masterlist_source_offices as s')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 's.office_id')
                 ->where('s.masterlist_id', $ml->id)
                 ->get(['s.office_id', 'o.office_name']);
         }
@@ -9975,16 +9990,16 @@ class RegisterQueryHelper
             's.*',
             'pc.course_name',
         ];
-        if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_code')) {
             $syllabiSelect[] = 'pc.course_code';
         }
-        if (Schema::hasColumn('dcs_program_courses', 'year_level')) {
+        if (self::hasColumnCached('dcs_program_courses', 'year_level')) {
             $syllabiSelect[] = 'pc.year_level';
         }
-        if (Schema::hasColumn('dcs_program_courses', 'course_type')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_type')) {
             $syllabiSelect[] = 'pc.course_type';
         }
-        $hasCourseSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $hasCourseSchoolYear = self::hasColumnCached('dcs_program_courses', 'school_year_id');
         if ($hasCourseSchoolYear) {
             $syllabiSelect[] = 'pc.school_year_id as course_school_year_id';
         }
@@ -10233,7 +10248,7 @@ class RegisterQueryHelper
             'ml.effectivity_date',
             'ml.scanned_masterlist',
         ];
-        if (Schema::hasColumn('dcs_masterlist_registration', 'stack_group')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'stack_group')) {
             $select[] = 'ml.stack_group';
         }
         $rows = $query
@@ -10257,7 +10272,7 @@ class RegisterQueryHelper
             return mb_strtolower(trim((string) ($row->doc_title ?? ''))) === $anchorTitle;
         })->values();
 
-        if (Schema::hasColumn('dcs_document_change_notice', 'brief_purpose')) {
+        if (self::hasColumnCached('dcs_document_change_notice', 'brief_purpose')) {
             $purposeIds = $rows->filter(fn ($row) => (int) $row->revise_no > 0)->pluck('request_id')->all();
             if ($purposeIds !== []) {
                 $purposeByRequest = DB::table('dcs_document_change_notice')
@@ -10304,10 +10319,10 @@ class RegisterQueryHelper
         ?int $beforeReviseNo,
         ?int $excludeRequestId
     ): array {
-        if ($docNo === '' || $docTypeId < 1 || !Schema::hasTable('dcs_retrieval_offices')) {
+        if ($docNo === '' || $docTypeId < 1 || !self::hasTableCached('dcs_retrieval_offices')) {
             return [];
         }
-        if (!Schema::hasColumn('dcs_retrieval_offices', 'retrieval_status')) {
+        if (!self::hasColumnCached('dcs_retrieval_offices', 'retrieval_status')) {
             return [];
         }
 
@@ -10322,10 +10337,10 @@ class RegisterQueryHelper
             $mlQuery->whereNull('dr.sub_type_id');
         }
 
-        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+        if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
             $mlQuery->whereNull('dr.deleted_at');
         }
-        if (Schema::hasColumn('dcs_masterlist_registration', 'revision_status')) {
+        if (self::hasColumnCached('dcs_masterlist_registration', 'revision_status')) {
             $mlQuery->whereIn('ml.revision_status', ['latest', 'obsolete', 'superseded']);
         }
         if ($beforeReviseNo !== null) {
@@ -10341,16 +10356,16 @@ class RegisterQueryHelper
         }
 
         $priorCols = ['r.office_id', 'o.office_name', 'r.copies'];
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_date')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_date')) {
             $priorCols[] = 'r.retrieval_date';
         }
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_time')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_time')) {
             $priorCols[] = 'r.retrieval_time';
         }
 
         $rows = DB::table('dcs_retrieval_offices as r')
             ->join('dcs_document_retrieval as ret', 'ret.id', '=', 'r.retrieval_id')
-            ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
+            ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'r.office_id')
             ->whereIn('ret.request_id', $priorRequestIds)
             ->whereRaw('LOWER(r.retrieval_status) = ?', ['retrieved'])
             ->whereNotNull('r.office_id')
@@ -10384,7 +10399,7 @@ class RegisterQueryHelper
      */
     private static function hydrateDistributionReceiptNames(Collection $distributionOffices): Collection
     {
-        if ($distributionOffices->isEmpty() || ! Schema::hasColumn('dcs_distribution_offices', 'office_received_by')) {
+        if ($distributionOffices->isEmpty() || ! self::hasColumnCached('dcs_distribution_offices', 'office_received_by')) {
             return $distributionOffices;
         }
 
@@ -10398,7 +10413,7 @@ class RegisterQueryHelper
 
         $names = [];
         if ($receiverIds !== []) {
-            $accDetailsTbl = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
             $names = DB::table($accDetailsTbl)
                 ->whereIn('account_id', $receiverIds)
                 ->get(['account_id', 'first_name', 'last_name'])
@@ -10501,7 +10516,7 @@ class RegisterQueryHelper
         $relatedByMl = collect();
         if ($mlIds && ($want('sourceOffices') || $only === null)) {
             $sourceByMl = DB::table('dcs_masterlist_source_offices as so')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'so.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'so.office_id')
                 ->whereIn('so.masterlist_id', $mlIds)
                 ->get(['so.masterlist_id', 'so.office_id', 'o.office_name', 'o.office_code'])
                 ->groupBy('masterlist_id')
@@ -10547,12 +10562,12 @@ class RegisterQueryHelper
             : collect();
         $distIds = $dists->pluck('id')->all();
         $distOfficeSelect = ['dof.distribution_id', 'dof.office_id', 'dof.copies', 'o.office_name'];
-        if (Schema::hasColumn('dcs_distribution_offices', 'office_received_at')) {
+        if (self::hasColumnCached('dcs_distribution_offices', 'office_received_at')) {
             $distOfficeSelect[] = 'dof.office_received_at';
         }
         $distOffices = $distIds
             ? DB::table('dcs_distribution_offices as dof')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'dof.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'dof.office_id')
                 ->whereIn('dof.distribution_id', $distIds)
                 ->orderBy('dof.sort_order')
                 ->orderBy('dof.id')
@@ -10570,12 +10585,12 @@ class RegisterQueryHelper
             : collect();
         $retIds = $rets->pluck('id')->all();
         $retOfficeSelect = ['rof.retrieval_id', 'rof.office_id', 'rof.copies', 'o.office_name'];
-        if (Schema::hasColumn('dcs_retrieval_offices', 'retrieval_status')) {
+        if (self::hasColumnCached('dcs_retrieval_offices', 'retrieval_status')) {
             $retOfficeSelect[] = 'rof.retrieval_status';
         }
         $retOffices = $retIds
             ? DB::table('dcs_retrieval_offices as rof')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'rof.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'rof.office_id')
                 ->whereIn('rof.retrieval_id', $retIds)
                 ->get($retOfficeSelect)
                 ->groupBy('retrieval_id')
@@ -10594,10 +10609,10 @@ class RegisterQueryHelper
             : collect();
 
         $historySyllabiSelect = ['s.*', 'c.course_name', 'p.program_name', 'p.program_code'];
-        if (($want('syllabi') || $only === null) && Schema::hasColumn('dcs_program_courses', 'course_code')) {
+        if (($want('syllabi') || $only === null) && self::hasColumnCached('dcs_program_courses', 'course_code')) {
             $historySyllabiSelect[] = 'c.course_code';
         }
-        if (($want('syllabi') || $only === null) && Schema::hasColumn('dcs_program_courses', 'course_type')) {
+        if (($want('syllabi') || $only === null) && self::hasColumnCached('dcs_program_courses', 'course_type')) {
             $historySyllabiSelect[] = 'c.course_type';
         }
 
@@ -10687,7 +10702,7 @@ class RegisterQueryHelper
         $loadSources = $only === null || in_array('sourceOffices', $only, true);
         $sourceByMl = ($loadSources && $mlIds !== [])
             ? DB::table('dcs_masterlist_source_offices as so')
-                ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'so.office_id')
+                ->leftJoin((self::hasTableCached('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'so.office_id')
                 ->whereIn('so.masterlist_id', $mlIds)
                 ->get(['so.masterlist_id', 'so.office_id', 'o.office_name', 'o.office_code'])
                 ->groupBy('masterlist_id')
@@ -10726,7 +10741,7 @@ class RegisterQueryHelper
         $docTypesQ = DB::table('dcs_doc_types')->orderBy('id');
         SettingsRecycleHelper::applyNotDeleted($docTypesQ, 'dcs_doc_types');
         $docTypeCols = ['id', 'parent_id', 'doc_type_name'];
-        if (\Illuminate\Support\Facades\Schema::hasColumn('dcs_doc_types', 'allows_revision')) {
+        if (self::hasColumnCached('dcs_doc_types', 'allows_revision')) {
             $docTypeCols[] = 'allows_revision';
         }
         $docTypes = $docTypesQ
@@ -10770,16 +10785,16 @@ class RegisterQueryHelper
         }
 
         $courseColumns = ['id', 'program_id', 'semester_id', 'course_name'];
-        if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_code')) {
             $courseColumns[] = 'course_code';
         }
-        if (Schema::hasColumn('dcs_program_courses', 'year_level')) {
+        if (self::hasColumnCached('dcs_program_courses', 'year_level')) {
             $courseColumns[] = 'year_level';
         }
-        if (Schema::hasColumn('dcs_program_courses', 'course_type')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_type')) {
             $courseColumns[] = 'course_type';
         }
-        $hasCourseSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $hasCourseSchoolYear = self::hasColumnCached('dcs_program_courses', 'school_year_id');
         if ($hasCourseSchoolYear) {
             $courseColumns[] = 'school_year_id';
         }
@@ -10792,7 +10807,7 @@ class RegisterQueryHelper
             $coursesQ->whereNotNull('school_year_id')
                 ->where('school_year_id', '>', 0);
         }
-        if (Schema::hasColumn('dcs_program_courses', 'year_level')) {
+        if (self::hasColumnCached('dcs_program_courses', 'year_level')) {
             $coursesQ->orderByRaw("CASE year_level
                 WHEN '1st Year' THEN 1
                 WHEN '2nd Year' THEN 2
@@ -10801,7 +10816,7 @@ class RegisterQueryHelper
                 WHEN '5th Year' THEN 5
                 ELSE 99 END");
         }
-        if (Schema::hasColumn('dcs_program_courses', 'course_type')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_type')) {
             $coursesQ->orderByRaw("CASE course_type
                 WHEN 'GE Courses' THEN 1
                 WHEN 'PE Courses' THEN 2
@@ -10809,7 +10824,7 @@ class RegisterQueryHelper
                 WHEN 'Major' THEN 4
                 ELSE 99 END");
         }
-        if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
+        if (self::hasColumnCached('dcs_program_courses', 'course_code')) {
             $coursesQ->orderBy('course_code');
         }
         $coursesQ->orderBy('course_name')->orderBy('id');
@@ -10831,7 +10846,7 @@ class RegisterQueryHelper
 
         return $cache = [
             'offices' => self::applySelectableOfficesFilter(
-                DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office')
+                DB::table(self::hasTableCached('sys_office') ? 'sys_office' : 'office')
                     ->where('is_active', true)
             )
                 ->orderBy('office_name')
@@ -10844,7 +10859,7 @@ class RegisterQueryHelper
                 ])
                 ->values()
                 ->all(),
-            'clusters' => DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_cluster') ? 'sys_cluster' : 'cluster')
+            'clusters' => DB::table(self::hasTableCached('sys_cluster') ? 'sys_cluster' : 'cluster')
                 ->where('is_active', true)
                 ->orderBy('cluster_name')
                 ->get(['id', 'cluster_name', 'cluster_code'])
@@ -10875,7 +10890,7 @@ class RegisterQueryHelper
                 ])
                 ->values()
                 ->all(),
-            'originators' => Schema::hasTable('dcs_originators')
+            'originators' => self::hasTableCached('dcs_originators')
                 ? tap(DB::table('dcs_originators')->orderBy('originator_name'), fn ($q) => SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators'))
                     ->get(['id', 'originator_name'])
                     ->map(fn ($o) => [
@@ -10890,7 +10905,7 @@ class RegisterQueryHelper
                 ->get(array_values(array_filter([
                     'id',
                     'college_name',
-                    Schema::hasColumn('dcs_colleges', 'college_code') ? 'college_code' : null,
+                    self::hasColumnCached('dcs_colleges', 'college_code') ? 'college_code' : null,
                 ])))
                 ->map(fn ($c) => [
                     'college_id' => $c->id,

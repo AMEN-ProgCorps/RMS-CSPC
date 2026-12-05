@@ -657,7 +657,8 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                             }
                         }"
                     >
-                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0;" @click="open = true; loading = true">
+                        @php $rptHoursLocked = \App\Services\DcsWorkingHoursService::isRestrictedNow(); @endphp
+                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0;" @click="{{ $rptHoursLocked ? "window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'))" : 'open = true; loading = true' }}">
                             <i class="fa-solid fa-print"></i>
                             <span>Show print preview</span>
                         </button>

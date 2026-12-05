@@ -2943,9 +2943,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         ->count();
                                 }
                             @endphp
-                            <tr class="db-category-row">
+                            <tr class="db-category-row" x-on:click="toggleCategory('{{ $catSlug }}')" style="cursor:pointer;">
                                 <td colspan="47">
-                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] }" x-on:click="toggleCategory('{{ $catSlug }}')">
+                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] }">
                                         <span class="db-category-chevron" x-text="categories['{{ $catSlug }}'] ? '▼' : '▶'">{{ ! empty($categoryState[$catSlug]) ? '▼' : '▶' }}</span>
                                         {{ strtoupper($catName) }}
                                         <span class="db-category-count">{{ $catTotal }}</span>

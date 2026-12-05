@@ -59,7 +59,9 @@
 
         @if($isLimitedDcs && $canOfficeIntake)
             @php
-                $officeDocGroups = \App\Helpers\OfficeIntakeHelper::officeDocumentGroups(null, false, 'received');
+                $officeDocGroups = $enableTopTabs
+                    ? []
+                    : \App\Helpers\OfficeIntakeHelper::officeDocumentGroups(null, false, 'received');
                 $incomingCount = \App\Helpers\OfficeIntakeHelper::officeIncomingAttentionTotal();
                 $activeDocType = request()->query('type', 'all');
             @endphp

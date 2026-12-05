@@ -452,7 +452,7 @@
                     +     '<div style="min-width:0;flex:1;">'
                     +       '<span style="display:inline-block;font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;background:' + (isDark ? 'rgba(217,119,6,0.2)' : '#fef3c7') + ';color:' + (isDark ? '#fcd34d' : '#b45309') + ';margin-bottom:8px;">Working Hours Policy</span>'
                     +       '<h3 style="margin:0 0 6px;font-size:1.08rem;font-weight:800;line-height:1.3;color:' + titleColor + ';letter-spacing:-0.015em;">Outside DCS Working Hours</h3>'
-                    +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">DCS processing actions (registration, stamping, document review, random check, distribution, report generation, and exports) are only available during active DCS working hours.</p>'
+                    +       '<p style="margin:0;font-size:0.84rem;line-height:1.55;color:' + bodyColor + ';">DCS processing actions (registration, stamping, document review, random check, distribution, settings, report generation, and exports) are only available during active DCS working hours.</p>'
                     +     '</div>'
                     +   '</div>'
                     +   '<div style="background:' + boxBg + ';border:1px solid ' + boxBorder + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:9px;font-size:0.81rem;">'
@@ -501,12 +501,28 @@
                 setTimeout(clearRedundantWhToasts, 160);
                 setTimeout(clearRedundantWhToasts, 350);
             }
+            var settingsWhActionRe = /\b(openDocType|openSubType|openOriginator|openFaculty|openCollege|openCollegeModal|openProgram|openProgramForCollege|openSemester|openSchoolYear|activateSchoolYear|openProgramCourse|openProgramCoursesBulk|openSelectedCoursesBulk|openCopyCoursesSchoolYear|openImportOriginators|openImportFaculties|openSelectedFacultiesBulk|openYearLevel|confirmDelete|confirmDeleteYearLevel|confirmDestroySelectedFaculties|confirmDestroySelectedProgramCourses|beginNewSignatoryAssignment|editSignatoryTemplate|confirmReplaceSignatoryAssignment|saveSignatoryTemplate|runCsvImport|destroy|save)\b/;
             document.addEventListener('click', function (e) {
-                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen') : null;
-                if (!a) return;
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                showExportBlockedModal();
+                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen, [data-ofi-proceed], [data-ofi-receive-proceed], [data-ofi-notify-btn], [data-ofi-unlock-btn], [data-ofi-received], .ofi-non-origin-btn') : null;
+                if (a) {
+                    if (a.disabled) return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    showExportBlockedModal();
+                    return;
+                }
+                if (window.location.pathname.indexOf('/dcs/settings') === 0) {
+                    var btn = e.target && e.target.closest ? e.target.closest('button, a, [role="button"]') : null;
+                    if (btn && !btn.closest('#dcsWhExportBlockedModal')) {
+                        var expr = (btn.getAttribute('wire:click') || '') + ' ' + (btn.getAttribute('x-on:click') || '') + ' ' + (btn.getAttribute('@click') || '');
+                        if (expr.trim() !== '' && settingsWhActionRe.test(expr)) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            showExportBlockedModal();
+                            return;
+                        }
+                    }
+                }
             }, true);
 
             window.addEventListener('dcs-working-hours-blocked', function () {
@@ -536,12 +552,16 @@
     @endif
     <x-rms-error />
     <x-dcs.toast />
-    <x-dcs.floating-calendar />
+    @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser())
+        <x-dcs.floating-calendar />
+    @endif
     <x-messify.floating-widget />
     <x-dts.scanner-widget />
     <livewire:components.scanner-modal />
     @auth
-        <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
+        @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser() || request()->routeIs('dcs', 'dcs.dashboard'))
+            <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
+        @endif
         @if(\App\Helpers\RegisterQueryHelper::canAccessOfficeIntake())
             @include('pages.dcs.office.partials.print-unlock-list')
         @endif
@@ -549,6 +569,32 @@
     @stack('scripts')
     @livewireScripts
     <script>
+        (function () {
+            if (window.__dcsNavPrefetchBound) return;
+            window.__dcsNavPrefetchBound = true;
+            var prefetched = {};
+            function prefetchUrl(url) {
+                if (!url || prefetched[url]) return;
+                if (url === window.location.pathname + window.location.search) return;
+                if (/\/(print|export|download|logout|delete)\b/i.test(url)) return;
+                prefetched[url] = true;
+                var link = document.createElement('link');
+                link.rel = 'prefetch';
+                link.as = 'document';
+                link.href = url;
+                document.head.appendChild(link);
+            }
+            function onIntent(e) {
+                var a = e.target && e.target.closest ? e.target.closest('.side-nav a[href], .dcs-top-tabs-host a[href], .ofi-header-actions a[href], .ofi-nav-card[href]') : null;
+                if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+                if (a.classList.contains('ofi-btn-frozen')) return;
+                var href = a.getAttribute('href') || '';
+                if (!href || href.charAt(0) !== '/' || href.indexOf('/dcs') !== 0) return;
+                prefetchUrl(href);
+            }
+            document.addEventListener('pointerenter', onIntent, true);
+            document.addEventListener('focusin', onIntent, true);
+        })();
         window.addEventListener('unhandledrejection', function (e) {
             var r = e && e.reason;
             if (r && typeof r === 'object' && r.status === null && r.body === null && r.json === null && r.errors === null) {

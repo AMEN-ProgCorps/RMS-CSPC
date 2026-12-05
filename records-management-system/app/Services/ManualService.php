@@ -76,6 +76,15 @@ class ManualService
             return self::$fileIndexCache;
         }
 
+        try {
+            return self::$fileIndexCache = Cache::remember('rms_manual_file_index_v1', 600, fn () => self::buildFileIndex());
+        } catch (\Throwable) {
+            return self::$fileIndexCache = self::buildFileIndex();
+        }
+    }
+
+    protected static function buildFileIndex(): array
+    {
         $roots = [
             resource_path('manuals'),
             storage_path('app/manuals'),

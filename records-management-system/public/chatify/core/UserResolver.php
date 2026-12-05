@@ -114,8 +114,9 @@ class UserResolver
             }
         } else {
             $str = trim((string) $lastTime);
+            // account_details.last_online_time is stored in Asia/Manila (+08:00)
             if (!str_ends_with($str, 'Z') && !preg_match('/[+\-]\d{2}:\d{2}$/', $str)) {
-                $str .= ' UTC';
+                $str .= ' +08:00';
             }
             $ts = strtotime($str);
         }

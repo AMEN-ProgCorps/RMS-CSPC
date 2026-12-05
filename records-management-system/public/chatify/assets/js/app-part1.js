@@ -1770,6 +1770,7 @@
 
       ws.onclose = function(event) {
         console.warn('WebSocket connection lost.', event ? event.code : '');
+        hasReceivedPresenceSnapshot = false;
         if (document.hidden) window._wsDroppedWhileHidden = true;
         showTypingIndicator('', false);
         ws = null;
@@ -2105,6 +2106,18 @@
         });
       });
 
+      if (activeDMUserObj && activeDMUserObj.account_id) {
+        const activeId = Number(activeDMUserObj.account_id);
+        const activeIsOnline = onlineAccountsSet.has(activeId);
+        activeDMUserObj.status = activeIsOnline ? 'online' : 'offline';
+        activeDMUserObj.is_currently_online = activeIsOnline;
+        activeDMUserObj.db_is_currently_online = activeIsOnline;
+        if (!activeIsOnline) {
+          const bestTs = getBestLastOnlineTime(activeId, activeDMUserObj);
+          if (bestTs) activeDMUserObj.last_online_time = bestTs;
+        }
+      }
+
       if (activeDM && activeDMAccountId) {
         updateHeaderActiveStatus();
       }
@@ -2324,8 +2337,12 @@
         if (!user.is_office_gc && !user.is_custom_gc && user.account_id !== undefined && user.account_id !== null) {
           const uid = Number(user.account_id);
           if (!Number.isNaN(uid) && uid > 0) {
-            if (!hasReceivedPresenceSnapshot && user.db_is_currently_online) {
-              onlineAccountsSet.add(uid);
+            if (!hasReceivedPresenceSnapshot) {
+              if (user.db_is_currently_online) {
+                onlineAccountsSet.add(uid);
+              } else {
+                onlineAccountsSet.delete(uid);
+              }
             }
             if (typeof verifiedAccountIds !== 'undefined' && verifiedAccountIds) {
               if (user.is_messify_verified) {

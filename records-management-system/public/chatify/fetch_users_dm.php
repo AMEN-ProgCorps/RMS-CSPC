@@ -142,7 +142,7 @@ if ($searchQuery !== '') {
             'office_id'           => $user['office_id'],
             'office_name'         => $user['office_name'],
             'office_code'         => $user['office_code'],
-            'is_currently_online' => UserResolver::parsePgBool($user['is_currently_online'] ?? false),
+            'is_currently_online' => UserResolver::resolveOnlineStatus($user),
             'last_online_time'    => $user['last_online_time'] ?? null,
             'lastMessage'         => $lastMessageText,
             'lastTimestamp'       => $lastTimestamp,

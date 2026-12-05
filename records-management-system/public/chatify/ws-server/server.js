@@ -190,7 +190,9 @@ function internalPostPhp(endpointPath, bodyObj, accountId, callback) {
 }
 
 const AUTH_TIMEOUT_MS = 10000;
-const HEARTBEAT_INTERVAL_MS = 30000;
+const HEARTBEAT_INTERVAL_MS = 15000;
+const RMS_ONLINE_TTL_MS = 120000;
+const OFFLINE_GRACE_MS = 1500;
 const METRICS_INTERVAL_MS = 60000;
 // Small JSON control/chat messages don't benefit from permessage-deflate —
 // the CPU cost of compressing every frame is worse than the bytes saved,
@@ -392,11 +394,31 @@ function timingSafeEqual(a, b) {
   }
 }
 
-// Track accounts marked online via RMS login/heartbeat pushes so presence_snapshot
-// includes users who are active in Main RMS even before opening a WS connection,
-// and track token revocation cutoffs so pre-logout tokens can't reconnect after logout.
-const rmsOnlineAccounts = new Set();
+// Track accounts marked online via RMS login/heartbeat pushes with a sliding TTL
+// so presence_snapshot includes users actively using Main RMS even before opening
+// a WS connection, without ever leaving closed/idle RMS tabs stuck "online" forever.
+const rmsOnlineAccounts = new Map(); // accountId -> expiresAtMs
+const pendingOfflineTimers = new Map(); // accountId -> Timeout
 const accountRevokedUntilExpires = new Map();
+
+function getValidRmsOnlineAccountIds() {
+  const now = Date.now();
+  const valid = [];
+  for (const [id, expiresAt] of rmsOnlineAccounts.entries()) {
+    if (expiresAt > now) {
+      valid.push(id);
+    }
+  }
+  return valid;
+}
+
+function clearPendingOfflineTimer(accountId) {
+  const timer = pendingOfflineTimers.get(accountId);
+  if (timer) {
+    clearTimeout(timer);
+    pendingOfflineTimers.delete(accountId);
+  }
+}
 
 // Verify HMAC token issued by PHP
 function verifyToken(accountId, expires, token) {
@@ -575,10 +597,11 @@ function handleInternalPush(req, res) {
       if (pAccId > 0) {
         if (eventData.status === 'offline') {
           const ts = Number(eventData.timestamp) || Math.floor(Date.now() / 1000);
+          clearPendingOfflineTimer(pAccId);
           rmsOnlineAccounts.delete(pAccId);
           recordLastSeen(pAccId, ts);
         } else if (eventData.status === 'online') {
-          rmsOnlineAccounts.add(pAccId);
+          rmsOnlineAccounts.set(pAccId, Date.now() + RMS_ONLINE_TTL_MS);
           accountRevokedUntilExpires.delete(pAccId);
           lastSeenTimestamps.delete(pAccId);
         }
@@ -602,6 +625,7 @@ function handleInternalPush(req, res) {
         if (!id || seen.has(id)) continue;
         seen.add(id);
 
+        clearPendingOfflineTimer(id);
         rmsOnlineAccounts.delete(id);
         accountRevokedUntilExpires.set(id, offlineTimestamp + 905);
         recordLastSeen(id, offlineTimestamp);
@@ -757,6 +781,7 @@ wss.on('connection', (ws) => {
           authenticated: true,
           expires: parseInt(expires, 10) // re-checked continuously, see sweep below
         });
+        clearPendingOfflineTimer(accountId);
         const wasAlreadyOnline = accountSockets.has(accountId) && accountSockets.get(accountId).size > 0;
         indexSocket(ws, accountId);
         if (data.comm_settings && typeof data.comm_settings === 'object') {
@@ -776,7 +801,7 @@ wss.on('connection', (ws) => {
         // without needing a separate database fetch.
         const combinedOnline = Array.from(new Set([
           ...accountSockets.keys(),
-          ...rmsOnlineAccounts
+          ...getValidRmsOnlineAccountIds()
         ]));
         safeSend(ws, JSON.stringify({
           type: 'presence_snapshot',
@@ -1256,37 +1281,37 @@ wss.on('connection', (ws) => {
       unindexSocket(ws, state.accountId);
       clearRateState(state.accountId);
 
-      // If user now has 0 remaining connected sockets, broadcast offline presence to all
+      // If user now has 0 remaining connected sockets, schedule a short grace
+      // delay (1.5s) before broadcasting offline and calling mark_offline.php.
+      // A page refresh reconnects within ~200-500ms and cancels this timer,
+      // preventing false offline flickers and DB race conditions, while a real
+      // tab close still reflects offline in near-real-time.
       if (!accountSockets.has(state.accountId)) {
-        const offlineTimestamp = Math.floor(Date.now() / 1000);
-        rmsOnlineAccounts.delete(state.accountId);
-
-        // Record this in memory so any client that connects/refreshes AFTER
-        // this moment still gets an accurate "Active X ago" via the next
-        // presence_snapshot's last_seen map — no DB read required for the
-        // active-status indicator anymore.
-        recordLastSeen(state.accountId, offlineTimestamp);
-
-        broadcastToAll(JSON.stringify({
-          type: 'presence',
-          account_id: state.accountId,
-          status: 'offline',
-          timestamp: offlineTimestamp
-        }));
-
-        // Also persist this to the DB — NOT for the chat frontend's active-
-        // status indicator anymore (that's fully WS-driven now via
-        // lastSeenTimestamps/presence_snapshot above), but is_currently_online
-        // is a shared column: the wider RMS/Laravel side reads it too (see
-        // check_session.php's comment on the Laravel "mark stale users
-        // offline" middleware). Keeping it accurate here is still worthwhile
-        // for that system, it's just no longer something our own frontend
-        // depends on.
-        internalFetchPhp('/mark_offline.php', {}, state.accountId, (err) => {
-          if (err) {
-            logError(`mark_offline.php push failed for account ${state.accountId}:`, err.message);
+        const disconnectedAccountId = state.accountId;
+        clearPendingOfflineTimer(disconnectedAccountId);
+        const offlineTimer = setTimeout(() => {
+          pendingOfflineTimers.delete(disconnectedAccountId);
+          if (accountSockets.has(disconnectedAccountId)) {
+            return; // User reconnected during grace window
           }
-        });
+          const offlineTimestamp = Math.floor(Date.now() / 1000);
+          rmsOnlineAccounts.delete(disconnectedAccountId);
+          recordLastSeen(disconnectedAccountId, offlineTimestamp);
+
+          broadcastToAll(JSON.stringify({
+            type: 'presence',
+            account_id: disconnectedAccountId,
+            status: 'offline',
+            timestamp: offlineTimestamp
+          }));
+
+          internalFetchPhp('/mark_offline.php', {}, disconnectedAccountId, (err) => {
+            if (err) {
+              logError(`mark_offline.php push failed for account ${disconnectedAccountId}:`, err.message);
+            }
+          });
+        }, OFFLINE_GRACE_MS);
+        pendingOfflineTimers.set(disconnectedAccountId, offlineTimer);
       }
 
       // Clean up active typing previews sent by this disconnected user
@@ -1335,6 +1360,30 @@ const heartbeatTimer = setInterval(() => {
       clientWs.ping();
     } catch (e) {
       // Socket already gone — 'close' will handle cleanup
+    }
+  }
+
+  // Sweep expired RMS-only presence entries so users who closed Main RMS
+  // without logging out (and had no Chatify WS open) are promptly marked offline.
+  const nowMs = Date.now();
+  for (const [accId, expiresAt] of rmsOnlineAccounts.entries()) {
+    if (expiresAt <= nowMs) {
+      rmsOnlineAccounts.delete(accId);
+      if (!accountSockets.has(accId) && !pendingOfflineTimers.has(accId)) {
+        const offlineTimestamp = Math.floor(nowMs / 1000);
+        recordLastSeen(accId, offlineTimestamp);
+        broadcastToAll(JSON.stringify({
+          type: 'presence',
+          account_id: accId,
+          status: 'offline',
+          timestamp: offlineTimestamp
+        }));
+        internalFetchPhp('/mark_offline.php', {}, accId, (err) => {
+          if (err) {
+            logError(`mark_offline.php push failed for expired RMS account ${accId}:`, err.message);
+          }
+        });
+      }
     }
   }
 }, HEARTBEAT_INTERVAL_MS);

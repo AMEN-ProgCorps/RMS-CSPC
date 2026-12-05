@@ -259,7 +259,15 @@ class UpdateUserOnlineStatus
                         'is_currently_online' => true,
                         'last_online_time' => $now,
                     ]);
-                if ($wasOffline) {
+                $shouldPushOnline = $wasOffline;
+                if (! $shouldPushOnline) {
+                    try {
+                        $shouldPushOnline = \Illuminate\Support\Facades\Cache::add('rms_presence_push_' . $user->id, true, 60);
+                    } catch (\Throwable) {
+                        $shouldPushOnline = false;
+                    }
+                }
+                if ($shouldPushOnline) {
                     try {
                         $wsPushFile = is_file(public_path('chatify/core/WsPush.php'))
                         ? public_path('chatify/core/WsPush.php')
@@ -287,10 +295,34 @@ class UpdateUserOnlineStatus
         }
         if ($shouldCleanup) {
             try {
-                DB::table($accDetailsTbl)
+                $staleIds = DB::table($accDetailsTbl)
                     ->where('is_currently_online', true)
                     ->where('last_online_time', '<', now()->subMinutes($logoutMinutes))
-                    ->update(['is_currently_online' => false]);
+                    ->pluck('account_id')
+                    ->all();
+
+                if (! empty($staleIds)) {
+                    DB::table($accDetailsTbl)
+                        ->whereIn('account_id', $staleIds)
+                        ->update(['is_currently_online' => false]);
+
+                    $wsPushFile = is_file(public_path('chatify/core/WsPush.php'))
+                        ? public_path('chatify/core/WsPush.php')
+                        : public_path('messify/core/WsPush.php');
+                    if (is_file($wsPushFile)) {
+                        require_once $wsPushFile;
+                        if (class_exists('WsPush')) {
+                            $nowTs = time();
+                            foreach ($staleIds as $staleId) {
+                                \WsPush::broadcast('presence', [
+                                    'account_id' => (int) $staleId,
+                                    'status'     => 'offline',
+                                    'timestamp'  => $nowTs,
+                                ]);
+                            }
+                        }
+                    }
+                }
             } catch (\Throwable) {}
         }
 

@@ -1960,6 +1960,12 @@
     // For image messages, returns 'image:filename' so the rendered reply-quote
     // in chat can show a thumbnail overlay, while the reply banner stays plain text.
     function getReplySnippet(container) {
+      const dtsCard = container.querySelector('.dts-tx-card');
+      if (dtsCard) {
+        const numEl = dtsCard.querySelector('.dts-tx-card-number');
+        const txLabel = (numEl && numEl.textContent.trim()) || dtsCard.getAttribute('data-dts-tx-id') || '';
+        return txLabel ? ('Transaction ' + txLabel) : 'Shared Transaction';
+      }
       const contentEl = container.querySelector('.message-bubble .message-content');
       if (contentEl) {
         let text = contentEl.dataset.fullText || '';

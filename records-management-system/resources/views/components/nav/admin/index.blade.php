@@ -339,12 +339,51 @@
 {{-- 7b. Error Tickets --}}
 @if($isSadm || $isDeveloper || $perms?->can_access_activity_logs)
 @php
-    $openAutoTicketsCount = \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets') 
-        ? \Illuminate\Support\Facades\DB::table('sys_error_tickets')
-            ->whereIn('source', ['auto', 'user_auto'])
+    $ticketBadgeCount = 0;
+    $ticketBadgeBg = '#ef4444';
+    $ticketBadgeColor = '#ffffff';
+    $ticketBadgeTitle = '';
+
+    if (\Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets')) {
+        $activeByPriority = \Illuminate\Support\Facades\DB::table('sys_error_tickets')
             ->whereIn('status', ['open', 'in_progress'])
-            ->count()
-        : 0;
+            ->select('priority', \Illuminate\Support\Facades\DB::raw('COUNT(*) as cnt'))
+            ->groupBy('priority')
+            ->pluck('cnt', 'priority');
+
+        $totalUnresolved = (int) $activeByPriority->sum();
+
+        if ($totalUnresolved > 0) {
+            $ticketBadgeCount = $totalUnresolved;
+            if ((int) ($activeByPriority['critical'] ?? 0) > 0) {
+                $ticketBadgeBg = '#ef4444'; // Red
+                $ticketBadgeColor = '#ffffff';
+                $ticketBadgeTitle = "Critical priority active · {$totalUnresolved} unresolved";
+            } elseif ((int) ($activeByPriority['high'] ?? 0) > 0) {
+                $ticketBadgeBg = '#f97316'; // Orange
+                $ticketBadgeColor = '#ffffff';
+                $ticketBadgeTitle = "High priority active · {$totalUnresolved} unresolved";
+            } elseif ((int) ($activeByPriority['medium'] ?? 0) > 0) {
+                $ticketBadgeBg = '#eab308'; // Yellow
+                $ticketBadgeColor = '#422006';
+                $ticketBadgeTitle = "Medium priority active · {$totalUnresolved} unresolved";
+            } else {
+                $ticketBadgeBg = '#eab308'; // Yellow (Low / default)
+                $ticketBadgeColor = '#422006';
+                $ticketBadgeTitle = "Low priority active · {$totalUnresolved} unresolved";
+            }
+        } else {
+            $totalNotice = (int) \Illuminate\Support\Facades\DB::table('sys_error_tickets')
+                ->where('status', 'notice')
+                ->count();
+            if ($totalNotice > 0) {
+                $ticketBadgeCount = $totalNotice;
+                $ticketBadgeBg = '#2563eb'; // Blue
+                $ticketBadgeColor = '#ffffff';
+                $ticketBadgeTitle = "{$totalNotice} notice ticket(s)";
+            }
+        }
+    }
 @endphp
 <div id="admin-tickets-id" class="button-section-container">
     <div class="button-container {{ request()->routeIs('admin.tickets') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.tickets') }}')">
@@ -355,8 +394,8 @@
         </div>
         <div class="button-label" style="display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 10px;">
             <span>Error Tickets</span>
-            @if($openAutoTicketsCount > 0)
-                <span style="background: #ef4444; color: #ffffff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; line-height: 1.4;">{{ $openAutoTicketsCount }}</span>
+            @if($ticketBadgeCount > 0)
+                <span title="{{ $ticketBadgeTitle }}" style="background: {{ $ticketBadgeBg }}; color: {{ $ticketBadgeColor }}; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; line-height: 1.4;">{{ $ticketBadgeCount }}</span>
             @endif
         </div>
     </div>

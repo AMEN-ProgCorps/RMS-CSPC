@@ -1689,81 +1689,103 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Page Manuals')] class ex
                 </div>
 
                 <!-- Assignment Control Strip -->
-                <div class="pmo-control-strip">
-                    <div class="pmo-assign-select">
-                        <span style="font-size: 0.78rem; font-weight: 700; color: #475569; white-space: nowrap;">
-                            Assigned File:
-                        </span>
-                        <select class="pmo-select-input" wire:model="selectedManualFile">
-                            <option value="">-- No File (Unassigned) --</option>
-                            @foreach($allFiles as $file)
-                                <option value="{{ $file['relative_path'] }}">
-                                    [{{ $file['subsystem'] }}] {{ $file['relative_path'] }} ({{ ($file['format'] ?? 'md') === 'pdf' ? round(($file['size'] ?? 0) / 1024, 1) . ' KB PDF' : $file['line_count'] . ' steps' }})
-                                </option>
-                            @endforeach
-                        </select>
-                        <button
-                            type="button"
-                            class="pmo-btn primary"
-                            wire:click="assignSelectedManual"
-                            title="Assign selected file to this target"
-                        >
-                            <i class="fa-solid fa-link"></i> Link
-                        </button>
-                        <button
-                            type="button"
-                            class="pmo-btn"
-                            style="background: #dc2626; color: #ffffff; white-space: nowrap;"
-                            wire:click="openUploadPdfModal"
-                            title="Upload a PDF manual for this page"
-                        >
-                            <i class="fa-solid fa-file-pdf"></i> Upload PDF
-                        </button>
-                        @if($activeTarget['has_manual'] && !$isManualLoaded)
-                            @php $assignedIsPdf = str_ends_with(strtolower((string) ($assignedRelativePath ?? '')), '.pdf'); @endphp
-                            <button
-                                type="button"
-                                class="pmo-btn"
-                                style="background: #0284c7; color: #ffffff; white-space: nowrap;"
-                                wire:click="loadTargetManual"
-                                title="Load and preview this assigned manual file"
-                            >
-                                <i class="fa-solid fa-file-arrow-down"></i> {{ $assignedIsPdf ? 'Load PDF' : 'Load MD File' }}
-                            </button>
-                        @endif
-                    </div>
+                <div class="pmo-control-strip" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                    @if($activeTarget['has_manual'])
+                        @php $assignedIsPdf = str_ends_with(strtolower((string) ($assignedRelativePath ?? '')), '.pdf'); @endphp
+                        <!-- Assigned State: show current file + preview/reset/unassign -->
+                        <div class="pmo-assign-select" style="display: flex; align-items: center; gap: 8px; flex: 1 1 300px; min-width: 0;">
+                            <span style="font-size: 0.76rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap;">
+                                Linked File
+                            </span>
+                            <div style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.82rem; font-weight: 600; color: #0f172a; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                @if($assignedIsPdf)
+                                    <i class="fa-solid fa-file-pdf" style="color: #dc2626; flex-shrink: 0;"></i>
+                                @else
+                                    <i class="fa-regular fa-file-lines" style="color: #0284c7; flex-shrink: 0;"></i>
+                                @endif
+                                <span style="overflow: hidden; text-overflow: ellipsis;">{{ $assignedRelativePath }}</span>
+                            </div>
+                        </div>
 
-                    <div class="pmo-strip-actions">
-                        @if($activeTarget['has_manual'])
-                            <button
-                                type="button"
-                                class="pmo-btn danger"
-                                wire:click="unassignTarget"
-                                title="Unassign manual from this page"
-                            >
-                                <i class="fa-solid fa-link-slash"></i> Unassign
-                            </button>
+                        <div class="pmo-strip-actions" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            @if(!$isManualLoaded)
+                                <button
+                                    type="button"
+                                    class="pmo-btn"
+                                    style="background: #f0f9ff; color: #0369a1; border: 1px solid #bae6fd; white-space: nowrap;"
+                                    wire:click="loadTargetManual"
+                                    title="Load and preview this assigned manual file"
+                                >
+                                    <i class="fa-solid fa-eye"></i> {{ $assignedIsPdf ? 'Load PDF' : 'Load MD' }}
+                                </button>
+                            @endif
                             @if($activeTarget['is_custom_mapped'])
                                 <button
                                     type="button"
                                     class="pmo-btn secondary"
                                     wire:click="resetToDefaultTarget"
                                     title="Reset to convention auto-discovery"
+                                    style="white-space: nowrap;"
                                 >
                                     <i class="fa-solid fa-rotate-left"></i> Reset
                                 </button>
                             @endif
-                        @else
+                            <button
+                                type="button"
+                                class="pmo-btn danger"
+                                wire:click="unassignTarget"
+                                title="Unassign current file so you can link or upload a different one"
+                                style="white-space: nowrap;"
+                            >
+                                <i class="fa-solid fa-link-slash"></i> Unassign
+                            </button>
+                        </div>
+                    @else
+                        <!-- Unassigned State: show Link selector, Upload PDF, and Generate MD -->
+                        <div class="pmo-assign-select" style="display: flex; align-items: center; gap: 8px; flex: 1 1 360px; min-width: 0;">
+                            <span style="font-size: 0.76rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap;">
+                                Assign File
+                            </span>
+                            <select class="pmo-select-input" wire:model="selectedManualFile" style="flex: 1; min-width: 200px;">
+                                <option value="">-- Choose an existing MD or PDF file --</option>
+                                @foreach($allFiles as $file)
+                                    <option value="{{ $file['relative_path'] }}">
+                                        [{{ $file['subsystem'] }}] {{ $file['relative_path'] }} ({{ ($file['format'] ?? 'md') === 'pdf' ? round(($file['size'] ?? 0) / 1024, 1) . ' KB PDF' : $file['line_count'] . ' steps' }})
+                                    </option>
+                                @endforeach
+                            </select>
                             <button
                                 type="button"
                                 class="pmo-btn primary"
-                                wire:click="generateManualFromTemplate"
-                                title="Generate standard template boilerplate"
+                                wire:click="assignSelectedManual"
+                                title="Link selected file to this target"
+                                style="white-space: nowrap;"
                             >
-                                <i class="fa-solid fa-wand-magic-sparkles"></i> Generate Template
+                                <i class="fa-solid fa-link"></i> Link
                             </button>
-                        @endif
-                    </div>
+                        </div>
+
+                        <div class="pmo-strip-actions" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <button
+                                type="button"
+                                class="pmo-btn"
+                                style="background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; white-space: nowrap;"
+                                wire:click="openUploadPdfModal"
+                                title="Upload a PDF manual for this page"
+                            >
+                                <i class="fa-solid fa-file-pdf"></i> Upload PDF
+                            </button>
+                            <button
+                                type="button"
+                                class="pmo-btn secondary"
+                                wire:click="generateManualFromTemplate"
+                                title="Generate standard Markdown template boilerplate"
+                                style="white-space: nowrap;"
+                            >
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Generate MD
+                            </button>
+                        </div>
+                    @endif
                 </div>
 
                 <!-- Body -->

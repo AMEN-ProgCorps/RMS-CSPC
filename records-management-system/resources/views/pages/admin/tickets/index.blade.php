@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 /**
  * Admin Console - Error Tracking & Tickets
  * Miller Columns & Inspector Layout (Matching /admin/rdp/brackets)
@@ -16,7 +16,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     use WithPagination;
 
     public string $search = '';
-    public string $statusFilter = '';
+    public string $statusFilter = 'open';
     public string $priorityFilter = '';
     public string $sourceFilter = '';
 
@@ -36,7 +36,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      */
     public function mount(): void
     {
-        $this->layoutMode = session('admin_tickets_layout_mode', session('admin_management_layout_mode', 'horizontal'));
+        $this->layoutMode = 'horizontal';
         $perms = auth()->user()?->permissions;
         if (! $perms || (! $perms->is_sadm && ! $perms->is_developer && ! $perms->can_access_activity_logs)) {
             $this->redirect(route('portal'));
@@ -223,6 +223,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         }
     }
 
+    public function saveTicketClient(int $id, string $status, string $priority, ?string $assignedTo = '', string $adminNotes = ''): void
+    {
+        $this->selectedId = $id;
+        $this->editStatus = $status;
+        $this->editPriority = $priority;
+        $this->editAssignedTo = (string) ($assignedTo ?? '');
+        $this->editAdminNotes = $adminNotes;
+        $this->saveTicket();
+    }
+
     /**
      * Persists ticket changes to the database.
      * @return void
@@ -273,7 +283,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         }
 
         \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs')->insert([
-            'changes' => "Updated error ticket {$ticket->ticket_number} → {$ticket->status}/{$ticket->priority}",
+            'changes' => "Updated error ticket {$ticket->ticket_number} â†’ {$ticket->status}/{$ticket->priority}",
             'admin_id' => auth()->id(),
             'what_system' => 3,
             'when_changes' => now(),
@@ -325,7 +335,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
 
             $contentId = \DB::table($notifContentTbl)->insertGetId([
                 'system' => $subsystemId,
-                'content' => \Illuminate\Support\Str::limit($message, 255, '…'),
+                'content' => \Illuminate\Support\Str::limit($message, 255, 'â€¦'),
                 'redirect_url' => '/admin/tickets',
                 'created_at' => now(),
             ]);
@@ -468,6 +478,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         ];
 
         $tickets = new \Illuminate\Pagination\LengthAwarePaginator([], 0, 15);
+        $ticketsClientMap = [];
         $selected = null;
         $admins = collect();
 
@@ -485,7 +496,167 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 'source_user_auto' => \DB::table('sys_error_tickets')->where('source', 'user_auto')->count(),
             ];
 
-            $tickets = $this->baseQuery()->orderByDesc('t.last_seen_at')->orderByDesc('t.created_at')->paginate(15);
+            $allMatching = $this->baseQuery()
+                ->orderByDesc('t.last_seen_at')
+                ->orderByDesc('t.created_at')
+                ->limit(500)
+                ->get();
+
+            // Group identical errors (same page path + title) into unified queue cards
+            $groupedMap = [];
+            foreach ($allMatching as $row) {
+                $rowPath = $row->url ? strtolower(rtrim((string) (parse_url($row->url, PHP_URL_PATH) ?: $row->url), '/')) : '';
+                $rowTitle = strtolower(trim((string) ($row->title ?? '')));
+                $gKey = ($rowPath !== '' ? $rowPath : strtolower((string) ($row->subsystem ?? 'system'))) . '|' . $rowTitle;
+                if (! isset($groupedMap[$gKey])) {
+                    $groupedMap[$gKey] = [];
+                }
+                $groupedMap[$gKey][] = $row;
+            }
+
+            $allGroups = [];
+            foreach ($groupedMap as $gKey => $items) {
+                $master = $items[0];
+                $totalHits = 0;
+                $memberIds = [];
+                $timeline = [];
+
+                foreach ($items as $it) {
+                    $memberIds[] = (int) $it->id;
+                    $totalHits += max(1, (int) ($it->occurrence_count ?? 1));
+
+                    $itSeen = $it->last_seen_at ? \Carbon\Carbon::parse($it->last_seen_at) : ($it->created_at ? \Carbon\Carbon::parse($it->created_at) : null);
+                    $itCreated = $it->created_at ? \Carbon\Carbon::parse($it->created_at) : null;
+                    $itCtx = is_string($it->context ?? null)
+                        ? json_decode($it->context, true)
+                        : (is_array($it->context ?? null) ? $it->context : []);
+
+                    if (! empty($it->resolved_at)) {
+                        $timeline[] = [
+                            'ticket_id' => (int) $it->id,
+                            'at' => \Carbon\Carbon::parse($it->resolved_at),
+                            'source' => 'resolved',
+                            'label' => 'Resolved',
+                            'user' => $it->assignee_username ?: 'System',
+                            'url' => null,
+                            'ref' => $it->reference ?: $it->ticket_number,
+                            'note' => null,
+                        ];
+                    }
+
+                    if (! empty($itCtx['occurrences']) && is_array($itCtx['occurrences'])) {
+                        foreach ($itCtx['occurrences'] as $occ) {
+                            if (empty($occ['at'])) continue;
+                            try {
+                                $occAt = \Carbon\Carbon::parse($occ['at']);
+                            } catch (\Throwable) {
+                                continue;
+                            }
+                            $src = (string) ($occ['source'] ?? 'auto');
+                            $timeline[] = [
+                                'ticket_id' => (int) $it->id,
+                                'at' => $occAt,
+                                'source' => $src === 'user' ? 'user' : 'auto',
+                                'label' => $src === 'user' ? 'User Report' : 'Auto Hit',
+                                'user' => (string) ($occ['user'] ?? ($it->reporter_username ?: 'System / Guest')),
+                                'url' => $occ['url'] ?? ($it->url ?? null),
+                                'ref' => $occ['reference'] ?? ($it->reference ?: $it->ticket_number),
+                                'note' => $occ['note'] ?? null,
+                            ];
+                        }
+                    } else {
+                        if ($itSeen) {
+                            $timeline[] = [
+                                'ticket_id' => (int) $it->id,
+                                'at' => $itSeen,
+                                'source' => $it->source === 'user' ? 'user' : 'auto',
+                                'label' => $itCreated && $itSeen->ne($itCreated) ? 'Latest Hit' : 'Detected',
+                                'user' => $it->reporter_username ?: 'Automated System',
+                                'url' => $it->url ?? null,
+                                'ref' => $it->reference ?: $it->ticket_number,
+                                'note' => null,
+                            ];
+                        }
+                        if ($itCreated && (! $itSeen || $itCreated->ne($itSeen))) {
+                            $timeline[] = [
+                                'ticket_id' => (int) $it->id,
+                                'at' => $itCreated,
+                                'source' => $it->source === 'user' ? 'user' : 'auto',
+                                'label' => 'First Detected',
+                                'user' => $it->reporter_username ?: 'Automated System',
+                                'url' => $it->url ?? null,
+                                'ref' => $it->ticket_number,
+                                'note' => null,
+                            ];
+                        }
+                    }
+                }
+
+                usort($timeline, fn ($a, $b) => $b['at']->getTimestamp() <=> $a['at']->getTimestamp());
+                $timeline = array_slice($timeline, 0, 80);
+
+                $allGroups[] = [
+                    'group_key' => md5($gKey),
+                    'master' => $master,
+                    'items' => $items,
+                    'member_ids' => $memberIds,
+                    'ticket_count' => count($items),
+                    'total_hits' => $totalHits,
+                    'timeline' => $timeline,
+                ];
+            }
+
+            $perPage = 15;
+            $page = max(1, (int) $this->getPage());
+            $pageGroups = array_slice($allGroups, ($page - 1) * $perPage, $perPage);
+            $tickets = new \Illuminate\Pagination\LengthAwarePaginator(
+                $pageGroups,
+                count($allGroups),
+                $perPage,
+                $page,
+                ['path' => request()->url(), 'query' => request()->query()]
+            );
+
+            // Populate client map for EVERY ticket inside the current page's groups
+            foreach ($pageGroups as $grp) {
+                foreach ($grp['items'] as $t) {
+                    $srcMeta = match ($t->source) {
+                        'user' => ['icon' => 'fa-user-pen', 'label' => 'User Added'],
+                        'user_auto' => ['icon' => 'fa-wand-magic-sparkles', 'label' => 'User Added | Auto'],
+                        default => ['icon' => 'fa-robot', 'label' => 'Automatically Detected'],
+                    };
+                    $tSeen = $t->last_seen_at ? \Carbon\Carbon::parse($t->last_seen_at) : ($t->created_at ? \Carbon\Carbon::parse($t->created_at) : null);
+                    $tCreated = $t->created_at ? \Carbon\Carbon::parse($t->created_at) : null;
+                    $ticketsClientMap[(int) $t->id] = [
+                        'id' => (int) $t->id,
+                        'group_id' => (int) $grp['master']->id,
+                        'ticket_number' => (string) $t->ticket_number,
+                        'reference' => (string) ($t->reference ?? ''),
+                        'ref_display' => (string) ($t->reference ?: $t->ticket_number),
+                        'title' => (string) ($t->title ?? ''),
+                        'description' => (string) ($t->description ?? ''),
+                        'source' => (string) ($t->source ?? 'auto'),
+                        'source_icon' => $srcMeta['icon'],
+                        'source_label' => $srcMeta['label'],
+                        'status' => (string) ($t->status ?? 'open'),
+                        'status_upper' => strtoupper(str_replace('_', ' ', (string) ($t->status ?? 'open'))),
+                        'priority' => (string) ($t->priority ?? 'low'),
+                        'priority_label' => ucfirst((string) ($t->priority ?? 'low')),
+                        'subsystem' => $t->subsystem ? strtoupper((string) $t->subsystem) : 'Admin Console',
+                        'http_status' => (string) ($t->http_status ?: '200'),
+                        'occurrence_count' => (int) ($t->occurrence_count ?? 1),
+                        'reporter' => (string) ($t->reporter_username ?: ($t->source === 'auto' ? 'Automated System' : 'User')),
+                        'assignee' => (string) ($t->assignee_username ?: 'Unassigned'),
+                        'assigned_to' => $t->assigned_to ? (string) $t->assigned_to : '',
+                        'url' => (string) ($t->url ?? ''),
+                        'exception' => $t->exception_class ? class_basename((string) $t->exception_class) : '',
+                        'location' => $t->file ? (basename((string) $t->file) . ($t->line ? ':' . $t->line : '')) : '',
+                        'created_fmt' => $tCreated ? $tCreated->format('M d, Y h:i A') : '—',
+                        'seen_human' => $tSeen ? $tSeen->diffForHumans() : '—',
+                        'admin_notes' => (string) ($t->admin_notes ?? ''),
+                    ];
+                }
+            }
 
             if ($this->selectedId) {
                 $selected = $this->baseQuery()->where('t.id', $this->selectedId)->first();
@@ -512,9 +683,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 ->get();
         }
 
+        $initialSelectedId = $this->selectedId && isset($ticketsClientMap[(int) $this->selectedId])
+            ? (int) $this->selectedId
+            : (int) (array_key_first($ticketsClientMap) ?? 0);
+        $initialTimelineId = $initialSelectedId && isset($ticketsClientMap[$initialSelectedId])
+            ? (int) $ticketsClientMap[$initialSelectedId]['group_id']
+            : null;
+
         return [
             'hasTable' => $hasTable,
             'tickets' => $tickets,
+            'ticketsClientMap' => $ticketsClientMap,
+            'initialSelectedId' => $initialSelectedId ?: null,
+            'initialTimelineId' => $initialTimelineId,
             'stats' => $stats,
             'selected' => $selected,
             'admins' => $admins,
@@ -529,10 +710,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <style>
         .miller-container {
-            max-width: 1560px;
-            margin: 0 auto;
+            width: 100%;
+            max-width: none;
+            margin: 0;
             padding: 16px 20px;
-            height: calc(100vh - 100px);
+            height: calc((100vh / var(--rms-ui-scale, 1)) - 90px);
             display: flex;
             flex-direction: column;
             box-sizing: border-box;
@@ -1265,301 +1447,285 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         [data-theme="dark"] .miller-path-tag {
             color: #f1f5f9;
         }
+
+        /* Queue Inline Occurrence Timeline Dropdown */
+        .m-queue-entry {
+            display: flex;
+            flex-direction: column;
+            border-bottom: 1px solid #f1f5f9;
+        }
+        .m-queue-entry .m-item {
+            border-bottom: none;
+        }
+        .m-queue-tl-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: rgba(248, 250, 252, 0.9);
+            color: #475569;
+            border-radius: 6px;
+            padding: 2px 7px;
+            font-size: 10.5px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .m-queue-tl-btn:hover {
+            background: #dbeafe;
+            color: #003699;
+            border-color: #93c5fd;
+        }
+        .m-queue-tl-btn.is-open {
+            background: #003699;
+            color: #ffffff;
+            border-color: #003699;
+        }
+        .m-item.active .m-queue-tl-btn {
+            background: rgba(255, 255, 255, 0.16);
+            color: #ffffff;
+            border-color: rgba(255, 255, 255, 0.32);
+        }
+        .m-item.active .m-queue-tl-btn:hover,
+        .m-item.active .m-queue-tl-btn.is-open {
+            background: #ffffff;
+            color: #003699;
+            border-color: #ffffff;
+        }
+        .m-queue-tl-drawer {
+            background: #eff6ff;
+            border-top: 2px solid #003699;
+            border-bottom: 1px solid #bfdbfe;
+            padding: 10px 14px 12px 14px;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+        .m-queue-tl-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 10.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #003699;
+        }
+        /* GitHub-style vertical rail timeline */
+        .gh-timeline {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            padding-left: 0;
+        }
+        .gh-tl-row {
+            position: relative;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 7px 0;
+        }
+        .gh-tl-row::before {
+            content: '';
+            position: absolute;
+            left: 11px;
+            top: 0;
+            bottom: 0;
+            width: 2px;
+            background: #93c5fd;
+        }
+        .gh-tl-row:first-child::before {
+            top: 14px;
+        }
+        .gh-tl-row:last-child::before {
+            bottom: calc(100% - 14px);
+        }
+        .gh-tl-row:only-child::before {
+            display: none;
+        }
+        .gh-tl-node {
+            position: relative;
+            z-index: 1;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            background: #dbeafe;
+            color: #003699;
+            border: 2px solid #eff6ff;
+            box-shadow: 0 0 0 1px #93c5fd;
+        }
+        .gh-tl-node.is-auto {
+            background: #003699;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #003699;
+        }
+        .gh-tl-node.is-user {
+            background: #1d4ed8;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #1d4ed8;
+        }
+        .gh-tl-node.is-resolved {
+            background: #16a34a;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #15803d;
+        }
+        .gh-tl-content {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding-top: 2px;
+        }
+        .gh-tl-line {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .gh-tl-summary {
+            font-size: 11.5px;
+            color: #1e3a5f;
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+            line-height: 1.35;
+        }
+        .gh-tl-actor {
+            font-weight: 700;
+            color: #002870;
+        }
+        .gh-tl-pill {
+            font-size: 10px;
+            font-weight: 600;
+            padding: 0 7px;
+            line-height: 17px;
+            border-radius: 99px;
+            border: 1px solid #93c5fd;
+            background: #dbeafe;
+            color: #003699;
+        }
+        .gh-tl-pill.is-user {
+            border-color: #93c5fd;
+            background: #e0e7ff;
+            color: #1e40af;
+        }
+        .gh-tl-pill.is-resolved {
+            border-color: #86efac;
+            background: rgba(22, 163, 74, 0.12);
+            color: #15803d;
+        }
+        .gh-tl-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            font-size: 10.5px;
+            color: #475569;
+        }
+        .gh-tl-sha {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10.5px;
+            color: #003699;
+            background: #dbeafe;
+            border: 1px solid #bfdbfe;
+            padding: 1px 6px;
+            border-radius: 5px;
+        }
+        .gh-tl-sub {
+            font-size: 10.5px;
+            color: #3b5998;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        [data-theme="dark"] .m-queue-entry {
+            border-bottom-color: #1e293b;
+        }
+        [data-theme="dark"] .m-queue-tl-btn {
+            background: #1e293b;
+            color: #cbd5e1;
+            border-color: #334155;
+        }
+        [data-theme="dark"] .m-queue-tl-btn:hover,
+        [data-theme="dark"] .m-queue-tl-btn.is-open {
+            background: #003699;
+            color: #ffffff;
+            border-color: #3b82f6;
+        }
+        [data-theme="dark"] .m-queue-tl-drawer {
+            background: #0d1b36;
+            border-top-color: #1d4ed8;
+            border-bottom-color: #1e3a6e;
+        }
+        [data-theme="dark"] .m-queue-tl-header {
+            color: #93c5fd;
+        }
+        [data-theme="dark"] .gh-tl-row::before {
+            background: #1e3a8a;
+        }
+        [data-theme="dark"] .gh-tl-node {
+            border-color: #0d1b36;
+            background: #172554;
+            color: #93c5fd;
+            box-shadow: 0 0 0 1px #1d4ed8;
+        }
+        [data-theme="dark"] .gh-tl-node.is-auto {
+            background: #003699;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #3b82f6;
+        }
+        [data-theme="dark"] .gh-tl-node.is-user {
+            background: #2563eb;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #60a5fa;
+        }
+        [data-theme="dark"] .gh-tl-node.is-resolved {
+            background: #238636;
+            color: #ffffff;
+            box-shadow: 0 0 0 1px #2ea043;
+        }
+        [data-theme="dark"] .gh-tl-actor {
+            color: #e0f2fe;
+        }
+        [data-theme="dark"] .gh-tl-summary,
+        [data-theme="dark"] .gh-tl-right,
+        [data-theme="dark"] .gh-tl-sub {
+            color: #93c5fd;
+        }
+        [data-theme="dark"] .gh-tl-pill {
+            border-color: rgba(96, 165, 250, 0.45);
+            background: rgba(37, 99, 235, 0.22);
+            color: #bfdbfe;
+        }
+        [data-theme="dark"] .gh-tl-pill.is-user {
+            border-color: rgba(129, 140, 248, 0.45);
+            background: rgba(79, 70, 229, 0.22);
+            color: #c7d2fe;
+        }
+        [data-theme="dark"] .gh-tl-pill.is-resolved {
+            border-color: rgba(63, 185, 80, 0.45);
+            background: rgba(63, 185, 80, 0.16);
+            color: #56d364;
+        }
+        [data-theme="dark"] .gh-tl-sha {
+            background: #172554;
+            border-color: #1e40af;
+            color: #bfdbfe;
+        }
     </style>
 @endpush
 
-@if($layoutMode === 'default')
-<div class="activity-logs-container">
-    <div class="page-header" style="margin-bottom: 20px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
-            <div>
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <h1 style="font-size: 20px; font-weight: 800; color: #0f172a; margin: 0; display: flex; align-items: center; gap: 8px;">
-                        <i class="fa-solid fa-ticket-simple" style="color: #0284c7;"></i> System Error Tickets
-                    </h1>
-                    <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 3px 8px; border-radius: 9999px; border: 1px solid #cbd5e1;">
-                        Default Layout
-                    </span>
-                </div>
-                <p style="font-size: 12px; color: #64748b; margin: 4px 0 0 0;">
-                    Triage portal runtime exceptions, diagnostics reports, and user-reported issues.
-                </p>
-            </div>
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <x-admin.layout-trigger :mode="$layoutMode" />
-            </div>
-        </div>
-    </div>
-
-    @if(!$hasTable)
-        <div class="logs-table-card">
-            <div class="empty-state">
-                <i class="fa-solid fa-database"></i>
-                <h3>Tickets table not ready</h3>
-                <p>Run migrations to create <code>sys_error_tickets</code>, then refresh this page.</p>
-            </div>
-        </div>
-    @else
-        <div class="stats-overview-grid">
-            <div class="stat-card blue">
-                <div class="stat-icon"><i class="fa-solid fa-inbox"></i></div>
-                <div class="stat-details">
-                    <span class="stat-value">{{ number_format($stats['open']) }}</span>
-                    <span class="stat-label">Open</span>
-                </div>
-            </div>
-            <div class="stat-card orange">
-                <div class="stat-icon"><i class="fa-solid fa-spinner"></i></div>
-                <div class="stat-details">
-                    <span class="stat-value">{{ number_format($stats['in_progress']) }}</span>
-                    <span class="stat-label">In Progress</span>
-                </div>
-            </div>
-            <div class="stat-card red">
-                <div class="stat-icon"><i class="fa-solid fa-bolt"></i></div>
-                <div class="stat-details">
-                    <span class="stat-value">{{ number_format($stats['critical']) }}</span>
-                    <span class="stat-label">Critical Open</span>
-                </div>
-            </div>
-            <div class="stat-card green">
-                <div class="stat-icon"><i class="fa-solid fa-ticket"></i></div>
-                <div class="stat-details">
-                    <span class="stat-value">{{ number_format($stats['total']) }}</span>
-                    <span class="stat-label">Total Tickets</span>
-                </div>
-            </div>
-        </div>
-
-        <div class="logs-controls-card">
-            <div class="search-filter-group" style="display: flex; justify-content: space-between; align-items: center; width: 100%; flex-wrap: wrap; gap: 12px;">
-                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; flex: 1;">
-                    <div class="search-box-wrapper">
-                        <i class="fa-solid fa-magnifying-glass search-icon"></i>
-                        <input type="text"
-                               class="search-input"
-                               placeholder="Search ticket, reference, title..."
-                               wire:model.live.debounce.300ms="search">
-                    </div>
-
-                    <select class="filter-select" wire:model.live="statusFilter">
-                        <option value="">All Statuses</option>
-                        <option value="open">Open</option>
-                        <option value="in_progress">In Progress</option>
-                        <option value="resolved">Resolved</option>
-                        <option value="closed">Closed</option>
-                    </select>
-
-                    <select class="filter-select" wire:model.live="priorityFilter">
-                        <option value="">All Priorities</option>
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                        <option value="critical">Critical</option>
-                    </select>
-
-                    <select class="filter-select" wire:model.live="sourceFilter">
-                        <option value="">All Sources</option>
-                        <option value="auto">Auto</option>
-                        <option value="user">User</option>
-                    </select>
-
-                    @if($search !== '' || $statusFilter !== '' || $priorityFilter !== '' || $sourceFilter !== '')
-                        <button type="button" class="btn-clear-filters" wire:click="clearFilters">
-                            <i class="fa-solid fa-filter-circle-xmark"></i> Clear Filters
-                        </button>
-                    @endif
-                </div>
-
-                <div>
-                    <button type="button" class="btn-export" wire:click="exportCsv" wire:loading.attr="disabled" title="Export filtered tickets as CSV">
-                        <i class="fa-solid fa-file-csv" wire:loading.remove wire:target="exportCsv"></i>
-                        <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="exportCsv"></i>
-                        <span wire:loading.remove wire:target="exportCsv">Export CSV</span>
-                        <span wire:loading wire:target="exportCsv">Exporting...</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <div class="logs-table-card">
-            <div class="table-responsive">
-                <table class="logs-table">
-                    <thead>
-                        <tr>
-                            <th style="width: 14%">TICKET</th>
-                            <th style="width: 12%">STATUS</th>
-                            <th style="width: 10%">PRIORITY</th>
-                            <th style="width: 28%">TITLE</th>
-                            <th style="width: 12%">SOURCE</th>
-                            <th style="width: 12%">SUBSYSTEM</th>
-                            <th style="width: 12%">LAST SEEN</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse($tickets as $ticket)
-                            @php
-                                $statusStyles = match ($ticket->status) {
-                                    'open' => ['bg' => 'rgba(37,99,235,0.12)', 'color' => '#2563eb', 'border' => 'rgba(37,99,235,0.25)', 'icon' => 'fa-circle'],
-                                    'in_progress' => ['bg' => 'rgba(245,158,11,0.12)', 'color' => '#d97706', 'border' => 'rgba(245,158,11,0.25)', 'icon' => 'fa-spinner'],
-                                    'resolved' => ['bg' => 'rgba(16,185,129,0.12)', 'color' => '#059669', 'border' => 'rgba(16,185,129,0.25)', 'icon' => 'fa-circle-check'],
-                                    'closed' => ['bg' => 'rgba(148,163,184,0.12)', 'color' => '#64748b', 'border' => 'rgba(148,163,184,0.25)', 'icon' => 'fa-lock'],
-                                    default => ['bg' => 'rgba(148,163,184,0.1)', 'color' => '#64748b', 'border' => 'rgba(148,163,184,0.2)', 'icon' => 'fa-circle-info'],
-                                };
-                                $priorityStyles = match ($ticket->priority) {
-                                    'critical' => ['bg' => 'rgba(220,38,38,0.12)', 'color' => '#dc2626', 'border' => 'rgba(220,38,38,0.25)'],
-                                    'high' => ['bg' => 'rgba(234,88,12,0.12)', 'color' => '#ea580c', 'border' => 'rgba(234,88,12,0.25)'],
-                                    'medium' => ['bg' => 'rgba(59,130,246,0.12)', 'color' => '#2563eb', 'border' => 'rgba(59,130,246,0.22)'],
-                                    default => ['bg' => 'rgba(148,163,184,0.12)', 'color' => '#64748b', 'border' => 'rgba(148,163,184,0.22)'],
-                                };
-                                $seen = $ticket->last_seen_at ? \Carbon\Carbon::parse($ticket->last_seen_at) : ($ticket->created_at ? \Carbon\Carbon::parse($ticket->created_at) : null);
-                            @endphp
-                            <tr class="clickable-row" wire:key="ticket-{{ $ticket->id }}" wire:click="selectTicket({{ $ticket->id }})">
-                                <td>
-                                    <div class="admin-name-cell">
-                                        <span class="name">{{ $ticket->ticket_number }}</span>
-                                        @if($ticket->reference && $ticket->reference !== $ticket->ticket_number)
-                                            <span class="email-sub">{{ $ticket->reference }}</span>
-                                        @endif
-                                        @if((int) $ticket->occurrence_count > 1)
-                                            <span class="email-sub">×{{ $ticket->occurrence_count }}</span>
-                                        @endif
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="badge" style="background-color: {{ $statusStyles['bg'] }}; color: {{ $statusStyles['color'] }}; border: 1px solid {{ $statusStyles['border'] }};">
-                                        <i class="fa-solid {{ $statusStyles['icon'] }}"></i>
-                                        <span>{{ str_replace('_', ' ', $ticket->status) }}</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge" style="background-color: {{ $priorityStyles['bg'] }}; color: {{ $priorityStyles['color'] }}; border: 1px solid {{ $priorityStyles['border'] }};">
-                                        {{ ucfirst($ticket->priority) }}
-                                    </span>
-                                </td>
-                                <td>
-                                    <div class="log-description">{{ \Illuminate\Support\Str::limit($ticket->title, 90) }}</div>
-                                </td>
-                                <td>
-                                    <span class="ip-address-pill">{{ $ticket->source === 'auto' ? 'Auto' : 'User' }}</span>
-                                </td>
-                                <td>{{ $ticket->subsystem ? strtoupper($ticket->subsystem) : '—' }}</td>
-                                <td>
-                                    <div class="log-timestamp">
-                                        <span class="log-date">{{ $seen ? $seen->format('M d, Y') : '—' }}</span>
-                                        <span class="log-time">{{ $seen ? $seen->format('h:i A') : '' }}</span>
-                                        <span class="time-ago">{{ $seen ? $seen->diffForHumans() : '' }}</span>
-                                    </div>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="7">
-                                    <div class="empty-state">
-                                        <i class="fa-solid fa-ticket"></i>
-                                        <h3>No tickets found</h3>
-                                        <p>No error tickets match your current search or filters.</p>
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-
-            @if($tickets->hasPages())
-                <div class="pagination-container">
-                    <div class="pagination-info">
-                        Showing {{ $tickets->firstItem() ?? 0 }} to {{ $tickets->lastItem() ?? 0 }} of {{ $tickets->total() }} entries
-                    </div>
-                    <div class="pagination-links">
-                        @if ($tickets->onFirstPage())
-                            <button type="button" class="pagination-btn" disabled>&laquo;</button>
-                        @else
-                            <button type="button" class="pagination-btn" wire:click="previousPage" wire:loading.attr="disabled">&laquo;</button>
-                        @endif
-
-                        @foreach ($tickets->getUrlRange(max(1, $tickets->currentPage() - 2), min($tickets->lastPage(), $tickets->currentPage() + 2)) as $page => $url)
-                            @if ($page == $tickets->currentPage())
-                                <button type="button" class="pagination-btn active">{{ $page }}</button>
-                            @else
-                                <button type="button" class="pagination-btn" wire:click="gotoPage({{ $page }})" wire:loading.attr="disabled">{{ $page }}</button>
-                            @endif
-                        @endforeach
-
-                        @if ($tickets->hasMorePages())
-                            <button type="button" class="pagination-btn" wire:click="nextPage" wire:loading.attr="disabled">&raquo;</button>
-                        @else
-                            <button type="button" class="pagination-btn" disabled>&raquo;</button>
-                        @endif
-                    </div>
-                </div>
-            @endif
-        </div>
-    @endif
-
-    @if($showDetail && $selected)
-        <div class="ticket-modal-overlay" wire:click.self="closeDetail">
-            <div class="ticket-modal" role="dialog" aria-modal="true">
-                <h2>{{ $selected->ticket_number }}</h2>
-                <p class="sub">{{ $selected->title }}</p>
-
-                <div class="ticket-meta">
-                    <div><strong>Source:</strong> {{ $selected->source }} @if($selected->reference) · <strong>Ref:</strong> {{ $selected->reference }} @endif</div>
-                    <div><strong>URL:</strong> {{ $selected->url ?: '—' }}</div>
-                    <div><strong>Subsystem:</strong> {{ $selected->subsystem ? strtoupper($selected->subsystem) : '—' }} · <strong>HTTP:</strong> {{ $selected->http_status ?: '—' }}</div>
-                    @if($selected->exception_class || $selected->file)
-                        <div><strong>Exception:</strong> {{ $selected->exception_class ?: '—' }}</div>
-                        <div><strong>File:</strong> {{ $selected->file }}@if($selected->line) :{{ $selected->line }}@endif</div>
-                    @endif
-                    <div><strong>Reporter:</strong> {{ $selected->reporter_username ?: 'System' }} · <strong>Occurrences:</strong> {{ $selected->occurrence_count }}</div>
-                    @if($selected->description)
-                        <div style="margin-top:8px;"><strong>Description</strong><br>{{ $selected->description }}</div>
-                    @endif
-                </div>
-
-                <div class="ticket-grid">
-                    <label>Status
-                        <select wire:model="editStatus">
-                            <option value="open">Open</option>
-                            <option value="in_progress">In Progress</option>
-                            <option value="resolved">Resolved</option>
-                            <option value="closed">Closed</option>
-                        </select>
-                    </label>
-                    <label>Priority
-                        <select wire:model="editPriority">
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                            <option value="critical">Critical</option>
-                        </select>
-                    </label>
-                    <label>Assign to
-                        <select wire:model="editAssignedTo">
-                            <option value="">Unassigned</option>
-                            @foreach($admins as $admin)
-                                <option value="{{ $admin->id }}">{{ $admin->username }}</option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <label class="ticket-notes">Admin notes
-                        <textarea wire:model="editAdminNotes" rows="4" maxlength="5000" placeholder="Internal triage notes…"></textarea>
-                    </label>
-                </div>
-
-                <div class="ticket-actions">
-                    <button type="button" class="ticket-btn" wire:click="closeDetail">Cancel</button>
-                    <button type="button" class="ticket-btn primary" wire:click="saveTicket" wire:loading.attr="disabled">
-                        <span wire:loading.remove wire:target="saveTicket">Save changes</span>
-                        <span wire:loading wire:target="saveTicket">Saving…</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-    @endif
-</div>
-@else
 <div class="miller-container">
     {{-- Top Title & Quick Filters Bar --}}
     <div class="m-top-bar">
@@ -1572,48 +1738,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             </div>
 
         <div class="m-top-actions">
-            <x-admin.layout-trigger :mode="$layoutMode" />
-            {{-- Quick Source Filter Pills --}}
-            <div class="source-pills-bar">
-                <button type="button" wire:click="setCategoryFilter('', '', '')" class="source-pill-btn {{ $sourceFilter === '' && $statusFilter === '' && $priorityFilter === '' ? 'active' : '' }}">
-                    <span>All</span>
-                    <span class="pill-num">{{ $stats['total'] }}</span>
-                </button>
-                <button type="button" wire:click="setCategoryFilter('', '', 'user')" class="source-pill-btn {{ $sourceFilter === 'user' ? 'active' : '' }}">
-                    <i class="fa-solid fa-user-pen"></i>
-                    <span>User Added</span>
-                    <span class="pill-num">{{ $stats['source_user'] }}</span>
-                </button>
-                <button type="button" wire:click="setCategoryFilter('', '', 'auto')" class="source-pill-btn {{ $sourceFilter === 'auto' ? 'active' : '' }}">
-                    <i class="fa-solid fa-robot"></i>
-                    <span>Auto Detected</span>
-                    <span class="pill-num">{{ $stats['source_auto'] }}</span>
-                </button>
-                <button type="button" wire:click="setCategoryFilter('', '', 'user_auto')" class="source-pill-btn {{ $sourceFilter === 'user_auto' ? 'active' : '' }}">
-                    <i class="fa-solid fa-wand-magic-sparkles"></i>
-                    <span>User Added | Auto</span>
-                    <span class="pill-num">{{ $stats['source_user_auto'] }}</span>
-                </button>
-            </div>
-
-            <button type="button" class="m-tool-btn" wire:click="consolidateTickets" wire:loading.attr="disabled" title="Consolidate duplicate tickets for the same pages into unified threads">
-                <i class="fa-solid fa-layer-group" wire:loading.remove wire:target="consolidateTickets"></i>
-                <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="consolidateTickets"></i>
-                <span>Consolidate</span>
-            </button>
-
             <button type="button" class="m-tool-btn" wire:click="exportCsv" wire:loading.attr="disabled" title="Export tickets as CSV">
                 <i class="fa-solid fa-file-csv" wire:loading.remove wire:target="exportCsv"></i>
                 <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="exportCsv"></i>
                 <span>Export CSV</span>
             </button>
-
-            @if($search !== '' || $statusFilter !== '' || $priorityFilter !== '' || $sourceFilter !== '')
-                <button type="button" class="m-tool-btn" wire:click="clearFilters" title="Reset all search & filters">
-                    <i class="fa-solid fa-filter-circle-xmark"></i>
-                    <span>Reset</span>
-                </button>
-            @endif
         </div>
     </div>
 
@@ -1641,6 +1770,63 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             </div>
         </div>
     @else
+        <div
+            style="display: flex; flex-direction: column; flex: 1; min-height: 0;"
+            wire:key="tickets-workspace-{{ md5(json_encode(array_keys($ticketsClientMap)) . '|' . $tickets->currentPage() . '|' . $statusFilter . '|' . $priorityFilter . '|' . $sourceFilter . '|' . $search) }}"
+            x-data="{
+                ticketsMap: @js($ticketsClientMap),
+                selectedId: @json($initialSelectedId),
+                openTimelineId: @json($initialTimelineId),
+                editStatus: '',
+                editPriority: '',
+                editAssignedTo: '',
+                editAdminNotes: '',
+                copied: false,
+                saving: false,
+                get selected() {
+                    return this.selectedId ? (this.ticketsMap[this.selectedId] || null) : null;
+                },
+                syncFormFromSelected() {
+                    const t = this.selected;
+                    if (!t) {
+                        this.editStatus = 'open';
+                        this.editPriority = 'low';
+                        this.editAssignedTo = '';
+                        this.editAdminNotes = '';
+                        return;
+                    }
+                    this.editStatus = t.status || 'open';
+                    this.editPriority = t.priority || 'low';
+                    this.editAssignedTo = t.assigned_to || '';
+                    this.editAdminNotes = t.admin_notes || '';
+                    this.copied = false;
+                },
+                init() {
+                    this.syncFormFromSelected();
+                },
+                selectLocal(id, groupId = null) {
+                    this.selectedId = id;
+                    const t = this.ticketsMap[id];
+                    this.openTimelineId = groupId ?? (t ? t.group_id : id);
+                    this.syncFormFromSelected();
+                },
+                async saveLocal() {
+                    if (!this.selectedId || this.saving) return;
+                    this.saving = true;
+                    try {
+                        await $wire.saveTicketClient(
+                            this.selectedId,
+                            this.editStatus,
+                            this.editPriority,
+                            this.editAssignedTo,
+                            this.editAdminNotes
+                        );
+                    } finally {
+                        this.saving = false;
+                    }
+                }
+            }"
+        >
         {{-- 3-Column Miller Browser --}}
         <div class="miller-browser">
             {{-- ========================================================
@@ -1785,84 +1971,172 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 </div>
 
                 <div class="m-col-list">
-                    @forelse($tickets as $t)
+                    @forelse($tickets as $grp)
                         @php
-                            $isSelected = $selectedId === (int) $t->id;
+                            $t = $grp['master'];
+                            $groupId = (int) $t->id;
+                            $memberIds = $grp['member_ids'];
+                            $ticketCount = (int) $grp['ticket_count'];
+                            $totalHits = (int) $grp['total_hits'];
+                            $rowTimeline = $grp['timeline'];
                             $seen = $t->last_seen_at ? \Carbon\Carbon::parse($t->last_seen_at) : ($t->created_at ? \Carbon\Carbon::parse($t->created_at) : null);
                             $urlPath = $t->url ? (parse_url($t->url, PHP_URL_PATH) ?: $t->url) : null;
                         @endphp
-                        <div class="m-item {{ $isSelected ? 'active' : '' }}"
-                             wire:click="selectTicket({{ $t->id }})"
-                             wire:key="queue-ticket-{{ $t->id }}"
-                             style="flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 14px;">
-                            {{-- Forum Tags Row (Discord Forum Post Style) --}}
-                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                <span class="status-dot {{ $t->status }}" title="Status: {{ $t->status }}"></span>
+                        <div class="m-queue-entry" wire:key="queue-group-{{ $grp['group_key'] }}">
+                            <div class="m-item"
+                                 :class="{ 'active': @js($memberIds).includes(selectedId) }"
+                                 @click="selectLocal({{ $groupId }}, {{ $groupId }})"
+                                 style="flex-direction: column; align-items: stretch; gap: 6px; padding: 12px 14px;">
+                                {{-- Forum Tags Row --}}
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <span class="status-dot {{ $t->status }}" title="Status: {{ $t->status }}"></span>
 
-                                @if($t->subsystem)
-                                    <span style="font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.12); color: #2563eb; text-transform: uppercase;">
-                                        [{{ $t->subsystem }}]
-                                    </span>
-                    @endif
-
-                                @if($t->http_status)
-                                    <span style="font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #fee2e2; color: #dc2626;">
-                                        {{ $t->http_status }}
-                                    </span>
-                                @endif
-
-                                <span class="source-tag {{ $t->source }}" style="font-size: 10px; padding: 1px 6px;">
-                                    @if($t->source === 'user')
-                                        <i class="fa-solid fa-user-pen" style="font-size: 9px;"></i> User
-                                    @elseif($t->source === 'user_auto')
-                                        <i class="fa-solid fa-wand-magic-sparkles" style="font-size: 9px;"></i> User | Auto
-                                    @else
-                                        <i class="fa-solid fa-robot" style="font-size: 9px;"></i> Auto
+                                    @if($t->subsystem)
+                                        <span style="font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.12); color: #2563eb; text-transform: uppercase;">
+                                            [{{ $t->subsystem }}]
+                                        </span>
                                     @endif
-                                </span>
 
-                                <span class="priority-pill {{ $t->priority }}" style="margin-left: auto; font-size: 9.5px; padding: 1px 6px;">
-                                    {{ $t->priority }}
-                                </span>
-                </div>
-
-                            {{-- Forum Post Header / Page Target --}}
-                <div>
-                                <strong class="m-item-title" style="font-size: 13px; font-weight: 700; line-height: 1.35; display: block;">
-                                    @if($urlPath)
-                                        {{ $urlPath }}
-                                    @else
-                                        {{ $t->ticket_number }}
+                                    @if($t->http_status)
+                                        <span style="font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #fee2e2; color: #dc2626;">
+                                            {{ $t->http_status }}
+                                        </span>
                                     @endif
-                                </strong>
-                                <div class="m-item-subtext" style="font-size: 11.5px; margin-top: 2px; line-height: 1.4;" title="{{ $t->title }}">
-                                    {{ $t->title }}
-            </div>
-        </div>
 
-                            {{-- Forum Post Footer: Occurrences / Clustered Hits, Reporter, Time --}}
-                            <div class="m-forum-footer" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; font-size: 11px; color: #64748b; border-top: 1px dashed rgba(226, 232, 240, 0.6); padding-top: 5px;">
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    <span title="Occurrences (Clustered hits on this error)" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: #0284c7;">
-                                        <i class="fa-regular fa-comment-dots"></i> {{ $t->occurrence_count }}
+                                    <span class="source-tag {{ $t->source }}" style="font-size: 10px; padding: 1px 6px;">
+                                        @if($t->source === 'user')
+                                            <i class="fa-solid fa-user-pen" style="font-size: 9px;"></i> User
+                                        @elseif($t->source === 'user_auto')
+                                            <i class="fa-solid fa-wand-magic-sparkles" style="font-size: 9px;"></i> User | Auto
+                                        @else
+                                            <i class="fa-solid fa-robot" style="font-size: 9px;"></i> Auto
+                                        @endif
                                     </span>
-                                    <span title="Ticket Number" style="font-family: monospace; font-size: 10.5px; opacity: 0.85;">
-                                        {{ $t->ticket_number }}
+
+                                    @if($ticketCount > 1)
+                                        <span style="font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: rgba(0, 54, 153, 0.12); color: #003699;" title="{{ $ticketCount }} tickets grouped under this same error">
+                                            {{ $ticketCount }} codes
+                                        </span>
+                                    @endif
+
+                                    <span class="priority-pill {{ $t->priority }}" style="margin-left: auto; font-size: 9.5px; padding: 1px 6px;">
+                                        {{ $t->priority }}
                                     </span>
+                                </div>
+
+                                {{-- Forum Post Header / Page Target --}}
+                                <div>
+                                    <strong class="m-item-title" style="font-size: 13px; font-weight: 700; line-height: 1.35; display: block;">
+                                        @if($urlPath)
+                                            {{ $urlPath }}
+                                        @else
+                                            {{ $t->ticket_number }}
+                                        @endif
+                                    </strong>
+                                    <div class="m-item-subtext" style="font-size: 11.5px; margin-top: 2px; line-height: 1.4;" title="{{ $t->title }}">
+                                        {{ $t->title }}
                                     </div>
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    <span title="Reporter" style="display: inline-flex; align-items: center; gap: 4px; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                        <i class="fa-regular fa-user" style="font-size: 10px;"></i> {{ $t->reporter_username ?? 'daemon' }}
-                                    </span>
-                                    @if($seen)
-                                        <span style="opacity: 0.75; font-size: 10.5px;">
-                                            {{ $seen->diffForHumans(short: true) }}
-                                    </span>
-                                    @endif
+                                </div>
+
+                                {{-- Forum Post Footer: Clustered Hits, Latest Code, Reporter, Time, Timeline Toggle --}}
+                                <div class="m-forum-footer" style="display: flex; align-items: center; justify-content: space-between; margin-top: 2px; font-size: 11px; color: #64748b; border-top: 1px dashed rgba(226, 232, 240, 0.6); padding-top: 5px; gap: 8px;">
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <span title="Total clustered occurrences across {{ $ticketCount }} ticket(s)" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: #0284c7;">
+                                            <i class="fa-regular fa-comment-dots"></i> {{ $totalHits }}
+                                        </span>
+                                        <span title="Latest Ticket Code" style="font-family: monospace; font-size: 10.5px; opacity: 0.85;">
+                                            {{ $t->ticket_number }}@if($ticketCount > 1) <span style="opacity: 0.75;">+{{ $ticketCount - 1 }}</span>@endif
+                                        </span>
                                     </div>
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <span title="Reporter" style="display: inline-flex; align-items: center; gap: 4px; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                            <i class="fa-regular fa-user" style="font-size: 10px;"></i> {{ $t->reporter_username ?? 'daemon' }}
+                                        </span>
+                                        @if($seen)
+                                            <span style="opacity: 0.75; font-size: 10.5px;">
+                                                {{ $seen->diffForHumans(short: true) }}
+                                            </span>
+                                        @endif
+                                        @if(!empty($rowTimeline))
+                                            <button
+                                                type="button"
+                                                class="m-queue-tl-btn"
+                                                :class="{ 'is-open': openTimelineId === {{ $groupId }} }"
+                                                @click.stop="openTimelineId = (openTimelineId === {{ $groupId }} ? null : {{ $groupId }})"
+                                                :title="openTimelineId === {{ $groupId }} ? 'Hide Occurrence Timeline' : 'Show Occurrence Timeline ({{ count($rowTimeline) }})'"
+                                            >
+                                                <i class="fa-solid fa-clock-rotate-left" style="font-size: 9.5px;"></i>
+                                                <span>{{ count($rowTimeline) }}</span>
+                                                <i class="fa-solid fa-chevron-down" style="font-size: 9px; transition: transform 0.15s;" :style="openTimelineId === {{ $groupId }} ? 'transform: rotate(180deg);' : ''"></i>
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
                             </div>
+
+                            {{-- Inline Expandable GitHub-Style Occurrence Timeline Drawer (All Grouped Codes) --}}
+                            @if(!empty($rowTimeline))
+                                <div class="m-queue-tl-drawer" x-show="openTimelineId === {{ $groupId }}" x-cloak @click.stop>
+                                    <div class="m-queue-tl-header">
+                                        <span><i class="fa-solid fa-code-commit" style="color: #003699; margin-right: 4px;"></i> Occurrence Timeline @if($ticketCount > 1)&middot; {{ $ticketCount }} grouped codes @endif</span>
+                                        <span>{{ count($rowTimeline) }} {{ \Illuminate\Support\Str::plural('event', count($rowTimeline)) }}</span>
+                                    </div>
+                                    <div class="gh-timeline">
+                                        @foreach($rowTimeline as $ev)
+                                            @php
+                                                $nodeClass = $ev['source'] === 'user' ? 'is-user' : ($ev['source'] === 'resolved' ? 'is-resolved' : 'is-auto');
+                                                $verb = $ev['source'] === 'resolved'
+                                                    ? 'resolved this ticket'
+                                                    : ($ev['source'] === 'user' ? 'submitted report' : 'triggered error');
+                                                $evTicketId = (int) ($ev['ticket_id'] ?? $groupId);
+                                            @endphp
+                                            <div
+                                                class="gh-tl-row"
+                                                @click="selectLocal({{ $evTicketId }}, {{ $groupId }})"
+                                                style="cursor: pointer; border-radius: 8px; padding-left: 4px; padding-right: 6px; transition: background 0.15s;"
+                                                :style="selectedId === {{ $evTicketId }} ? 'background: rgba(0, 54, 153, 0.08);' : ''"
+                                                title="Click to inspect {{ $ev['ref'] ?? '' }} in the right panel"
+                                            >
+                                                <span class="gh-tl-node {{ $nodeClass }}">
+                                                    @if($ev['source'] === 'resolved')
+                                                        <i class="fa-solid fa-check"></i>
+                                                    @elseif($ev['source'] === 'user')
+                                                        <i class="fa-solid fa-user-pen"></i>
+                                                    @else
+                                                        <i class="fa-solid fa-code-commit"></i>
+                                                    @endif
+                                                </span>
+                                                <div class="gh-tl-content">
+                                                    <div class="gh-tl-line">
+                                                        <div class="gh-tl-summary">
+                                                            <span class="gh-tl-actor">{{ $ev['user'] }}</span>
+                                                            <span>{{ $verb }}</span>
+                                                            <span class="gh-tl-pill {{ $nodeClass }}">{{ $ev['label'] }}</span>
+                                                            <span title="{{ $ev['at']->format('M d, Y h:i:s A') }}">{{ $ev['at']->diffForHumans() }}</span>
+                                                        </div>
+                                                        <div class="gh-tl-right">
+                                                            @if(!empty($ev['ref']))
+                                                                <span class="gh-tl-sha" :style="selectedId === {{ $evTicketId }} ? 'background: #003699; color: #ffffff; border-color: #003699;' : ''">{{ $ev['ref'] }}</span>
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                    <div class="gh-tl-sub">
+                                                        <span><i class="fa-regular fa-clock" style="margin-right: 3px;"></i>{{ $ev['at']->format('M d, Y · h:i:s A') }}</span>
+                                                        @if(!empty($ev['url']))
+                                                            <span style="word-break: break-all;">{{ $ev['url'] }}</span>
+                                                        @endif
+                                                    </div>
+                                                    @if(!empty($ev['note']))
+                                                        <div style="font-size: 11px; color: #334155; font-style: italic; margin-top: 2px;">"{{ $ev['note'] }}"</div>
+                                                    @endif
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                </div>
+                            @endif
                         </div>
-                        @empty
+                    @empty
                         <div style="padding: 32px 16px; text-align: center; color: #94a3b8; font-size: 13px;">
                             <i class="fa-solid fa-ticket-simple" style="font-size: 28px; margin-bottom: 10px; display: block; opacity: 0.5;"></i>
                             No tickets match the current criteria.
@@ -1887,144 +2161,103 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             </div>
 
             {{-- ========================================================
-                 COLUMN 3: INSPECTOR PANE (MATCHING /admin/rdp/brackets)
+                 COLUMN 3: INSPECTOR PANE (100% CLIENT-SIDE INSTANT SWITCH)
                  ======================================================== --}}
             <div class="m-inspector">
-                @if($selected)
-                    @php
-                        $detailSource = match ($selected->source) {
-                            'user' => [
-                                'bg' => 'rgba(14, 165, 233, 0.12)',
-                                'color' => '#0284c7',
-                                'border' => 'rgba(14, 165, 233, 0.25)',
-                                'icon' => 'fa-user-pen',
-                                'label' => 'User Added',
-                                'desc' => 'Submitted directly by a user report.'
-                            ],
-                            'user_auto' => [
-                                'bg' => 'rgba(168, 85, 247, 0.15)',
-                                'color' => '#9333ea',
-                                'border' => 'rgba(168, 85, 247, 0.3)',
-                                'icon' => 'fa-wand-magic-sparkles',
-                                'label' => 'User Added | Auto',
-                                'desc' => 'User encounter captured by automatic diagnostics.'
-                            ],
-                            default => [
-                                'bg' => 'rgba(245, 158, 11, 0.12)',
-                                'color' => '#d97706',
-                                'border' => 'rgba(245, 158, 11, 0.25)',
-                                'icon' => 'fa-robot',
-                                'label' => 'Automatically Detected',
-                                'desc' => 'Caught by server exception handler or error catcher.'
-                            ],
-                        };
-                        $selSeen = $selected->last_seen_at ? \Carbon\Carbon::parse($selected->last_seen_at) : ($selected->created_at ? \Carbon\Carbon::parse($selected->created_at) : null);
-                        $selCreated = $selected->created_at ? \Carbon\Carbon::parse($selected->created_at) : null;
-                    @endphp
-
-                    {{-- Top Inspector Preview Header --}}
-                    <div class="m-inspector-preview">
-                        <div class="m-inspector-icon-wrap">
-                            <i class="fa-solid fa-ticket-simple"></i>
-                        </div>
-                        <div class="m-inspector-title">{{ $selected->ticket_number }}</div>
-                        <div class="m-inspector-kind" style="margin-bottom: 8px;">
-                            {{ $selected->title }}
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;">
-                            <span class="source-tag {{ $selected->source }}" style="padding: 3px 8px; font-size: 11px;">
-                                <i class="fa-solid {{ $detailSource['icon'] }}"></i> {{ $detailSource['label'] }}
-                            </span>
-                            <span class="priority-pill {{ $selected->priority }}" style="padding: 3px 8px; font-size: 11px;">
-                                {{ ucfirst($selected->priority) }}
-                            </span>
-                            @if($selected->status === 'notice')
-                                <span class="notice-pill" style="padding: 3px 8px; font-size: 11px;">
-                                    <i class="fa-solid fa-circle-info"></i> NOTICE (GENTLE NOTICE)
+                <template x-if="selected">
+                    <div style="display: flex; flex-direction: column; flex: 1;">
+                        {{-- Top Inspector Preview Header --}}
+                        <div class="m-inspector-preview">
+                            <div class="m-inspector-icon-wrap">
+                                <i class="fa-solid fa-ticket-simple"></i>
+                            </div>
+                            <div class="m-inspector-title" x-text="selected.ticket_number"></div>
+                            <div class="m-inspector-kind" style="margin-bottom: 8px;" x-text="selected.title"></div>
+                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;">
+                                <span class="source-tag" :class="selected.source" style="padding: 3px 8px; font-size: 11px;">
+                                    <i class="fa-solid" :class="selected.source_icon"></i>
+                                    <span x-text="selected.source_label"></span>
                                 </span>
-                        @else
-                                <span class="priority-pill" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 3px 8px; font-size: 11px;">
-                                    {{ strtoupper(str_replace('_', ' ', $selected->status)) }}
-                                </span>
-                        @endif
-                    </div>
-                    </div>
+                                <span class="priority-pill" :class="selected.priority" style="padding: 3px 8px; font-size: 11px;" x-text="selected.priority_label"></span>
+                                <template x-if="selected.status === 'notice'">
+                                    <span class="notice-pill" style="padding: 3px 8px; font-size: 11px;">
+                                        <i class="fa-solid fa-circle-info"></i> NOTICE (GENTLE NOTICE)
+                                    </span>
+                                </template>
+                                <template x-if="selected.status !== 'notice'">
+                                    <span class="priority-pill" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 3px 8px; font-size: 11px;" x-text="selected.status_upper"></span>
+                                </template>
+                            </div>
+                        </div>
 
-                    {{-- Properties Sheet --}}
-                    <div class="m-inspector-section-title">Ticket Properties</div>
+                        {{-- Properties Sheet --}}
+                        <div class="m-inspector-section-title">Ticket Properties</div>
 
-                    <div class="m-inspector-prop">
-                        <span>Reference Code</span>
-                        <strong><code>{{ $selected->reference ?: $selected->ticket_number }}</code></strong>
-                    </div>
-
-                    <div class="m-inspector-prop">
-                        <span>Subsystem</span>
-                        <strong>{{ $selected->subsystem ? strtoupper($selected->subsystem) : 'Admin Console' }}</strong>
-                    </div>
-
-                    <div class="m-inspector-prop">
-                        <span>HTTP Status</span>
-                        <strong>{{ $selected->http_status ?: '200' }}</strong>
-                    </div>
-
-                    <div class="m-inspector-prop">
-                        <span>Occurrences</span>
-                        <strong>{{ $selected->occurrence_count }}×</strong>
-                    </div>
-
-                    <div class="m-inspector-prop">
-                        <span>Reporter</span>
-                        <strong>{{ $selected->reporter_username ?: ($selected->source === 'auto' ? 'Automated System' : 'User') }}</strong>
-                    </div>
-
-                    <div class="m-inspector-prop">
-                        <span>Assignee</span>
-                        <strong>{{ $selected->assignee_username ?: 'Unassigned' }}</strong>
-                    </div>
-
-                    @if($selected->url)
                         <div class="m-inspector-prop">
+                            <span>Reference Code</span>
+                            <strong><code x-text="selected.ref_display"></code></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>Subsystem</span>
+                            <strong x-text="selected.subsystem"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>HTTP Status</span>
+                            <strong x-text="selected.http_status"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>Occurrences</span>
+                            <strong x-text="selected.occurrence_count + '×'"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>Reporter</span>
+                            <strong x-text="selected.reporter"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>Assignee</span>
+                            <strong x-text="selected.assignee"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop" x-show="selected.url">
                             <span>Request URL</span>
-                            <strong style="max-width: 220px; font-size: 11px;">{{ $selected->url }}</strong>
-                </div>
-            @endif
-
-                    @if($selected->exception_class)
-                        <div class="m-inspector-prop">
-                            <span>Exception</span>
-                            <strong style="max-width: 220px; font-size: 11px;">{{ class_basename($selected->exception_class) }}</strong>
-        </div>
-    @endif
-
-                    @if($selected->file)
-                        <div class="m-inspector-prop">
-                            <span>Location</span>
-                            <strong style="max-width: 220px; font-size: 11px;">{{ basename($selected->file) }}{{ $selected->line ? ':'.$selected->line : '' }}</strong>
+                            <strong style="max-width: 220px; font-size: 11px;" x-text="selected.url"></strong>
                         </div>
-                    @endif
 
-                    <div class="m-inspector-prop">
-                        <span>First Created</span>
-                        <strong>{{ $selCreated ? $selCreated->format('M d, Y h:i A') : '—' }}</strong>
-                    </div>
+                        <div class="m-inspector-prop" x-show="selected.exception">
+                            <span>Exception</span>
+                            <strong style="max-width: 220px; font-size: 11px;" x-text="selected.exception"></strong>
+                        </div>
 
-                    <div class="m-inspector-prop">
-                        <span>Last Seen</span>
-                        <strong>{{ $selSeen ? $selSeen->diffForHumans() : '—' }}</strong>
-                    </div>
+                        <div class="m-inspector-prop" x-show="selected.location">
+                            <span>Location</span>
+                            <strong style="max-width: 220px; font-size: 11px;" x-text="selected.location"></strong>
+                        </div>
 
-                    {{-- Diagnostics / Description Box --}}
-                    @if($selected->description)
-                        <div x-data="{ copied: false }" style="margin-top: 14px; margin-bottom: 12px; flex-shrink: 0;">
+                        <div class="m-inspector-prop">
+                            <span>First Created</span>
+                            <strong x-text="selected.created_fmt"></strong>
+                        </div>
+
+                        <div class="m-inspector-prop">
+                            <span>Last Seen</span>
+                            <strong x-text="selected.seen_human"></strong>
+                        </div>
+
+                        {{-- Diagnostics / Description Box --}}
+                        <div x-show="selected.description" style="margin-top: 14px; margin-bottom: 12px; flex-shrink: 0;">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                                <div class="m-inspector-section-title" style="margin: 0;">Diagnostics & User Notes</div>
+                                <div class="m-inspector-section-title" style="margin: 0;">Diagnostics &amp; User Notes</div>
                                 <button
                                     type="button"
                                     class="m-copy-diag-btn"
                                     :class="copied ? 'is-copied' : ''"
                                     @click="
-                                        const text = $refs.diagText ? ($refs.diagText.innerText || $refs.diagText.textContent || '') : '';
+                                        const text = selected?.description || '';
                                         const onCopied = () => { copied = true; setTimeout(() => copied = false, 2000); };
                                         if (navigator.clipboard && window.isSecureContext) {
                                             navigator.clipboard.writeText(text).then(onCopied).catch(() => {
@@ -2056,79 +2289,77 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                                     <span x-text="copied ? 'Copied!' : 'Copy'">Copy</span>
                                 </button>
                             </div>
-                            <div class="m-inspector-pre" x-ref="diagText">{{ $selected->description }}</div>
+                            <div class="m-inspector-pre" x-text="selected.description"></div>
                         </div>
-                    @endif
 
-                    {{-- Notice Explanatory Banner --}}
-                    @if($selected->status === 'notice')
-                        <div style="margin-top: 12px; margin-bottom: 8px; padding: 10px 14px; background: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; font-size: 12px; color: #0e7490; display: flex; align-items: flex-start; gap: 8px;">
+                        {{-- Notice Explanatory Banner --}}
+                        <div x-show="selected.status === 'notice'" style="margin-top: 12px; margin-bottom: 8px; padding: 10px 14px; background: #ecfeff; border: 1px solid #a5f3fc; border-radius: 8px; font-size: 12px; color: #0e7490; display: flex; align-items: flex-start; gap: 8px;">
                             <i class="fa-solid fa-circle-info" style="font-size: 14px; margin-top: 2px; color: #0891b2; flex-shrink: 0;"></i>
                             <div>
                                 <strong style="color: #0891b2;">Gentle Notice:</strong> This ticket is logged as a notice (slow internet / connection timeout). It does not require technical debugging or code fixes.
-                </div>
+                            </div>
                         </div>
-                    @endif
 
-                    {{-- Inline Triage Form --}}
-                    <div class="m-inspector-section-title" style="margin-top: 14px;">Triage & Resolution</div>
+                        {{-- Inline Triage Form --}}
+                        <div class="m-inspector-section-title" style="margin-top: 14px;">Triage &amp; Resolution</div>
 
-                    <div class="triage-box">
-                        <div class="triage-grid">
-                            <label>
-                                Status
-                        <select wire:model="editStatus">
-                            <option value="open">Open</option>
-                            <option value="in_progress">In Progress</option>
-                                    <option value="notice">Notice (Gentle Notice - No Action Required)</option>
-                            <option value="resolved">Resolved</option>
-                            <option value="closed">Closed</option>
-                        </select>
-                    </label>
+                        <div class="triage-box">
+                            <div class="triage-grid">
+                                <label>
+                                    Status
+                                    <select x-model="editStatus">
+                                        <option value="open">Open</option>
+                                        <option value="in_progress">In Progress</option>
+                                        <option value="notice">Notice (Gentle Notice - No Action Required)</option>
+                                        <option value="resolved">Resolved</option>
+                                        <option value="closed">Closed</option>
+                                    </select>
+                                </label>
 
-                            <label>
-                                Priority
-                        <select wire:model="editPriority">
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                            <option value="critical">Critical</option>
-                        </select>
-                    </label>
+                                <label>
+                                    Priority
+                                    <select x-model="editPriority">
+                                        <option value="low">Low</option>
+                                        <option value="medium">Medium</option>
+                                        <option value="high">High</option>
+                                        <option value="critical">Critical</option>
+                                    </select>
+                                </label>
 
-                            <label class="triage-full">
-                                Assigned Admin
-                        <select wire:model="editAssignedTo">
-                            <option value="">Unassigned</option>
-                            @foreach($admins as $admin)
-                                <option value="{{ $admin->id }}">{{ $admin->username }}</option>
-                            @endforeach
-                        </select>
-                    </label>
+                                <label class="triage-full">
+                                    Assigned Admin
+                                    <select x-model="editAssignedTo">
+                                        <option value="">Unassigned</option>
+                                        @foreach($admins as $admin)
+                                            <option value="{{ $admin->id }}">{{ $admin->username }}</option>
+                                        @endforeach
+                                    </select>
+                                </label>
 
-                            <label class="triage-full">
-                                Internal Admin Notes
-                                <textarea wire:model="editAdminNotes" rows="3" placeholder="Add resolution details or triage notes..."></textarea>
-                    </label>
-                </div>
+                                <label class="triage-full">
+                                    Internal Admin Notes
+                                    <textarea x-model="editAdminNotes" rows="3" placeholder="Add resolution details or triage notes..."></textarea>
+                                </label>
+                            </div>
 
-                        <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
-                            <button type="button" class="m-tool-btn primary" wire:click="saveTicket" wire:loading.attr="disabled" style="width: 100%; justify-content: center;">
-                                <i class="fa-solid fa-floppy-disk" wire:loading.remove wire:target="saveTicket"></i>
-                                <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="saveTicket"></i>
-                                <span wire:loading.remove wire:target="saveTicket">Save Triage Changes</span>
-                                <span wire:loading wire:target="saveTicket">Saving...</span>
-                    </button>
-                </div>
-            </div>
-                @else
+                            <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+                                <button type="button" class="m-tool-btn primary" @click="saveLocal()" :disabled="saving" style="width: 100%; justify-content: center;">
+                                    <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i>
+                                    <span x-text="saving ? 'Saving...' : 'Save Triage Changes'">Save Triage Changes</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+                <template x-if="!selected">
                     {{-- Empty State when no ticket is selected --}}
                     <div style="padding: 40px 20px; text-align: center; color: #94a3b8; font-size: 13px; margin: auto;">
                         <i class="fa-solid fa-ticket-simple" style="font-size: 42px; margin-bottom: 14px; display: block; opacity: 0.5;"></i>
                         <div style="font-weight: 700; color: #475569; font-size: 14px; margin-bottom: 6px;">No Ticket Selected</div>
                         Select any ticket from the queue to inspect error diagnostics, properties, and perform triage.
                     </div>
-                @endif
+                </template>
             </div>
         </div>
 
@@ -2148,15 +2379,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 <span class="miller-path-tag">
                     [{{ $statusFilter ? ucfirst(str_replace('_', ' ', $statusFilter)) : 'All Statuses' }}]
                 </span>
-                @if($selected)
-                    <span>&gt;</span>
-                    <span class="miller-path-tag" style="color: #0284c7;">
-                        [{{ $selected->ticket_number }}]
+                <template x-if="selected">
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                        <span>&gt;</span>
+                        <span class="miller-path-tag" style="color: #0284c7;" x-text="'[' + selected.ticket_number + ']'"></span>
+                        <span x-show="selected.reference && selected.reference !== selected.ticket_number" style="font-size: 11px; color: #64748b;" x-text="'(' + selected.reference + ')'"></span>
                     </span>
-                    @if($selected->reference && $selected->reference !== $selected->ticket_number)
-                        <span style="font-size: 11px; color: #64748b;">({{ $selected->reference }})</span>
-                    @endif
-                @endif
+                </template>
             </div>
 
             <div style="font-size: 11.5px; color: #64748b; display: flex; align-items: center; gap: 12px;">
@@ -2169,8 +2398,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 <span><strong>{{ $stats['total'] }}</strong> Total</span>
             </div>
         </div>
+        </div>
     @endif
 </div>
 
-@endif
 </div>

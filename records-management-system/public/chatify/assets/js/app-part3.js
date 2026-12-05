@@ -1303,13 +1303,19 @@
       cancelActiveScrollAnimation();
 
       if (force || shouldAutoScroll || userExplicit) {
-        // Instant scroll — no animation (used on page load / switch / refresh)
+        if (userExplicit) {
+          programmaticBottomLockUntil = Math.max(programmaticBottomLockUntil, performance.now() + 450);
+        }
+        // Instant scroll — no animation (used on page load / switch / refresh / send)
         if (instant) {
           chatBox.scrollTop = chatBox.scrollHeight;
-          // Double-tap for mobile / delayed reflow where layout may not be settled
+          // Double-rAF for mobile / delayed reflow (textarea collapse, reply banner hide, animations)
           requestAnimationFrame(function() {
             chatBox.scrollTop = chatBox.scrollHeight;
-            hideScrollIndicator();
+            requestAnimationFrame(function() {
+              chatBox.scrollTop = chatBox.scrollHeight;
+              hideScrollIndicator();
+            });
           });
           return;
         }
@@ -1512,9 +1518,17 @@
         clickTimeout = null;
         const wrapper = bubble.closest('.bubble-wrapper');
         if (!wrapper) return;
+        const container = wrapper.closest('.message-container');
         const timestamp = wrapper.querySelector('.message-click-timestamp');
         if (timestamp) {
+          const wasAtBottomBeforeToggle = (typeof isAtBottom === 'function') ? isAtBottom() : false;
           timestamp.classList.toggle('show-timestamp');
+          if (wasAtBottomBeforeToggle && chatBox && !userScrolledUp) {
+            chatBox.scrollTop = chatBox.scrollHeight;
+          }
+          if (typeof syncHoverReplyBtnPosition === 'function') {
+            syncHoverReplyBtnPosition(container, 360, wasAtBottomBeforeToggle);
+          }
         }
       }, 250);
     });
@@ -2039,6 +2053,39 @@
 
     let hoveredReplyContainer = null;
     let hoverReplyHideTimer = null;
+    let hoverReplySyncRafId = null;
+
+    function syncHoverReplyBtnPosition(targetContainer, durationMs = 360, keepAtBottom = false) {
+      if (hoverReplySyncRafId !== null) {
+        cancelAnimationFrame(hoverReplySyncRafId);
+        hoverReplySyncRafId = null;
+      }
+      const startTime = performance.now();
+      function step(now) {
+        if (keepAtBottom && chatBox && !userScrolledUp && !(isTouchDown || window.isTouchDown)) {
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+        const activeContainer = hoveredReplyContainer || (
+          targetContainer && targetContainer.matches && targetContainer.matches(':hover') ? targetContainer : null
+        );
+        if (activeContainer && activeContainer.isConnected && (hoverReplyBtn.classList.contains('visible') || activeContainer.matches(':hover'))) {
+          positionHoverReplyBtn(activeContainer);
+        }
+        if (now - startTime < durationMs) {
+          hoverReplySyncRafId = requestAnimationFrame(step);
+        } else {
+          hoverReplySyncRafId = null;
+        }
+      }
+      hoverReplySyncRafId = requestAnimationFrame(step);
+    }
+    window.syncHoverReplyBtnPosition = syncHoverReplyBtnPosition;
+
+    window.addEventListener('resize', function() {
+      if (hoveredReplyContainer && hoveredReplyContainer.isConnected && hoverReplyBtn.classList.contains('visible')) {
+        positionHoverReplyBtn(hoveredReplyContainer);
+      }
+    }, { passive: true });
 
     function positionHoverReplyBtn(container) {
       if (!canReplyToContainer(container) || !chatBox) {
@@ -3112,7 +3159,7 @@
       if (event.target.tagName === 'IMG') {
         const viewingOlder = (isGlobalChat ? gcViewingOlder : (activeAdminConv ? adminConvViewingOlder : dmViewingOlder)) || window.replyJumpActive;
         if (viewingOlder || userScrolledUp) return; // Never auto-scroll to bottom when user is viewing older messages or scrolled up
-        if (shouldAutoScroll && isAtBottom()) {
+        if (shouldAutoScroll) {
           scrollToBottom(false, true, false);
         }
       }
@@ -5137,7 +5184,8 @@
         window.replyJumpActive = false;
         shouldAutoScroll = true;
         userScrolledUp = false;
-        scrollToBottom(true, true);
+        if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags(false);
+        scrollToBottom(true, true, true);
         hideScrollIndicator(true);
       }
 
@@ -5318,6 +5366,9 @@
                   if (existingInChatBox && existingInChatBox !== sendingBubble) {
                     if (sendingBubble.parentNode) sendingBubble.parentNode.removeChild(sendingBubble);
                     updateSeenIndicator();
+                    if (!userScrolledUp && !wasViewingOlder) {
+                      scrollToBottom(true, true, true);
+                    }
                     if (typeof syncActiveChatCacheFromDom === 'function') syncActiveChatCacheFromDom();
                   } else {
                     sendingBubble.setAttribute('data-msg-id', confirmedMsg.id);
@@ -5348,6 +5399,9 @@
                       if (trimmed) refreshCursorAfterTopTrim();
                     }
                     updateSeenIndicator();
+                    if (!userScrolledUp && !wasViewingOlder) {
+                      scrollToBottom(true, true, true);
+                    }
                     if (typeof syncActiveChatCacheFromDom === 'function') syncActiveChatCacheFromDom();
                   }
                 } else {
@@ -5410,7 +5464,8 @@
               window.replyJumpActive = false;
               userScrolledUp = false;
               shouldAutoScroll = true;
-              scrollToBottom(true, true);
+              if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags(false);
+              scrollToBottom(true, true, true);
               hideScrollIndicator(true);
               if (isGlobalChat) { isLoadingGC = false; loadGlobalChat(false); }
               else loadChatForced();
@@ -7352,7 +7407,8 @@
               window.replyJumpActive = false;
               userScrolledUp = false;
               shouldAutoScroll = true;
-              scrollToBottom(true, true);
+              if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags(false);
+              scrollToBottom(true, true, true);
               hideScrollIndicator(true);
 
               // ── Immediate optimistic display of uploaded messages in chat UI ──
@@ -7494,7 +7550,8 @@
                 if (typeof applyAdminBadges === 'function') applyAdminBadges();
                 attachImageLoadListeners();
                 if (typeof updateSeenIndicator === 'function') updateSeenIndicator();
-                scrollToBottom(true, true);
+                if (typeof resetChatScrollTouchFlags === 'function') resetChatScrollTouchFlags(false);
+                scrollToBottom(true, true, true);
               }
 
               const lastSnippet = trimmedCaption || 'Sent a file';

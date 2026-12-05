@@ -6,10 +6,13 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 
 class PatchNoteService
 {
+    private const CACHE_RELEASES_KEY = 'patch_notes_releases_all_v2';
+    private const CACHE_MTIME_KEY = 'patch_notes_md_mtime_v2';
+    private const CACHE_TTL_SECONDS = 3600;
+
     /**
      * Known subsystems registry with their database names and cache keys.
      */
@@ -28,6 +31,12 @@ class PatchNoteService
                 'cache' => 'subsystem_ver_rdp',
                 'color' => '#0284c7',
             ],
+            'dcs' => [
+                'code' => 'DCS',
+                'name' => 'Document Control System',
+                'cache' => 'subsystem_ver_dcs',
+                'color' => '#7c3aed',
+            ],
             'admin' => [
                 'code' => 'ADMIN',
                 'name' => 'Admin Console',
@@ -39,6 +48,12 @@ class PatchNoteService
                 'name' => 'Profile Manager',
                 'cache' => 'subsystem_ver_profile',
                 'color' => '#64748b',
+            ],
+            'chatify' => [
+                'code' => 'CHATIFY',
+                'name' => 'Chatify',
+                'cache' => 'subsystem_ver_chatify',
+                'color' => '#0d9488',
             ],
             'all' => [
                 'code' => 'ALL',
@@ -68,7 +83,7 @@ class PatchNoteService
     }
 
     /**
-     * Get raw markdown content.
+     * Get raw markdown content from disk.
      */
     public static function getRawContent(): string
     {
@@ -77,26 +92,32 @@ class PatchNoteService
     }
 
     /**
-     * Save raw markdown content to disk.
+     * Save raw markdown content to disk and immediately refresh the DB cache.
      */
     public static function saveRawContent(string $content): bool
     {
         $path = self::getPatchFilePath();
-        
-        // Create backup of previous content
+
         if (is_file($path)) {
             $backupPath = resource_path('patch-notes/README.backup.md');
             @copy($path, $backupPath);
         }
 
         $normalized = str_replace(["\r\n", "\r"], "\n", $content);
-        return (bool) file_put_contents($path, $normalized);
+        $saved = (bool) file_put_contents($path, $normalized);
+
+        if ($saved) {
+            self::syncFromMarkdown(true);
+        }
+
+        return $saved;
     }
 
     /**
-     * Parse the patch notes markdown into structured releases.
+     * Parse raw markdown text into structured releases.
      *
      * @return array<int, array{
+     *     release_key: string,
      *     version: string,
      *     clean_version: string,
      *     subsystem_code: string,
@@ -108,14 +129,13 @@ class PatchNoteService
      *     raw: string
      * }>
      */
-    public static function getReleases(?string $subsystemFilter = null): array
+    public static function parseMarkdown(string $content): array
     {
-        $content = self::getRawContent();
         if (trim($content) === '') {
             return [];
         }
 
-        $lines = explode("\n", $content);
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $content));
         $releases = [];
         $currentRelease = null;
         $currentCategory = null;
@@ -147,10 +167,12 @@ class PatchNoteService
 
                 $version = trim($m[2]);
                 $cleanVer = ltrim($version, 'vV');
+                $formattedVer = str_starts_with(strtolower($version), 'v') ? $version : 'v' . $version;
                 $date = isset($m[3]) ? trim($m[3]) : '';
 
                 $currentRelease = [
-                    'version' => str_starts_with(strtolower($version), 'v') ? $version : 'v' . $version,
+                    'release_key' => $subCode . ':' . $formattedVer,
+                    'version' => $formattedVer,
                     'clean_version' => $cleanVer,
                     'subsystem_code' => $subCode,
                     'subsystem_name' => $subName,
@@ -223,18 +245,14 @@ class PatchNoteService
                     'raw' => $itemText,
                 ];
 
-                if ($currentCategory !== null) {
-                    $currentCategory['items'][] = $item;
-                } else {
-                    if ($currentCategory === null) {
-                        $currentCategory = [
-                            'name' => 'General',
-                            'type' => 'info',
-                            'items' => [],
-                        ];
-                    }
-                    $currentCategory['items'][] = $item;
+                if ($currentCategory === null) {
+                    $currentCategory = [
+                        'name' => 'General',
+                        'type' => 'info',
+                        'items' => [],
+                    ];
                 }
+                $currentCategory['items'][] = $item;
                 continue;
             }
 
@@ -254,14 +272,199 @@ class PatchNoteService
             $releases[] = $currentRelease;
         }
 
-        if (!empty($releases)) {
-            $releases[0]['is_latest'] = true;
+        // Deduplicate release_key in case README.md contains repeated [SUB vX.Y.Z] headers
+        $seenKeys = [];
+        foreach ($releases as &$rel) {
+            $baseKey = $rel['release_key'];
+            if (isset($seenKeys[$baseKey])) {
+                $seenKeys[$baseKey]++;
+                $rel['release_key'] = $baseKey . '#' . $seenKeys[$baseKey];
+            } else {
+                $seenKeys[$baseKey] = 1;
+            }
+        }
+        unset($rel);
+
+        return $releases;
+    }
+
+    /**
+     * Synchronize releases from resources/patch-notes/README.md into the sys_patch_notes DB cache table.
+     * Returns the number of releases synced.
+     */
+    public static function syncFromMarkdown(bool $force = false): int
+    {
+        $path = self::getPatchFilePath();
+        $content = is_file($path) ? (string) file_get_contents($path) : '';
+        $hash = hash('sha256', $content);
+        $mtime = is_file($path) ? (int) @filemtime($path) : 0;
+
+        if (!self::hasPatchNotesTable()) {
+            $parsed = self::parseMarkdown($content);
+            Cache::put(self::CACHE_RELEASES_KEY, $parsed, self::CACHE_TTL_SECONDS);
+            Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+            return count($parsed);
         }
 
-        if (!empty($subsystemFilter) && strtoupper($subsystemFilter) !== 'ALL') {
-            $sf = strtoupper(trim($subsystemFilter));
-            return array_values(array_filter($releases, fn($r) => $r['subsystem_code'] === $sf || $r['subsystem_code'] === 'ALL'));
+        if (!$force) {
+            $existingHash = DB::table('sys_patch_notes')->value('source_hash');
+            if ($existingHash !== null && hash_equals((string) $existingHash, $hash)) {
+                $rows = self::loadReleasesFromDatabase();
+                Cache::put(self::CACHE_RELEASES_KEY, $rows, self::CACHE_TTL_SECONDS);
+                Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+                return count($rows);
+            }
         }
+
+        $parsed = self::parseMarkdown($content);
+        $now = now();
+
+        DB::transaction(function () use ($parsed, $hash, $now) {
+            DB::table('sys_patch_notes')->delete();
+
+            if (!empty($parsed)) {
+                $rows = [];
+                foreach ($parsed as $idx => $rel) {
+                    $rows[] = [
+                        'release_key' => $rel['release_key'],
+                        'subsystem_code' => $rel['subsystem_code'],
+                        'subsystem_name' => $rel['subsystem_name'],
+                        'version' => $rel['version'],
+                        'clean_version' => $rel['clean_version'],
+                        'release_date' => $rel['date'] ?: null,
+                        'summary' => $rel['summary'],
+                        'categories' => json_encode($rel['categories'], JSON_UNESCAPED_UNICODE),
+                        'raw_markdown' => $rel['raw'],
+                        'sort_order' => $idx,
+                        'source_hash' => $hash,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+                DB::table('sys_patch_notes')->insert($rows);
+            }
+        });
+
+        try {
+            Cache::put(self::CACHE_RELEASES_KEY, $parsed, self::CACHE_TTL_SECONDS);
+            Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+        } catch (\Throwable) {
+            // Ignore file-cache permission errors; DB cache is already updated
+        }
+
+        return count($parsed);
+    }
+
+    /**
+     * Load all releases from the fast DB cache table (with Laravel Cache + automatic MD freshness check).
+     */
+    public static function getAllReleases(): array
+    {
+        $path = self::getPatchFilePath();
+        $currentMtime = is_file($path) ? (int) @filemtime($path) : 0;
+        $cachedMtime = Cache::get(self::CACHE_MTIME_KEY);
+        $cachedReleases = Cache::get(self::CACHE_RELEASES_KEY);
+
+        if (is_array($cachedReleases) && $cachedMtime !== null && (int) $cachedMtime === $currentMtime) {
+            return $cachedReleases;
+        }
+
+        if (self::hasPatchNotesTable()) {
+            try {
+                $dbRows = self::loadReleasesFromDatabase();
+
+                // Auto-sync when DB is empty (new school / fresh deployment) or README.md changed on disk
+                $needsSync = empty($dbRows);
+                if (!$needsSync && $currentMtime > 0) {
+                    $content = is_file($path) ? (string) file_get_contents($path) : '';
+                    $mdHash = hash('sha256', $content);
+                    $dbHash = DB::table('sys_patch_notes')->value('source_hash');
+                    if ($dbHash === null || !hash_equals((string) $dbHash, $mdHash)) {
+                        $needsSync = true;
+                    }
+                }
+
+                if ($needsSync) {
+                    self::syncFromMarkdown(true);
+                    $dbRows = self::loadReleasesFromDatabase();
+                }
+
+                try {
+                    Cache::put(self::CACHE_RELEASES_KEY, $dbRows, self::CACHE_TTL_SECONDS);
+                    Cache::put(self::CACHE_MTIME_KEY, $currentMtime, self::CACHE_TTL_SECONDS);
+                } catch (\Throwable) {
+                    // Ignore file-cache write failures
+                }
+                return $dbRows;
+            } catch (\Throwable) {
+                // Fall back to direct markdown parse if DB is temporarily unavailable
+            }
+        }
+
+        $parsed = self::parseMarkdown(self::getRawContent());
+        try {
+            Cache::put(self::CACHE_RELEASES_KEY, $parsed, self::CACHE_TTL_SECONDS);
+            Cache::put(self::CACHE_MTIME_KEY, $currentMtime, self::CACHE_TTL_SECONDS);
+        } catch (\Throwable) {
+            // Ignore file-cache write failures
+        }
+        return $parsed;
+    }
+
+    /**
+     * Query structured releases directly from sys_patch_notes.
+     */
+    protected static function loadReleasesFromDatabase(): array
+    {
+        $rows = DB::table('sys_patch_notes')
+            ->orderBy('sort_order')
+            ->get();
+
+        $releases = [];
+        foreach ($rows as $row) {
+            $categories = is_string($row->categories)
+                ? json_decode($row->categories, true)
+                : (is_array($row->categories) ? $row->categories : []);
+
+            $releases[] = [
+                'release_key' => (string) $row->release_key,
+                'version' => (string) $row->version,
+                'clean_version' => (string) $row->clean_version,
+                'subsystem_code' => (string) $row->subsystem_code,
+                'subsystem_name' => (string) $row->subsystem_name,
+                'date' => (string) ($row->release_date ?? ''),
+                'is_latest' => false,
+                'summary' => $row->summary !== null ? (string) $row->summary : null,
+                'categories' => is_array($categories) ? $categories : [],
+                'raw' => (string) ($row->raw_markdown ?? ''),
+            ];
+        }
+
+        return $releases;
+    }
+
+    /**
+     * Get structured releases (optionally filtered by subsystem).
+     * Marks the first matching release as is_latest AFTER filtering.
+     */
+    public static function getReleases(?string $subsystemFilter = null): array
+    {
+        $releases = self::getAllReleases();
+
+        if (!empty($subsystemFilter) && strtoupper(trim($subsystemFilter)) !== 'ALL') {
+            $sf = strtoupper(trim($subsystemFilter));
+            $releases = array_values(array_filter(
+                $releases,
+                fn($r) => $r['subsystem_code'] === $sf || $r['subsystem_code'] === 'ALL'
+            ));
+        } else {
+            $releases = array_values($releases);
+        }
+
+        foreach ($releases as $idx => &$rel) {
+            $rel['is_latest'] = ($idx === 0);
+        }
+        unset($rel);
 
         return $releases;
     }
@@ -276,7 +479,161 @@ class PatchNoteService
     }
 
     /**
-     * Insert a new release entry into the markdown file and automatically sync database & cache.
+     * Return DB cache sync diagnostics for the Admin Manager UI.
+     */
+    public static function getSyncStatus(): array
+    {
+        $tableReady = self::hasPatchNotesTable();
+        $mdContent = self::getRawContent();
+        $mdHash = hash('sha256', $mdContent);
+
+        if (!$tableReady) {
+            return [
+                'table_ready' => false,
+                'db_count' => 0,
+                'in_sync' => false,
+                'last_synced_at' => null,
+            ];
+        }
+
+        $dbCount = (int) DB::table('sys_patch_notes')->count();
+        $first = DB::table('sys_patch_notes')->select('source_hash', 'updated_at')->first();
+        $inSync = $first !== null && $first->source_hash !== null && hash_equals((string) $first->source_hash, $mdHash);
+
+        return [
+            'table_ready' => true,
+            'db_count' => $dbCount,
+            'in_sync' => $inSync,
+            'last_synced_at' => $first?->updated_at ? (string) $first->updated_at : null,
+        ];
+    }
+
+    /**
+     * Per-user tracker: get the release_key last seen by a user.
+     */
+    public static function getUserLastSeenKey(?int $userId): ?string
+    {
+        if (!$userId || !self::hasPatchNoteReadsTable()) {
+            return null;
+        }
+
+        $cacheKey = self::userSeenCacheKey($userId);
+
+        $resolver = function () use ($userId) {
+            $val = DB::table('sys_patch_note_reads')
+                ->where('account_id', $userId)
+                ->value('last_seen_release_key');
+
+            return $val !== null ? (string) $val : null;
+        };
+
+        try {
+            return Cache::remember($cacheKey, self::CACHE_TTL_SECONDS, $resolver);
+        } catch (\Throwable) {
+            return $resolver();
+        }
+    }
+
+    /**
+     * Per-user tracker: count how many releases the user has NOT yet seen.
+     */
+    public static function getUnseenCount(?int $userId): int
+    {
+        if (!$userId || !self::hasPatchNoteReadsTable()) {
+            return 0;
+        }
+
+        $releases = self::getAllReleases();
+        if (empty($releases)) {
+            return 0;
+        }
+
+        $lastSeen = self::getUserLastSeenKey($userId);
+        if ($lastSeen === null || $lastSeen === '') {
+            return count($releases);
+        }
+
+        $count = 0;
+        foreach ($releases as $rel) {
+            if (($rel['release_key'] ?? '') === $lastSeen) {
+                return $count;
+            }
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Per-user tracker: whether the user has NOT yet seen the latest published release.
+     */
+    public static function hasUnseenRelease(?int $userId): bool
+    {
+        return self::getUnseenCount($userId) > 0;
+    }
+
+    /**
+     * Whether the floating Patch Notes FAB should be visible in the bottom-right widget area.
+     *
+     * Rules:
+     * - Visible whenever the user has unseen release(s) (badge shows unseen count).
+     * - Remains visible for the rest of the current login session after the user views them.
+     * - Once the user logs out and starts a new session with 0 unseen releases, the FAB disappears
+     *   from the widget area (still accessible anytime in /profile/patch-notes) until a new release arrives.
+     */
+    public static function shouldShowWidgetFab(?int $userId): bool
+    {
+        if (!$userId || !self::hasPatchNoteReadsTable()) {
+            return false;
+        }
+
+        if (self::getUnseenCount($userId) > 0) {
+            session(['rms_patch_widget_session_active' => true]);
+            return true;
+        }
+
+        return (bool) session('rms_patch_widget_session_active', false);
+    }
+
+    /**
+     * Per-user tracker: mark the latest (or given) release as seen by the user.
+     * Keeps the widget icon available for the remainder of the current session.
+     */
+    public static function markLatestSeen(?int $userId, ?string $releaseKey = null): bool
+    {
+        if (!$userId || !self::hasPatchNoteReadsTable()) {
+            return false;
+        }
+
+        if ($releaseKey === null || trim($releaseKey) === '') {
+            $latest = self::getLatestRelease();
+            if (!$latest || empty($latest['release_key'])) {
+                return false;
+            }
+            $releaseKey = $latest['release_key'];
+        }
+
+        try {
+            $now = now();
+            DB::table('sys_patch_note_reads')->updateOrInsert(
+                ['account_id' => $userId],
+                [
+                    'last_seen_release_key' => $releaseKey,
+                    'seen_at' => $now,
+                    'updated_at' => $now,
+                    'created_at' => $now,
+                ]
+            );
+
+            Cache::put(self::userSeenCacheKey($userId), $releaseKey, self::CACHE_TTL_SECONDS);
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Insert a new release entry into the markdown file, sync DB cache, and optionally sync subsystem version.
      */
     public static function createRelease(
         string $version,
@@ -296,7 +653,7 @@ class PatchNoteService
 
         $headerTag = ($subsystemCode !== 'ALL' && $subsystemCode !== '') ? "[{$subsystemCode} {$version}]" : "[{$version}]";
         $newBlock = "\n## {$headerTag} - {$date}\n";
-        
+
         if (!empty($summary)) {
             $newBlock .= trim($summary) . "\n\n";
         }
@@ -317,7 +674,6 @@ class PatchNoteService
 
         $newBlock .= "---\n";
 
-        // Find position after main H1 and preamble
         if (preg_match('/^(#[^\n]+\n(?:[^\n#]+\n)*)/', $content, $matches)) {
             $header = $matches[1];
             $rest = substr($content, strlen($header));
@@ -328,7 +684,6 @@ class PatchNoteService
 
         $saved = self::saveRawContent($finalContent);
 
-        // Sync Subsystem database table & invalidate cache
         if ($saved && $syncDatabase && $subsystemCode !== 'ALL') {
             self::syncSubsystemVersion($subsystemCode, $version);
         }
@@ -381,7 +736,49 @@ class PatchNoteService
     {
         Cache::forget('subsystem_ver_dts');
         Cache::forget('subsystem_ver_rdp');
+        Cache::forget('subsystem_ver_dcs');
         Cache::forget('subsystem_ver_admin_console');
         Cache::forget('subsystem_ver_profile');
+        Cache::forget('subsystem_ver_chatify');
+    }
+
+    /**
+     * Clear cached release lists.
+     */
+    public static function clearReleaseCache(): void
+    {
+        Cache::forget(self::CACHE_RELEASES_KEY);
+        Cache::forget(self::CACHE_MTIME_KEY);
+    }
+
+    protected static function userSeenCacheKey(int $userId): string
+    {
+        return "patch_notes_user_seen_{$userId}";
+    }
+
+    protected static function hasPatchNotesTable(): bool
+    {
+        static $exists = null;
+        if ($exists === null) {
+            try {
+                $exists = Schema::hasTable('sys_patch_notes');
+            } catch (\Throwable) {
+                $exists = false;
+            }
+        }
+        return $exists;
+    }
+
+    protected static function hasPatchNoteReadsTable(): bool
+    {
+        static $exists = null;
+        if ($exists === null) {
+            try {
+                $exists = Schema::hasTable('sys_patch_note_reads');
+            } catch (\Throwable) {
+                $exists = false;
+            }
+        }
+        return $exists;
     }
 }

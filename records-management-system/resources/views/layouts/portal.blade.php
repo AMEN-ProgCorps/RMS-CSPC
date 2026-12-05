@@ -92,6 +92,9 @@
         }
     </style>
 
+    @if(request()->routeIs('portal') || request()->is('portal'))
+    <x-ui-viewport-scaler />
+    @endif
     @vite(['resources/css/dashboard.css', 'resources/css/notifications.css', 'resources/js/dashboard.js'])
     @stack('styles')
 
@@ -100,13 +103,17 @@
 <body>
     {{ $slot }}
 
+    @auth
+        <livewire:components.patch-logs />
+    @endauth
+
     @livewireScripts
     @stack('scripts')
 
     @auth
     @if(\Illuminate\Support\Facades\Cache::remember('rms_page_prewarming_enabled', 300, fn () => \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings')->where('key', 'page_prewarming_enabled')->value('value') === 'true'))
         @php
-            $prewarmUrls = ['/portal', '/profile', '/profile/security-logs', '/profile/notification-manager'];
+            $prewarmUrls = ['/portal', '/profile', '/profile/security-logs', '/profile/notification-manager', '/profile/patch-notes'];
             $perms = auth()->user()?->permissions;
             if ($perms) {
                 if ($perms->is_sadm || $perms->can_access_dts) {

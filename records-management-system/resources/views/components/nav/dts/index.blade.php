@@ -29,8 +29,11 @@
     $defaultCreateRoute = $canCreateInternal ? route('dts.create.internal') : ($canCreateExternal ? route('dts.create.external') : ($canCreateApplication ? route('dts.create.application-letters') : ($canCreateIssuance ? route('dts.create.issuances') : '')));
     $defaultListRoute = $canListInternal ? route('dts.list.internal') : ($canListExternal ? route('dts.list.external') : ($canListApplication ? route('dts.list.application-letters') : ($canListIssuance ? route('dts.list.issuances') : '')));
     $defaultHistoryRoute = $canListInternal ? route('dts.history.internal') : ($canListExternal ? route('dts.history.external') : ($canListApplication ? route('dts.history.application-letters') : ($canListIssuance ? route('dts.history.issuances') : '')));
+    $defaultLogbookRoute = $canListInternal ? route('dts.logbook.internal') : ($canListExternal ? route('dts.logbook.external') : ($canListApplication ? route('dts.logbook.application-letters') : ($canListIssuance ? route('dts.logbook.issuances') : route('dts.logbook.internal'))));
 
     $navGuides = \App\Services\ManualService::getNavGuides();
+    $isHistoryEnabled = \App\Services\DtsLogbookService::isTransactionHistoryEnabled();
+    $isLogbookEnabled = \App\Services\DtsLogbookService::isLogbookEnabled();
 @endphp
 
 {{-- 1. Transactions Section --}}
@@ -148,7 +151,7 @@
 @endif
 
 {{-- 4. Transaction History Section --}}
-@if($canAnyList)
+@if($canAnyList && $isHistoryEnabled)
 <div id="dts-history-id" class="button-section-container {{ (request()->routeIs('dts.history.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('dts.history.*') ? 'force-active' : '' }}" 
          data-nav-guide="{{ $navGuides['History'] ?? 'Review completed and archived transaction histories' }}"
@@ -181,6 +184,45 @@
         @endif
         @if($canListIssuance)
             <div class="function-button {{ request()->routeIs('dts.history.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.history.issuances') }}')">Issuances</div>
+        @endif
+    </div>
+</div>
+@endif
+
+{{-- 5. Document Logbook Section (CSPC-LB-REC-02) --}}
+@if($canAnyList && $isLogbookEnabled)
+<div id="dts-logbook-id" class="button-section-container {{ (request()->routeIs('dts.logbook.*') && !$enableTopTabs) ? 'show' : '' }}">
+    <div class="button-container {{ request()->routeIs('dts.logbook.*') ? 'force-active' : '' }}"
+         data-nav-guide="{{ $navGuides['Logbook'] ?? 'Official CSPC-LB-REC-02 Document Logbook with Excel export and Google Drive Sheet sync' }}"
+         onclick="{{ $enableTopTabs ? "proccedto('{$defaultLogbookRoute}')" : "showButtonSection('dts-logbook-id')" }}">
+        <div class="button-icon">
+            <svg xmlns="http://www.w3.org/2000/svg" width="29" height="29" viewBox="0 0 24 24" fill="none">
+                <path d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5l-1-.75L9 9V4zm9 16H6V4h1v9l3-2.25L13 13V4h5v16z" fill="#4F4F4F"/>
+            </svg>
+        </div>
+        <div class="button-label">
+            <span>Logbook</span>
+        </div>
+        @if(!$enableTopTabs)
+        <div class="show-arrow">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="11" viewBox="0 0 18 11" fill="none">
+                <path d="M2.03223 9.76953L2.20898 9.59277L8.8125 2.98828L15.418 9.59375L15.5947 9.77148L15.7715 9.59375L17.0967 8.26758L17.2734 8.09082L17.0967 7.91406L9.875 0.69043H9.87402C9.73533 0.551169 9.57112 0.439765 9.38965 0.364258C9.20774 0.28857 9.01246 0.250036 8.81543 0.25C8.61847 0.25 8.42308 0.28866 8.24121 0.364258C8.05943 0.439892 7.89373 0.550835 7.75488 0.69043L0.530273 7.91406L0.353516 8.09082L2.03223 9.76953Z" fill="#646464" stroke="#646464" stroke-width="0.5"/>
+            </svg>
+        </div>
+        @endif
+    </div>
+    <div class="functions-container">
+        @if($canListInternal)
+            <div class="function-button {{ request()->routeIs('dts.logbook.internal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.internal') }}')">Internal Transaction</div>
+        @endif
+        @if($canListExternal)
+            <div class="function-button {{ request()->routeIs('dts.logbook.external') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.external') }}')">External Transaction</div>
+        @endif
+        @if($canListApplication)
+            <div class="function-button {{ request()->routeIs('dts.logbook.application-letters') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.application-letters') }}')">Application Letters</div>
+        @endif
+        @if($canListIssuance)
+            <div class="function-button {{ request()->routeIs('dts.logbook.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.issuances') }}')">Issuances</div>
         @endif
     </div>
 </div>

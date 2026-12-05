@@ -69,6 +69,15 @@ class ErrorTicketRecorder
             }
 
             $isNotice = self::isSlowInternet($payload);
+            $initialContext = self::appendOccurrence(
+                is_array($payload['context'] ?? null) ? $payload['context'] : [],
+                [
+                    'source' => ErrorTicket::SOURCE_AUTO,
+                    'url' => $payload['url'] ?? null,
+                    'http_status' => $payload['http_status'] ?? 500,
+                    'reference' => $reference !== '' ? $reference : null,
+                ]
+            );
 
             $created = ErrorTicket::query()->create([
                 'ticket_number' => $reference !== '' ? $reference : self::nextTicketNumber('SRV'),
@@ -84,7 +93,7 @@ class ErrorTicketRecorder
                 'exception_class' => $payload['exception_class'] ?? null,
                 'file' => $payload['file'] ?? null,
                 'line' => $payload['line'] ?? null,
-                'context' => $payload['context'] ?? null,
+                'context' => $initialContext,
                 'status' => $isNotice ? 'notice' : 'open',
                 'priority' => $isNotice ? 'low' : self::priorityFromStatus((int) ($payload['http_status'] ?? 500)),
                 'occurrence_count' => 1,
@@ -158,6 +167,16 @@ class ErrorTicketRecorder
                 }
                 $existing->occurrence_count = (int) $existing->occurrence_count + 1;
                 $existing->last_seen_at = now();
+                $existing->context = self::appendOccurrence(
+                    is_array($existing->context) ? $existing->context : [],
+                    [
+                        'source' => ErrorTicket::SOURCE_USER,
+                        'url' => $url !== '' ? $url : $existing->url,
+                        'http_status' => $payload['http_status'] ?? $existing->http_status,
+                        'reference' => $reference !== '' ? $reference : $existing->reference,
+                        'note' => $description !== '' ? Str::limit($description, 160) : null,
+                    ]
+                );
                 $existing->save();
 
                 return $existing;
@@ -196,6 +215,16 @@ class ErrorTicketRecorder
                         $recentAuto->priority = 'low';
                     }
 
+                    $recentAuto->context = self::appendOccurrence(
+                        is_array($recentAuto->context) ? $recentAuto->context : [],
+                        [
+                            'source' => ErrorTicket::SOURCE_USER,
+                            'url' => $url !== '' ? $url : $recentAuto->url,
+                            'http_status' => $payload['http_status'] ?? $recentAuto->http_status,
+                            'reference' => $reference !== '' ? $reference : $recentAuto->reference,
+                            'note' => $description !== '' ? Str::limit($description, 160) : null,
+                        ]
+                    );
                     $recentAuto->save();
 
                     return $recentAuto;
@@ -221,11 +250,19 @@ class ErrorTicketRecorder
             'exception_class' => null,
             'file' => null,
             'line' => null,
-            'context' => array_filter([
-                'user_agent' => request()?->userAgent(),
-                'ip' => request()?->ip(),
-                'route' => optional(request()?->route())->getName(),
-            ]),
+            'context' => self::appendOccurrence(
+                array_filter([
+                    'user_agent' => request()?->userAgent(),
+                    'ip' => request()?->ip(),
+                    'route' => optional(request()?->route())->getName(),
+                ]),
+                [
+                    'source' => ErrorTicket::SOURCE_USER,
+                    'url' => $url !== '' ? $url : null,
+                    'http_status' => $payload['http_status'] ?? null,
+                    'reference' => $reference !== '' ? Str::limit($reference, 32, '') : null,
+                ]
+            ),
             'status' => $isUserNotice ? 'notice' : 'open',
             'priority' => $isUserNotice ? 'low' : ($payload['priority'] ?? 'medium'),
             'occurrence_count' => 1,
@@ -314,10 +351,21 @@ class ErrorTicketRecorder
         if (! empty($payload['line']) && empty($ticket->line)) {
             $ticket->line = $payload['line'];
         }
+        $existingCtx = is_array($ticket->context) ? $ticket->context : [];
         if (! empty($payload['context'])) {
-            $existing = (array) ($ticket->context ?? []);
-            $ticket->context = array_merge($existing, (array) $payload['context']);
+            $incomingCtx = (array) $payload['context'];
+            $preservedOccurrences = $existingCtx['occurrences'] ?? null;
+            $existingCtx = array_merge($existingCtx, $incomingCtx);
+            if (is_array($preservedOccurrences)) {
+                $existingCtx['occurrences'] = $preservedOccurrences;
+            }
         }
+        $ticket->context = self::appendOccurrence($existingCtx, [
+            'source' => $isAuto ? ErrorTicket::SOURCE_AUTO : ErrorTicket::SOURCE_USER,
+            'url' => $payload['url'] ?? $ticket->url,
+            'http_status' => $payload['http_status'] ?? $ticket->http_status,
+            'reference' => $payload['reference'] ?? $ticket->reference,
+        ]);
         if (self::isSlowInternet($payload) || self::isSlowInternet(['title' => $ticket->title, 'description' => $ticket->description, 'http_status' => $ticket->http_status])) {
             $ticket->status = 'notice';
             $ticket->priority = 'low';
@@ -479,11 +527,40 @@ class ErrorTicketRecorder
                 }
 
                 $allRefs = $items->pluck('reference')->filter()->unique()->values()->all();
-                if (! empty($allRefs)) {
-                    $ctx = is_array($master->context) ? $master->context : [];
-                    $ctx['historical_references'] = $allRefs;
-                    $master->context = $ctx;
+                $mergedOccurrences = [];
+                foreach ($items as $it) {
+                    $itCtx = is_array($it->context) ? $it->context : [];
+                    if (! empty($itCtx['occurrences']) && is_array($itCtx['occurrences'])) {
+                        foreach ($itCtx['occurrences'] as $occ) {
+                            if (is_array($occ) && ! empty($occ['at'])) {
+                                $mergedOccurrences[] = $occ;
+                            }
+                        }
+                    } else {
+                        $ts = $it->last_seen_at ?? $it->created_at;
+                        if ($ts) {
+                            $mergedOccurrences[] = [
+                                'at' => $ts->toIso8601String(),
+                                'source' => $it->source ?: ErrorTicket::SOURCE_AUTO,
+                                'user' => $it->reporter?->username ?? 'System',
+                                'url' => $it->url ? Str::limit((string) $it->url, 300, '') : null,
+                                'http_status' => $it->http_status,
+                                'reference' => $it->reference ?: $it->ticket_number,
+                            ];
+                        }
+                    }
                 }
+                usort($mergedOccurrences, fn ($a, $b) => strcmp((string) ($b['at'] ?? ''), (string) ($a['at'] ?? '')));
+                $mergedOccurrences = array_slice($mergedOccurrences, 0, 100);
+
+                $ctx = is_array($master->context) ? $master->context : [];
+                if (! empty($allRefs)) {
+                    $ctx['historical_references'] = $allRefs;
+                }
+                if (! empty($mergedOccurrences)) {
+                    $ctx['occurrences'] = $mergedOccurrences;
+                }
+                $master->context = $ctx;
 
                 $master->save();
 
@@ -569,6 +646,32 @@ class ErrorTicketRecorder
         } catch (\Throwable) {
             return ['pages' => [], 'modals' => []];
         }
+    }
+
+    /**
+     * Appends a structured occurrence timestamp entry to a ticket's context['occurrences'] array.
+     * Keeps the most recent 100 entries (newest first).
+     */
+    private static function appendOccurrence(array $context, array $entry): array
+    {
+        $occurrences = isset($context['occurrences']) && is_array($context['occurrences'])
+            ? $context['occurrences']
+            : [];
+
+        $record = array_filter([
+            'at' => now()->toIso8601String(),
+            'source' => (string) ($entry['source'] ?? ErrorTicket::SOURCE_AUTO),
+            'user' => Auth::user()?->username ?? 'System / Guest',
+            'url' => ! empty($entry['url']) ? Str::limit((string) $entry['url'], 300, '') : null,
+            'http_status' => $entry['http_status'] ?? null,
+            'reference' => ! empty($entry['reference']) ? (string) $entry['reference'] : null,
+            'note' => ! empty($entry['note']) ? (string) $entry['note'] : null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        array_unshift($occurrences, $record);
+        $context['occurrences'] = array_slice($occurrences, 0, 100);
+
+        return $context;
     }
 
     /**

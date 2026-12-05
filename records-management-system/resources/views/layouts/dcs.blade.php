@@ -503,8 +503,9 @@
             }
             var settingsWhActionRe = /\b(openDocType|openSubType|openOriginator|openFaculty|openCollege|openCollegeModal|openProgram|openProgramForCollege|openSemester|openSchoolYear|activateSchoolYear|openProgramCourse|openProgramCoursesBulk|openSelectedCoursesBulk|openCopyCoursesSchoolYear|openImportOriginators|openImportFaculties|openSelectedFacultiesBulk|openYearLevel|confirmDelete|confirmDeleteYearLevel|confirmDestroySelectedFaculties|confirmDestroySelectedProgramCourses|beginNewSignatoryAssignment|editSignatoryTemplate|confirmReplaceSignatoryAssignment|saveSignatoryTemplate|runCsvImport|destroy|save)\b/;
             document.addEventListener('click', function (e) {
-                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen') : null;
+                var a = e.target && e.target.closest ? e.target.closest('a[href*="/dcs/reports/export"], a[href*="/dcs/reports/distribution-template"], a[href*="/dcs/random-check/"][href*="/export-"], a[href*="/dcs/random-check/"][href*="/report"], #drrAdhocRun, #drrAdhocNoticeOpen, [data-ofi-proceed], [data-ofi-receive-proceed], [data-ofi-notify-btn], [data-ofi-unlock-btn], [data-ofi-received], .ofi-non-origin-btn') : null;
                 if (a) {
+                    if (a.disabled) return;
                     e.preventDefault();
                     e.stopImmediatePropagation();
                     showExportBlockedModal();

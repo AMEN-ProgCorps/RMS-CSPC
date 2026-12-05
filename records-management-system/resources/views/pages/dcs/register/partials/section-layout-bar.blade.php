@@ -23,7 +23,7 @@
     var SECTION_DEFS = [
         { key: 'supersede', ids: ['section-supersede'], label: 'Superseded Doc', icon: 'fa-solid fa-rotate' },
         { key: 'dcn', ids: ['section-2'], label: 'Change Notice (DCN)', icon: 'fa-solid fa-file-pen' },
-        { key: 'syllabi', ids: ['section-syllabi'], label: 'Syllabi / TOS', icon: 'fa-solid fa-book-open' },
+        { key: 'syllabi', ids: ['section-syllabi'], label: 'Syllabi', icon: 'fa-solid fa-book-open' },
         { key: 'drf', ids: ['section-1'], label: 'Request Form (DRF)', icon: 'fa-solid fa-file-lines' },
         { key: 'approval', ids: ['section-approval-toggle', 'section-approval'], label: 'Approval', icon: 'fa-solid fa-stamp' },
         { key: 'masterlist', ids: ['section-3'], label: 'Masterlist', icon: 'fa-solid fa-list-check' },
@@ -169,6 +169,25 @@
             syncActiveTabUI(getEnabledDefs());
         }
 
+        function resolveSectionLabel(def) {
+            if (def.key !== 'syllabi') return def.label;
+            var raw = '';
+            var subSel = document.getElementById('subTypeDocument')
+                || document.getElementById('subType')
+                || document.querySelector('select[name="sub_type_id"], select[name="subTypeId"]');
+            if (subSel && subSel.selectedIndex >= 0 && subSel.options[subSel.selectedIndex]) {
+                raw = String(subSel.options[subSel.selectedIndex].textContent || '').trim();
+            }
+            if (!raw || /^select\b/i.test(raw)) {
+                var hdr = document.querySelector('#section-syllabi .reg-card-header span');
+                if (hdr) raw = String(hdr.textContent || '').trim();
+            }
+            var low = raw.toLowerCase();
+            if (/\btos\b|table of spec/i.test(low)) return 'TOS';
+            if (/syllab/i.test(low)) return 'Syllabi';
+            return raw || def.label;
+        }
+
         function render(refreshErrors, resetToFirst) {
             updateTriggerUI();
 
@@ -202,13 +221,14 @@
             bar.hidden = false;
             syncVisibleSections();
 
-            // Only rebuild tab DOM when the set of enabled sections actually changes.
-            var enabledSig = enabled.map(function (d) { return d.key; }).join(',');
+            // Only rebuild tab DOM when the set of enabled sections or labels actually changes.
+            var enabledSig = enabled.map(function (d) { return d.key + ':' + resolveSectionLabel(d); }).join(',');
             if (enabledSig !== lastEnabledSig) {
                 lastEnabledSig = enabledSig;
                 tabButtonsByKey = {};
                 listEl.innerHTML = '';
                 enabled.forEach(function (def, idx) {
+                    var tabLabel = resolveSectionLabel(def);
                     var btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'reg-section-tab';
@@ -216,7 +236,7 @@
                     btn.innerHTML =
                         '<span class="reg-section-tab-num">' + (idx + 1) + '</span>' +
                         '<i class="' + def.icon + '" aria-hidden="true"></i>' +
-                        '<span>' + def.label + '</span>';
+                        '<span>' + tabLabel + '</span>';
                     btn.addEventListener('mousedown', function (e) {
                         if (e.button !== 0) return;
                         switchToKey(def.key);

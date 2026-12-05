@@ -103,9 +103,17 @@
         unlockError.textContent = '';
     }
 
+    function isWorkingHoursMsg(text) {
+        return /dcs working hours/i.test(String(text || ''));
+    }
+
     function showUnlockError(message) {
         const text = String(message || '').trim();
         if (!text) return;
+        if (isWorkingHoursMsg(text)) {
+            window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'));
+            return;
+        }
         if (unlockError) {
             unlockError.textContent = text;
             unlockError.hidden = false;
@@ -123,13 +131,13 @@
         const text = String(message || '').trim();
         if (!text) return;
         clearUnlockError();
+        if (isWorkingHoursMsg(text)) {
+            window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'));
+            return;
+        }
         if (actionError) {
             actionError.textContent = text;
             actionError.hidden = false;
-        }
-        if (proceedHint) {
-            proceedHint.hidden = false;
-            proceedHint.textContent = text;
         }
         if (typeof window.dcsShowToast === 'function') {
             window.dcsShowToast(text, 'error');

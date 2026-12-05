@@ -79,7 +79,7 @@ services:
     container_name: rms_adminer
     restart: unless-stopped
     ports:
-      - "${ADMINER_PORT:-8088}:8080"
+      - "${ADMINER_PORT:-8103}:8080"
     networks:
       - rms_net
 
@@ -107,7 +107,7 @@ services:
     container_name: s3_storage
     restart: unless-stopped
     ports:
-      - "${S3_API_PORT:-9100}:9000"
+      - "${S3_API_PORT:-8100}:9000"
       - "${S3_CONSOLE_PORT:-8662}:9001"
     environment:
       MINIO_ROOT_USER: "${S3_ROOT_USER:-admin}"

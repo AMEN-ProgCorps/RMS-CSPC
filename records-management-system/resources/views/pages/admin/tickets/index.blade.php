@@ -200,11 +200,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         $this->clearMessages();
     }
 
-    public function openTicket(int $id): void
-    {
-        $this->selectTicket($id);
-    }
-
     /**
      * Closes the active ticket details modal.
      * @return void

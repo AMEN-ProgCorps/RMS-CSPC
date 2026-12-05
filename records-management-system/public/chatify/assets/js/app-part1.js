@@ -3870,9 +3870,46 @@
     // ── Shared DTS Transaction Card (140x140 box with office availability check) ──
     const DTS_SHARE_URL_REGEX = /^(?:https?:\/\/[^\s/]+)?\/dts\?open=([^&\s#]+)$/i;
     const dtsTxInfoCache = new Map(); // txId -> { data, fetchedAt }
-    const DTS_TX_CACHE_TTL_MS = 30000;
+    const DTS_TX_CACHE_TTL_MS = 300000; // 5 minutes fresh; older entries still render instantly (stale-while-revalidate)
+    const DTS_TX_STORAGE_MAX_ENTRIES = 200;
     const dtsTxPendingEls = new Map(); // txId -> Set<HTMLElement>
     let dtsTxFetchTimer = null;
+    let dtsTxStorageLoaded = false;
+
+    function getDtsTxStorageKey() {
+      const accId = (typeof wsConfig !== 'undefined' && wsConfig && wsConfig.accountId) ? String(wsConfig.accountId) : '0';
+      return 'chatify_dts_tx_cache_v2_' + accId;
+    }
+
+    function hydrateDtsTxCacheFromStorage() {
+      if (dtsTxStorageLoaded) return;
+      dtsTxStorageLoaded = true;
+      try {
+        const raw = sessionStorage.getItem(getDtsTxStorageKey());
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        Object.keys(parsed).forEach(function(key) {
+          const entry = parsed[key];
+          if (entry && entry.data && typeof entry.fetchedAt === 'number') {
+            dtsTxInfoCache.set(key, entry);
+          }
+        });
+      } catch (e) {}
+    }
+
+    function persistDtsTxCacheToStorage() {
+      try {
+        const entries = Array.from(dtsTxInfoCache.entries());
+        if (entries.length > DTS_TX_STORAGE_MAX_ENTRIES) {
+          entries.sort(function(a, b) { return (b[1].fetchedAt || 0) - (a[1].fetchedAt || 0); });
+          entries.length = DTS_TX_STORAGE_MAX_ENTRIES;
+        }
+        const obj = {};
+        entries.forEach(function(pair) { obj[pair[0]] = pair[1]; });
+        sessionStorage.setItem(getDtsTxStorageKey(), JSON.stringify(obj));
+      } catch (e) {}
+    }
 
     function buildSafeDtsRedirectUrl(txId) {
       const cleanId = String(txId || '').trim();
@@ -3894,7 +3931,7 @@
     window.navigateToDtsTransaction = navigateToDtsTransaction;
 
     function renderDtsTxCardState(cardEl, txId, info) {
-      if (!cardEl || !cardEl.isConnected) return;
+      if (!cardEl) return;
       const numEl = cardEl.querySelector('.dts-tx-card-number');
       const statusEl = cardEl.querySelector('.dts-tx-card-status');
       const actionSlot = cardEl.querySelector('.dts-tx-card-action');
@@ -3918,6 +3955,7 @@
 
       cardEl.classList.toggle('is-unavailable', !isAvailable);
       cardEl.classList.toggle('is-available', isAvailable);
+      cardEl.dataset.dtsLoaded = '1';
 
       if (actionSlot) {
         if (isAvailable) {
@@ -3974,37 +4012,52 @@
             const info = map[id] || {
               exists: false,
               available: false,
+              transaction_id: id,
               transaction_number: id,
-              status: 'Unavailable',
-              status_key: 'cancelled',
-              url: '/dts?open=' + encodeURIComponent(id)
+              status: 'Not Found',
+              status_key: 'not_found'
             };
             dtsTxInfoCache.set(id, { data: info, fetchedAt: now });
             els.forEach(function(el) {
               renderDtsTxCardState(el, id, info);
             });
           });
+          persistDtsTxCacheToStorage();
+          if (typeof syncActiveChatCacheFromDom === 'function') {
+            syncActiveChatCacheFromDom();
+          }
         })
         .catch(function() {
           snapshot.forEach(function(els, id) {
+            const fallback = dtsTxInfoCache.get(id);
             els.forEach(function(el) {
-              renderDtsTxCardState(el, id, {
-                exists: false,
-                available: false,
-                transaction_number: id,
-                status: 'Unavailable',
-                status_key: 'cancelled'
-              });
+              if (fallback && fallback.data) {
+                renderDtsTxCardState(el, id, fallback.data);
+              } else {
+                renderDtsTxCardState(el, id, {
+                  exists: false,
+                  available: false,
+                  transaction_id: id,
+                  transaction_number: id,
+                  status: 'No Status',
+                  status_key: 'unknown'
+                });
+              }
             });
           });
         });
     }
 
     function queueDtsTxCardFetch(txId, cardEl) {
+      hydrateDtsTxCacheFromStorage();
       const cached = dtsTxInfoCache.get(txId);
-      if (cached && (Date.now() - cached.fetchedAt) < DTS_TX_CACHE_TTL_MS) {
+      if (cached && cached.data) {
+        // Render cached state immediately — zero "Checking..." flash on reopen!
         renderDtsTxCardState(cardEl, txId, cached.data);
-        return;
+        if ((Date.now() - cached.fetchedAt) < DTS_TX_CACHE_TTL_MS) {
+          return;
+        }
+        // Stale-while-revalidate silently in background without resetting UI to loading
       }
       if (!dtsTxPendingEls.has(txId)) {
         dtsTxPendingEls.set(txId, new Set());

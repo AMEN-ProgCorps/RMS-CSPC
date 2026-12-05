@@ -30,7 +30,6 @@ $cachedLogsTable     = $_SESSION['_dts_card_logs_table'] ?? null;
 $cachedHasCopyFilled = isset($_SESSION['_dts_card_has_cf']) ? (bool) $_SESSION['_dts_card_has_cf'] : null;
 $cachedOfficeCode    = isset($_SESSION['_dts_card_office_code']) ? (string) $_SESSION['_dts_card_office_code'] : null;
 $cachedOfficeAt      = (int) ($_SESSION['_dts_card_office_at'] ?? 0);
-$isSuperAdmin        = Auth::isAdmin($myAccountId);
 
 $rawIds = [];
 if (isset($_GET['ids']) && is_string($_GET['ids'])) {
@@ -76,6 +75,7 @@ function formatDtsStatusLabel(?string $rawStatus): array
         'cancelled'    => ['Cancelled', 'cancelled'],
         'canceled'     => ['Cancelled', 'cancelled'],
         'rejected'     => ['Rejected', 'cancelled'],
+        'drafted'      => ['Drafted', 'drafted'],
     ];
 
     if (isset($map[$key])) {
@@ -194,7 +194,7 @@ try {
         if (!$row) continue;
 
         $isActive = !in_array($row['is_active'] ?? 1, [false, 0, '0', 'f', 'false'], true);
-        if (!$isActive || $isSuperAdmin || $userOfficeCode === '') continue;
+        if (!$isActive || $userOfficeCode === '') continue;
 
         $createdBy     = (int) ($row['created_by'] ?? 0);
         $currentOffice = trim((string) ($row['current_office'] ?? ''));
@@ -267,7 +267,7 @@ try {
                 'transaction_id'     => $reqId,
                 'transaction_number' => $reqId,
                 'status'             => 'Not Found',
-                'status_key'         => 'cancelled',
+                'status_key'         => 'not_found',
                 'url'                => '/dts?open=' . urlencode($reqId),
             ];
             continue;
@@ -284,7 +284,7 @@ try {
 
         $available = false;
         if ($isActive) {
-            if ($isSuperAdmin || ($createdBy > 0 && $createdBy === $myAccountId)) {
+            if ($createdBy > 0 && $createdBy === $myAccountId) {
                 $available = true;
             } elseif ($userOfficeCode !== '') {
                 $effCurrent = (strcasecmp($currentOffice, 'ORIGIN') === 0) ? $originOffice : $currentOffice;

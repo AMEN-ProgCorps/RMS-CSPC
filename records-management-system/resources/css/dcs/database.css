@@ -2746,11 +2746,14 @@ mark.db-office-hit {
 .db-table tbody tr.db-category-row > td {
     overflow: visible !important;
     text-overflow: clip !important;
+    padding-left: 0 !important;
+    border-left: none !important;
 }
 
 .db-table tbody tr.db-category-row .db-category-toggle {
     position: sticky;
-    left: 16px;
+    left: 0;
+    padding-left: 16px;
     display: inline-flex !important;
     width: max-content !important;
     align-items: center;

@@ -2443,7 +2443,7 @@
       cursor: default;
     }
 
-    /* ── Internal Track Document Modal (matches RMS Track Document layout) ─── */
+    /* ── Internal Track Document Modal (stable fixed-size geometry on shrink test) ─── */
     .dts-track-modal-backdrop {
       position: fixed;
       inset: 0;
@@ -2453,7 +2453,9 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
+      box-sizing: border-box;
       z-index: 9999;
+      touch-action: none;
       animation: dtsTrackFadeIn 0.16s ease-out;
     }
     @keyframes dtsTrackFadeIn {
@@ -2461,15 +2463,22 @@
       to   { opacity: 1; }
     }
     .dts-track-modal-card {
-      width: 100%;
+      width: 90%;
       max-width: 360px;
-      background: var(--bg-secondary, #ffffff);
+      min-width: 280px;
+      flex-shrink: 0;
+      background: var(--bg-modal, var(--bg-secondary, #ffffff));
       color: var(--text-primary, #050505);
       border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
-      border-radius: 14px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+      border-radius: 12px;
+      box-shadow: 0 4px 16px var(--shadow-color, rgba(0, 0, 0, 0.22));
+      display: flex;
+      flex-direction: column;
       overflow: hidden;
       font-family: 'Inter', sans-serif;
+      touch-action: pan-y;
+      animation: modalSlide 0.22s ease;
+      box-sizing: border-box;
     }
     .dts-track-status-header {
       display: flex;
@@ -2478,8 +2487,10 @@
       gap: 8px;
       padding: 13px 16px;
       color: #ffffff;
-      font-size: 13px;
+      font-size: 13.5px;
       font-weight: 700;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
     .dts-track-header-close {
       background: rgba(255, 255, 255, 0.18);
@@ -2508,10 +2519,14 @@
       background: var(--bg-primary, #f8fafc);
       border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
       font-size: 12px;
+      flex-shrink: 0;
+      min-width: 0;
     }
     .dts-track-code-label {
       color: var(--text-secondary, #64748b);
       font-weight: 600;
+      flex-shrink: 0;
+      white-space: nowrap;
     }
     .dts-track-code-pill {
       font-weight: 700;
@@ -2520,7 +2535,8 @@
       border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
       border-radius: 999px;
       padding: 2px 10px;
-      max-width: 200px;
+      max-width: 60%;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -2530,6 +2546,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      flex-shrink: 0;
     }
     .dts-track-detail-row {
       display: flex;
@@ -2539,6 +2556,7 @@
       font-size: 12.5px;
       padding-bottom: 8px;
       border-bottom: 1px dashed var(--border-color, rgba(0, 0, 0, 0.08));
+      min-width: 0;
     }
     .dts-track-detail-row:last-child {
       padding-bottom: 0;
@@ -2548,12 +2566,16 @@
       color: var(--text-secondary, #64748b);
       font-weight: 500;
       flex-shrink: 0;
+      white-space: nowrap;
     }
     .dts-track-detail-value {
       color: var(--text-primary, #0f172a);
       font-weight: 600;
       text-align: right;
-      word-break: break-word;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .dts-track-modal-footer {
       display: flex;
@@ -2561,10 +2583,13 @@
       gap: 8px;
       padding: 12px 16px 14px 16px;
       border-top: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
+      flex-shrink: 0;
     }
     .dts-track-footer-btn {
       flex: 1;
+      min-width: 0;
       height: 36px;
+      padding: 0 12px;
       border-radius: 9px;
       font-size: 12.5px;
       font-weight: 600;
@@ -2575,6 +2600,7 @@
       border: none;
       text-decoration: none !important;
       cursor: pointer;
+      white-space: nowrap;
       box-sizing: border-box;
     }
     .dts-track-footer-btn.primary {

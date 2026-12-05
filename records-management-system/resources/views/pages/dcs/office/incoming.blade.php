@@ -259,6 +259,39 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $receivableIds
                 ));
             @endphp
+            <div
+                class="ofi-incoming-wrap"
+                x-data="{
+                    selected: [],
+                    allIds: @js($receivableIds),
+                    toggle(id) {
+                        const s = String(id);
+                        const idx = this.selected.indexOf(s);
+                        if (idx === -1) this.selected.push(s);
+                        else this.selected.splice(idx, 1);
+                    },
+                    toggleAll() {
+                        if (this.selected.length === this.allIds.length) {
+                            this.selected = [];
+                        } else {
+                            this.selected = this.allIds.map(String);
+                        }
+                    },
+                    async receiveSelected() {
+                        if (!this.selected.length) return;
+                        const ids = this.selected.map(Number);
+                        this.selected = [];
+                        await $wire.markSelectedReceived(ids);
+                    },
+                    async receiveAll() {
+                        if (!this.allIds.length) return;
+                        const ids = this.allIds.map(Number);
+                        this.selected = [];
+                        await $wire.markSelectedReceived(ids);
+                    }
+                }"
+                x-on:office-incoming-count.window="selected = []"
+            >
             <div class="ofi-doc-panel-head">
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <h2>{{ $activeLabel }}</h2>
@@ -266,23 +299,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
                 @if(count($receivableIds) > 0)
                     <div class="ofi-incoming-bulk-bar">
-                        @if($selectedCount > 0)
-                            <button
-                                type="button"
-                                class="ofi-btn ofi-btn-sm primary"
-                                wire:click="markSelectedReceived"
-                                wire:loading.attr="disabled"
-                                wire:target="markSelectedReceived"
-                            >
-                                <i class="fa-solid fa-check-double" aria-hidden="true"></i>
-                                Receive selected ({{ $selectedCount }})
-                            </button>
-                        @endif
+                        <button
+                            type="button"
+                            class="ofi-btn ofi-btn-sm primary"
+                            x-show="selected.length > 0"
+                            x-cloak
+                            @click="receiveSelected()"
+                            wire:loading.attr="disabled"
+                            wire:target="markSelectedReceived"
+                        >
+                            <i class="fa-solid fa-check-double" aria-hidden="true"></i>
+                            <span>Receive selected (<span x-text="selected.length"></span>)</span>
+                        </button>
                         @if(count($receivableIds) > 1)
                             <button
                                 type="button"
                                 class="ofi-btn ofi-btn-sm"
-                                wire:click="markSelectedReceived(@js($receivableIds))"
+                                @click="receiveAll()"
                                 wire:loading.attr="disabled"
                                 wire:target="markSelectedReceived"
                             >
@@ -312,7 +345,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <tr>
                                 @if(count($receivableIds) > 0)
                                     <th style="width:40px;text-align:center;">
-                                        <span class="sr-only">Select</span>
+                                        <input
+                                            type="checkbox"
+                                            class="ofi-incoming-chk"
+                                            :checked="allIds.length > 0 && selected.length === allIds.length"
+                                            @change="toggleAll()"
+                                            aria-label="Select all documents on this page"
+                                        >
                                     </th>
                                 @endif
                                 <th style="width:160px;">Document No.</th>
@@ -334,7 +373,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                     type="checkbox"
                                                     class="ofi-incoming-chk"
                                                     value="{{ (int) $row['request_id'] }}"
-                                                    wire:model.live="selectedIds"
+                                                    :checked="selected.includes('{{ (int) $row['request_id'] }}')"
+                                                    @change="toggle({{ (int) $row['request_id'] }})"
                                                     aria-label="Select {{ $row['doc_no'] !== '' ? $row['doc_no'] : 'document' }}"
                                                 >
                                             @endif
@@ -378,6 +418,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     'goToMethod' => 'gotoPage',
                 ])
             @endif
+            </div>
         </div>
     </div>
 </div>

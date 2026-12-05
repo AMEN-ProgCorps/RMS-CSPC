@@ -867,7 +867,7 @@
                 $tabBadge = (int) ($tab['badge'] ?? 0);
                 $tabBadgeAttr = (string) ($tab['badgeAttr'] ?? '');
             @endphp
-            <a href="{{ $tab['url'] }}" 
+            <a href="{{ $tab['url'] }}"
                class="top-nav-tab-item {{ $tab['active'] ? 'active' : '' }}"
                title="{{ $tab['label'] }}{{ $tabBadge > 0 ? ' · '.$tabBadge : '' }}">
                 <span class="top-nav-tab-label">{{ $tab['label'] }}</span>

@@ -552,12 +552,16 @@
     @endif
     <x-rms-error />
     <x-dcs.toast />
-    <x-dcs.floating-calendar />
+    @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser())
+        <x-dcs.floating-calendar />
+    @endif
     <x-messify.floating-widget />
     <x-dts.scanner-widget />
     <livewire:components.scanner-modal />
     @auth
-        <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
+        @if(request()->routeIs('dcs', 'dcs.dashboard'))
+            <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
+        @endif
         @if(\App\Helpers\RegisterQueryHelper::canAccessOfficeIntake())
             @include('pages.dcs.office.partials.print-unlock-list')
         @endif
@@ -565,6 +569,32 @@
     @stack('scripts')
     @livewireScripts
     <script>
+        (function () {
+            if (window.__dcsNavPrefetchBound) return;
+            window.__dcsNavPrefetchBound = true;
+            var prefetched = {};
+            function prefetchUrl(url) {
+                if (!url || prefetched[url]) return;
+                if (url === window.location.pathname + window.location.search) return;
+                if (/\/(print|export|download|logout|delete)\b/i.test(url)) return;
+                prefetched[url] = true;
+                var link = document.createElement('link');
+                link.rel = 'prefetch';
+                link.as = 'document';
+                link.href = url;
+                document.head.appendChild(link);
+            }
+            function onIntent(e) {
+                var a = e.target && e.target.closest ? e.target.closest('.side-nav a[href], .dcs-top-tabs-host a[href], .ofi-header-actions a[href], .ofi-nav-card[href]') : null;
+                if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+                if (a.classList.contains('ofi-btn-frozen')) return;
+                var href = a.getAttribute('href') || '';
+                if (!href || href.charAt(0) !== '/' || href.indexOf('/dcs') !== 0) return;
+                prefetchUrl(href);
+            }
+            document.addEventListener('pointerenter', onIntent, true);
+            document.addEventListener('focusin', onIntent, true);
+        })();
         window.addEventListener('unhandledrejection', function (e) {
             var r = e && e.reason;
             if (r && typeof r === 'object' && r.status === null && r.body === null && r.json === null && r.errors === null) {

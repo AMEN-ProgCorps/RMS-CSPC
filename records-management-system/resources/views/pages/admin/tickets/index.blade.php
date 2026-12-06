@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 /**
  * Admin Console - Error Tracking & Tickets
  * Miller Columns & Inspector Layout (Matching /admin/rdp/brackets)
@@ -906,7 +906,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
             color: #334155;
             cursor: pointer;
             user-select: none;
-            transition: all 0.1s ease;
+            transition: none;
             border-left: 3px solid transparent;
             border-bottom: 1px solid #f1f5f9;
         }
@@ -1859,11 +1859,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                     <span class="m-item-badge">{{ $stats['total'] }}</span>
                 </div>
 
-                <div class="m-col-list">
+                @php
+                    $initialCategoryKey = $sourceFilter === 'user' ? 'source_user'
+                        : ($sourceFilter === 'auto' ? 'source_auto'
+                        : ($sourceFilter === 'user_auto' ? 'source_user_auto'
+                        : ($priorityFilter === 'critical' ? 'critical'
+                        : ($statusFilter === 'open' ? 'open'
+                        : ($statusFilter === 'in_progress' ? 'in_progress'
+                        : ($statusFilter === 'notice' ? 'notice'
+                        : ($statusFilter === 'resolved' ? 'resolved'
+                        : ($statusFilter === 'closed' ? 'closed' : 'all'))))))));
+                @endphp
+                <div class="m-col-list" x-data="{ activeCat: @js($initialCategoryKey) }">
                     {{-- Status Queues --}}
                     <div class="m-section-label">By Status</div>
 
-                    <div class="m-item {{ $statusFilter === '' && $priorityFilter === '' && $sourceFilter === '' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'all' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'all' }"
+                         @click="activeCat = 'all'"
                          wire:click="setCategoryFilter('', '', '')">
                         <div class="m-item-left">
                             <i class="fa-solid fa-inbox m-item-icon"></i>
@@ -1872,7 +1885,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['total'] }}</span>
                 </div>
 
-                    <div class="m-item {{ $statusFilter === 'open' && $priorityFilter === '' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'open' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'open' }"
+                         @click="activeCat = 'open'"
                          wire:click="setCategoryFilter('open', '', '')">
                         <div class="m-item-left">
                             <span class="status-dot open" style="margin-right: 2px;"></span>
@@ -1881,7 +1896,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['open'] }}</span>
                 </div>
 
-                    <div class="m-item {{ $statusFilter === 'in_progress' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'in_progress' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'in_progress' }"
+                         @click="activeCat = 'in_progress'"
                          wire:click="setCategoryFilter('in_progress', '', '')">
                         <div class="m-item-left">
                             <span class="status-dot in_progress" style="margin-right: 2px;"></span>
@@ -1890,7 +1907,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['in_progress'] }}</span>
                 </div>
 
-                    <div class="m-item {{ $statusFilter === 'notice' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'notice' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'notice' }"
+                         @click="activeCat = 'notice'"
                          wire:click="setCategoryFilter('notice', '', '')">
                         <div class="m-item-left">
                             <span class="status-dot notice" style="margin-right: 2px;"></span>
@@ -1899,7 +1918,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge" style="{{ $stats['notice'] > 0 ? 'background: #ecfeff; color: #0891b2;' : '' }}">{{ $stats['notice'] }}</span>
         </div>
 
-                    <div class="m-item {{ $statusFilter === 'resolved' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'resolved' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'resolved' }"
+                         @click="activeCat = 'resolved'"
                          wire:click="setCategoryFilter('resolved', '', '')">
                         <div class="m-item-left">
                             <span class="status-dot resolved" style="margin-right: 2px;"></span>
@@ -1908,7 +1929,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['resolved'] }}</span>
                     </div>
 
-                    <div class="m-item {{ $statusFilter === 'closed' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'closed' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'closed' }"
+                         @click="activeCat = 'closed'"
                          wire:click="setCategoryFilter('closed', '', '')">
                         <div class="m-item-left">
                             <span class="status-dot closed" style="margin-right: 2px;"></span>
@@ -1917,7 +1940,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['closed'] }}</span>
                     </div>
 
-                    <div class="m-item {{ $priorityFilter === 'critical' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'critical' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'critical' }"
+                         @click="activeCat = 'critical'"
                          wire:click="setCategoryFilter('open', 'critical', '')">
                         <div class="m-item-left">
                             <i class="fa-solid fa-bolt m-item-icon" style="color: #dc2626;"></i>
@@ -1929,7 +1954,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                     {{-- Source Divisions --}}
                     <div class="m-section-label" style="margin-top: 10px;">By Origin</div>
 
-                    <div class="m-item {{ $sourceFilter === 'user' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'source_user' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'source_user' }"
+                         @click="activeCat = 'source_user'"
                          wire:click="setCategoryFilter('', '', 'user')">
                         <div class="m-item-left">
                             <i class="fa-solid fa-user-pen m-item-icon" style="color: #0284c7;"></i>
@@ -1938,7 +1965,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['source_user'] }}</span>
                     </div>
 
-                    <div class="m-item {{ $sourceFilter === 'auto' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'source_auto' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'source_auto' }"
+                         @click="activeCat = 'source_auto'"
                          wire:click="setCategoryFilter('', '', 'auto')">
                         <div class="m-item-left">
                             <i class="fa-solid fa-robot m-item-icon" style="color: #d97706;"></i>
@@ -1947,7 +1976,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                         <span class="m-item-badge">{{ $stats['source_auto'] }}</span>
                     </div>
 
-                    <div class="m-item {{ $sourceFilter === 'user_auto' ? 'active' : '' }}"
+                    <div class="m-item {{ $initialCategoryKey === 'source_user_auto' ? 'active' : '' }}"
+                         :class="{ 'active': activeCat === 'source_user_auto' }"
+                         @click="activeCat = 'source_user_auto'"
                          wire:click="setCategoryFilter('', '', 'user_auto')">
                         <div class="m-item-left">
                             <i class="fa-solid fa-wand-magic-sparkles m-item-icon" style="color: #9333ea;"></i>

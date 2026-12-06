@@ -197,6 +197,11 @@
         @vite(['resources/css/dcs/manage-files.css'])
     @endif
     @stack('styles')
+    @auth
+        @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser() || request()->routeIs('dcs', 'dcs.dashboard'))
+            <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}" data-navigate-once></script>
+        @endif
+    @endauth
     @livewireStyles
 </head>
 <body>
@@ -559,9 +564,6 @@
     <x-dts.scanner-widget />
     <livewire:components.scanner-modal />
     @auth
-        @if(!\App\Helpers\RegisterQueryHelper::isLimitedDcsUser() || request()->routeIs('dcs', 'dcs.dashboard'))
-            <script src="{{ asset('js/dcs/dashboard-page.js') }}?v={{ @filemtime(public_path('js/dcs/dashboard-page.js')) ?: time() }}"></script>
-        @endif
         @if(\App\Helpers\RegisterQueryHelper::canAccessOfficeIntake())
             @include('pages.dcs.office.partials.print-unlock-list')
         @endif

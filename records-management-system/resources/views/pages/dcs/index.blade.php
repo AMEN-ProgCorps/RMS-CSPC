@@ -283,7 +283,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <span class="ofi-dash-attention-count" x-text="attentionTotal"></span>
                     </div>
                     <ul class="ofi-dash-attention-list">
-                        <template x-for="item in attentionItems" :key="(item.kind || '') + ':' + (item.type || '') + ':' + (item.href || '') + ':' + (item.title || '')">
+                        <template x-for="item in (attentionItems || [])" :key="(item.kind || '') + ':' + (item.type || '') + ':' + (item.href || '') + ':' + (item.title || '')">
                             <li>
                                 <a :href="item.href" class="ofi-dash-attention-item" :class="'is-' + attentionKindClass(item.kind)">
                                     <span class="ofi-dash-attention-icon" aria-hidden="true">

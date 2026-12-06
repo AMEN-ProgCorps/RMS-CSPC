@@ -75,15 +75,8 @@ new #[Layout('layouts.dts')] #[Title('DTS - Logbook (CSPC-LB-REC-02)')] class ex
             default => 'internal',
         };
 
-        if (! DtsLogbookService::isLogbookEnabled()) {
-            $fallback = match ($this->category) {
-                'external' => 'dts.history.external',
-                'application-letters' => 'dts.history.application-letters',
-                'issuances' => 'dts.history.issuances',
-                default => 'dts.history.internal',
-            };
-            $this->redirectRoute($fallback);
-            return;
+        if (! DtsLogbookService::canUserAccessLogbook()) {
+            abort(403, 'You do not have clearance to access the DTS Document Logbook.');
         }
         $catMeta = DtsLogbookService::resolveCategory($this->category);
         $this->categoryLabel = $catMeta['label'] ?? 'Internal Communication';

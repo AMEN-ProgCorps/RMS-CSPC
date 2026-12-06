@@ -1132,7 +1132,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Record Requests')] cl
                 wire:click="switchTab('submitted')"
                 class="primary-tab-btn {{ $activeTab === 'submitted' ? 'active' : '' }}">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            Submitted Requests
+            Sent Requests
             @if($activeViewingOffice)
                 <span style="font-size: 11px; opacity: 0.8;">(Created by {{ $activeViewingOffice }})</span>
             @else

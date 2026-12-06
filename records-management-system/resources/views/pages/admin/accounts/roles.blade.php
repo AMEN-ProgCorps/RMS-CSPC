@@ -105,6 +105,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $canDtsModifyTransaction = false;
     public bool $canDtsModifyControlNo = false;
     public bool $canDtsModifyIssuanceControlNo = false;
+    public bool $canDtsAccessLogbook = false;
     public bool $canDtsLogbookManualEntry = false;
     public bool $canDtsLogbookViewAllOffices = false;
 
@@ -247,6 +248,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canDtsModifyTransaction = false;
         $this->canDtsModifyControlNo = false;
         $this->canDtsModifyIssuanceControlNo = false;
+        $this->canDtsAccessLogbook = false;
         $this->canDtsLogbookManualEntry = false;
         $this->canDtsLogbookViewAllOffices = false;
         $this->canAccessActivityLogs = false;
@@ -365,8 +367,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canDtsModifyTransaction = (bool) $perms->can_dts_modify_transaction;
                 $this->canDtsModifyControlNo = (bool) ($perms->can_dts_modify_control_no ?? false);
                 $this->canDtsModifyIssuanceControlNo = (bool) ($perms->can_dts_modify_issuance_control_no ?? false);
-                $this->canDtsLogbookManualEntry = (bool) ($perms->can_dts_logbook_manual_entry ?? false);
-                $this->canDtsLogbookViewAllOffices = (bool) ($perms->can_dts_logbook_view_all_offices ?? false);
+                $this->canDtsAccessLogbook = (bool) ($perms->can_dts_access_logbook ?? false);
+                $this->canDtsLogbookManualEntry = $this->canDtsAccessLogbook && (bool) ($perms->can_dts_logbook_manual_entry ?? false);
+                $this->canDtsLogbookViewAllOffices = $this->canDtsAccessLogbook && (bool) ($perms->can_dts_logbook_view_all_offices ?? false);
 
                 // Admin Console Clearance flags
                 $this->canAccessActivityLogs = (bool) ($perms->can_access_activity_logs ?? false);
@@ -442,6 +445,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             + ($this->canDtsModifyTransaction ? 1 : 0)
             + ($this->canDtsModifyControlNo ? 1 : 0)
             + ($this->canDtsModifyIssuanceControlNo ? 1 : 0)
+            + ($this->canDtsAccessLogbook ? 1 : 0)
             + ($this->canDtsLogbookManualEntry ? 1 : 0)
             + ($this->canDtsLogbookViewAllOffices ? 1 : 0)
             + ($this->canViewAllScannerCodes ? 1 : 0);
@@ -494,6 +498,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     }
 
     /**
+     * When Access DTS Document Logbook clearance is revoked, also clear sub-clearances.
+     */
+    public function updatedCanDtsAccessLogbook(bool $value): void
+    {
+        if (!$value) {
+            $this->canDtsLogbookManualEntry = false;
+            $this->canDtsLogbookViewAllOffices = false;
+        }
+    }
+
+    /**
      * Bulk grant all permissions within the specified module.
      */
     public function grantModuleAll(string $module): void
@@ -533,6 +548,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canDtsForwardOtherOffice = true;
             $this->canDtsModifyControlNo = true;
             $this->canDtsModifyIssuanceControlNo = true;
+            $this->canDtsAccessLogbook = true;
             $this->canDtsLogbookManualEntry = true;
             $this->canDtsLogbookViewAllOffices = true;
         } elseif ($module === 'rdp') {
@@ -609,6 +625,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canDtsModifyTransaction = false;
             $this->canDtsModifyControlNo = false;
             $this->canDtsModifyIssuanceControlNo = false;
+            $this->canDtsAccessLogbook = false;
             $this->canDtsLogbookManualEntry = false;
             $this->canDtsLogbookViewAllOffices = false;
             $this->canViewAllScannerCodes = false;
@@ -866,8 +883,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $perms->can_dts_modify_transaction = $this->canDtsModifyTransaction;
         $perms->can_dts_modify_control_no = $this->canDtsModifyControlNo;
         $perms->can_dts_modify_issuance_control_no = $this->canDtsModifyIssuanceControlNo;
-        $perms->can_dts_logbook_manual_entry = $this->canDtsLogbookManualEntry;
-        $perms->can_dts_logbook_view_all_offices = $this->canDtsLogbookViewAllOffices;
+        $perms->can_dts_access_logbook = $this->canDtsAccessLogbook;
+        $perms->can_dts_logbook_manual_entry = $this->canDtsAccessLogbook && $this->canDtsLogbookManualEntry;
+        $perms->can_dts_logbook_view_all_offices = $this->canDtsAccessLogbook && $this->canDtsLogbookViewAllOffices;
 
         // Admin Console Clearance flags
         $perms->can_access_activity_logs = $this->canAccessActivityLogs;
@@ -1142,6 +1160,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canDtsModifyTransaction = true;
         $this->canDtsModifyControlNo = true;
         $this->canDtsModifyIssuanceControlNo = true;
+        $this->canDtsAccessLogbook = true;
         $this->canDtsLogbookManualEntry = true;
         $this->canDtsLogbookViewAllOffices = true;
         $this->canAccessActivityLogs = true;
@@ -2357,25 +2376,36 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <span class="slider"></span>
                                         </label>
                                     </div>
-                                    <!-- Logbook Manual Entry -->
+                                    <!-- Access DTS Document Logbook -->
                                     <div class="permission-toggle-row">
                                         <div class="permission-toggle-info">
-                                            <span class="permission-toggle-title">Logbook Manual Entry</span>
-                                            <span class="permission-toggle-desc">Allows adding, editing, and deleting manual (walk-in / non-RMS hard copy) entries directly in the DTS Document Logbook.</span>
+                                            <span class="permission-toggle-title">Access DTS Document Logbook (CSPC-LB-REC-02)</span>
+                                            <span class="permission-toggle-desc">Grants access to the DTS Document Logbook pages (Internal, External, Application Letters, Issuances) with Excel export and Google Drive Sheet sync. Disabled by default &mdash; all DTS users use Transaction History unless granted this clearance.</span>
                                         </div>
                                         <label class="switch">
-                                            <input type="checkbox" wire:model="canDtsLogbookManualEntry">
+                                            <input type="checkbox" wire:model.live="canDtsAccessLogbook">
+                                            <span class="slider"></span>
+                                        </label>
+                                    </div>
+                                    <!-- Logbook Manual Entry -->
+                                    <div class="permission-toggle-row" style="{{ !$canDtsAccessLogbook ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
+                                        <div class="permission-toggle-info">
+                                            <span class="permission-toggle-title">Logbook Manual Entry</span>
+                                            <span class="permission-toggle-desc">Allows adding, editing, and deleting manual (walk-in / non-RMS hard copy) entries directly in the DTS Document Logbook. Requires Access DTS Document Logbook clearance.</span>
+                                        </div>
+                                        <label class="switch">
+                                            <input type="checkbox" wire:model="canDtsLogbookManualEntry" {{ !$canDtsAccessLogbook ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
                                     <!-- View All Office Logbooks -->
-                                    <div class="permission-toggle-row">
+                                    <div class="permission-toggle-row" style="{{ !$canDtsAccessLogbook ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
                                         <div class="permission-toggle-info">
                                             <span class="permission-toggle-title">View All Office Logbooks</span>
-                                            <span class="permission-toggle-desc">Allows switching between all offices and viewing/exporting the All Offices (Master View) in the DTS Document Logbook. Without this clearance, users can only view and export their own office's logbook.</span>
+                                            <span class="permission-toggle-desc">Allows switching between all offices and viewing/exporting the All Offices (Master View) in the DTS Document Logbook. Without this clearance, users can only view and export their own office's logbook. Requires Access DTS Document Logbook clearance.</span>
                                         </div>
                                         <label class="switch">
-                                            <input type="checkbox" wire:model="canDtsLogbookViewAllOffices">
+                                            <input type="checkbox" wire:model="canDtsLogbookViewAllOffices" {{ !$canDtsAccessLogbook ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -3355,27 +3385,40 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             </div>
                         @endif
 
-                        @if(empty($permSearch) || str_contains(strtolower('Logbook Manual Entry'), strtolower($permSearch)))
+                        @if(empty($permSearch) || str_contains(strtolower('Access DTS Document Logbook CSPC-LB-REC-02'), strtolower($permSearch)))
                             <div class="m-permission-card">
                                 <div class="m-permission-info">
-                                    <span class="m-permission-title">Logbook Manual Entry</span>
-                                    <span class="m-permission-desc">Allows adding, editing, and deleting manual (non-RMS) entries in the DTS Document Logbook.</span>
+                                    <span class="m-permission-title">Access DTS Document Logbook (CSPC-LB-REC-02)</span>
+                                    <span class="m-permission-desc">Grants access to the DTS Document Logbook pages with Excel export and Google Drive Sheet sync. Disabled by default (all DTS users use Transaction History).</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" wire:model="canDtsLogbookManualEntry">
+                                    <input type="checkbox" wire:model.live="canDtsAccessLogbook">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
+
+                        @if(empty($permSearch) || str_contains(strtolower('Logbook Manual Entry'), strtolower($permSearch)))
+                            <div class="m-permission-card" style="{{ !$canDtsAccessLogbook ? 'opacity: 0.5;' : '' }}">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Logbook Manual Entry</span>
+                                    <span class="m-permission-desc">Allows adding, editing, and deleting manual (non-RMS) entries in the DTS Document Logbook. (Requires Logbook Access)</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model="canDtsLogbookManualEntry" {{ !$canDtsAccessLogbook ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>
                         @endif
 
                         @if(empty($permSearch) || str_contains(strtolower('View All Office Logbooks'), strtolower($permSearch)))
-                            <div class="m-permission-card">
+                            <div class="m-permission-card" style="{{ !$canDtsAccessLogbook ? 'opacity: 0.5;' : '' }}">
                                 <div class="m-permission-info">
                                     <span class="m-permission-title">View All Office Logbooks</span>
-                                    <span class="m-permission-desc">Switch between all offices and view/export the All Offices (Master View) in the DTS Document Logbook.</span>
+                                    <span class="m-permission-desc">Switch between all offices and view/export the All Offices (Master View) in the DTS Document Logbook. (Requires Logbook Access)</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" wire:model="canDtsLogbookViewAllOffices">
+                                    <input type="checkbox" wire:model="canDtsLogbookViewAllOffices" {{ !$canDtsAccessLogbook ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>

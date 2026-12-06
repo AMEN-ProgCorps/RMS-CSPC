@@ -6700,13 +6700,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     </div>
                 </div>
 
-                <div class="ia-modal-footer" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                    <span style="font-size: 12px; color: #64748b; font-weight: 500;">
-                        💡 Applies period breakdown to form. Remember to click <strong>Create Record</strong> below to save.
-                    </span>
-                    <div style="display: flex; gap: 8px;">
+                <div class="ia-modal-footer" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; box-sizing: border-box;">
+                    <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; font-weight: 500; flex: 1; min-width: 220px;">
+                        <span style="flex-shrink: 0; line-height: 1;" aria-hidden="true">💡</span>
+                        <span style="line-height: 1.35;">Applies period breakdown to form. Remember to click <strong>Create Record</strong> below to save.</span>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-shrink: 0;">
                         <button type="button" wire:click="closeBatchModal" class="ia-btn ia-btn-secondary">Close</button>
-                        <button type="button" wire:click="applyBatchModal" class="ia-btn ia-btn-primary" style="background: #059669; border-color: #059669;">
+                        <button type="button" wire:click="applyBatchModal" class="ia-btn ia-btn-primary" style="background: #059669; border-color: #059669; white-space: nowrap;">
                             ✓ Apply Breakdown to Form
                         </button>
                     </div>

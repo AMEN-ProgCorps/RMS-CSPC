@@ -850,7 +850,183 @@ class RegisterPersistHelper
     // =====================================================================
     // SECTION: ORIGINATORS & SYLLABI PARSE — name lists ↔ account / junction rows
     // =====================================================================
-    
+
+    /**
+     * Exact normalized (uppercase, dot-stripped) name extensions and post-nominal
+     * credentials that stay attached to the preceding person when splitting by comma.
+     *
+     * Note: Exact-token matching ensures Philippine names like "Ma. Elena Santos"
+     * are never mistaken for the standalone "MA" degree extension.
+     *
+     * @var array<string, true>
+     */
+    private const NAME_EXTENSION_TOKENS = [
+        // Generational suffixes
+        'JR' => true, 'SR' => true,
+        'II' => true, 'III' => true, 'IV' => true, 'V' => true, 'VI' => true, 'VII' => true, 'VIII' => true,
+        '2ND' => true, '3RD' => true, '4TH' => true, '5TH' => true,
+        // Doctorates & law/medical degrees
+        'PHD' => true, 'EDD' => true, 'DPA' => true, 'DBA' => true, 'DIT' => true,
+        'DENG' => true, 'DTECH' => true, 'DM' => true, 'DMD' => true, 'DVM' => true, 'MD' => true,
+        'JD' => true, 'LLD' => true, 'SJD' => true, 'THD' => true, 'THM' => true,
+        'DMIN' => true, 'DSC' => true, 'DSCN' => true, 'DNS' => true, 'DRPH' => true, 'DNP' => true,
+        'LLB' => true, 'LLM' => true,
+        // Master's & post-nominal academic degrees
+        'MA' => true, 'MAED' => true, 'MAT' => true, 'MAN' => true, 'MAHN' => true,
+        'MBA' => true, 'MPA' => true, 'MPM' => true, 'MPE' => true, 'MSPE' => true,
+        'MIT' => true, 'MS' => true, 'MSC' => true, 'MSIT' => true, 'MSCS' => true, 'MCS' => true,
+        'MSCE' => true, 'MSEE' => true, 'MSME' => true, 'MSEM' => true, 'MSECE' => true,
+        'MSAE' => true, 'MSABE' => true, 'MSN' => true, 'MN' => true, 'MNE' => true, 'MNM' => true, 'MCH' => true,
+        'MPH' => true, 'MSPH' => true, 'MPHM' => true, 'MHPE' => true, 'MHPED' => true,
+        'MEM' => true, 'MENG' => true, 'ME' => true, 'MARCH' => true, 'MFA' => true, 'MLIS' => true,
+        'MM' => true, 'MHA' => true, 'MDIV' => true, 'MTECH' => true, 'MST' => true,
+        'MED' => true, 'MEED' => true, 'MHRM' => true, 'MMPA' => true, 'MBM' => true, 'MSTM' => true,
+        'BSN' => true, 'BSM' => true,
+        // Professional licenses, boards & fellowships (PRC / CSC / Health Sciences / Engineering)
+        'LPT' => true, 'CPA' => true, 'CMA' => true, 'CIA' => true,
+        'RN' => true, 'RM' => true, 'USRN' => true, 'CNM' => true, 'CCRN' => true, 'CHN' => true, 'PHN' => true,
+        'RCH' => true, 'RCHT' => true, 'RCHE' => true, 'RPH' => true, 'RMT' => true,
+        'RCE' => true, 'REE' => true, 'RME' => true, 'ECE' => true, 'PECE' => true, 'PME' => true, 'PEE' => true,
+        'CE' => true, 'CHE' => true, 'GE' => true, 'RGE' => true, 'AE' => true, 'ABE' => true, 'RABE' => true,
+        'EE' => true, 'IE' => true, 'PIE' => true, 'CIE' => true, 'SE' => true, 'ASEP' => true,
+        'ENP' => true, 'RL' => true, 'RLB' => true, 'RSW' => true, 'RPM' => true, 'RPSY' => true,
+        'RGC' => true, 'RCRIM' => true, 'RF' => true, 'RFT' => true, 'RND' => true,
+        'RT' => true, 'RRT' => true, 'PTRP' => true, 'OTRP' => true, 'SLP' => true, 'OD' => true, 'EMT' => true,
+        'UAP' => true, 'FUAP' => true, 'PIA' => true, 'PICHE' => true,
+        'IIEE' => true, 'PICE' => true, 'PSME' => true, 'IECEP' => true, 'PSITE' => true,
+        'PCPE' => true, 'CPE' => true, 'RFP' => true, 'CFP' => true, 'CFA' => true,
+        'CISSP' => true, 'CISA' => true, 'CISM' => true, 'PMP' => true, 'ITIL' => true,
+        'CLSSYB' => true, 'CLSSGB' => true, 'CLSSBB' => true,
+        'CESO' => true, 'CSEE' => true, 'CESE' => true, 'CAR' => true, 'RET' => true,
+        'FPCP' => true, 'FPOGS' => true, 'FPCS' => true, 'FPPS' => true, 'FPSA' => true,
+        'FPAFP' => true, 'FACC' => true, 'FACS' => true, 'FACP' => true, 'FESC' => true,
+        'FICS' => true, 'DPCP' => true, 'DPOGS' => true,
+    ];
+
+    /**
+     * Tells whether a comma-separated token is a name extension or post-nominal
+     * credential (e.g. "Jr.", "III", "Ph.D.", "MIT", "CESO IV", "PhD (Cand.)")
+     * that must stay attached to the preceding person's name.
+     */
+    public static function isNameExtensionToken(string $token): bool
+    {
+        $clean = trim($token);
+        if ($clean === '') {
+            return false;
+        }
+
+        // Strip trailing parenthetical qualifiers like "(Cand.)", "(CAR)", "(Ret.)".
+        $base = trim((string) preg_replace('/\s*\((?:cand\.?|candidate|car|ret\.?|retired)\)\s*$/iu', '', $clean));
+        if ($base === '') {
+            return false;
+        }
+
+        $norm = strtoupper(trim((string) preg_replace('/\s+/u', ' ', str_replace('.', '', $base))));
+        if ($norm === '') {
+            return false;
+        }
+
+        if (isset(self::NAME_EXTENSION_TOKENS[$norm])) {
+            return true;
+        }
+
+        // Patterns like "CESO IV", "CESO III", "ME-1", "PE-2"
+        if (preg_match('/^(?:CESO|CSEE|CESE)\s+(?:I|II|III|IV|V|VI)$/u', $norm)) {
+            return true;
+        }
+        if (preg_match('/^(?:ME|PE|CE|EE)-\d+$/u', $norm)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Tells whether a token looks like a single-word ALL-CAPS post-nominal acronym
+     * (e.g. "MNE", "MSPH", "RM", "USRN") when immediately following a multi-word person name.
+     */
+    private static function isUppercaseAcronymExtension(string $token): bool
+    {
+        $clean = trim((string) preg_replace('/\s*\((?:cand\.?|candidate|car|ret\.?|retired)\)\s*$/iu', '', trim($token)));
+        if ($clean === '' || preg_match('/\s/u', $clean)) {
+            return false;
+        }
+        $stripped = str_replace('.', '', $clean);
+
+        return (bool) preg_match('/^[A-Z]{2,7}$/', $stripped);
+    }
+
+    /**
+     * Tells whether an entire string consists only of name extension / credential tokens
+     * (e.g. "RM, MAN", "RM, MAN, PHD", "Jr.") with no actual person name.
+     */
+    public static function isExtensionOnlyName(string $raw): bool
+    {
+        $tokens = array_values(array_filter(
+            array_map('trim', preg_split('/\s*,\s*/u', trim($raw)) ?: []),
+            fn ($t) => $t !== ''
+        ));
+        if ($tokens === []) {
+            return false;
+        }
+
+        foreach ($tokens as $tok) {
+            if (! self::isNameExtensionToken($tok)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Splits a string or array of person names on commas while keeping name
+     * extensions/credentials (e.g. ", Jr.", ", III", ", PhD", ", LPT") attached
+     * to the preceding person, and deduplicating case-insensitively.
+     *
+     * @return list<string>
+     */
+    public static function splitPersonNames(mixed $raw): array
+    {
+        $inputs = is_array($raw) ? $raw : [$raw];
+        $result = [];
+        $seen = [];
+
+        foreach ($inputs as $item) {
+            $str = trim((string) $item);
+            if ($str === '') {
+                continue;
+            }
+
+            $tokens = preg_split('/\s*,\s*/u', $str) ?: [];
+            $grouped = [];
+            foreach ($tokens as $tok) {
+                $tok = trim((string) preg_replace('/\s+/u', ' ', trim((string) $tok)));
+                if ($tok === '') {
+                    continue;
+                }
+                if ($grouped !== [] && (
+                    self::isNameExtensionToken($tok)
+                    || (str_contains($grouped[count($grouped) - 1], ' ') && self::isUppercaseAcronymExtension($tok))
+                )) {
+                    $grouped[count($grouped) - 1] .= ', ' . $tok;
+                } else {
+                    $grouped[] = $tok;
+                }
+            }
+
+            foreach ($grouped as $name) {
+                $key = mb_strtolower($name);
+                if (! isset($seen[$key])) {
+                    $seen[$key] = true;
+                    $result[] = $name;
+                }
+            }
+        }
+
+        return $result;
+    }
+
     /**
      * Parses or normalizes values used by parse syllabi faculty names.
      */
@@ -861,7 +1037,7 @@ class RegisterPersistHelper
             return [];
         }
 
-        // Lookup canonical casing for existing single-person faculty rows (ignoring any legacy comma rows).
+        // Lookup canonical casing for existing single-person faculty rows (ignoring any legacy multi-person rows).
         $knownByLower = [];
         if (Schema::hasTable('dcs_faculties')) {
             $q = DB::table('dcs_faculties');
@@ -870,25 +1046,15 @@ class RegisterPersistHelper
             }
             foreach ($q->pluck('faculty_name') as $n) {
                 $trimmed = trim((string) $n);
-                if ($trimmed !== '' && ! str_contains($trimmed, ',')) {
+                if ($trimmed !== '' && count(self::splitPersonNames($trimmed)) === 1) {
                     $knownByLower[mb_strtolower($trimmed)] = $trimmed;
                 }
             }
         }
 
-        $parts = preg_split('/\s*,\s*/u', $raw) ?: [];
         $result = [];
-        $seen = [];
-        foreach ($parts as $part) {
-            $part = trim((string) $part);
-            if ($part === '') {
-                continue;
-            }
+        foreach (self::splitPersonNames($raw) as $part) {
             $key = mb_strtolower($part);
-            if (isset($seen[$key])) {
-                continue;
-            }
-            $seen[$key] = true;
             $result[] = $knownByLower[$key] ?? $part;
         }
 
@@ -901,18 +1067,7 @@ class RegisterPersistHelper
      */
     public static function parseOriginatorNameList(mixed $rawName): array
     {
-        $parts = is_array($rawName) ? $rawName : [$rawName];
-        $names = [];
-        foreach ($parts as $part) {
-            foreach (preg_split('/\s*,\s*/u', trim((string) $part)) ?: [] as $name) {
-                $name = trim($name);
-                if ($name !== '' && ! in_array($name, $names, true)) {
-                    $names[] = $name;
-                }
-            }
-        }
-
-        return $names;
+        return self::splitPersonNames($rawName);
     }
 
     /**
@@ -1026,11 +1181,14 @@ class RegisterPersistHelper
             return null;
         }
 
-        $existing = DB::table('dcs_originators')
-            ->whereRaw('LOWER(originator_name) = ?', [mb_strtolower($name)])
-            ->first();
+        $existingQ = DB::table('dcs_originators')
+            ->whereRaw('LOWER(TRIM(originator_name)) = ?', [mb_strtolower($name)]);
+        if (class_exists(SettingsRecycleHelper::class)) {
+            SettingsRecycleHelper::applyNotDeleted($existingQ, 'dcs_originators');
+        }
+        $existing = $existingQ->first();
         if ($existing) {
-            return ['id' => (int) $existing->id, 'name' => (string) $existing->originator_name];
+            return ['id' => (int) $existing->id, 'name' => trim((string) $existing->originator_name)];
         }
 
         $now = now();
@@ -1041,11 +1199,14 @@ class RegisterPersistHelper
                 'updated_at' => $now,
             ]);
         } catch (\Throwable $e) {
-            $existing = DB::table('dcs_originators')
-                ->whereRaw('LOWER(originator_name) = ?', [mb_strtolower($name)])
-                ->first();
+            $existingQ = DB::table('dcs_originators')
+                ->whereRaw('LOWER(TRIM(originator_name)) = ?', [mb_strtolower($name)]);
+            if (class_exists(SettingsRecycleHelper::class)) {
+                SettingsRecycleHelper::applyNotDeleted($existingQ, 'dcs_originators');
+            }
+            $existing = $existingQ->first();
             if ($existing) {
-                return ['id' => (int) $existing->id, 'name' => (string) $existing->originator_name];
+                return ['id' => (int) $existing->id, 'name' => trim((string) $existing->originator_name)];
             }
             throw $e;
         }
@@ -1059,12 +1220,11 @@ class RegisterPersistHelper
      */
     public static function originatorSeedFromStored(mixed $rawName, mixed $originatorId = null): array
     {
-        $joined = self::joinedOriginatorNames($rawName);
-        if ($joined === '') {
+        $parts = self::parseOriginatorNameList($rawName);
+        if ($parts === []) {
             return [];
         }
 
-        $parts = array_values(array_filter(array_map('trim', preg_split('/\s*,\s*/u', $joined) ?: [])));
         $seed = [];
         foreach ($parts as $i => $label) {
             $seed[] = [
@@ -3701,9 +3861,12 @@ class RegisterPersistHelper
                 foreach ($facultyNames as $facultyName) {
                     $facultyId = null;
                     if ($facultyName !== '') {
-                        $faculty = DB::table('dcs_faculties')
-                            ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower(trim($facultyName))])
-                            ->first();
+                        $facultyQ = DB::table('dcs_faculties')
+                            ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower(trim($facultyName))]);
+                        if (class_exists(SettingsRecycleHelper::class)) {
+                            SettingsRecycleHelper::applyNotDeleted($facultyQ, 'dcs_faculties');
+                        }
+                        $faculty = $facultyQ->first();
                         if (! $faculty) {
                             $facultyId = DB::table('dcs_faculties')->insertGetId([
                                 'faculty_name' => $facultyName,
@@ -4322,11 +4485,12 @@ class RegisterPersistHelper
             return ['ok' => false, 'message' => 'Faculty catalog is not available.'];
         }
 
-        $name = trim((string) $request->input('faculty_name', ''));
+        $rawName = trim((string) $request->input('faculty_name', ''));
         $collegeId = (int) $request->input('college_id', 0);
         $courseType = trim((string) $request->input('course_type', ''));
 
-        if (mb_strlen($name) < 2) {
+        $names = self::splitPersonNames($rawName);
+        if ($names === [] || mb_strlen($names[0]) < 2) {
             return ['ok' => false, 'message' => 'Enter at least 2 characters for the faculty name.'];
         }
         if ($collegeId < 1 || ! DB::table('dcs_colleges')->where('id', $collegeId)->exists()) {
@@ -4347,42 +4511,57 @@ class RegisterPersistHelper
         }
         $collegeIds = array_values(array_unique(array_filter($collegeIds)));
 
-        $q = DB::table('dcs_faculties')
-            ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($name)]);
-        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_faculties');
-        $existing = $q->first(['id', 'faculty_name']);
-
-        $created = false;
         $now = now();
-        if ($existing) {
-            $facultyId = (int) $existing->id;
-            $name = trim((string) ($existing->faculty_name ?? $name));
-        } else {
-            $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
-                'faculty_name' => $name,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-            $created = true;
+        $createdCount = 0;
+        $faculties = [];
+        foreach ($names as $personName) {
+            if (mb_strlen($personName) < 2) {
+                continue;
+            }
+            $q = DB::table('dcs_faculties')
+                ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($personName)]);
+            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_faculties');
+            $existing = $q->first(['id', 'faculty_name']);
+
+            if ($existing) {
+                $facultyId = (int) $existing->id;
+                $personName = trim((string) ($existing->faculty_name ?? $personName));
+            } else {
+                $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
+                    'faculty_name' => $personName,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $createdCount++;
+            }
+
+            foreach ($collegeIds as $cid) {
+                FacultyCollegeHelper::attach($facultyId, (int) $cid);
+            }
+
+            $faculties[] = [
+                'id' => $facultyId,
+                'faculty_name' => $personName,
+                'college_ids' => FacultyCollegeHelper::collegeIdsFor($facultyId),
+            ];
         }
 
-        foreach ($collegeIds as $cid) {
-            FacultyCollegeHelper::attach($facultyId, (int) $cid);
+        if ($faculties === []) {
+            return ['ok' => false, 'message' => 'Enter at least 2 characters for the faculty name.'];
         }
 
-        $linked = FacultyCollegeHelper::collegeIdsFor($facultyId);
+        $primary = $faculties[0];
+        $created = $createdCount > 0;
+        $message = count($faculties) > 1
+            ? ($createdCount > 0 ? "Added/linked {$createdCount} new faculty record(s) to Settings." : 'All listed faculty are already linked in Settings.')
+            : ($created ? 'Faculty added to Settings.' : 'Faculty linked to this college in Settings.');
 
         return [
             'ok' => true,
             'created' => $created,
-            'message' => $created
-                ? 'Faculty added to Settings.'
-                : 'Faculty linked to this college in Settings.',
-            'faculty' => [
-                'id' => $facultyId,
-                'faculty_name' => $name,
-                'college_ids' => $linked,
-            ],
+            'message' => $message,
+            'faculty' => $primary,
+            'faculties' => $faculties,
         ];
     }
 }

@@ -2095,20 +2095,68 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         $this->validate([
-            'originatorName' => [
-                'required', 'string', 'max:255',
-                \App\Helpers\SettingsRecycleHelper::uniqueRule('dcs_originators', 'originator_name', $this->editingId),
-            ],
+            'originatorName' => 'required|string|max:500',
         ]);
 
+        $names = \App\Helpers\RegisterPersistHelper::splitPersonNames($this->originatorName);
+        if ($names === []) {
+            $this->fail('Enter a valid originator name.');
+            return;
+        }
+
         if ($this->editingId) {
-            DB::table('dcs_originators')->where('id', $this->editingId)->update(['originator_name' => $this->originatorName]);
+            if (count($names) > 1) {
+                $this->fail('Enter only one originator name when editing. Add multiple originators separately.');
+                return;
+            }
+            $name = mb_substr($names[0], 0, 255);
+            $existsQ = DB::table('dcs_originators')
+                ->whereRaw('LOWER(TRIM(originator_name)) = ?', [mb_strtolower($name)])
+                ->where('id', '!=', $this->editingId);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_originators');
+            if ($existsQ->exists()) {
+                $this->fail('An originator with this name already exists.');
+                return;
+            }
+            DB::table('dcs_originators')->where('id', $this->editingId)->update([
+                'originator_name' => $name,
+                'updated_at' => now(),
+            ]);
             $this->done('Originator updated.');
             return;
         }
 
-        DB::table('dcs_originators')->insert(['originator_name' => $this->originatorName]);
-        $this->done('Originator added.');
+        $added = 0;
+        $skipped = 0;
+        $now = now();
+        foreach ($names as $personName) {
+            $personName = mb_substr($personName, 0, 255);
+            $existsQ = DB::table('dcs_originators')
+                ->whereRaw('LOWER(TRIM(originator_name)) = ?', [mb_strtolower($personName)]);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_originators');
+            if ($existsQ->exists()) {
+                $skipped++;
+                continue;
+            }
+            DB::table('dcs_originators')->insert([
+                'originator_name' => $personName,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $added++;
+        }
+
+        if ($added === 0) {
+            $this->fail('Originator already exists.');
+            return;
+        }
+
+        $msg = $added === 1 && $skipped === 0
+            ? 'Originator added.'
+            : ($skipped > 0
+                ? "{$added} originator(s) added; {$skipped} duplicate(s) skipped."
+                : "{$added} originators added.");
+        $this->done($msg);
     }
 
     /**
@@ -2118,7 +2166,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     private function saveFaculty(): void
     {
         $this->validate([
-            'facultyName' => 'required|string|max:255',
+            'facultyName' => 'required|string|max:500',
             'facultyCollegeIds' => 'required|array|min:1',
             'facultyCollegeIds.*' => 'integer|exists:dcs_colleges,id',
         ], [
@@ -2127,18 +2175,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         ]);
 
         $collegeIds = array_values(array_unique(array_map('intval', $this->facultyCollegeIds)));
-        $name = trim($this->facultyName);
-
-        $existsQ = DB::table('dcs_faculties')
-            ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($name)])
-            ->when($this->editingId, fn ($q) => $q->where('id', '!=', $this->editingId));
-        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
-        if ($existsQ->exists()) {
-            $this->fail('A faculty with this name already exists. Edit that record to add colleges.');
+        $names = \App\Helpers\RegisterPersistHelper::splitPersonNames($this->facultyName);
+        if ($names === []) {
+            $this->fail('Enter a valid faculty name.');
             return;
         }
 
         if ($this->editingId) {
+            if (count($names) > 1) {
+                $this->fail('Enter only one faculty name when editing. Add multiple faculty members separately.');
+                return;
+            }
+            $name = mb_substr($names[0], 0, 255);
+            $existsQ = DB::table('dcs_faculties')
+                ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($name)])
+                ->where('id', '!=', $this->editingId);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
+            if ($existsQ->exists()) {
+                $this->fail('A faculty with this name already exists. Edit that record to add colleges.');
+                return;
+            }
             DB::table('dcs_faculties')->where('id', $this->editingId)->update([
                 'faculty_name' => $name,
                 'updated_at' => now(),
@@ -2148,13 +2204,62 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return;
         }
 
-        $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
-            'faculty_name' => $name,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-        \App\Helpers\FacultyCollegeHelper::sync($facultyId, $collegeIds);
-        $this->done('Faculty added.');
+        $added = 0;
+        $linked = 0;
+        $skipped = 0;
+        $now = now();
+        foreach ($names as $personName) {
+            $personName = mb_substr($personName, 0, 255);
+            $existsQ = DB::table('dcs_faculties')
+                ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($personName)]);
+            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
+            $existingId = (int) ($existsQ->value('id') ?: 0);
+
+            if ($existingId > 0) {
+                $attachedAny = false;
+                foreach ($collegeIds as $cid) {
+                    if (\App\Helpers\FacultyCollegeHelper::attach($existingId, $cid)) {
+                        $attachedAny = true;
+                    }
+                }
+                if ($attachedAny) {
+                    $linked++;
+                } else {
+                    $skipped++;
+                }
+                continue;
+            }
+
+            $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
+                'faculty_name' => $personName,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            \App\Helpers\FacultyCollegeHelper::sync($facultyId, $collegeIds);
+            $added++;
+        }
+
+        if ($added === 0 && $linked === 0) {
+            $this->fail('A faculty with this name already exists. Edit that record to add colleges.');
+            return;
+        }
+
+        if ($added === 1 && $linked === 0 && $skipped === 0) {
+            $this->done('Faculty added.');
+            return;
+        }
+
+        $parts = [];
+        if ($added > 0) {
+            $parts[] = "{$added} faculty added";
+        }
+        if ($linked > 0) {
+            $parts[] = "{$linked} existing linked to selected college(s)";
+        }
+        if ($skipped > 0) {
+            $parts[] = "{$skipped} duplicate(s) skipped";
+        }
+        $this->done(implode('; ', $parts) . '.');
     }
 
     /**
@@ -2183,25 +2288,31 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         $added = 0;
         $skipped = 0;
+        $now = now();
         foreach ($rows as $cols) {
-            $name = trim((string) ($cols[0] ?? ''));
-            if ($name === '' || $this->isCsvHeaderValue($name, ['originator', 'originator_name', 'name'])) {
+            $rawName = trim((string) ($cols[0] ?? ''));
+            if ($rawName === '' || $this->isCsvHeaderValue($rawName, ['originator', 'originator_name', 'name'])) {
                 continue;
             }
-            if (mb_strlen($name) > 255) {
-                $skipped++;
-                continue;
+            foreach (\App\Helpers\RegisterPersistHelper::splitPersonNames($rawName) as $name) {
+                if (mb_strlen($name) > 255) {
+                    $skipped++;
+                    continue;
+                }
+                $existsQ = DB::table('dcs_originators')
+                    ->whereRaw('LOWER(TRIM(originator_name)) = ?', [mb_strtolower($name)]);
+                \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_originators');
+                if ($existsQ->exists()) {
+                    $skipped++;
+                    continue;
+                }
+                DB::table('dcs_originators')->insert([
+                    'originator_name' => $name,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $added++;
             }
-            $existsQ = DB::table('dcs_originators')->where('originator_name', $name);
-            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_originators');
-            if ($existsQ->exists()) {
-                $skipped++;
-                continue;
-            }
-            DB::table('dcs_originators')->insert([
-                'originator_name' => $name,
-            ]);
-            $added++;
         }
 
         if ($added === 0 && $skipped === 0) {
@@ -2274,36 +2385,37 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 }
             }
 
-            $name = $rawName;
-            if (mb_strlen($name) > 255) {
-                $skipped++;
-                continue;
-            }
-
-            $existsQ = DB::table('dcs_faculties')
-                ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($name)]);
-            \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
-            $existingId = (int) ($existsQ->value('id') ?: 0);
-
-            try {
-                if ($existingId > 0) {
-                    if (\App\Helpers\FacultyCollegeHelper::attach($existingId, (int) $collegeId)) {
-                        $added++;
-                    } else {
-                        $skipped++;
-                    }
+            foreach (\App\Helpers\RegisterPersistHelper::splitPersonNames($rawName) as $name) {
+                if (mb_strlen($name) > 255) {
+                    $skipped++;
                     continue;
                 }
 
-                $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
-                    'faculty_name' => $name,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-                \App\Helpers\FacultyCollegeHelper::sync($facultyId, [(int) $collegeId]);
-                $added++;
-            } catch (\Throwable) {
-                $skipped++;
+                $existsQ = DB::table('dcs_faculties')
+                    ->whereRaw('LOWER(TRIM(faculty_name)) = ?', [mb_strtolower($name)]);
+                \App\Helpers\SettingsRecycleHelper::applyNotDeleted($existsQ, 'dcs_faculties');
+                $existingId = (int) ($existsQ->value('id') ?: 0);
+
+                try {
+                    if ($existingId > 0) {
+                        if (\App\Helpers\FacultyCollegeHelper::attach($existingId, (int) $collegeId)) {
+                            $added++;
+                        } else {
+                            $skipped++;
+                        }
+                        continue;
+                    }
+
+                    $facultyId = (int) DB::table('dcs_faculties')->insertGetId([
+                        'faculty_name' => $name,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    \App\Helpers\FacultyCollegeHelper::sync($facultyId, [(int) $collegeId]);
+                    $added++;
+                } catch (\Throwable) {
+                    $skipped++;
+                }
             }
         }
 

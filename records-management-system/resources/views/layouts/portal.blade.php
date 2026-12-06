@@ -149,15 +149,24 @@
                 }
                 if ($perms->is_sadm || $perms->can_access_dcs) {
                     $prewarmUrls[] = '/dcs';
-                    $prewarmUrls[] = '/dcs/register';
-                    $prewarmUrls[] = '/dcs/register/update';
-                    $prewarmUrls[] = '/dcs/reports/masterlist';
-                    $prewarmUrls[] = '/dcs/monitoring';
-                    $prewarmUrls[] = '/dcs/reports/opcr';
-                    $prewarmUrls[] = '/dcs/reports/others';
-                    $prewarmUrls[] = '/dcs/stamping';
-                    $prewarmUrls[] = '/dcs/database';
-                    $prewarmUrls[] = '/dcs/settings';
+                    if (\App\Helpers\RegisterQueryHelper::isLimitedDcsUser()) {
+                        if (\App\Helpers\RegisterQueryHelper::canAccessOfficeIntake()) {
+                            $prewarmUrls[] = '/dcs/office/incoming';
+                            $prewarmUrls[] = '/dcs/office/drf';
+                            $prewarmUrls[] = '/dcs/office/dcn';
+                            $prewarmUrls[] = '/dcs/office/documents';
+                        }
+                    } elseif (! \App\Helpers\RegisterQueryHelper::isDcsPathPending()) {
+                        $prewarmUrls[] = '/dcs/register';
+                        $prewarmUrls[] = '/dcs/register/update';
+                        $prewarmUrls[] = '/dcs/reports/masterlist';
+                        $prewarmUrls[] = '/dcs/monitoring';
+                        $prewarmUrls[] = '/dcs/reports/opcr';
+                        $prewarmUrls[] = '/dcs/reports/others';
+                        $prewarmUrls[] = '/dcs/stamping';
+                        $prewarmUrls[] = '/dcs/database';
+                        $prewarmUrls[] = '/dcs/settings';
+                    }
                 }
                 if ($perms->is_sadm || $perms->is_admin) {
                     $prewarmUrls[] = '/admin/console';
@@ -199,7 +208,7 @@
                     return;
                 }
                 const url = urls[index++];
-                fetch(url, { priority: 'low' })
+                fetch(url, { priority: 'low', headers: { 'X-RMS-Prewarm': '1' } })
                     .then(() => {
                         setTimeout(prewarmNext, 300);
                     })

@@ -285,11 +285,25 @@ class RegisterPersistHelper
         self::logAdminChange($label . $details);
     }
 
+    private static function isBackgroundPrewarmRequest(Request $request): bool
+    {
+        if ($request->headers->has('X-RMS-Prewarm')) {
+            return true;
+        }
+        $secPurpose = strtolower((string) $request->header('Sec-Purpose', ''));
+        $purpose = strtolower((string) $request->header('Purpose', ''));
+
+        return str_contains($secPurpose, 'prefetch') || str_contains($purpose, 'prefetch');
+    }
+
     /**
      * Logs a blocked DCS access attempt (403 / allowlist / module deny).
      */
     public static function logDcsBlockedAccess(Request $request, string $reason): void
     {
+        if (self::isBackgroundPrewarmRequest($request)) {
+            return;
+        }
         try {
             $adminId = auth()->id();
             if (!$adminId) {
@@ -349,6 +363,10 @@ class RegisterPersistHelper
      */
     private static function shouldLogDcsPageVisit(Request $request): bool
     {
+        if (self::isBackgroundPrewarmRequest($request)) {
+            return false;
+        }
+
         if (! $request->isMethod('GET') && ! $request->isMethod('HEAD')) {
             return false;
         }

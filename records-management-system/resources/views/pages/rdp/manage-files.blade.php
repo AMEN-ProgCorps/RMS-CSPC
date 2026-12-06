@@ -1015,10 +1015,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Cockpit File
         /* COCKPIT METADATA MODAL */
         .cockpit-modal-overlay {
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
+            inset: 0;
             background: rgba(15, 23, 42, 0.65);
             backdrop-filter: blur(4px);
             z-index: 10000;
@@ -1033,8 +1030,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Cockpit File
             border-radius: 16px;
             box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
             width: 740px;
-            max-width: 95vw;
-            max-height: 90vh;
+            max-width: 100%;
+            max-height: 100%;
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -2070,7 +2067,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Cockpit File
             $pCanEmbed = $pIsPdf || $pIsImage || $pIsHtml || in_array($pExt, ['txt', 'csv', 'json', 'log', 'xml']);
         @endphp
         <div class="cockpit-modal-overlay" wire:click.self="closeDocumentModal">
-            <div class="cockpit-modal-card" style="width: 1050px; max-width: 96vw; height: 90vh; max-height: 94vh; display: flex; flex-direction: column;">
+            <div class="cockpit-modal-card" style="width: 1050px; max-width: 100%; height: 100%; max-height: 100%; display: flex; flex-direction: column;">
                 <!-- Modal Header -->
                 <div class="cockpit-modal-header" style="flex-shrink: 0; padding: 14px 22px;">
                     <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">

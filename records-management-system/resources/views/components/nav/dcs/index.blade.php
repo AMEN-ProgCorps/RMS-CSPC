@@ -26,7 +26,7 @@
             </div>
             <span class="collapse-text">
                 <span class="collapse-label">Document Control System</span>
-                <span class="collapse-version subsystem-version" title="View Update Logs & Release Notes" onclick="event.preventDefault(); event.stopPropagation(); window.dispatchEvent(new CustomEvent('open-patch-logs', { detail: { subsystem: 'DCS' } }))" style="cursor: pointer;">Version: {{ \Illuminate\Support\Facades\Cache::remember('subsystem_ver_dcs', 3600, fn() => \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems')->where('subsystem_name', 'Document Control System')->value('subsystem_version') ?? 'N/A') }}</span>
+                <span class="collapse-version subsystem-version" title="View Update Logs & Release Notes" onclick="event.preventDefault(); event.stopPropagation(); window.dispatchEvent(new CustomEvent('open-patch-logs', { detail: { subsystem: 'DCS' } }))" style="cursor: pointer;">Version: {{ \App\Services\PatchNoteService::getSubsystemVersion('DCS') }}</span>
             </span>
         </div>
         <div class="collapse-indicator">

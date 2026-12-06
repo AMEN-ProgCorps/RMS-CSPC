@@ -9,8 +9,9 @@ use Illuminate\Support\Facades\Schema;
 
 class PatchNoteService
 {
-    private const CACHE_RELEASES_KEY = 'patch_notes_releases_all_v2';
-    private const CACHE_MTIME_KEY = 'patch_notes_md_mtime_v2';
+    private const CACHE_RELEASES_KEY = 'patch_notes_releases_all_v3';
+    private const CACHE_MTIME_KEY = 'patch_notes_md_mtime_v3';
+    private const CACHE_SUBSYSTEMS_SYNCED_HASH_KEY = 'patch_notes_subsystems_synced_hash_v1';
     private const CACHE_TTL_SECONDS = 3600;
 
     /**
@@ -301,8 +302,12 @@ class PatchNoteService
 
         if (!self::hasPatchNotesTable()) {
             $parsed = self::parseMarkdown($content);
-            Cache::put(self::CACHE_RELEASES_KEY, $parsed, self::CACHE_TTL_SECONDS);
-            Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+            try {
+                Cache::put(self::CACHE_RELEASES_KEY, $parsed, self::CACHE_TTL_SECONDS);
+                Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+            } catch (\Throwable) {
+            }
+            self::syncAllSubsystemVersionsFromReleases($parsed, $hash, $force);
             return count($parsed);
         }
 
@@ -310,8 +315,12 @@ class PatchNoteService
             $existingHash = DB::table('sys_patch_notes')->value('source_hash');
             if ($existingHash !== null && hash_equals((string) $existingHash, $hash)) {
                 $rows = self::loadReleasesFromDatabase();
-                Cache::put(self::CACHE_RELEASES_KEY, $rows, self::CACHE_TTL_SECONDS);
-                Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+                try {
+                    Cache::put(self::CACHE_RELEASES_KEY, $rows, self::CACHE_TTL_SECONDS);
+                    Cache::put(self::CACHE_MTIME_KEY, $mtime, self::CACHE_TTL_SECONDS);
+                } catch (\Throwable) {
+                }
+                self::syncAllSubsystemVersionsFromReleases($rows, $hash, false);
                 return count($rows);
             }
         }
@@ -352,6 +361,8 @@ class PatchNoteService
             // Ignore file-cache permission errors; DB cache is already updated
         }
 
+        self::syncAllSubsystemVersionsFromReleases($parsed, $hash, $force);
+
         return count($parsed);
     }
 
@@ -375,18 +386,23 @@ class PatchNoteService
 
                 // Auto-sync when DB is empty (new school / fresh deployment) or README.md changed on disk
                 $needsSync = empty($dbRows);
-                if (!$needsSync && $currentMtime > 0) {
+                $mdHash = null;
+                if ($currentMtime > 0) {
                     $content = is_file($path) ? (string) file_get_contents($path) : '';
                     $mdHash = hash('sha256', $content);
-                    $dbHash = DB::table('sys_patch_notes')->value('source_hash');
-                    if ($dbHash === null || !hash_equals((string) $dbHash, $mdHash)) {
-                        $needsSync = true;
+                    if (!$needsSync) {
+                        $dbHash = DB::table('sys_patch_notes')->value('source_hash');
+                        if ($dbHash === null || !hash_equals((string) $dbHash, $mdHash)) {
+                            $needsSync = true;
+                        }
                     }
                 }
 
                 if ($needsSync) {
                     self::syncFromMarkdown(true);
                     $dbRows = self::loadReleasesFromDatabase();
+                } else {
+                    self::syncAllSubsystemVersionsFromReleases($dbRows, $mdHash, false);
                 }
 
                 try {
@@ -513,11 +529,24 @@ class PatchNoteService
      */
     public static function getUserLastSeenKey(?int $userId): ?string
     {
-        if (!$userId || !self::hasPatchNoteReadsTable()) {
+        if (!$userId) {
             return null;
         }
 
         $cacheKey = self::userSeenCacheKey($userId);
+
+        if (!self::hasPatchNoteReadsTable()) {
+            try {
+                $cached = Cache::get($cacheKey);
+                if (is_string($cached) && $cached !== '') {
+                    return $cached;
+                }
+            } catch (\Throwable) {
+            }
+
+            $sessionVal = session('rms_patch_last_seen_key');
+            return is_string($sessionVal) && $sessionVal !== '' ? $sessionVal : null;
+        }
 
         $resolver = function () use ($userId) {
             $val = DB::table('sys_patch_note_reads')
@@ -539,7 +568,7 @@ class PatchNoteService
      */
     public static function getUnseenCount(?int $userId): int
     {
-        if (!$userId || !self::hasPatchNoteReadsTable()) {
+        if (!$userId) {
             return 0;
         }
 
@@ -583,7 +612,7 @@ class PatchNoteService
      */
     public static function shouldShowWidgetFab(?int $userId): bool
     {
-        if (!$userId || !self::hasPatchNoteReadsTable()) {
+        if (!$userId) {
             return false;
         }
 
@@ -601,7 +630,7 @@ class PatchNoteService
      */
     public static function markLatestSeen(?int $userId, ?string $releaseKey = null): bool
     {
-        if (!$userId || !self::hasPatchNoteReadsTable()) {
+        if (!$userId) {
             return false;
         }
 
@@ -614,18 +643,24 @@ class PatchNoteService
         }
 
         try {
-            $now = now();
-            DB::table('sys_patch_note_reads')->updateOrInsert(
-                ['account_id' => $userId],
-                [
-                    'last_seen_release_key' => $releaseKey,
-                    'seen_at' => $now,
-                    'updated_at' => $now,
-                    'created_at' => $now,
-                ]
-            );
+            if (self::hasPatchNoteReadsTable()) {
+                $now = now();
+                DB::table('sys_patch_note_reads')->updateOrInsert(
+                    ['account_id' => $userId],
+                    [
+                        'last_seen_release_key' => $releaseKey,
+                        'seen_at' => $now,
+                        'updated_at' => $now,
+                        'created_at' => $now,
+                    ]
+                );
+            }
 
-            Cache::put(self::userSeenCacheKey($userId), $releaseKey, self::CACHE_TTL_SECONDS);
+            session(['rms_patch_last_seen_key' => $releaseKey]);
+            try {
+                Cache::put(self::userSeenCacheKey($userId), $releaseKey, self::CACHE_TTL_SECONDS);
+            } catch (\Throwable) {
+            }
             return true;
         } catch (\Throwable) {
             return false;
@@ -692,6 +727,104 @@ class PatchNoteService
     }
 
     /**
+     * Synchronize each subsystem's latest release version from parsed README.md releases
+     * into sys_subsystems (only updating rows whose stored version differs).
+     */
+    public static function syncAllSubsystemVersionsFromReleases(array $releases, ?string $sourceHash = null, bool $force = false): int
+    {
+        if (!$force && $sourceHash !== null) {
+            try {
+                $syncedHash = Cache::get(self::CACHE_SUBSYSTEMS_SYNCED_HASH_KEY);
+                if (is_string($syncedHash) && hash_equals($syncedHash, $sourceHash)) {
+                    return 0;
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $latestByCode = [];
+        foreach ($releases as $rel) {
+            $code = strtoupper(trim((string) ($rel['subsystem_code'] ?? '')));
+            $cleanVer = ltrim(trim((string) ($rel['clean_version'] ?? ($rel['version'] ?? ''))), 'vV');
+            if ($code === '' || $code === 'ALL' || $cleanVer === '' || isset($latestByCode[$code])) {
+                continue;
+            }
+            $latestByCode[$code] = $cleanVer;
+        }
+
+        $synced = 0;
+        foreach ($latestByCode as $code => $cleanVer) {
+            if (self::syncSubsystemVersion($code, $cleanVer)) {
+                $synced++;
+            }
+        }
+
+        if ($sourceHash !== null) {
+            try {
+                Cache::put(self::CACHE_SUBSYSTEMS_SYNCED_HASH_KEY, $sourceHash, self::CACHE_TTL_SECONDS);
+            } catch (\Throwable) {
+            }
+        }
+
+        return $synced;
+    }
+
+    /**
+     * Get the current display version for a subsystem (auto-syncing from README.md when modified).
+     */
+    public static function getSubsystemVersion(string $subsystemCode): string
+    {
+        $map = self::getSubsystemsMap();
+        $key = strtolower(trim($subsystemCode));
+        if (!isset($map[$key])) {
+            return 'N/A';
+        }
+
+        $info = $map[$key];
+        $cacheKey = $info['cache'];
+
+        $path = self::getPatchFilePath();
+        $currentMtime = is_file($path) ? (int) @filemtime($path) : 0;
+        $cachedMtime = null;
+        try {
+            $cachedMtime = Cache::get(self::CACHE_MTIME_KEY);
+        } catch (\Throwable) {
+        }
+
+        if ($cachedMtime === null || (int) $cachedMtime !== $currentMtime) {
+            self::getAllReleases();
+        }
+
+        $resolver = function () use ($info) {
+            try {
+                $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
+                if (Schema::hasTable($subsystemsTbl)) {
+                    $ver = DB::table($subsystemsTbl)
+                        ->where('subsystem_name', $info['name'])
+                        ->value('subsystem_version');
+                    if ($ver !== null && trim((string) $ver) !== '') {
+                        return ltrim(trim((string) $ver), 'vV');
+                    }
+                }
+            } catch (\Throwable) {
+            }
+
+            $latest = self::getLatestRelease($info['code']);
+            return $latest['clean_version'] ?? 'N/A';
+        };
+
+        if (empty($cacheKey)) {
+            return $resolver();
+        }
+
+        try {
+            return (string) Cache::remember($cacheKey, self::CACHE_TTL_SECONDS, $resolver);
+        } catch (\Throwable) {
+            return $resolver();
+        }
+    }
+
+    /**
      * Synchronize a specific subsystem's version in the sys_subsystems table and bust its cache.
      */
     public static function syncSubsystemVersion(string $subsystemCode, string $version): bool
@@ -704,25 +837,41 @@ class PatchNoteService
 
         $info = $map[$key];
         $cleanVer = ltrim(trim($version), 'vV');
+        if ($cleanVer === '') {
+            return false;
+        }
+
         $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems';
         $versionsLogTbl = Schema::hasTable('sys_subsystem_versions_log') ? 'sys_subsystem_versions_log' : 'subsystem_versions_log';
 
         try {
-            $subsystem = DB::table($subsystemsTbl)->where('subsystem_name', $info['name'])->first();
-            if ($subsystem) {
-                DB::table($subsystemsTbl)->where('subsystem_id', $subsystem->subsystem_id)->update([
-                    'subsystem_version' => $cleanVer,
-                    'update_at' => now(),
-                ]);
-
-                DB::table($versionsLogTbl)->insert([
-                    'subsystem_key' => $subsystem->subsystem_id,
-                    'version_change' => $cleanVer,
-                    'changes_on' => now(),
-                ]);
+            if (!Schema::hasTable($subsystemsTbl)) {
+                return false;
             }
 
-            Cache::forget($info['cache']);
+            $subsystem = DB::table($subsystemsTbl)->where('subsystem_name', $info['name'])->first();
+            if ($subsystem) {
+                $currentVer = ltrim(trim((string) ($subsystem->subsystem_version ?? '')), 'vV');
+                if ($currentVer !== $cleanVer) {
+                    DB::table($subsystemsTbl)->where('subsystem_id', $subsystem->subsystem_id)->update([
+                        'subsystem_version' => $cleanVer,
+                        'update_at' => now(),
+                    ]);
+
+                    if (Schema::hasTable($versionsLogTbl)) {
+                        DB::table($versionsLogTbl)->insert([
+                            'subsystem_key' => $subsystem->subsystem_id,
+                            'version_change' => $cleanVer,
+                            'changes_on' => now(),
+                        ]);
+                    }
+                }
+            }
+
+            try {
+                Cache::forget($info['cache']);
+            } catch (\Throwable) {
+            }
             return true;
         } catch (\Throwable) {
             return false;
@@ -749,6 +898,7 @@ class PatchNoteService
     {
         Cache::forget(self::CACHE_RELEASES_KEY);
         Cache::forget(self::CACHE_MTIME_KEY);
+        Cache::forget(self::CACHE_SUBSYSTEMS_SYNCED_HASH_KEY);
     }
 
     protected static function userSeenCacheKey(int $userId): string

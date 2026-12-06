@@ -780,15 +780,22 @@ class ServerManagementService
         }
 
         if ($success) {
-            // Re-cache views & config
+            // Re-cache views & config and sync patch notes / subsystem versions
             if (function_exists('shell_exec')) {
                 $php = $this->getPhpBinary();
                 $artisan = escapeshellarg(base_path('artisan'));
                 @shell_exec(escapeshellarg($php) . " {$artisan} view:clear 2>&1");
                 @shell_exec(escapeshellarg($php) . " {$artisan} config:clear 2>&1");
+                @shell_exec(escapeshellarg($php) . " {$artisan} patch-notes:sync 2>&1");
             } else {
                 Artisan::call('view:clear');
                 Artisan::call('config:clear');
+            }
+
+            try {
+                PatchNoteService::clearReleaseCache();
+                PatchNoteService::syncFromMarkdown(true);
+            } catch (\Throwable) {
             }
         }
 

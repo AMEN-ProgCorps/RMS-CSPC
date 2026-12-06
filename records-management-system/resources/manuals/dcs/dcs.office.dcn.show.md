@@ -13,6 +13,8 @@ Read-only view of your saved DCN (CSPC-F-DCC-01).
 - Reviewers and Approvals: Read-only lists/tables.
 
 ## Banners
+- Non-originating revision status: Shows **Waiting for Admin approval** (yellow), **Non-originating revision approved** (green), or **Non-originating revision request rejected** (red with Admin's rejection reason) when revising another office's document.
+- Submitted outside DCS working hours: Blue banner showing the exact next working day and time when RFIU will be notified.
 - Print lock / correction / registered: Same banner patterns as View DRF.
 
 > [!NOTE]

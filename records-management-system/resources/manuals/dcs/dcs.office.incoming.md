@@ -6,13 +6,14 @@ Distributions sent to your office that are not yet received, plus rows that are 
 
 ## On this page
 - Office header: Names your office and links to Masterlist.
-- Search bar: Filter incoming documents by document no., title, or type.
+- Search bar: Filter incoming documents by document no. or title.
 - Type filters (when top tabs are off): All / Internal / Internal Forms / External / Forms / Logbooks — same grouping pattern as Masterlist.
-- Table columns: Document No., Rev., Document Title, Effectivity Date, Pages, Action.
+- Bulk receive bar (when receivable rows exist): Use row checkboxes or the header Select all checkbox, then click **Receive selected (N)** or **Receive all on page (N)** to confirm custody in bulk.
+- Table columns: Checkbox (when receivable), Document No., Rev., Document Title, Effectivity Date, Pages, Action.
 - Pagination: Appears at the bottom when there are many rows.
 
 ## Actions in the Action column
-- Mark as received: Confirms your office took custody.
+- Mark as received: Confirms your office took custody of an individual document.
 - Appraisal: Only if your account can access RDP and appraisal is still pending. Opens Inventory and Appraisal with admin values locked; enter Records Location, then create your office record.
 - Awaiting Appraisal: Received, but your account cannot open Appraisal (no RDP access).
 - No action: Dash means nothing further is required on that row.

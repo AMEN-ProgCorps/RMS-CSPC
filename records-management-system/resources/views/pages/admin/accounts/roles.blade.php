@@ -2412,7 +2412,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                     <div class="permission-toggle-row">
                                         <div class="permission-toggle-info">
                                             <span class="permission-toggle-title">Access Received Documents</span>
-                                            <span class="permission-toggle-desc">Clearance to access and view incoming documents in the Received Documents section (DTS, DCS, and Record Requests).</span>
+                                            <span class="permission-toggle-desc">Clearance to access and view incoming documents in the Received Documents section (DTS and Record Requests).</span>
                                         </div>
                                         <label class="switch">
                                             <input type="checkbox" wire:model="canRdpAccessReceivedDocs">
@@ -3416,7 +3416,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <div class="m-permission-card">
                                 <div class="m-permission-info">
                                     <span class="m-permission-title">Access Received Documents</span>
-                                    <span class="m-permission-desc">Clearance to access and view incoming documents in the Received Documents section (DTS, DCS, and Record Requests).</span>
+                                    <span class="m-permission-desc">Clearance to access and view incoming documents in the Received Documents section (DTS and Record Requests).</span>
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model="canRdpAccessReceivedDocs">

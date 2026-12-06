@@ -907,7 +907,7 @@ Route::middleware(['auth'])
 
         Volt::route('/rdp/received-documents', 'pages.rdp.received-documents.dts')->name('rdp.received-documents.index');
         Volt::route('/rdp/received-documents/dts', 'pages.rdp.received-documents.dts')->name('rdp.received-documents.dts');
-        Volt::route('/rdp/received-documents/dcs', 'pages.rdp.received-documents.dcs')->name('rdp.received-documents.dcs');
+        Route::redirect('/rdp/received-documents/dcs', '/rdp/received-documents/dts');
         Volt::route('/rdp/received-documents/record-requests', 'pages.rdp.received-documents.record-requests')->name('rdp.received-documents.record-requests');
 
         Volt::route('/rdp/add-records/inventory-and-appraisal', 'pages.rdp.add-records.inventory-and-appraisal')->name('rdp.add-records.inventory-and-appraisal');
@@ -1387,10 +1387,11 @@ Route::middleware(['auth'])
             Volt::route('/office/drf', 'pages.dcs.office.drf-index')->name('office.drf.index');
             Volt::route('/office/drf/create', 'pages.dcs.office.drf-create')->name('office.drf.create');
             Route::post('/office/drf', fn (Request $request) => OfficeIntakeHelper::storeDrf($request))->name('office.drf.store');
+            Route::get('/office/drf/preview', fn () => redirect()->route('dcs.office.drf.index'));
             Route::match(['post', 'put', 'patch'], '/office/drf/preview', fn (Request $request) => OfficeIntakeHelper::previewDrf($request))
                 ->name('office.drf.preview');
-            Volt::route('/office/drf/{id}/edit', 'pages.dcs.office.drf-edit')->name('office.drf.edit');
-            Volt::route('/office/drf/{id}', 'pages.dcs.office.drf-show')->name('office.drf.show');
+            Volt::route('/office/drf/{id}/edit', 'pages.dcs.office.drf-edit')->whereNumber('id')->name('office.drf.edit');
+            Volt::route('/office/drf/{id}', 'pages.dcs.office.drf-show')->whereNumber('id')->name('office.drf.show');
             Route::get('/office/drf/{id}/print', function (int $id) {
                 OfficeIntakeHelper::assertCanAccessIntake();
                 $drf = OfficeIntakeHelper::findOfficeDrf($id);
@@ -1531,10 +1532,11 @@ Route::middleware(['auth'])
             Volt::route('/office/dcn', 'pages.dcs.office.dcn-index')->name('office.dcn.index');
             Volt::route('/office/dcn/create', 'pages.dcs.office.dcn-create')->name('office.dcn.create');
             Route::post('/office/dcn', fn (Request $request) => OfficeIntakeHelper::storeDcn($request))->name('office.dcn.store');
+            Route::get('/office/dcn/preview', fn () => redirect()->route('dcs.office.dcn.index'));
             Route::match(['post', 'put', 'patch'], '/office/dcn/preview', fn (Request $request) => OfficeIntakeHelper::previewDcn($request))
                 ->name('office.dcn.preview');
-            Volt::route('/office/dcn/{id}/edit', 'pages.dcs.office.dcn-edit')->name('office.dcn.edit');
-            Volt::route('/office/dcn/{id}', 'pages.dcs.office.dcn-show')->name('office.dcn.show');
+            Volt::route('/office/dcn/{id}/edit', 'pages.dcs.office.dcn-edit')->whereNumber('id')->name('office.dcn.edit');
+            Volt::route('/office/dcn/{id}', 'pages.dcs.office.dcn-show')->whereNumber('id')->name('office.dcn.show');
             Route::get('/office/dcn/{id}/print', function (int $id) {
                 OfficeIntakeHelper::assertCanAccessIntake();
                 $dcn = OfficeIntakeHelper::findOfficeDcn($id);

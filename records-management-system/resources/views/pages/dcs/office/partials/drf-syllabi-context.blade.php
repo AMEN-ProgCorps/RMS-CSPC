@@ -79,11 +79,28 @@ All course types require college + program (catalog is per program).
                 @endforeach
             </select>
         </div>
-        <div class="reg-field" style="margin:0;">
-            <label for="ofiDrfCollegeId">College <span class="ofi-req">*</span></label>
+        <div class="reg-field" style="margin:0;" id="ofiDrfCollegeWrap">
+            <label for="ofiDrfCollegeId">College<span id="ofiDrfCollegePlural"></span> <span class="ofi-req">*</span></label>
             <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible || $sylOldCourseType === '') @required($sylVisible)>
                 <option value="" disabled selected hidden>Select college…</option>
             </select>
+            <div class="ofi-mp-picker is-ofi-hidden" id="ofiDrfMultiCollegePicker" hidden>
+                <button type="button" class="ofi-mp-trigger" id="ofiDrfMultiCollegeTrigger" disabled aria-expanded="false">
+                    <span class="ofi-mp-label" id="ofiDrfMultiCollegeLabel">Select course type first…</span>
+                    <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                </button>
+                <div class="ofi-mp-panel" id="ofiDrfMultiCollegePanel" hidden>
+                    <div class="ofi-mp-panel-head">
+                        <span>Select one or more colleges</span>
+                        <div class="ofi-mp-panel-actions">
+                            <button type="button" id="ofiDrfMcSelectAll">All</button>
+                            <button type="button" id="ofiDrfMcClear">Clear</button>
+                        </div>
+                    </div>
+                    <div class="ofi-mp-list" id="ofiDrfMultiCollegeList"></div>
+                </div>
+                <div id="ofiDrfCollegeIdsHiddens"></div>
+            </div>
         </div>
         <div class="reg-field" style="margin:0;" id="ofiDrfProgramWrap">
             <label for="ofiDrfProgramId">Program<span id="ofiDrfProgramPlural">{{ $sylOldMode === 'batch' ? '(s)' : '' }}</span> <span class="ofi-req">*</span></label>

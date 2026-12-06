@@ -59,7 +59,7 @@
 
             <template x-if="results.length > 0">
                 <div class="dash-search-list" :class="{ 'is-refreshing': loading }">
-                    <template x-for="doc in results" :key="doc.masterlist_id">
+                    <template x-for="doc in (results || [])" :key="doc.masterlist_id">
                         <article class="dash-search-item dash-search-item-clickable" @click="openDetail(doc)" role="button" tabindex="0" @keydown.enter.prevent="openDetail(doc)">
                             <div class="dash-search-item-top">
                                 <div class="dash-search-item-main">
@@ -150,7 +150,7 @@
                 <div class="dash-detail-body">
                     <div class="dash-detail-main">
                         <div class="dash-detail-checklist-tabs" role="tablist">
-                            <template x-for="cl in detailChecklistOptions()" :key="cl.key">
+                            <template x-for="cl in (detailChecklistOptions() || [])" :key="cl.key">
                                 <button
                                     type="button"
                                     role="tab"
@@ -246,7 +246,7 @@
                                     <template x-if="checklistPreview.fields && checklistPreview.fields.length">
                                         <div class="dash-cl-spec-sheet">
                                             <template
-                                                x-for="field in checklistPreview.fields.filter(f => !((detailDoc?.type_name && /^document\s*type$/i.test(String(f.label || '').trim())) || (detailDoc?.sub_type_name && /^sub[\s-]*type$/i.test(String(f.label || '').trim()))))"
+                                                x-for="field in ((checklistPreview && Array.isArray(checklistPreview.fields)) ? checklistPreview.fields : []).filter(f => !((detailDoc?.type_name && /^document\s*type$/i.test(String(f.label || '').trim())) || (detailDoc?.sub_type_name && /^sub[\s-]*type$/i.test(String(f.label || '').trim()))))"
                                                 :key="field.label"
                                             >
                                                 <div
@@ -303,7 +303,7 @@
                                                             </tr>
                                                         </thead>
                                                         <tbody>
-                                                            <template x-for="(office, officeIdx) in visibleSectionOffices(section)" :key="officeIdx">
+                                                            <template x-for="(office, officeIdx) in (visibleSectionOffices(section) || [])" :key="officeIdx">
                                                                 <tr>
                                                                     <td class="dash-cl-office-col-name" x-text="office.office"></td>
                                                                     <td class="dash-cl-office-col-copies" x-show="section.with_copies">
@@ -324,14 +324,14 @@
                                             </template>
                                             <template x-if="section.items">
                                                 <ul class="dash-cl-list">
-                                                    <template x-for="item in section.items" :key="item">
+                                                    <template x-for="item in (Array.isArray(section.items) ? section.items : [])" :key="item">
                                                         <li x-text="item"></li>
                                                     </template>
                                                 </ul>
                                             </template>
                                             <template x-if="section.revisions">
                                                 <div class="dash-cl-revisions">
-                                                    <template x-for="(rev, revIdx) in section.revisions" :key="revIdx">
+                                                    <template x-for="(rev, revIdx) in (Array.isArray(section.revisions) ? section.revisions : [])" :key="revIdx">
                                                         <div class="dash-cl-rev-card">
                                                             <div class="dash-cl-rev-card-top">
                                                                 <div class="dash-cl-rev-title">
@@ -380,7 +380,7 @@
                         </template>
                         <template x-if="!revisionsLoading && revisions.length > 0">
                             <div class="dash-detail-rev-timeline">
-                                <template x-for="rev in revisions" :key="rev.request_id">
+                                <template x-for="rev in (revisions || [])" :key="rev.request_id">
                                     <button
                                         type="button"
                                         class="dash-detail-rev-btn"

@@ -8,11 +8,12 @@ RFIU queue of office **DRF** and **DCN** submissions waiting for review.
 - Heading **Request** with pending count
 - Stats: Total pending, DRF, DCN, Received, Awaiting receive
 - Filters: **All / DRF / DCN**
-- Table: Type, Requestor, Title, Form Date, Status (**Received** / **Pending**), Submitted, **Review**
+- Table: Type, Requestor, Title, Form Date, Status (**Received** / **Pending** / **Awaiting approval** for non-originating DCNs), Submitted, **Review**
+- Working hours: Submissions filed outside active DCS working hours stay queued until the next working day before entering the active RFIU queue.
 - Auto-refreshes about every 5 seconds
 
 ## What you do next
-- Click **Review** to open the request show page (notify print, receive signed copy, unlock edit, proceed to registration).
+- Click **Review** to open the request show page (approve/reject non-originating DCNs when applicable, notify print, receive signed copy, unlock edit, or proceed to registration).
 
 > [!TIP]
 > There is no Approve/Register button on the list itself—only **Review**.

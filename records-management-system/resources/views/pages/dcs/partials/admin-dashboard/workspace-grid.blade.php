@@ -47,7 +47,7 @@
         <template x-if="attentionItems.length">
             <div class="dash-access-body">
                 <ul class="dash-access-list">
-                    <template x-for="item in attentionItems" :key="(item.type || 'drf') + '-' + (item.href || item.title)">
+                    <template x-for="item in (attentionItems || [])" :key="(item.type || 'drf') + '-' + (item.href || item.title)">
                         <li>
                             <a :href="item.href || '#'" class="dash-access-item" :title="item.title">
                                 <span class="dash-access-item-icon" :class="'is-' + (item.type || 'drf')">

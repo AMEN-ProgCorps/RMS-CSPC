@@ -2,19 +2,20 @@
 Create form CSPC-F-DCC-01 to revise an existing controlled document.
 
 ## Before the form
-- Find the document to revise: Required. Enter registered document no., current title, and originator, then Find document and pick the match. Only then can you save.
+- Find the document to revise: Required. Enter registered document no., current title, or originator, then click **Find document** and pick the match. Only the **latest revision** can be revised; duplicate open requests and disallowed non-originating revisions are blocked.
+- Non-originating revisions: If your office is not the document's originating office and policy requires approval, your saved DCN starts in **Awaiting approval** until Admin approves or rejects it.
 
 ## Fields
-- New document title: Title for the revised document.
+- New document title: Title for the revised document (press Tab when empty to reuse the registered title).
 - Detailed Description of Change:
   - From: Current text or content being changed.
   - To: Replacement text or content.
 - Justification of Change: Reason for the change.
-- Originator: Originator for the notice (commas for multiple).
+- Originator: Originator for the notice (separate multiple originators with a comma; press Tab when empty to reuse the registered originator).
 - Source unit: Your office, locked.
 - Date: Form date.
-- Reviewers: Add or remove reviewers (up to 9). Tab in an empty name can reuse your last DCN reviewers.
-- Approvals: Position and name rows (also up to 9). Tab in an empty Position can reuse your last DCN approvals.
+- Reviewers: Add or remove reviewers (up to 9).
+- Approvals: Position and name rows (up to 9). Admin-assigned DCN signatories from DCS Settings auto-fill when configured; pressing Tab in an empty Position can reuse the registered document's previous approvals.
 - Document link for review (optional): Share a Google Docs / Drive URL if you want Records to review and comment on the main document before registration.
 
 ## Save options

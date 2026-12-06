@@ -2,16 +2,15 @@
 List of DCNs created by your office (form CSPC-F-DCC-01).
 
 ## On this page
-- New DCN: Start a change notice.
-- Search bar: Filter your office DCNs by title, originator, or status.
-- Table columns: Title, Status (Registered / Submitted), Date, Date Created, Originator, Actions.
-- View: Open the saved notice.
-- DRF / Create DRF: Shown when a linked DRF applies or still needs to be created.
-- Print form / locked: Control stays labeled Print form; locked until RFIU notifies print and sign.
+- New DCN: Start a change notice (displays a snowflake icon if Intake Freeze is active).
+- Search bar: Filter your office DCNs by title, document no., or originator.
+- Status filter tabs: Filter directly by **All**, **Submitted**, **Awaiting Approval**, **Needs Correction**, **Ready to Print**, **Rejected**, or **Registered** (each tab shows a live count).
+- Table columns: Title, Originator, Status, Date, Date Created, Actions.
+- Status badges: Displays Registered, Rejected, Awaiting approval (non-originating office revisions pending Admin approval), Needs correction, Ready to print, or Submitted directly in the list, plus a **Queued** badge for after-hours filings.
+- View / Edit / DRF / Print: Click **View** to open the saved notice, **Edit** in the row when RFIU unlocks corrections, **DRF** / **Create DRF** when a linked DRF applies, or **Print** once unlocked (live polling unlocks Edit and Print automatically).
 
 ## Rules
-- Print lock: Stays locked until RFIU notifies print and sign.
-- Status labels: List status is simplified. Home recent/attention cards show fuller pipeline labels.
+- Print lock: Stays locked until Admin approves (for non-originating DCNs when required) and RFIU notifies print and sign.
 - Full DCS / RFIU reviewers use Request under Document Registration instead of this office list.
 
 > [!NOTE]

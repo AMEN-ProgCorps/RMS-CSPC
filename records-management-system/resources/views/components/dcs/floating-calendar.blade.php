@@ -78,7 +78,7 @@
                         <label class="cal-jump-field">
                             <span>Month</span>
                             <select class="cal-jump-select" x-model.number="month">
-                                <template x-for="(name, idx) in months" :key="name">
+                                <template x-for="(name, idx) in (months || [])" :key="name">
                                     <option :value="idx" x-text="name" :selected="month === idx"></option>
                                 </template>
                             </select>
@@ -86,7 +86,7 @@
                         <label class="cal-jump-field">
                             <span>Year</span>
                             <select class="cal-jump-select" x-model.number="year">
-                                <template x-for="y in yearOptions" :key="y">
+                                <template x-for="y in (yearOptions || [])" :key="y">
                                     <option :value="y" x-text="y" :selected="year === y"></option>
                                 </template>
                             </select>
@@ -105,7 +105,7 @@
                         <div>S</div><div>M</div><div>T</div><div>W</div><div>T</div><div>F</div><div>S</div>
                     </div>
                     <div class="calendar-grid">
-                        <template x-for="cell in cells" :key="cell.iso + cell.outside">
+                        <template x-for="cell in (cells || [])" :key="cell.iso + cell.outside">
                             <div class="cal-cell" :class="{ 'out-month': cell.outside }" x-on:click="openDay(cell.iso)">
                                 <div class="day-num"
                                     :class="{ today: cell.today && !cell.colors.length, holiday: cell.holiday && !cell.colors.length }"
@@ -113,7 +113,7 @@
                                     x-text="cell.day"></div>
                                 <div class="day-markers">
                                     <span class="day-marker holiday" x-show="cell.holiday"></span>
-                                    <template x-for="(color, idx) in cell.colors" :key="idx">
+                                    <template x-for="(color, idx) in (cell.colors || [])" :key="idx">
                                         <span class="day-marker event" x-show="idx > 0" :style="'background-color:' + color"></span>
                                     </template>
                                 </div>
@@ -140,7 +140,7 @@
                     </button>
                     <div class="ev-category-pills" x-show="eventsOpen && categories.length > 0" x-cloak>
                         <button type="button" class="ev-cat-pill" :class="{ 'is-active': eventCategoryFilter === '' }" @click="eventCategoryFilter = ''">All</button>
-                        <template x-for="cat in categories" :key="cat.id">
+                        <template x-for="cat in (categories || [])" :key="cat.id">
                             <button
                                 type="button"
                                 class="ev-cat-pill is-category"
@@ -158,7 +158,7 @@
                                 <span x-text="eventCategoryFilter ? 'No events in this category' : 'No events yet'"></span>
                             </div>
                         </template>
-                        <template x-for="ev in filteredUpcoming" :key="ev.id">
+                        <template x-for="ev in (filteredUpcoming || [])" :key="ev.id">
                             <div class="upcoming-item" x-on:click="openDay(ev.date)">
                                 <div class="upcoming-event-dot" :style="'background-color:' + (ev.color || '#0d2a7a')"></div>
                                 <div class="upcoming-info">
@@ -211,7 +211,7 @@
                                 <template x-if="dayEvents.length === 0">
                                     <div class="ev-empty"><i class="fa-regular fa-calendar"></i><span>No events scheduled</span></div>
                                 </template>
-                                <template x-for="ev in dayEvents" :key="ev.id">
+                                <template x-for="ev in (dayEvents || [])" :key="ev.id">
                                     <div class="ev-card">
                                         <div class="ev-card-color" :style="'background:' + (ev.color || '#0d2a7a')"></div>
                                         <div class="ev-card-body">
@@ -268,7 +268,7 @@
                                             required
                                         >
                                             <option value="">Select category</option>
-                                            <template x-for="cat in categories" :key="cat.id">
+                                            <template x-for="cat in (categories || [])" :key="cat.id">
                                                 <option
                                                     :value="String(cat.id)"
                                                     :selected="String(form.category_id) === String(cat.id)"

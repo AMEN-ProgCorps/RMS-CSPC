@@ -16,6 +16,15 @@ All course types use college + program (per-program catalog).
     const modeSwitch = document.getElementById('ofiDrfSyllabiModeSwitch');
     const courseTypeSel = document.getElementById('ofiDrfCourseType');
     const collegeSel = document.getElementById('ofiDrfCollegeId');
+    const collegePlural = document.getElementById('ofiDrfCollegePlural');
+    const mcPicker = document.getElementById('ofiDrfMultiCollegePicker');
+    const mcTrigger = document.getElementById('ofiDrfMultiCollegeTrigger');
+    const mcLabel = document.getElementById('ofiDrfMultiCollegeLabel');
+    const mcPanel = document.getElementById('ofiDrfMultiCollegePanel');
+    const mcList = document.getElementById('ofiDrfMultiCollegeList');
+    const mcSelectAllBtn = document.getElementById('ofiDrfMcSelectAll');
+    const mcClearBtn = document.getElementById('ofiDrfMcClear');
+    const mcHiddens = document.getElementById('ofiDrfCollegeIdsHiddens');
     const programSel = document.getElementById('ofiDrfProgramId');
     const programWrap = document.getElementById('ofiDrfProgramWrap');
     const programPlural = document.getElementById('ofiDrfProgramPlural');
@@ -62,6 +71,7 @@ All course types use college + program (per-program catalog).
     let currentCourses = [];
     let allContextCourses = [];
     let currentCollegePrograms = [];
+    let selectedCollegeIds = new Set();
     let selectedProgramIds = new Set();
     let activeBatchProgramTab = '';
     let selectedYearLevels = new Set();
@@ -190,6 +200,23 @@ All course types use college + program (per-program catalog).
         return opt && opt.value ? String(opt.textContent || '').trim() : '';
     }
 
+    function isMultiCollegeMode() {
+        const t = selectedCourseType();
+        return !block.hidden && currentMode() === 'batch' && t !== '' && t !== 'Major' && !recurringSyllabiLock;
+    }
+
+    function activeCollegeIds() {
+        if (isMultiCollegeMode()) {
+            return [...selectedCollegeIds].filter(Boolean);
+        }
+        return collegeSel && collegeSel.value ? [String(collegeSel.value)] : [];
+    }
+
+    function collegeMetaById(cid) {
+        const key = String(cid || '');
+        return (catalog.colleges || []).find(function (c) { return String(c.college_id) === key; }) || null;
+    }
+
     function activeProgramIds() {
         if (currentMode() === 'batch') {
             return [...selectedProgramIds].filter(Boolean);
@@ -202,15 +229,18 @@ All course types use college + program (per-program catalog).
         return currentCollegePrograms.find(function (p) { return String(p.program_id) === key; }) || null;
     }
 
-    function buildTitleForCourseName(courseName, programNameOverride) {
-        const college = selectText(collegeSel);
+    function buildTitleForCourseName(courseName, programNameOverride, collegeNameOverride) {
+        const type = selectedCourseType();
+        const reqOffice = String(catalog.requestingOfficeName || '').trim();
+        const targetCollege = String(collegeNameOverride || '').trim() || selectText(collegeSel);
+        const leadUnit = (type && type !== 'Major' && reqOffice) ? reqOffice : targetCollege;
         const program = String(programNameOverride || '').trim() || selectText(programSel);
         const semester = selectText(semesterSel);
         let schoolYear = selectText(schoolYearSel);
         const course = String(courseName || '').trim();
-        if (!college || !program || !course || !semester || !schoolYear) return '';
+        if (!leadUnit || !program || !course || !semester || !schoolYear) return '';
         schoolYear = schoolYear.replace(/^\s*s\/?y\s*/i, '');
-        return college + ' ' + connectorForSub() + ' for ' + program + ' in ' + course
+        return leadUnit + ' ' + connectorForSub() + ' for ' + program + ' in ' + course
             + ', ' + semester + ', S/Y ' + schoolYear;
     }
 
@@ -218,8 +248,17 @@ All course types use college + program (per-program catalog).
         return buildTitleForCourseName(selectText(courseSel));
     }
 
-    function takenSchoolYearIdsForCourseId(courseId, programIdOverride) {
-        const collegeId = collegeSel ? String(collegeSel.value || '') : '';
+    function resolveCollegeIdForProgram(programIdOverride, collegeIdOverride) {
+        if (collegeIdOverride) return String(collegeIdOverride);
+        if (programIdOverride) {
+            const pMeta = programMetaById(programIdOverride);
+            if (pMeta && pMeta._college_id) return String(pMeta._college_id);
+        }
+        return collegeSel ? String(collegeSel.value || '') : '';
+    }
+
+    function takenSchoolYearIdsForCourseId(courseId, programIdOverride, collegeIdOverride) {
+        const collegeId = resolveCollegeIdForProgram(programIdOverride, collegeIdOverride);
         const programId = String(programIdOverride || (programSel ? programSel.value : '') || '');
         const semesterId = semesterSel ? String(semesterSel.value || '') : '';
         const subTypeId = selectedSubTypeId();
@@ -229,8 +268,8 @@ All course types use college + program (per-program catalog).
         return raw.map(function (id) { return String(id); });
     }
 
-    function registeredSchoolYearIdsForCourseId(courseId, programIdOverride) {
-        const collegeId = collegeSel ? String(collegeSel.value || '') : '';
+    function registeredSchoolYearIdsForCourseId(courseId, programIdOverride, collegeIdOverride) {
+        const collegeId = resolveCollegeIdForProgram(programIdOverride, collegeIdOverride);
         const programId = String(programIdOverride || (programSel ? programSel.value : '') || '');
         const semesterId = semesterSel ? String(semesterSel.value || '') : '';
         const subTypeId = selectedSubTypeId();
@@ -240,16 +279,16 @@ All course types use college + program (per-program catalog).
         return raw.map(function (id) { return String(id); });
     }
 
-    function isCourseRegisteredForSelectedYear(courseId, programIdOverride) {
+    function isCourseRegisteredForSelectedYear(courseId, programIdOverride, collegeIdOverride) {
         const syId = schoolYearSel ? String(schoolYearSel.value || '') : '';
         if (!syId) return false;
-        return registeredSchoolYearIdsForCourseId(courseId, programIdOverride).indexOf(syId) !== -1;
+        return registeredSchoolYearIdsForCourseId(courseId, programIdOverride, collegeIdOverride).indexOf(syId) !== -1;
     }
 
-    function isCourseTakenForSelectedYear(courseId, programIdOverride) {
+    function isCourseTakenForSelectedYear(courseId, programIdOverride, collegeIdOverride) {
         const syId = schoolYearSel ? String(schoolYearSel.value || '') : '';
         if (!syId) return false;
-        return takenSchoolYearIdsForCourseId(courseId, programIdOverride).indexOf(syId) !== -1;
+        return takenSchoolYearIdsForCourseId(courseId, programIdOverride, collegeIdOverride).indexOf(syId) !== -1;
     }
 
     function updateBatchCount() {
@@ -299,13 +338,15 @@ All course types use college + program (per-program catalog).
             const year = String(course.year_level || '').trim();
             const pName = String(course._program_name || '').trim();
             const pCode = String(course._program_code || '').trim();
-            const autoTitle = buildTitleForCourseName(cname, pName);
+            const cName = String(course._college_name || '').trim();
+            const autoTitle = buildTitleForCourseName(cname, pName, cName);
 
             if (showDrfProgramHeaders && pid && pid !== lastDrfProgId) {
                 lastDrfProgId = pid;
                 const pHdr = document.createElement('div');
                 pHdr.className = 'ofi-batch-program-head';
-                pHdr.textContent = 'Program · ' + (pName || ('Program #' + pid)) + (pCode ? (' (' + pCode + ')') : '');
+                const prefix = (isMultiCollegeMode() && cName) ? (cName + ' · ') : 'Program · ';
+                pHdr.textContent = prefix + (pName || ('Program #' + pid)) + (pCode ? (' (' + pCode + ')') : '');
                 batchDrfCards.appendChild(pHdr);
             }
 
@@ -375,7 +416,7 @@ All course types use college + program (per-program catalog).
             titleIn.value = st.title || autoTitle || '';
             titleIn.addEventListener('input', function () {
                 st.title = this.value;
-                st.titleManual = this.value.trim() !== '' && this.value.trim() !== buildTitleForCourseName(cname, pName);
+                st.titleManual = this.value.trim() !== '' && this.value.trim() !== buildTitleForCourseName(cname, pName, cName);
             });
             titleWrap.appendChild(titleLbl);
             titleWrap.appendChild(titleIn);
@@ -437,7 +478,7 @@ All course types use college + program (per-program catalog).
         currentCourses.forEach(function (c) {
             const cid = String(c.id);
             if (!selectedBatchIds.has(cid)) return;
-            const auto = buildTitleForCourseName(c.course_name, c._program_name);
+            const auto = buildTitleForCourseName(c.course_name, c._program_name, c._college_name);
             if (!batchItemState[cid]) {
                 batchItemState[cid] = { title: auto, titleManual: false, originator: '', description: '' };
             } else if (!batchItemState[cid].titleManual) {
@@ -651,9 +692,120 @@ All course types use college + program (per-program catalog).
         renderBatchDrfCards();
     }
 
+    function syncMultiCollegeUI() {
+        const isMulti = isMultiCollegeMode();
+        const type = selectedCourseType();
+        const colleges = catalog.colleges || [];
+        if (collegePlural) collegePlural.textContent = isMulti ? '(s)' : '';
+        if (collegeSel) {
+            collegeSel.hidden = isMulti;
+            collegeSel.classList.toggle('is-ofi-hidden', isMulti);
+            collegeSel.required = !block.hidden && !isMulti && !!type;
+            if (isMulti) {
+                const firstCid = [...selectedCollegeIds][0] || '';
+                collegeSel.disabled = false;
+                if (firstCid && [...collegeSel.options].some(function (o) { return o.value === firstCid; })) {
+                    collegeSel.value = firstCid;
+                } else {
+                    collegeSel.value = '';
+                }
+            } else {
+                collegeSel.disabled = block.hidden || !type || !!recurringSyllabiLock;
+            }
+        }
+        if (mcPicker) {
+            mcPicker.hidden = !isMulti;
+            mcPicker.classList.toggle('is-ofi-hidden', !isMulti);
+        }
+        if (mcTrigger) {
+            mcTrigger.disabled = !isMulti || !colleges.length;
+        }
+        if (mcHiddens) {
+            mcHiddens.innerHTML = isMulti
+                ? [...selectedCollegeIds].map(function (cid) {
+                    return '<input type="hidden" name="collegeIds[]" value="' + cid + '">';
+                }).join('')
+                : '';
+        }
+        if (mcLabel) {
+            if (!type) {
+                mcLabel.textContent = 'Select course type first…';
+            } else if (!colleges.length) {
+                mcLabel.textContent = 'No colleges configured';
+            } else if (selectedCollegeIds.size === 0) {
+                mcLabel.textContent = 'Select college(s)…';
+            } else if (selectedCollegeIds.size === colleges.length && colleges.length > 1) {
+                mcLabel.textContent = 'All colleges (' + colleges.length + ')';
+            } else if (selectedCollegeIds.size === 1) {
+                const only = collegeMetaById([...selectedCollegeIds][0]);
+                mcLabel.textContent = only ? (only.college_name || 'College') : '1 college selected';
+            } else {
+                mcLabel.textContent = [...selectedCollegeIds].map(function (cid) {
+                    const m = collegeMetaById(cid);
+                    return m ? (String(m.college_code || '').trim() || String(m.college_name || '').trim()) : cid;
+                }).join(', ');
+            }
+        }
+    }
+
+    function rebuildColleges(keep) {
+        const colleges = catalog.colleges || [];
+        const validCids = new Set(colleges.map(function (c) { return String(c.college_id); }));
+        if (!keep) {
+            selectedCollegeIds.clear();
+        } else {
+            selectedCollegeIds = new Set([...selectedCollegeIds].filter(function (cid) { return validCids.has(cid); }));
+        }
+        if (isMultiCollegeMode() && collegeSel && collegeSel.value && selectedCollegeIds.size === 0) {
+            selectedCollegeIds.add(String(collegeSel.value));
+        }
+        if (mcList) {
+            mcList.innerHTML = '';
+            colleges.forEach(function (c) {
+                const cid = String(c.college_id);
+                const checked = selectedCollegeIds.has(cid);
+                const row = document.createElement('label');
+                row.className = 'ofi-mp-item' + (checked ? ' is-checked' : '');
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.value = cid;
+                cb.checked = checked;
+                cb.addEventListener('change', function () {
+                    if (this.checked) {
+                        selectedCollegeIds.add(cid);
+                    } else {
+                        selectedCollegeIds.delete(cid);
+                    }
+                    row.classList.toggle('is-checked', this.checked);
+                    syncMultiCollegeUI();
+                    rebuildPrograms(true);
+                    rebuildSemesters(true);
+                    rebuildSchoolYears(true);
+                    rebuildCourses(true);
+                    syncTitle();
+                    if (typeof window.__ofiRefreshDrfSignatories === 'function') {
+                        window.__ofiRefreshDrfSignatories();
+                    }
+                });
+                const nameEl = document.createElement('span');
+                nameEl.textContent = String(c.college_name || ('College #' + cid));
+                row.appendChild(cb);
+                row.appendChild(nameEl);
+                if (c.college_code) {
+                    const codeEl = document.createElement('span');
+                    codeEl.className = 'ofi-mp-code';
+                    codeEl.textContent = String(c.college_code);
+                    row.appendChild(codeEl);
+                }
+                mcList.appendChild(row);
+            });
+        }
+        syncMultiCollegeUI();
+    }
+
     function syncMultiProgramUI() {
         const isBatch = !block.hidden && currentMode() === 'batch';
-        const collegeId = collegeSel ? String(collegeSel.value || '') : '';
+        const hasCollege = activeCollegeIds().length > 0;
         if (programPlural) programPlural.textContent = isBatch ? '(s)' : '';
         if (programSel) {
             programSel.hidden = isBatch;
@@ -669,7 +821,7 @@ All course types use college + program (per-program catalog).
                     programSel.value = '';
                 }
             } else {
-                programSel.disabled = block.hidden || !collegeId;
+                programSel.disabled = block.hidden || !hasCollege;
             }
         }
         if (mpPicker) {
@@ -677,7 +829,7 @@ All course types use college + program (per-program catalog).
             mpPicker.classList.toggle('is-ofi-hidden', !isBatch);
         }
         if (mpTrigger) {
-            mpTrigger.disabled = !isBatch || !collegeId || !currentCollegePrograms.length;
+            mpTrigger.disabled = !isBatch || !hasCollege || !currentCollegePrograms.length;
         }
         if (mpHiddens) {
             mpHiddens.innerHTML = isBatch
@@ -687,12 +839,14 @@ All course types use college + program (per-program catalog).
                 : '';
         }
         if (mpLabel) {
-            if (!collegeId) {
-                mpLabel.textContent = 'Select college first…';
+            if (!hasCollege) {
+                mpLabel.textContent = isMultiCollegeMode() ? 'Select college(s) first…' : 'Select college first…';
             } else if (!currentCollegePrograms.length) {
-                mpLabel.textContent = 'No programs for this college';
+                mpLabel.textContent = 'No programs for selected college(s)';
             } else if (selectedProgramIds.size === 0) {
                 mpLabel.textContent = 'Select program(s)…';
+            } else if (selectedProgramIds.size === currentCollegePrograms.length && currentCollegePrograms.length > 1) {
+                mpLabel.textContent = 'All programs (' + currentCollegePrograms.length + ')';
             } else if (selectedProgramIds.size === 1) {
                 const only = programMetaById([...selectedProgramIds][0]);
                 mpLabel.textContent = only ? (only.program_name || only.program_code || 'Program') : '1 program selected';
@@ -731,6 +885,8 @@ All course types use college + program (per-program catalog).
             batchWrap.classList.toggle('is-ofi-hidden', !isBatch);
         }
         toggleSingleOnlyFields(!isBatch);
+        rebuildColleges(true);
+        rebuildPrograms(true);
         syncMultiProgramUI();
         rebuildSemesters(true);
         rebuildSchoolYears(true);
@@ -760,22 +916,41 @@ All course types use college + program (per-program catalog).
             setEnabled(semesterSel, false, false);
             setEnabled(courseSel, false, false);
             setEnabled(schoolYearSel, false, false);
+            selectedCollegeIds.clear();
             currentCollegePrograms = [];
             selectedProgramIds.clear();
             currentCourses = [];
             allContextCourses = [];
+            syncMultiCollegeUI();
             syncMultiProgramUI();
             renderBatchCourses();
             return;
         }
         setEnabled(collegeSel, true, true);
         fillSelect(collegeSel, catalog.colleges || [], 'college_id', 'college_name', 'Select college…', keep);
+        rebuildColleges(keep);
         rebuildPrograms(keep);
     }
 
     function rebuildPrograms(keep) {
-        const collegeId = String(collegeSel.value || '');
-        const programs = collegeId ? ((catalog.programsByCollege || {})[collegeId] || []) : [];
+        const collegeIds = activeCollegeIds();
+        const programs = [];
+        const seenPids = new Set();
+        collegeIds.forEach(function (cid) {
+            const cMeta = collegeMetaById(cid);
+            const cName = cMeta ? String(cMeta.college_name || '') : '';
+            const cCode = cMeta ? String(cMeta.college_code || '') : '';
+            ((catalog.programsByCollege || {})[cid] || []).forEach(function (p) {
+                const pid = String(p.program_id);
+                if (seenPids.has(pid)) return;
+                seenPids.add(pid);
+                programs.push(Object.assign({}, p, {
+                    _college_id: cid,
+                    _college_name: cName,
+                    _college_code: cCode,
+                }));
+            });
+        });
         currentCollegePrograms = programs;
         fillSelect(programSel, programs, 'program_id', 'program_name', 'Select program…', keep);
         const validPids = new Set(programs.map(function (p) { return String(p.program_id); }));
@@ -784,6 +959,7 @@ All course types use college + program (per-program catalog).
         } else {
             selectedProgramIds = new Set([...selectedProgramIds].filter(function (pid) { return validPids.has(pid); }));
         }
+        const multiCol = collegeIds.length > 1;
         if (mpList) {
             mpList.innerHTML = '';
             programs.forEach(function (p) {
@@ -812,10 +988,13 @@ All course types use college + program (per-program catalog).
                 nameEl.textContent = String(p.program_name || ('Program #' + pid));
                 row.appendChild(cb);
                 row.appendChild(nameEl);
-                if (p.program_code) {
+                const badgeText = multiCol
+                    ? ([p._college_code || p._college_name, p.program_code].filter(Boolean).join(' · '))
+                    : String(p.program_code || '');
+                if (badgeText) {
                     const codeEl = document.createElement('span');
                     codeEl.className = 'ofi-mp-code';
-                    codeEl.textContent = String(p.program_code);
+                    codeEl.textContent = badgeText;
                     row.appendChild(codeEl);
                 }
                 mpList.appendChild(row);
@@ -1079,6 +1258,8 @@ All course types use college + program (per-program catalog).
                 const pMeta = programMetaById(pid);
                 const pName = pMeta ? String(pMeta.program_name || '') : '';
                 const pCode = pMeta ? String(pMeta.program_code || '') : '';
+                const cId = pMeta && pMeta._college_id ? String(pMeta._college_id) : (collegeSel ? String(collegeSel.value || '') : '');
+                const cName = pMeta && pMeta._college_name ? String(pMeta._college_name) : selectText(collegeSel);
                 const key = pid + ':' + semesterId;
                 const raw = (catalog.coursesByProgramSemester || {})[key] || [];
                 const matchingContext = raw.filter(function (c) {
@@ -1091,13 +1272,15 @@ All course types use college + program (per-program catalog).
                 });
                 matchedBeforeRegisteredFilter += matchingContext.length;
                 const filtered = sortCoursesByCode(matchingContext.filter(function (c) {
-                    return !isCourseRegisteredForSelectedYear(c.id, pid);
+                    return !isCourseRegisteredForSelectedYear(c.id, pid, cId);
                 }));
                 filtered.forEach(function (c) {
                     combined.push(Object.assign({}, c, {
                         _program_id: pid,
                         _program_name: pName,
                         _program_code: pCode,
+                        _college_id: cId,
+                        _college_name: cName,
                     }));
                 });
             });
@@ -1340,6 +1523,50 @@ All course types use college + program (per-program catalog).
 
     if (batchSearchEl) {
         batchSearchEl.addEventListener('input', renderBatchCourses);
+    }
+
+    if (mcTrigger && mcPanel) {
+        mcTrigger.addEventListener('click', function () {
+            if (mcTrigger.disabled) return;
+            const open = mcPanel.hidden;
+            mcPanel.hidden = !open;
+            mcTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        document.addEventListener('click', function (e) {
+            if (mcPicker && !mcPicker.contains(e.target)) {
+                mcPanel.hidden = true;
+                mcTrigger.setAttribute('aria-expanded', 'false');
+            }
+        });
+    }
+    if (mcSelectAllBtn) {
+        mcSelectAllBtn.addEventListener('click', function () {
+            (catalog.colleges || []).forEach(function (c) { selectedCollegeIds.add(String(c.college_id)); });
+            rebuildColleges(true);
+            rebuildPrograms(true);
+            rebuildSemesters(true);
+            rebuildSchoolYears(true);
+            rebuildCourses(true);
+            syncTitle();
+            if (typeof window.__ofiRefreshDrfSignatories === 'function') {
+                window.__ofiRefreshDrfSignatories();
+            }
+        });
+    }
+    if (mcClearBtn) {
+        mcClearBtn.addEventListener('click', function () {
+            selectedCollegeIds.clear();
+            selectedProgramIds.clear();
+            rebuildColleges(true);
+            rebuildPrograms(false);
+            rebuildSemesters(false);
+            rebuildSchoolYears(false);
+            rebuildCourses(false);
+            syncTitle();
+            if (typeof window.__ofiRefreshDrfSignatories === 'function') {
+                window.__ofiRefreshDrfSignatories();
+            }
+        });
     }
 
     if (mpTrigger && mpPanel) {

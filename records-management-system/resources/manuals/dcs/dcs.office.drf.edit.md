@@ -7,6 +7,7 @@ Correct a DRF only when RFIU enabled office editing.
 - Locked type: Document type / sub-type (and syllabi context when present) stay locked on edit.
 - Preview form: Review the printable layout (Enter does not submit).
 - Save & resubmit to RFIU: Enabled after the confirm checkbox.
+- Paired DCN link: When this DRF is linked to a DCN, the toolbar shows **Edit linked DCN** (if also unlocked) or **View linked DCN**.
 - Back: Returns to View DRF.
 
 > [!NOTE]

@@ -134,9 +134,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         $this->statusFilter = '';
         $this->priorityFilter = '';
         $this->sourceFilter = '';
+        $this->selectedId = null;
         $this->clearMessages();
         $this->resetPage();
-        $this->autoSelectFirstTicket();
     }
 
     /**
@@ -163,9 +163,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         $this->statusFilter = $status;
         $this->priorityFilter = $priority;
         $this->sourceFilter = $source;
+        $this->selectedId = null;
         $this->clearMessages();
         $this->resetPage();
-        $this->autoSelectFirstTicket();
     }
 
     /**
@@ -423,21 +423,59 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         }, 200, $headers);
     }
 
+    private static function cachedTableMeta(): array
+    {
+        return \Illuminate\Support\Facades\Cache::remember('admin.tickets.schema_meta.v1', 300, static function (): array {
+            return [
+                'has_tickets' => \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets'),
+                'account' => \Illuminate\Support\Facades\Schema::hasTable('sys_account') ? 'sys_account' : 'account',
+                'condition_key' => \Illuminate\Support\Facades\Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key',
+                'condition_details' => \Illuminate\Support\Facades\Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details',
+            ];
+        });
+    }
+
     /**
      * Bases query.
      */
-    private function baseQuery()
+    private function baseQuery(bool $includeHeavy = true)
     {
-        $accountTable = \Illuminate\Support\Facades\Schema::hasTable('sys_account') ? 'sys_account' : 'account';
+        $accountTable = self::cachedTableMeta()['account'];
+
+        $columns = $includeHeavy
+            ? [
+                't.*',
+                'reporter.username as reporter_username',
+                'assignee.username as assignee_username',
+            ]
+            : [
+                't.id',
+                't.ticket_number',
+                't.reference',
+                't.title',
+                't.source',
+                't.status',
+                't.priority',
+                't.subsystem',
+                't.http_status',
+                't.occurrence_count',
+                't.reported_by',
+                't.assigned_to',
+                't.url',
+                't.exception_class',
+                't.file',
+                't.line',
+                't.created_at',
+                't.last_seen_at',
+                't.resolved_at',
+                'reporter.username as reporter_username',
+                'assignee.username as assignee_username',
+            ];
 
         $query = \DB::table('sys_error_tickets as t')
             ->leftJoin($accountTable.' as reporter', 't.reported_by', '=', 'reporter.id')
             ->leftJoin($accountTable.' as assignee', 't.assigned_to', '=', 'assignee.id')
-            ->select([
-                't.*',
-                'reporter.username as reporter_username',
-                'assignee.username as assignee_username',
-            ]);
+            ->select($columns);
 
         if ($this->search !== '') {
             $searchVal = '%'.$this->search.'%';
@@ -472,7 +510,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
      */
     public function with(): array
     {
-        $hasTable = \Illuminate\Support\Facades\Schema::hasTable('sys_error_tickets');
+        $meta = self::cachedTableMeta();
+        $hasTable = (bool) $meta['has_tickets'];
 
         $stats = [
             'open' => 0,
@@ -492,20 +531,33 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
         $admins = collect();
 
         if ($hasTable) {
+            $statRow = \DB::table('sys_error_tickets')
+                ->selectRaw("COUNT(*)::int as total")
+                ->selectRaw("COUNT(*) FILTER (WHERE status = 'open')::int as open")
+                ->selectRaw("COUNT(*) FILTER (WHERE status = 'in_progress')::int as in_progress")
+                ->selectRaw("COUNT(*) FILTER (WHERE status = 'notice')::int as notice")
+                ->selectRaw("COUNT(*) FILTER (WHERE status = 'resolved')::int as resolved")
+                ->selectRaw("COUNT(*) FILTER (WHERE status = 'closed')::int as closed")
+                ->selectRaw("COUNT(*) FILTER (WHERE priority = 'critical' AND status IN ('open', 'in_progress'))::int as critical")
+                ->selectRaw("COUNT(*) FILTER (WHERE source = 'user')::int as source_user")
+                ->selectRaw("COUNT(*) FILTER (WHERE source = 'auto')::int as source_auto")
+                ->selectRaw("COUNT(*) FILTER (WHERE source = 'user_auto')::int as source_user_auto")
+                ->first();
+
             $stats = [
-                'open' => \DB::table('sys_error_tickets')->where('status', 'open')->count(),
-                'in_progress' => \DB::table('sys_error_tickets')->where('status', 'in_progress')->count(),
-                'notice' => \DB::table('sys_error_tickets')->where('status', 'notice')->count(),
-                'resolved' => \DB::table('sys_error_tickets')->where('status', 'resolved')->count(),
-                'closed' => \DB::table('sys_error_tickets')->where('status', 'closed')->count(),
-                'critical' => \DB::table('sys_error_tickets')->where('priority', 'critical')->whereIn('status', ['open', 'in_progress'])->count(),
-                'total' => \DB::table('sys_error_tickets')->count(),
-                'source_user' => \DB::table('sys_error_tickets')->where('source', 'user')->count(),
-                'source_auto' => \DB::table('sys_error_tickets')->where('source', 'auto')->count(),
-                'source_user_auto' => \DB::table('sys_error_tickets')->where('source', 'user_auto')->count(),
+                'open' => (int) ($statRow->open ?? 0),
+                'in_progress' => (int) ($statRow->in_progress ?? 0),
+                'notice' => (int) ($statRow->notice ?? 0),
+                'resolved' => (int) ($statRow->resolved ?? 0),
+                'closed' => (int) ($statRow->closed ?? 0),
+                'critical' => (int) ($statRow->critical ?? 0),
+                'total' => (int) ($statRow->total ?? 0),
+                'source_user' => (int) ($statRow->source_user ?? 0),
+                'source_auto' => (int) ($statRow->source_auto ?? 0),
+                'source_user_auto' => (int) ($statRow->source_user_auto ?? 0),
             ];
 
-            $allMatching = $this->baseQuery()
+            $allMatching = $this->baseQuery(false)
                 ->orderByDesc('t.last_seen_at')
                 ->orderByDesc('t.created_at')
                 ->limit(500)
@@ -523,14 +575,38 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 $groupedMap[$gKey][] = $row;
             }
 
-            $allGroups = [];
-            foreach ($groupedMap as $gKey => $items) {
+            // Paginate BEFORE fetching heavy context/description blobs or building Carbon timelines.
+            $perPage = 15;
+            $page = max(1, (int) $this->getPage());
+            $totalGroupCount = count($groupedMap);
+            $pageGroupedMap = array_slice($groupedMap, ($page - 1) * $perPage, $perPage, true);
+
+            $visibleIds = [];
+            foreach ($pageGroupedMap as $items) {
+                foreach ($items as $it) {
+                    $visibleIds[] = (int) $it->id;
+                }
+            }
+            $heavyById = $visibleIds !== []
+                ? \DB::table('sys_error_tickets')
+                    ->whereIn('id', $visibleIds)
+                    ->get(['id', 'description', 'admin_notes', 'context'])
+                    ->keyBy('id')
+                : collect();
+
+            $pageGroups = [];
+            foreach ($pageGroupedMap as $gKey => $items) {
                 $master = $items[0];
                 $totalHits = 0;
                 $memberIds = [];
                 $timeline = [];
 
                 foreach ($items as $it) {
+                    $heavy = $heavyById->get($it->id);
+                    $it->description = $heavy->description ?? '';
+                    $it->admin_notes = $heavy->admin_notes ?? '';
+                    $it->context = $heavy->context ?? null;
+
                     $memberIds[] = (int) $it->id;
                     $totalHits += max(1, (int) ($it->occurrence_count ?? 1));
 
@@ -554,7 +630,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                     }
 
                     if (! empty($itCtx['occurrences']) && is_array($itCtx['occurrences'])) {
-                        foreach ($itCtx['occurrences'] as $occ) {
+                        // Only parse the most recent 80 occurrences per ticket.
+                        $occSlice = count($itCtx['occurrences']) > 80
+                            ? array_slice($itCtx['occurrences'], -80)
+                            : $itCtx['occurrences'];
+                        foreach ($occSlice as $occ) {
                             if (empty($occ['at'])) continue;
                             try {
                                 $occAt = \Carbon\Carbon::parse($occ['at']);
@@ -604,7 +684,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 usort($timeline, fn ($a, $b) => $b['at']->getTimestamp() <=> $a['at']->getTimestamp());
                 $timeline = array_slice($timeline, 0, 80);
 
-                $allGroups[] = [
+                $pageGroups[] = [
                     'group_key' => md5($gKey),
                     'master' => $master,
                     'items' => $items,
@@ -615,12 +695,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 ];
             }
 
-            $perPage = 15;
-            $page = max(1, (int) $this->getPage());
-            $pageGroups = array_slice($allGroups, ($page - 1) * $perPage, $perPage);
             $tickets = new \Illuminate\Pagination\LengthAwarePaginator(
                 $pageGroups,
-                count($allGroups),
+                $totalGroupCount,
                 $perPage,
                 $page,
                 ['path' => request()->url(), 'query' => request()->query()]
@@ -667,29 +744,31 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                 }
             }
 
-            if ($this->selectedId) {
+            if ($this->selectedId && $this->layoutMode === 'default') {
                 $selected = $this->baseQuery()->where('t.id', $this->selectedId)->first();
             }
 
-            $accountTable = \Illuminate\Support\Facades\Schema::hasTable('sys_account') ? 'sys_account' : 'account';
-            $conditionKey = \Illuminate\Support\Facades\Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key';
-            $conditionDetails = \Illuminate\Support\Facades\Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+            $accountTable = $meta['account'];
+            $conditionKey = $meta['condition_key'];
+            $conditionDetails = $meta['condition_details'];
 
-            $admins = \DB::table($accountTable.' as a')
-                ->leftJoin($conditionKey.' as ck', 'a.account_role', '=', 'ck.id')
-                ->leftJoin($conditionDetails.' as cd', 'ck.modifier_key', '=', 'cd.key_id')
-                ->where(function ($q) {
-                    $q->where('cd.is_sadm', true)
-                        ->orWhere('cd.is_admin', true)
-                        ->orWhere('cd.is_developer', true)
-                        ->orWhere('cd.can_access_activity_logs', true);
-                })
-                ->where('a.account_active', true)
-                ->orderBy('a.username')
-                ->select('a.id', 'a.username')
-                ->distinct()
-                ->limit(200)
-                ->get();
+            $admins = \Illuminate\Support\Facades\Cache::remember('admin.tickets.assignable_admins.v1', 120, static function () use ($accountTable, $conditionKey, $conditionDetails) {
+                return \DB::table($accountTable.' as a')
+                    ->leftJoin($conditionKey.' as ck', 'a.account_role', '=', 'ck.id')
+                    ->leftJoin($conditionDetails.' as cd', 'ck.modifier_key', '=', 'cd.key_id')
+                    ->where(function ($q) {
+                        $q->where('cd.is_sadm', true)
+                            ->orWhere('cd.is_admin', true)
+                            ->orWhere('cd.is_developer', true)
+                            ->orWhere('cd.can_access_activity_logs', true);
+                    })
+                    ->where('a.account_active', true)
+                    ->orderBy('a.username')
+                    ->select('a.id', 'a.username')
+                    ->distinct()
+                    ->limit(200)
+                    ->get();
+            });
         }
 
         $initialSelectedId = $this->selectedId && isset($ticketsClientMap[(int) $this->selectedId])
@@ -2022,7 +2101,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Error Tickets')] class e
                     </select>
                 </div>
 
-                <div class="m-col-list">
+                <div class="m-col-list" wire:loading.style="opacity: 0.5; pointer-events: none;" wire:target="setCategoryFilter,statusFilter,priorityFilter,search,previousPage,nextPage,gotoPage">
                     @forelse($tickets as $grp)
                         @php
                             $t = $grp['master'];

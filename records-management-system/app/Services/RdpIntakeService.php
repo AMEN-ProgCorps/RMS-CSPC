@@ -66,7 +66,7 @@ class RdpIntakeService
         }
 
         $landingUrl = $source === 'DCS'
-            ? route('rdp.received-documents.dcs')
+            ? route('dcs')
             : route('rdp.received-documents.dts');
 
         $description = $validated['description'] ?? null;

@@ -4986,9 +4986,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     </div>
                 </div>
             </div>
-            <a href="{{ $prefill_source === 'DCS' ? route('rdp.received-documents.dcs') : route('rdp.received-documents.dts') }}" 
+            <a href="{{ $prefill_source === 'DCS' ? route('dcs') : route('rdp.received-documents.dts') }}" 
                style="font-size: 12px; font-weight: 600; color: #2563eb; text-decoration: none; padding: 6px 12px; border: 1px solid #bfdbfe; border-radius: 6px; background: #ffffff; white-space: nowrap;">
-                &larr; Back to {{ $prefill_source === 'DCS' ? 'DCS' : 'DTS' }} Intake
+                &larr; Back to {{ $prefill_source === 'DCS' ? 'DCS' : 'DTS Intake' }}
             </a>
         </div>
     @endif
@@ -5677,13 +5677,30 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                         <!-- Volume Amount & Unit -->
                         <div class="ia-form-row" wire:key="ia-row-volume">
-                            <span class="ia-label ia-label-required">Volume Amount & Unit</span>
+                            <div class="ia-label-stack">
+                                <span class="ia-label ia-label-required">Volume Amount & Unit</span>
+                                @if($dcsOfficeLock)
+                                    <span class="ia-locked-badge">
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                                        LOCKED (From Admin Appraisal)
+                                    </span>
+                                @endif
+                            </div>
                             <div style="flex: 1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                                <input type="text" 
-                                       class="ia-input" 
-                                       wire:model.live.debounce.300ms="volume" 
-                                       placeholder="e.g. 1 box 10 papers, 2 boxes, 1 folder" 
-                                       style="flex: 1; max-width: 420px; {{ ($showValidationErrors && (empty($volume) || !preg_match('/\d/', $volume))) ? 'border-color: #fca5a5; background: #fff5f5;' : '' }}">
+                                @if($dcsOfficeLock)
+                                    <input type="text"
+                                           class="ia-input ia-input-disabled"
+                                           value="{{ $volume }}"
+                                           disabled
+                                           readonly
+                                           style="flex: 1; max-width: 420px; background: #f8fafc; color: #64748b; cursor: not-allowed;">
+                                @else
+                                    <input type="text" 
+                                           class="ia-input" 
+                                           wire:model.live.debounce.300ms="volume" 
+                                           placeholder="e.g. 1 box 10 papers, 2 boxes, 1 folder" 
+                                           style="flex: 1; max-width: 420px; {{ ($showValidationErrors && (empty($volume) || !preg_match('/\d/', $volume))) ? 'border-color: #fca5a5; background: #fff5f5;' : '' }}">
+                                @endif
                                 @if(!empty($volume) && preg_match('/\d/', $volume))
                                     <span style="font-size: 12px; color: #16a34a; font-weight: 700; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 4px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;">
                                         <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>

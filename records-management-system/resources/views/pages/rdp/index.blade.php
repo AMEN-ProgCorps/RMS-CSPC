@@ -79,7 +79,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Dashboard')]
      */
     public function setReceivedTab(string $tab): void
     {
-        $this->receivedTab = strtoupper($tab) === 'DCS' ? 'DCS' : 'DTS';
+        $this->receivedTab = 'DTS';
         $this->receivedSearch = '';
         $this->receivedPage = 1;
     }
@@ -2063,23 +2063,14 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Dashboard')]
             </div>
         </div>
 
-        <!-- RIGHT COLUMN: RECEIVED DOCUMENT WITH DTS / DCS TABS (DTS DEFAULT) -->
+        <!-- RIGHT COLUMN: RECEIVED DOCUMENT (DTS) -->
         <div class="rdp-grid-col">
             <!-- TABS MOUNTED ABOVE THE BOX (MATCHES STATS PILL HEIGHT EXACTLY) -->
             <div class="rdp-tabs-header-wrapper">
                 <div class="rdp-folder-tabs">
                     <button type="button"
-                            wire:click="setReceivedTab('DCS')"
-                            class="rdp-tab-btn {{ $receivedTab === 'DCS' ? 'active' : '' }}">
-                        <i class="fa-solid fa-file-shield"></i>
-                        <span>DCS</span>
-                        <span style="background: rgba(37,99,235,0.12); padding: 1px 5px; border-radius: 8px; font-size: 9.5px;">
-                            {{ $dcsCount }}
-                        </span>
-                    </button>
-                    <button type="button"
                             wire:click="setReceivedTab('DTS')"
-                            class="rdp-tab-btn {{ $receivedTab === 'DTS' ? 'active' : '' }}">
+                            class="rdp-tab-btn active">
                         <i class="fa-solid fa-route"></i>
                         <span>DTS</span>
                         <span style="background: rgba(37,99,235,0.12); padding: 1px 5px; border-radius: 8px; font-size: 9.5px;">
@@ -2166,7 +2157,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Dashboard')]
                                         @endif
                                     </td>
                                     <td style="text-align: right; white-space: nowrap;">
-                                        <a href="{{ $receivedTab === 'DTS' ? route('rdp.received-documents.dts') : route('rdp.received-documents.dcs') }}"
+                                        <a href="{{ route('rdp.received-documents.dts') }}"
                                            class="nap-action-link"
                                            style="padding: 3px 7px; font-size: 10.5px;"
                                            title="Appraise or inspect in Received Documents Hub">
@@ -2238,9 +2229,9 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Dashboard')]
                         </div>
                     @endif
 
-                    <a href="{{ $receivedTab === 'DTS' ? route('rdp.received-documents.dts') : route('rdp.received-documents.dcs') }}"
+                    <a href="{{ route('rdp.received-documents.dts') }}"
                        style="font-size: 12px; font-weight: 700; color: #0284c7; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
-                        Open {{ $receivedTab }} Intake Hub <i class="fa-solid fa-arrow-right"></i>
+                        Open DTS Intake Hub <i class="fa-solid fa-arrow-right"></i>
                     </a>
                 </div>
             </div>

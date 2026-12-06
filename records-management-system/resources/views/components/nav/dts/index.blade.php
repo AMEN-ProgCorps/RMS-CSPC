@@ -32,8 +32,7 @@
     $defaultLogbookRoute = $canListInternal ? route('dts.logbook.internal') : ($canListExternal ? route('dts.logbook.external') : ($canListApplication ? route('dts.logbook.application-letters') : ($canListIssuance ? route('dts.logbook.issuances') : route('dts.logbook.internal'))));
 
     $navGuides = \App\Services\ManualService::getNavGuides();
-    $isHistoryEnabled = \App\Services\DtsLogbookService::isTransactionHistoryEnabled();
-    $isLogbookEnabled = \App\Services\DtsLogbookService::isLogbookEnabled();
+    $canAccessLogbook = \App\Services\DtsLogbookService::canUserAccessLogbook();
 @endphp
 
 {{-- 1. Transactions Section --}}
@@ -150,8 +149,8 @@
 </div>
 @endif
 
-{{-- 4. Transaction History Section --}}
-@if($canAnyList && $isHistoryEnabled)
+{{-- 4. Transaction History Section (Enabled by default for all DTS users) --}}
+@if($canAnyList)
 <div id="dts-history-id" class="button-section-container {{ (request()->routeIs('dts.history.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('dts.history.*') ? 'force-active' : '' }}" 
          data-nav-guide="{{ $navGuides['History'] ?? 'Review completed and archived transaction histories' }}"
@@ -189,8 +188,8 @@
 </div>
 @endif
 
-{{-- 5. Document Logbook Section (CSPC-LB-REC-02) --}}
-@if($canAnyList && $isLogbookEnabled)
+{{-- 5. Document Logbook Section (CSPC-LB-REC-02 — Clearance-Gated) --}}
+@if($canAnyList && $canAccessLogbook)
 <div id="dts-logbook-id" class="button-section-container {{ (request()->routeIs('dts.logbook.*') && !$enableTopTabs) ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('dts.logbook.*') ? 'force-active' : '' }}"
          data-nav-guide="{{ $navGuides['Logbook'] ?? 'Official CSPC-LB-REC-02 Document Logbook with Excel export and Google Drive Sheet sync' }}"

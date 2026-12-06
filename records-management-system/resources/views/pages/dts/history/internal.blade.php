@@ -36,10 +36,6 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions History')] cla
      */
     public function mount(): void
     {
-        if (! \App\Services\DtsLogbookService::isTransactionHistoryEnabled()) {
-            $this->redirectRoute('dts.logbook.internal');
-            return;
-        }
         $perms = auth()->user()?->permissions;
         if ($perms && !$perms->is_sadm && !($perms->can_dts_create_internal || $perms->can_dts_receive_internal || $perms->can_dts_use_internal)) {
             abort(403, 'Unauthorized access to Internal transactions history.');

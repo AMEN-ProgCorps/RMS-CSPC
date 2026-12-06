@@ -74,39 +74,34 @@ class DtsLogbookService
     }
 
     /**
-     * Whether DTS Transaction History is enabled in Site Settings.
-     * Guarantees at least one of Transaction History or Logbook is always active.
+     * DTS Transaction History is enabled by default for all DTS users.
      */
     public static function isTransactionHistoryEnabled(): bool
     {
-        $tbl = Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : (Schema::hasTable('system_settings') ? 'system_settings' : null);
-        if (! $tbl) {
-            return true;
-        }
-        $vals = DB::table($tbl)
-            ->whereIn('key', ['dts_enable_transaction_history', 'dts_enable_logbook'])
-            ->pluck('value', 'key');
-
-        $historyEnabled = ($vals['dts_enable_transaction_history'] ?? 'true') !== 'false';
-        $logbookEnabled = ($vals['dts_enable_logbook'] ?? 'true') !== 'false';
-
-        if (! $historyEnabled && ! $logbookEnabled) {
-            return true;
-        }
-        return $historyEnabled;
+        return true;
     }
 
     /**
-     * Whether DTS Document Logbook is enabled in Site Settings.
+     * Whether the given user (or currently authenticated user) has role clearance
+     * to access the DTS Document Logbook (CSPC-LB-REC-02).
+     * Disabled by default for regular roles; Super Administrators always have access.
      */
-    public static function isLogbookEnabled(): bool
+    public static function canUserAccessLogbook($user = null): bool
     {
-        $tbl = Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : (Schema::hasTable('system_settings') ? 'system_settings' : null);
-        if (! $tbl) {
-            return true;
+        $target = $user ?? auth()->user();
+        if (! $target) {
+            return false;
         }
-        $val = DB::table($tbl)->where('key', 'dts_enable_logbook')->value('value');
-        return $val !== 'false';
+        $perms = $target->permissions;
+        return (bool) (($perms?->is_sadm ?? false) || ($perms?->can_dts_access_logbook ?? false));
+    }
+
+    /**
+     * Alias checking whether DTS Document Logbook is accessible to the current user.
+     */
+    public static function isLogbookEnabled($user = null): bool
+    {
+        return self::canUserAccessLogbook($user);
     }
 
     /**

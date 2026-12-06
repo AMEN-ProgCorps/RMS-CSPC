@@ -36,10 +36,6 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters History')] class
      */
     public function mount(): void
     {
-        if (! \App\Services\DtsLogbookService::isTransactionHistoryEnabled()) {
-            $this->redirectRoute('dts.logbook.application-letters');
-            return;
-        }
         $perms = auth()->user()?->permissions;
         if ($perms && !$perms->is_sadm && !($perms->can_dts_create_application || $perms->can_dts_receive_application || $perms->can_dts_use_application)) {
             abort(403, 'Unauthorized access to Application Letters history.');

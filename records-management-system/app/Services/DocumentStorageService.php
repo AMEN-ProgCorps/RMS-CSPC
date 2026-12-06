@@ -413,6 +413,57 @@ class DocumentStorageService
     }
 
     /**
+     * Build a clean, consistent filename for archived Masterlist & DCS generated reports.
+     * - Masterlist: {YYYY-MM-DD}_MASTERLIST_{INT|IF|EXT|F|LB}_{Title}.{ext}
+     * - Other DCS reports: {YYYY-MM-DD}_RPT_{CATEGORY}_{Title}.{ext}
+     */
+    public static function buildGeneratedReportFilename(array $meta, string $format): string
+    {
+        $extension = strtolower($format) === 'csv' ? 'csv' : 'pdf';
+        $rawDate = trim((string) ($meta['date_to'] ?? $meta['date_from'] ?? ''));
+        $datePart = now('Asia/Manila')->format('Y-m-d');
+        if ($rawDate !== '') {
+            try {
+                $datePart = \Carbon\Carbon::parse($rawDate)->format('Y-m-d');
+            } catch (\Throwable) {
+                $datePart = now('Asia/Manila')->format('Y-m-d');
+            }
+        }
+
+        $category = strtolower(trim((string) ($meta['category'] ?? 'general')));
+        $rawTitle = trim((string) ($meta['title'] ?? 'Report')) ?: 'Report';
+        $titleWords = preg_replace('/[^\p{L}\p{N}\s&-]+/u', ' ', $rawTitle) ?? '';
+        $titleWords = trim(preg_replace('/\s+/u', ' ', $titleWords) ?? '');
+        $titleSegment = $titleWords !== ''
+            ? str_replace(' ', '_', mb_convert_case($titleWords, MB_CASE_TITLE, 'UTF-8'))
+            : 'Report';
+        $titleSegment = self::sanitizeDcsScanBasename(mb_substr($titleSegment, 0, 120));
+
+        if ($category === 'masterlist') {
+            $mlGroup = self::normalizeDccGroupKey((string) ($meta['sub_category'] ?? ''));
+            $typeCode = match ($mlGroup) {
+                'internal_forms' => 'IF',
+                'external_docs' => 'EXT',
+                'forms' => 'F',
+                'logbooks' => 'LB',
+                default => 'INT',
+            };
+
+            return "{$datePart}_MASTERLIST_{$typeCode}_{$titleSegment}.{$extension}";
+        }
+
+        $catCode = match ($category) {
+            'monitoring' => 'MONITORING',
+            'opcr' => 'OPCR',
+            'distribution_retrieval', 'distribution', 'retrieval' => 'D&R',
+            'syllabi_tos', 'syllabi' => 'SYLLABI',
+            default => strtoupper(preg_replace('/[^A-Za-z0-9]+/', '_', $category) ?: 'REPORT'),
+        };
+
+        return "{$datePart}_RPT_{$catCode}_{$titleSegment}.{$extension}";
+    }
+
+    /**
      * Masterlist exports by document type and year:
      * DCS/DCC_MASTERLIST/{PREFIX}_MASTERLIST/{YYYY}_{PREFIX}_MASTERLIST/{filename}
      */
@@ -2437,9 +2488,7 @@ class DocumentStorageService
 
         $token = 'DCS-RPT-' . strtoupper(Str::random(8));
         $title = trim((string) ($meta['title'] ?? 'Report')) ?: 'Report';
-        $safeBase = Str::slug($title, '_') ?: 'report';
-        $extension = $format === 'csv' ? 'csv' : 'pdf';
-        $storedFileName = "{$token}_{$safeBase}.{$extension}";
+        $storedFileName = self::buildGeneratedReportFilename($meta, $format);
         $reportCategory = strtolower(trim((string) ($meta['category'] ?? '')));
         $reportContext = [
             'date' => $meta['date_to'] ?? $meta['date_from'] ?? $meta['period'] ?? null,
@@ -2451,6 +2500,12 @@ class DocumentStorageService
             }
         }
         $relativePath = self::buildDccRelativePath('generated_reports', $storedFileName, $reportContext);
+        if (Storage::disk('local')->exists(self::localUploadsPath($relativePath))) {
+            $base = pathinfo($storedFileName, PATHINFO_FILENAME);
+            $ext = pathinfo($storedFileName, PATHINFO_EXTENSION) ?: ($format === 'csv' ? 'csv' : 'pdf');
+            $storedFileName = $base . '_' . now('Asia/Manila')->format('His') . '.' . $ext;
+            $relativePath = self::buildDccRelativePath('generated_reports', $storedFileName, $reportContext);
+        }
         $mimeType = $format === 'csv' ? 'text/csv' : 'application/pdf';
 
         self::ensureDriveFolderStructure($officeFolderName, 'DCS', strlen($fileContent));

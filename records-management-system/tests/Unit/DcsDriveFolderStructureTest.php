@@ -94,4 +94,45 @@ class DcsDriveFolderStructureTest extends TestCase
             DocumentStorageService::buildDccRelativePath('masterlist', 'stamped.pdf', ['kind' => 'stamped'])
         );
     }
+
+    public function test_generated_report_and_masterlist_filename_conventions(): void
+    {
+        $this->assertSame(
+            '2026-12-06_MASTERLIST_INT_Document_Masterlist_Internal.pdf',
+            DocumentStorageService::buildGeneratedReportFilename([
+                'category' => 'masterlist',
+                'sub_category' => 'internal',
+                'title' => 'Document Masterlist — Internal',
+                'date_to' => '2026-12-06',
+            ], 'pdf')
+        );
+
+        $this->assertSame(
+            '2026-12-06_MASTERLIST_F_Document_Masterlist_Forms.csv',
+            DocumentStorageService::buildGeneratedReportFilename([
+                'category' => 'masterlist',
+                'sub_category' => 'forms',
+                'title' => 'Document Masterlist — Forms',
+                'date_to' => '2026-12-06',
+            ], 'csv')
+        );
+
+        $this->assertSame(
+            '2026-12-06_RPT_MONITORING_Monitoring_Reports_Internal_Documents.pdf',
+            DocumentStorageService::buildGeneratedReportFilename([
+                'category' => 'monitoring',
+                'title' => 'Monitoring Reports — Internal Documents',
+                'date_to' => '2026-12-06',
+            ], 'pdf')
+        );
+
+        $this->assertSame(
+            '2026-12-06_RPT_OPCR_Opcr_Updating_Of_Masterlist.pdf',
+            DocumentStorageService::buildGeneratedReportFilename([
+                'category' => 'opcr',
+                'title' => 'OPCR — Updating of Masterlist',
+                'date_to' => '2026-12-06',
+            ], 'pdf')
+        );
+    }
 }

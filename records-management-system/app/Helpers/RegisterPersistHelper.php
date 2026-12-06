@@ -1518,12 +1518,14 @@ class RegisterPersistHelper
      */
     public static function dccContextFromRequest(Request $request, string $category, bool $latest = true): array
     {
-        $date = match (DocumentStorageService::normalizeDcsCategory($category)) {
+        $effectivityDate = $request->input('masterlistEffectivityDate');
+        $fallbackDate = match (DocumentStorageService::normalizeDcsCategory($category)) {
             'drf', 'syllabi' => $request->input('drfDate') ?: $request->input('syllabiEffectivityDate'),
             'dcn', 'revisions' => $request->input('noticeDate'),
             'distribution', 'retrieval' => $request->input('distributionFormDate'),
-            default => $request->input('masterlistEffectivityDate'),
+            default => $effectivityDate,
         };
+        $date = $effectivityDate ?: $fallbackDate;
         $source = self::dccSourceUnitFromRequest($request);
 
         return [

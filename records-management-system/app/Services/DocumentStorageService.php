@@ -115,6 +115,7 @@ class DocumentStorageService
             'DCS/DCC_STAMPED_DOCUMENTS',
         ];
 
+        $currentYear = now('Asia/Manila')->format('Y');
         foreach (self::DCC_DOCINFO_GROUPS as $prefix) {
             $folders[] = "DCS/DCC_ECOPY/DCC_DOCINFO_ECOPY/{$prefix}_DOCINFO_ECOPY";
             if (! in_array($prefix, ['FORMS', 'LOGBOOKS'], true)) {
@@ -123,6 +124,7 @@ class DocumentStorageService
                 $folders[] = "DCS/DCC_ECOPY/DCC_DOCINFO_ECOPY/{$prefix}_DOCINFO_ECOPY/OBSOLETE_{$prefix}_DOCINFO_ECOPY";
             }
             $folders[] = "DCS/DCC_MASTERLIST/{$prefix}_MASTERLIST";
+            $folders[] = "DCS/DCC_MASTERLIST/{$prefix}_MASTERLIST/{$currentYear}_{$prefix}_MASTERLIST";
         }
 
         return $folders;
@@ -318,14 +320,14 @@ class DocumentStorageService
     public static function dccYearFromValue(mixed $value): string
     {
         $raw = trim((string) $value);
-        if (preg_match('/^(\d{4})/', $raw, $matches)) {
+        if (preg_match('/\b(19\d{2}|20\d{2}|2100)\b/', $raw, $matches)) {
             $year = (int) $matches[1];
             if ($year >= 1900 && $year <= 2100) {
                 return (string) $year;
             }
         }
 
-        return now()->format('Y');
+        return now('Asia/Manila')->format('Y');
     }
 
     /**
@@ -359,6 +361,11 @@ class DocumentStorageService
             return self::buildFormYearRelativePath('D&R', $year, $filename, $lifecycle);
         }
         if ($category === 'generated_reports') {
+            $masterlistGroup = self::normalizeDccGroupKey((string) ($context['masterlist_group'] ?? ''));
+            if ($masterlistGroup !== '' && isset(self::DCC_DOCINFO_GROUPS[$masterlistGroup])) {
+                return self::buildMasterlistYearRelativePath($masterlistGroup, $year, $filename);
+            }
+
             return "DCS/DCC_GENERATED_REPORTS/{$filename}";
         }
 
@@ -403,6 +410,23 @@ class DocumentStorageService
         }
 
         return "{$root}/{$yearFolder}/{$filename}";
+    }
+
+    /**
+     * Masterlist exports by document type and year:
+     * DCS/DCC_MASTERLIST/{PREFIX}_MASTERLIST/{YYYY}_{PREFIX}_MASTERLIST/{filename}
+     */
+    public static function buildMasterlistYearRelativePath(string $group, string $year, string $filename): string
+    {
+        $normalized = self::normalizeDccGroupKey($group);
+        $prefix = self::DCC_DOCINFO_GROUPS[$normalized] ?? 'INTERNAL';
+        $year = self::dccYearFromValue($year);
+        $filename = ltrim(str_replace(['\\', '/'], '', $filename), '.');
+        if ($filename === '') {
+            $filename = 'masterlist.pdf';
+        }
+
+        return "DCS/DCC_MASTERLIST/{$prefix}_MASTERLIST/{$year}_{$prefix}_MASTERLIST/{$filename}";
     }
 
     /**
@@ -516,50 +540,44 @@ class DocumentStorageService
 
     /**
      * Reuse a Drive folder whose name matches the path segment exactly, including "&".
-     * The Flysystem adapter rewrites "&" to "_" on lookup, so a name search through it never hits DCC_D&R_ECOPY.
+     * Uses a process-safe file lock (flock) + Drive API lookup so concurrent uploads
+     * never create duplicate folders (e.g. multiple DCC_ECOPY or DCC_RANDOM_CHECKING).
      */
-    private static function ensureGoogleDirectoryExact(string $relativeDir): void
+    private static function ensureGoogleDirectoryExact(string $relativeDir): ?string
     {
+        $relativeDir = trim(str_replace('\\', '/', $relativeDir), '/');
+        if ($relativeDir === '' || $relativeDir === '.') {
+            return null;
+        }
+
         $adapter = self::googleDriveAdapter();
         if ($adapter === null) {
-            Storage::disk('google')->makeDirectory($relativeDir);
-
-            return;
+            return null;
         }
 
         $rootProp = new \ReflectionProperty($adapter, 'root');
         $rootProp->setAccessible(true);
         $parentId = trim((string) $rootProp->getValue($adapter));
         if ($parentId === '') {
-            Storage::disk('google')->makeDirectory($relativeDir);
-
-            return;
+            return null;
         }
 
         $service = $adapter->getService();
         $built = '';
-        foreach (explode('/', $relativeDir) as $segment) {
-            if ($segment === '') {
-                continue;
-            }
-            $built = $built === '' ? $segment : $built.'/'.$segment;
-            $known = self::$driveFolderIds[$built] ?? Cache::get('dcs-drive-folder:'.sha1($built));
-            if (is_string($known) && $known !== '') {
-                self::$driveFolderIds[$built] = $known;
-                $parentId = $known;
 
-                continue;
-            }
+        $lockDir = storage_path('framework/cache');
+        if (! is_dir($lockDir)) {
+            @mkdir($lockDir, 0775, true);
+        }
+        $lockHandle = @fopen($lockDir . '/dcs-drive-folder.lock', 'c+');
+        $locked = $lockHandle ? @flock($lockHandle, LOCK_EX) : false;
 
-            try {
-                $lock = Cache::lock('dcs-drive-folder-lock:'.sha1($built), 20);
-                $lock->block(15);
-            } catch (\Throwable $e) {
-                Storage::disk('google')->makeDirectory($relativeDir);
-
-                return;
-            }
-            try {
+        try {
+            foreach (explode('/', $relativeDir) as $segment) {
+                if ($segment === '') {
+                    continue;
+                }
+                $built = $built === '' ? $segment : $built.'/'.$segment;
                 $known = self::$driveFolderIds[$built] ?? Cache::get('dcs-drive-folder:'.sha1($built));
                 if (is_string($known) && $known !== '') {
                     self::$driveFolderIds[$built] = $known;
@@ -586,10 +604,96 @@ class DocumentStorageService
                 self::$driveFolderIds[$built] = $folderId;
                 Cache::put('dcs-drive-folder:'.sha1($built), $folderId, now()->addHours(12));
                 $parentId = $folderId;
-            } finally {
-                $lock->release();
+            }
+        } finally {
+            if ($locked && $lockHandle) {
+                @flock($lockHandle, LOCK_UN);
+            }
+            if ($lockHandle) {
+                @fclose($lockHandle);
             }
         }
+
+        return $parentId;
+    }
+
+    /**
+     * Upload a DCS file directly into its exact Google Drive folder ID, bypassing
+     * Flysystem's internal makeDirectory() so duplicate folders are never created.
+     */
+    private static function uploadToGoogleDriveExact(string $relativePath, string $fileContent, ?string $mimeType = null): void
+    {
+        $relativePath = ltrim(str_replace('\\', '/', $relativePath), '/');
+        if ($relativePath === '' || str_contains($relativePath, '..')) {
+            return;
+        }
+
+        $adapter = self::googleDriveAdapter();
+        if ($adapter === null) {
+            Storage::disk('google')->put($relativePath, $fileContent);
+
+            return;
+        }
+
+        $dir = trim(str_replace('\\', '/', dirname($relativePath)), '/');
+        $filename = basename($relativePath);
+        $folderId = ($dir !== '' && $dir !== '.') ? self::ensureGoogleDirectoryExact($dir) : null;
+        if (! is_string($folderId) || $folderId === '') {
+            $rootProp = new \ReflectionProperty($adapter, 'root');
+            $rootProp->setAccessible(true);
+            $folderId = trim((string) $rootProp->getValue($adapter));
+        }
+        if ($folderId === '') {
+            Storage::disk('google')->put($relativePath, $fileContent);
+
+            return;
+        }
+
+        $service = $adapter->getService();
+        $mimeType = $mimeType ?: self::dcsFileMimeType($relativePath);
+
+        // Reuse existing file with the same name in this folder instead of creating duplicates.
+        $existingFileId = null;
+        try {
+            $escapedParent = str_replace("'", "\\'", $folderId);
+            $escapedName = str_replace("'", "\\'", $filename);
+            $list = $service->files->listFiles([
+                'q' => "'{$escapedParent}' in parents and name = '{$escapedName}' and mimeType != 'application/vnd.google-apps.folder' and trashed = false",
+                'fields' => 'files(id)',
+                'pageSize' => 1,
+                'supportsAllDrives' => true,
+                'includeItemsFromAllDrives' => true,
+            ]);
+            foreach ($list->getFiles() ?? [] as $found) {
+                $existingFileId = $found->getId();
+                break;
+            }
+        } catch (\Throwable) {
+            $existingFileId = null;
+        }
+
+        if (is_string($existingFileId) && $existingFileId !== '') {
+            $meta = new \Google\Service\Drive\DriveFile();
+            $service->files->update($existingFileId, $meta, [
+                'data' => $fileContent,
+                'mimeType' => $mimeType,
+                'uploadType' => 'multipart',
+                'supportsAllDrives' => true,
+            ]);
+
+            return;
+        }
+
+        $driveFile = new \Google\Service\Drive\DriveFile();
+        $driveFile->setName($filename);
+        $driveFile->setParents([$folderId]);
+        $service->files->create($driveFile, [
+            'data' => $fileContent,
+            'mimeType' => $mimeType,
+            'uploadType' => 'multipart',
+            'fields' => 'id',
+            'supportsAllDrives' => true,
+        ]);
     }
 
     /**
@@ -617,6 +721,7 @@ class DocumentStorageService
             $params = [
                 'q' => "'{$escapedParent}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
                 'fields' => 'nextPageToken, files(id, name)',
+                'orderBy' => 'createdTime asc',
                 'pageSize' => 200,
                 'supportsAllDrives' => true,
                 'includeItemsFromAllDrives' => true,
@@ -686,7 +791,7 @@ class DocumentStorageService
             if (self::googleExistsSafe($from)) {
                 $content = Storage::disk('google')->get($from);
                 if ($content !== null && $content !== '') {
-                    Storage::disk('google')->put($to, $content);
+                    self::uploadToGoogleDriveExact($to, $content, self::dcsFileMimeType($to));
                     Storage::disk('google')->delete($from);
                     $moved = true;
                 }
@@ -912,23 +1017,40 @@ class DocumentStorageService
             return $empty;
         }
 
-        $clusterName = '';
-        $clusterRef = trim((string) ($row->cluster ?? ''));
-        if ($clusterTbl && $clusterRef !== '') {
-            $clusterName = (string) (DB::table($clusterTbl)
-                ->where(function ($q) use ($clusterRef) {
-                    $q->where('cluster_code', $clusterRef);
-                    if (ctype_digit($clusterRef)) {
-                        $q->orWhere('id', (int) $clusterRef);
+        return [
+            'cluster' => self::resolveClusterLabel($row->cluster ?? null),
+            'office_name' => trim((string) ($row->office_name ?? '')),
+        ];
+    }
+
+    /**
+     * Resolves an office's cluster code, id, or name into its display cluster name.
+     */
+    private static function resolveClusterLabel(mixed $clusterRef): string
+    {
+        $ref = trim((string) ($clusterRef ?? ''));
+        if ($ref === '') {
+            return '';
+        }
+
+        $clusterTbl = Schema::hasTable('sys_cluster') ? 'sys_cluster' : (Schema::hasTable('cluster') ? 'cluster' : null);
+        if ($clusterTbl) {
+            $lower = mb_strtolower($ref);
+            $resolved = (string) (DB::table($clusterTbl)
+                ->where(function ($q) use ($ref, $lower) {
+                    $q->whereRaw('LOWER(TRIM(cluster_code)) = ?', [$lower])
+                        ->orWhereRaw('LOWER(TRIM(cluster_name)) = ?', [$lower]);
+                    if (ctype_digit($ref)) {
+                        $q->orWhere('id', (int) $ref);
                     }
                 })
                 ->value('cluster_name') ?? '');
+            if (trim($resolved) !== '') {
+                return trim($resolved);
+            }
         }
 
-        return [
-            'cluster' => $clusterName,
-            'office_name' => trim((string) ($row->office_name ?? '')),
-        ];
+        return ctype_digit($ref) ? '' : $ref;
     }
 
     /**
@@ -1005,27 +1127,13 @@ class DocumentStorageService
         }
 
         $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
-        $clusterTbl = Schema::hasTable('sys_cluster') ? 'sys_cluster' : (Schema::hasTable('cluster') ? 'cluster' : null);
         $row = DB::table($officeTbl)->where('id', $officeId)->first();
         if (! $row) {
             return $empty;
         }
 
-        $clusterName = '';
-        $clusterRef = trim((string) ($row->cluster ?? ''));
-        if ($clusterTbl && $clusterRef !== '') {
-            $clusterName = (string) (DB::table($clusterTbl)
-                ->where(function ($q) use ($clusterRef) {
-                    $q->where('cluster_code', $clusterRef);
-                    if (ctype_digit($clusterRef)) {
-                        $q->orWhere('id', (int) $clusterRef);
-                    }
-                })
-                ->value('cluster_name') ?? '');
-        }
-
         return [
-            'cluster' => $clusterName,
+            'cluster' => self::resolveClusterLabel($row->cluster ?? null),
             'office_name' => trim((string) ($row->office_name ?? '')),
         ];
     }
@@ -1727,10 +1835,7 @@ class DocumentStorageService
         app()->terminating(function () use ($officeFolderName, $fileSize, $relativeDir, $relativePath, $fileContent) {
             try {
                 self::ensureDriveFolderStructure($officeFolderName, 'DCS', $fileSize);
-                if ($relativeDir !== '' && $relativeDir !== '.') {
-                    self::ensureGoogleDirectoryExact($relativeDir);
-                }
-                Storage::disk('google')->put($relativePath, $fileContent);
+                self::uploadToGoogleDriveExact($relativePath, $fileContent, self::dcsFileMimeType($relativePath));
             } catch (\Throwable $e) {
                 logger()->error("Google Drive DCS upload failed for {$relativePath}: " . $e->getMessage());
             }
@@ -1819,7 +1924,7 @@ class DocumentStorageService
         try {
             if (self::googleExistsSafe($relativePath)) {
                 $content = Storage::disk('google')->get($relativePath);
-                Storage::disk('google')->put($newRelative, $content);
+                self::uploadToGoogleDriveExact($newRelative, $content, self::dcsFileMimeType($newRelative));
                 Storage::disk('google')->delete($relativePath);
                 $moved = true;
             }
@@ -1931,7 +2036,7 @@ class DocumentStorageService
         }
 
         try {
-            Storage::disk('google')->put($relativePath, $fileContent);
+            self::uploadToGoogleDriveExact($relativePath, $fileContent, $mimeType);
         } catch (\Throwable $e) {
             logger()->error("Google Drive DCS file upload failed for {$relativePath}: " . $e->getMessage());
         }
@@ -2335,11 +2440,21 @@ class DocumentStorageService
         $safeBase = Str::slug($title, '_') ?: 'report';
         $extension = $format === 'csv' ? 'csv' : 'pdf';
         $storedFileName = "{$token}_{$safeBase}.{$extension}";
-        $relativePath = self::buildDccRelativePath('generated_reports', $storedFileName);
+        $reportCategory = strtolower(trim((string) ($meta['category'] ?? '')));
+        $reportContext = [
+            'date' => $meta['date_to'] ?? $meta['date_from'] ?? $meta['period'] ?? null,
+        ];
+        if ($reportCategory === 'masterlist') {
+            $mlGroup = self::normalizeDccGroupKey((string) ($meta['sub_category'] ?? ''));
+            if ($mlGroup !== '') {
+                $reportContext['masterlist_group'] = $mlGroup;
+            }
+        }
+        $relativePath = self::buildDccRelativePath('generated_reports', $storedFileName, $reportContext);
         $mimeType = $format === 'csv' ? 'text/csv' : 'application/pdf';
 
         self::ensureDriveFolderStructure($officeFolderName, 'DCS', strlen($fileContent));
-        self::ensureDcsDirectory('DCS/DCC_GENERATED_REPORTS');
+        self::ensureDcsDirectory(dirname($relativePath));
         self::storeDcsFileAtPath($relativePath, $fileContent, $user, $storedFileName, $mimeType);
 
         $filters = $meta['filters'] ?? null;
@@ -2769,7 +2884,7 @@ class DocumentStorageService
         }
 
         try {
-            Storage::disk('google')->makeDirectory($dir);
+            self::ensureGoogleDirectoryExact($dir);
         } catch (\Throwable $e) {
             logger()->warning("Drive DCS path directory notice ({$dir}): " . $e->getMessage());
         }

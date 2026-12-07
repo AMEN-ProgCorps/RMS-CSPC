@@ -423,7 +423,7 @@
 @endif
 
 {{-- 9. Recycle Bin Section --}}
-@if($isSadm || $perms?->can_access_recycle_bin)
+@if($isSadm || $isDeveloper || $perms?->can_access_recycle_bin)
 <div id="admin-recycle-bin-id" class="button-section-container {{ request()->routeIs('admin.recycle-bin') ? 'show' : '' }}">
     <div class="button-container {{ request()->routeIs('admin.recycle-bin') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.recycle-bin') }}')">
         <div class="button-icon">

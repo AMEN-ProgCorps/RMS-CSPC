@@ -38,7 +38,19 @@ class AppServiceProvider extends ServiceProvider
             \App\Services\NetworkTimeService::apply();
 
             if (request()->hasHeader('Host')) {
-                \Illuminate\Support\Facades\URL::forceRootUrl(request()->schemeAndHttpHost());
+                $request = request();
+                $forwardedProto = strtolower(trim(explode(',', (string) $request->header('X-Forwarded-Proto', ''))[0]));
+                $cfVisitor = (string) $request->header('CF-Visitor', '');
+                $isHttps = $request->isSecure()
+                    || $forwardedProto === 'https'
+                    || str_contains($cfVisitor, '"https"');
+
+                $scheme = $isHttps ? 'https' : 'http';
+                \Illuminate\Support\Facades\URL::forceRootUrl($scheme . '://' . $request->getHttpHost());
+
+                if ($isHttps) {
+                    \Illuminate\Support\Facades\URL::forceScheme('https');
+                }
             }
         }
 

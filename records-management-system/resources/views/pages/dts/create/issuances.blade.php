@@ -1660,7 +1660,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 @endpush
 
-<div class="rms-container">
+<div class="rms-container {{ \App\Helpers\SiteGuideHelper::isEnabledForUser() ? '' : 'dts-guides-off' }}">
 
     <!-- Breadcrumb -->
     <div class="dts-create-breadcrumb">
@@ -2662,6 +2662,17 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                     }
                     [data-theme="dark"] .dts-section-sub {
                         color: #94a3b8;
+                    }
+                    .dts-guides-off .dts-section-head {
+                        display: none !important;
+                    }
+                    .dts-guides-off .dts-create-col-left,
+                    .dts-guides-off .dts-create-col-right,
+                    .dts-guides-off .dts-control-card {
+                        background: transparent !important;
+                        border: none !important;
+                        border-radius: 0 !important;
+                        padding: 0 !important;
                     }
                     .dts-field-group {
                         display: flex;

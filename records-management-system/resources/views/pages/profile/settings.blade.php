@@ -40,6 +40,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
     /** @var bool Whether responsive viewport auto-scaling is enabled system-wide by admin */
     public bool $systemUiScalingEnabled = true;
 
+    /** @var bool Personal preference for Sites (Form Section Guides) */
+    public bool $showSiteGuides = true;
+
     /** @var string Personal theme preference ('light' or 'dark') */
     public string $theme = 'light';
 
@@ -100,6 +103,7 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
             $this->enableTopTabs = $user->enableTopTabs();
             $this->uiResponsiveScaling = $user->uiResponsiveScaling();
             $this->systemUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
+            $this->showSiteGuides = $user->showSiteGuides();
             $this->theme = $user->theme();
             $this->modalCloseKey = $user->modalCloseKey();
             $this->sidebarToggleKey = $user->sidebarToggleKey();
@@ -285,6 +289,28 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
             $this->feedbackMessage = 'Preference updated: Responsive Viewport Auto-Scaling ' . ($this->uiResponsiveScaling ? 'enabled' : 'disabled') . '.';
             $this->js("window.dispatchEvent(new CustomEvent('rms-viewport-scale-toggled', { detail: { enabled: {$effective} } }));");
             $this->dispatch('rms-settings-changed', type: 'profile_preference', message: 'Responsive viewport auto-scaling preference updated.');
+        }
+    }
+
+    /**
+     * Toggles personal Sites (Form Section Guides) preference.
+     */
+    public function toggleSiteGuides(): void
+    {
+        $user = Auth::user();
+        if ($user) {
+            $setting = PersonalSetting::firstOrCreate(
+                ['user' => $user->id],
+                ['auto_open_chat' => true, 'notification_sound_alert' => true, 'enable_top_tabs' => true, 'ui_responsive_scaling' => true, 'theme' => 'light', 'modal_close_key' => 'Escape']
+            );
+            $current = $setting->show_site_guides !== null
+                ? (bool) $setting->show_site_guides
+                : \App\Helpers\SiteGuideHelper::isDefaultEnabled();
+            $setting->show_site_guides = ! $current;
+            $setting->save();
+            $this->showSiteGuides = (bool) $setting->show_site_guides;
+            $this->feedbackMessage = 'Preference updated: Sites (Form Section Guides) ' . ($this->showSiteGuides ? 'enabled' : 'disabled') . '.';
+            $this->dispatch('rms-settings-changed', type: 'profile_preference', message: 'Sites (Form Section Guides) preference updated.');
         }
     }
 
@@ -1247,6 +1273,24 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                         <span><strong>System Policy:</strong> Responsive Viewport Auto-Scaling is currently disabled system-wide by the administrator in System Settings.</span>
                     </div>
                 @endif
+            </div>
+
+            <!-- Sites (Form Section Guides) -->
+            <div class="settings-block-row">
+                <div class="settings-row-header">
+                    <span class="settings-info-title">
+                        <i class="fa-solid fa-layer-group" style="color: #2563eb; margin-right: 8px; font-size: 14px;"></i>
+                        Sites (Form Section Guides)
+                    </span>
+                    <button type="button" wire:click="toggleSiteGuides" role="switch"
+                        aria-checked="{{ $showSiteGuides ? 'true' : 'false' }}"
+                        style="position: relative; display: inline-flex; width: 48px; height: 26px; border: none; cursor: pointer; background-color: {{ $showSiteGuides ? '#2563eb' : '#cbd5e1' }}; transition: background-color 0.25s ease; border-radius: 26px; padding: 0; outline: none; flex-shrink: 0;">
+                        <span style="position: absolute; top: 3px; left: {{ $showSiteGuides ? '25px' : '3px' }}; width: 20px; height: 20px; background-color: #ffffff; border-radius: 50%; transition: left 0.25s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.2);"></span>
+                    </button>
+                </div>
+                <span class="settings-info-desc">
+                    Show numbered section header cards and helper descriptions (e.g., Control Number, Requestor Information, Document Details) on transaction creation forms. Turn off for a more compact layout.
+                </span>
             </div>
 
             <!-- Theme Appearance (Light / Dark) -->

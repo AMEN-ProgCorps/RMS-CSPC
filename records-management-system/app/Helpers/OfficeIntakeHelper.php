@@ -3886,7 +3886,8 @@ class OfficeIntakeHelper
                 $ccount = (int) $cg['count'];
                 self::saveIntakeReviewLink('drf', $cid, $request->input('reviewDocumentLink'));
                 RegisterPersistHelper::logAdminChange(
-                    ($isRecurring ? 'Created recurring office DRF #' : 'Created office DRF #') . $cid . ' (batch of ' . $ccount . '): ' . $ctitle
+                    ($isRecurring ? 'Created recurring office DRF' : 'Created office DRF')
+                    . ' (batch of ' . $ccount . ') — ' . $ctitle
                 );
                 \App\Services\DcsAuditService::log(
                     'office.drf.create',
@@ -4027,7 +4028,7 @@ class OfficeIntakeHelper
 
         self::saveIntakeReviewLink('drf', $id, $request->input('reviewDocumentLink'));
         RegisterPersistHelper::logAdminChange(
-            'Created office DRF #' . $id . ': ' . $data['drfTitle']
+            'Created office DRF — ' . ($data['drfTitle'] ?: 'Untitled DRF')
         );
         self::bumpOfficeInventoryCache();
 
@@ -4486,9 +4487,8 @@ class OfficeIntakeHelper
         }
 
         RegisterPersistHelper::logAdminChange(
-            'Created office DCN #' . $id
-            . ($docNo !== '' ? ' for ' . $docNo : '')
-            . ($docTitle !== '' ? ': ' . $docTitle : '')
+            'Created office DCN'
+            . ($docNo !== '' || $docTitle !== '' ? ' — ' . trim(($docNo !== '' ? $docNo . ($docTitle !== '' ? ': ' : '') : '') . $docTitle) : '')
         );
         self::bumpOfficeInventoryCache();
 
@@ -4698,8 +4698,19 @@ class OfficeIntakeHelper
 
         DcsNotificationService::dismissOfficeIntakeNotifications('drf', $id);
 
+        $drfDiff = self::summarizeIntakeDiff('drf', $existingDrf, [
+            'doc_title' => $data['drfTitle'] ?? '',
+            'originator_name' => $data['originatorName'] ?? '',
+            'drf_date' => $data['drfDate'] ?? '',
+            'doc_type_kind' => $data['docTypeKind'] ?? '',
+            'description_reason' => $data['descriptionReason'] ?? '',
+            'prepared_by_name' => $data['preparedByName'] ?? '',
+            'reviewed_by_name' => $data['reviewedByName'] ?? '',
+            'approved_by_name' => $data['approvedByName'] ?? '',
+        ]);
         RegisterPersistHelper::logAdminChange(
-            'Updated office DRF #' . $id . ': ' . (string) ($data['drfTitle'] ?? '')
+            'Updated office DRF — ' . ((string) ($data['drfTitle'] ?? '') !== '' ? (string) $data['drfTitle'] : 'Untitled DRF')
+            . ($drfDiff !== '' ? ' — Changes: ' . $drfDiff : '')
         );
         self::saveIntakeReviewLink('drf', $id, $request->input('reviewDocumentLink'));
         self::bumpOfficeInventoryCache();
@@ -4892,10 +4903,20 @@ class OfficeIntakeHelper
 
         // Always notify Document Controllers / RFIU review queue.
         // Limited RFOIU staff also use office intake — do not skip when submitter office is RFIU/RFOIU.
+        $dcnDiff = self::summarizeIntakeDiff('dcn', $existing, [
+            'document_no' => $docNo,
+            'document_title' => $docTitle,
+            'originator_name' => $data['originatorName'] ?? '',
+            'dcn_date' => $data['dcnDate'] ?? '',
+            'revision_no' => $data['revisionNo'] ?? '',
+            'brief_purpose' => $data['briefPurpose'] ?? '',
+            'sections_affected' => $data['sectionsAffected'] ?? '',
+            'change_details' => $data['changeDetails'] ?? '',
+        ]);
         RegisterPersistHelper::logAdminChange(
-            'Updated office DCN #' . $id
-            . ($docNo !== '' ? ' for ' . $docNo : '')
-            . ($docTitle !== '' ? ': ' . $docTitle : '')
+            'Updated office DCN'
+            . ($docNo !== '' || $docTitle !== '' ? ' — ' . trim(($docNo !== '' ? $docNo . ($docTitle !== '' ? ': ' : '') : '') . $docTitle) : '')
+            . ($dcnDiff !== '' ? ' — Changes: ' . $dcnDiff : '')
         );
         self::bumpOfficeInventoryCache();
         \App\Services\DcsAuditService::log(
@@ -9514,8 +9535,10 @@ class OfficeIntakeHelper
             120
         ));
 
+        $beginLabel = self::formatIntakeLogLabel($type, $id);
         RegisterPersistHelper::logAdminChange(
-            'Began registration from office ' . strtoupper($type) . ' #' . $id
+            'Began registration from office ' . strtoupper($type)
+            . ($beginLabel !== '' ? ' — ' . $beginLabel : '')
         );
         \App\Services\DcsAuditService::log(
             'office.intake.begin_register',
@@ -10087,11 +10110,10 @@ class OfficeIntakeHelper
         session()->forget('dcs_office_intake_pending');
         cookie()->queue(cookie()->forget('dcs_office_intake_pending'));
 
+        $linkedLabel = trim(($docNo !== '' ? $docNo . ($docTitle ? ': ' : '') : '') . (string) ($docTitle ?? ''));
         RegisterPersistHelper::logAdminChange(
-            'Linked office ' . strtoupper($type) . ' #' . $intakeId
-            . ' to registration #' . $requestId
-            . ($docNo !== '' ? ' — ' . $docNo : '')
-            . ($docTitle ? ': ' . $docTitle : '')
+            'Linked office ' . strtoupper($type) . ' to registration'
+            . ($linkedLabel !== '' ? ' — ' . $linkedLabel : '')
         );
         \App\Services\DcsAuditService::log(
             'office.intake.registered',
@@ -11074,8 +11096,10 @@ class OfficeIntakeHelper
             ]);
             $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
 
+            $receivedLabel = self::formatIntakeLogLabel($type, $id, $record);
             RegisterPersistHelper::logAdminChange(
-                'Received signed office ' . strtoupper($type) . ' #' . $id
+                'Received signed office ' . strtoupper($type)
+                . ($receivedLabel !== '' ? ' — ' . $receivedLabel : '')
             );
             \App\Services\DcsAuditService::log(
                 'office.intake.received',
@@ -11152,8 +11176,10 @@ class OfficeIntakeHelper
                 ]);
             }
 
+            $clearedLabel = self::formatIntakeLogLabel($type, $id, $record);
             RegisterPersistHelper::logAdminChange(
-                'Cleared receipt on office ' . strtoupper($type) . ' #' . $id
+                'Cleared receipt on office ' . strtoupper($type)
+                . ($clearedLabel !== '' ? ' — ' . $clearedLabel : '')
             );
             \App\Services\DcsAuditService::log(
                 'office.intake.clear_received',
@@ -12847,6 +12873,85 @@ class OfficeIntakeHelper
     }
 
     /**
+     * Build a concise, human-readable field diff string when an Office DRF or DCN is updated.
+     *
+     * @param  array<string, mixed>  $after
+     */
+    private static function summarizeIntakeDiff(string $type, ?object $before, array $after): string
+    {
+        if (! $before) {
+            return '';
+        }
+
+        $labels = $type === 'dcn'
+            ? [
+                'document_no' => 'Document No.',
+                'document_title' => 'Title',
+                'originator_name' => 'Originator',
+                'dcn_date' => 'DCN Date',
+                'revision_no' => 'Revision No.',
+                'brief_purpose' => 'Justification',
+                'sections_affected' => 'Sections Affected',
+                'change_details' => 'Change Details',
+            ]
+            : [
+                'doc_title' => 'Title',
+                'originator_name' => 'Originator',
+                'drf_date' => 'DRF Date',
+                'doc_type_kind' => 'Document Type',
+                'description_reason' => 'Reason / Description',
+                'prepared_by_name' => 'Prepared By',
+                'reviewed_by_name' => 'Reviewed By',
+                'approved_by_name' => 'Approved By',
+            ];
+
+        $items = [];
+        foreach ($labels as $col => $label) {
+            $old = preg_replace('/\s+/u', ' ', trim((string) ($before->{$col} ?? ''))) ?? '';
+            $new = preg_replace('/\s+/u', ' ', trim((string) ($after[$col] ?? ''))) ?? '';
+            if ($old === $new) {
+                continue;
+            }
+            $oldShort = $old === '' ? '—' : mb_strimwidth($old, 0, 40, '…');
+            $newShort = $new === '' ? '—' : mb_strimwidth($new, 0, 40, '…');
+            $items[] = "{$label}: {$oldShort} → {$newShort}";
+        }
+
+        if ($items === []) {
+            return '';
+        }
+
+        $shown = array_slice($items, 0, 4);
+        $summary = implode(' | ', $shown);
+        if (count($items) > 4) {
+            $summary .= ' | +' . (count($items) - 4) . ' more';
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Human-readable document label (Doc No + Title) for Office Intake activity logs.
+     */
+    private static function formatIntakeLogLabel(string $type, int $id, ?object $record = null): string
+    {
+        try {
+            $rec = $record ?? ($type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id));
+            if (! $rec) {
+                return '';
+            }
+            if ($type === 'dcn') {
+                $docNo = trim((string) ($rec->document_no ?? $rec->doc_no ?? ''));
+                $title = trim((string) ($rec->document_title ?? $rec->doc_title ?? ''));
+                return trim(($docNo !== '' ? $docNo . ($title !== '' ? ': ' : '') : '') . $title);
+            }
+            return trim((string) ($rec->doc_title ?? ''));
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
      * Helper used for mark office document received.
      * @return array{ok: bool, already?: bool, message: string}
      */
@@ -12935,6 +13040,19 @@ class OfficeIntakeHelper
             $docNo !== '' ? $docNo : null,
             $requestId,
             $revNo
+        );
+        \App\Services\DcsAuditService::log(
+            'office.receive',
+            'incoming',
+            $requestId,
+            null,
+            [
+                'doc_no' => $docNo !== '' ? $docNo : null,
+                'doc_title' => $title !== '' ? $title : null,
+                'rev_no' => $revNo,
+                'office_code' => $officeCode,
+                'appraisal_waiting' => $appraisalWaiting,
+            ]
         );
         self::bumpOfficeInventoryCache();
 

@@ -45,13 +45,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Compliance & Storage
     {
         $this->assertAdmin();
         $checked = 0;
+        $missingTotal = 0;
         $missing = [];
         $totalBytes = 0;
 
         $sources = [
-            ['table' => 'dcs_masterlist_registration', 'col' => 'scanned_copy', 'label' => 'Masterlist'],
+            ['table' => 'dcs_masterlist_registration', 'col' => 'scanned_masterlist', 'label' => 'Masterlist'],
             ['table' => 'dcs_document_request_form', 'col' => 'scanned_drf', 'label' => 'DRF'],
             ['table' => 'dcs_document_change_notice', 'col' => 'scanned_dcn', 'label' => 'DCN'],
+            ['table' => 'dcs_document_distribution', 'col' => 'scanned_distribution', 'label' => 'Distribution & Retrieval'],
         ];
 
         $disk = Storage::disk('public');
@@ -77,6 +79,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Compliance & Storage
                 } elseif (is_file(public_path('storage/' . $path))) {
                     $totalBytes += (int) filesize(public_path('storage/' . $path));
                 } else {
+                    $missingTotal++;
                     if (count($missing) < 50) {
                         $missing[] = [
                             'source' => $src['label'],
@@ -91,8 +94,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Compliance & Storage
         $this->storageReport = [
             'scanned_at' => now('Asia/Manila')->format('M d, Y g:i:s A'),
             'checked' => $checked,
-            'missing_count' => count($missing),
-            'healthy_count' => max(0, $checked - count($missing)),
+            'missing_count' => $missingTotal,
+            'healthy_count' => max(0, $checked - $missingTotal),
             'total_mb' => round($totalBytes / (1024 * 1024), 2),
             'missing' => $missing,
         ];

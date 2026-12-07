@@ -1243,12 +1243,24 @@ class StampService
 
             StampBackupService::pruneOrphans();
 
+            $mlInfo = DB::table('dcs_masterlist_registration')
+                ->where('request_id', (int) $validated['request_id'])
+                ->first(['doc_no', 'doc_title']);
+            $stampDocNo = trim((string) ($validated['doc_no'] ?? $mlInfo->doc_no ?? ''));
+            $stampDocTitle = trim((string) ($mlInfo->doc_title ?? ''));
+            $stampDocLabel = trim(($stampDocNo !== '' ? $stampDocNo . ($stampDocTitle !== '' ? ': ' : '') : '') . $stampDocTitle);
+            $fileKeyNice = match (strtolower((string) ($validated['file_key'] ?? ''))) {
+                'masterlist' => 'Masterlist',
+                'drf' => 'DRF',
+                'dcn' => 'DCN',
+                'distribution' => 'Distribution & Retrieval',
+                default => ucfirst(str_replace('_', ' ', (string) ($validated['file_key'] ?? ''))),
+            };
             \App\Helpers\RegisterPersistHelper::logAdminChange(
-                'Applied stamp on request #' . $validated['request_id']
-                . (!empty($validated['doc_no']) ? ' — ' . $validated['doc_no'] : '')
-                . ' (' . ($validated['stamp_type'] ?? 'stamp')
-                . (!empty($validated['file_key']) ? ', ' . $validated['file_key'] : '')
+                'Applied stamp (' . $stampLabel
+                . ($fileKeyNice !== '' ? ', ' . $fileKeyNice : '')
                 . ')'
+                . ($stampDocLabel !== '' ? ' — ' . $stampDocLabel : '')
             );
 
             DcsAuditService::log(
@@ -1378,9 +1390,23 @@ class StampService
             'user'       => Auth::id(),
         ]);
 
+        $mlInfo = DB::table('dcs_masterlist_registration')
+            ->where('request_id', $requestId)
+            ->first(['doc_no', 'doc_title']);
+        $remDocNo = trim((string) ($mlInfo->doc_no ?? ''));
+        $remDocTitle = trim((string) ($mlInfo->doc_title ?? ''));
+        $remDocLabel = trim(($remDocNo !== '' ? $remDocNo . ($remDocTitle !== '' ? ': ' : '') : '') . $remDocTitle);
+        $remFileNice = match (strtolower((string) $fileKey)) {
+            'masterlist' => 'Masterlist',
+            'drf' => 'DRF',
+            'dcn' => 'DCN',
+            'distribution' => 'Distribution & Retrieval',
+            default => ucfirst(str_replace('_', ' ', (string) $fileKey)),
+        };
         \App\Helpers\RegisterPersistHelper::logAdminChange(
-            'Removed stamp on request #' . $requestId
-            . (!empty($fileKey) ? ' — ' . $fileKey : '')
+            'Removed stamp'
+            . ($remFileNice !== '' ? ' (' . $remFileNice . ')' : '')
+            . ($remDocLabel !== '' ? ' — ' . $remDocLabel : '')
         );
 
         DcsAuditService::log('stamp.remove', 'stamping', $requestId, $relative, [

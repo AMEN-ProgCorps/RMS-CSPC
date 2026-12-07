@@ -3128,23 +3128,21 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     </div>
                     <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
                         <div class="setting-details">
-                            <span class="setting-title">Strict Document Number Uniqueness</span>
-                            <span class="setting-desc">Prevent registering duplicate active document numbers on new registrations.</span>
+                            <span class="setting-title">Document Number Uniqueness &amp; Shared-Code Guard</span>
+                            <span class="setting-desc">Enforced under ISO 9001:2015 Clause 7.5.2 — prevents accidental duplicate document numbers on new registrations, while automatically allowing shared template codes for Syllabi/TOS (checked by College, Course Type, Semester &amp; S/Y) and explicitly confirmed shared-number documents.</span>
                         </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model="dcsDocNoStrictUnique">
-                            <span class="slider"></span>
-                        </label>
+                        <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
+                            <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
+                        </span>
                     </div>
                     <div class="setting-item" style="padding: 10px 0 4px;">
                         <div class="setting-details">
                             <span class="setting-title">Auto-Increment Revision Numbers</span>
-                            <span class="setting-desc">Automatically compute the next sequential revision number when revising a controlled document.</span>
+                            <span class="setting-desc">Permanently enforced under ISO 9001:2015 Clause 7.5.3.2(c) — automatically computes the next sequential revision number when revising a controlled document.</span>
                         </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model="dcsRevNoAutoIncrement">
-                            <span class="slider"></span>
-                        </label>
+                        <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
+                            <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
+                        </span>
                     </div>
                 </div>
             </div>

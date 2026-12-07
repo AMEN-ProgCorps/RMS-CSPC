@@ -237,6 +237,40 @@ class RegisterEditHistoryHelper
     }
 
     /**
+     * Build a concise, human-readable summary of field-level changes for Admin Activity Logs.
+     *
+     * @param  array<string, string>  $before
+     * @param  array<string, string>  $after
+     */
+    public static function summarizeDiff(array $before, array $after, int $maxItems = 4): string
+    {
+        $items = [];
+        foreach (self::FIELD_LABELS as $field => $label) {
+            $old = self::norm((string) ($before[$field] ?? ''));
+            $new = self::norm((string) ($after[$field] ?? ''));
+            if ($old === $new) {
+                continue;
+            }
+            $oldShort = $old === '' ? '—' : mb_strimwidth($old, 0, 42, '…');
+            $newShort = $new === '' ? '—' : mb_strimwidth($new, 0, 42, '…');
+            $items[] = "{$label}: {$oldShort} → {$newShort}";
+        }
+
+        if ($items === []) {
+            return '';
+        }
+
+        $total = count($items);
+        $shown = array_slice($items, 0, max(1, $maxItems));
+        $summary = implode(' | ', $shown);
+        if ($total > count($shown)) {
+            $summary .= ' | +' . ($total - count($shown)) . ' more';
+        }
+
+        return $summary;
+    }
+
+    /**
      * Saves the first history entry when a document is newly registered or drafted (no previous values).
      * @param  array<string, string>  $after
      */

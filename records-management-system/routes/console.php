@@ -11,8 +11,9 @@ Artisan::command('inspire', function () {
 Artisan::command('dcs:purge-recycle-bin', function () {
     $docs = \App\Helpers\RegisterUpdateHelper::purgeExpiredRecycleBin();
     $settings = \App\Helpers\SettingsRecycleHelper::purgeExpired();
-    $this->info("Purged {$docs} expired Recycle Bin document(s) and {$settings} settings item(s).");
-})->purpose('Permanently delete expired DCS Recycle Bin documents and settings (Admin Recycle Bin)');
+    $drafts = \App\Services\DcsGovernanceService::purgeExpiredDraftsIfDue();
+    $this->info("Purged {$docs} expired Recycle Bin document(s), {$settings} settings item(s), and auto-expired {$drafts} stale draft(s).");
+})->purpose('Permanently delete expired DCS Recycle Bin documents/settings and auto-expire stale DCS drafts');
 
 Schedule::command('dcs:purge-recycle-bin')->daily();
 
@@ -29,6 +30,16 @@ Artisan::command('dts:dispatch-working-hours', function () {
 })->purpose('Dispatch transactions held during non-working hours once working hours start');
 
 Schedule::command('dts:dispatch-working-hours')->everyFiveMinutes()->withoutOverlapping();
+
+// DCS Working Hours Deferred RFIU Notifications & Governance Escalations Scheduler
+Artisan::command('dcs:run-governance-tasks', function () {
+    \App\Services\DcsWorkingHoursService::flushDeferredRfiuNotificationsIfOpen();
+    $res = \App\Services\DcsGovernanceService::runReminderEscalationsIfDue(false);
+    $total = (int) ($res['unprinted_sent'] ?? 0) + (int) ($res['approval_sent'] ?? 0) + (int) ($res['review_sent'] ?? 0);
+    $this->info("DCS governance tasks complete ({$total} escalation reminder(s) sent).");
+})->purpose('Flush deferred DCS RFIU notifications once working hours open and send due governance escalations');
+
+Schedule::command('dcs:run-governance-tasks')->everyFiveMinutes()->withoutOverlapping();
 
 // Patch Notes Markdown -> Database Cache Sync
 Artisan::command('patch-notes:sync', function () {

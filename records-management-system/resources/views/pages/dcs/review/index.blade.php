@@ -42,14 +42,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function with(): array
     {
-        $compare = $this->selectedDocNo !== ''
+        $pdfCompareEnabled = \App\Services\DcsGovernanceService::isPdfCompareEnabled();
+
+        $compare = ($this->selectedDocNo !== '' && $pdfCompareEnabled)
             ? RegisterQueryHelper::reviewCompare(
                 $this->selectedDocNo,
                 $this->leftId !== '' ? (int) $this->leftId : null,
                 $this->rightId !== '' ? (int) $this->rightId : null
             )
             : [
-                'docNo' => '',
+                'docNo' => $this->selectedDocNo,
                 'docTitle' => '',
                 'options' => [],
                 'pair_options' => [],
@@ -62,7 +64,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'pairs' => [],
                 'can_compare' => false,
                 'can_view' => false,
-                'error' => null,
+                'error' => ($this->selectedDocNo !== '' && ! $pdfCompareEnabled)
+                    ? 'Side-by-Side PDF Comparison is currently disabled by Admin Console policy.'
+                    : null,
                 'left_label' => 'Older revision',
                 'right_label' => 'Newer revision',
             ];

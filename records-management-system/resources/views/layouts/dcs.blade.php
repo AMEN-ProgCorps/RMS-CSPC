@@ -353,8 +353,8 @@
         <style>.dcs-pdf-compare-btn, #btnComparePdf, #pdfCompareBtn, [data-pdf-compare-trigger] { display: none !important; }</style>
     @endif
     @if($dcsIntakeFreezeOn)
-        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9991;max-width:680px;width:calc(100% - 32px);background:#fef2f2;border:1.5px solid #fecaca;border-left:4px solid #dc2626;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.14);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#991b1b;">
-            <i class="fa-solid fa-snowflake" style="font-size:15px;color:#dc2626;flex-shrink:0;" aria-hidden="true"></i>
+        <div role="status" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9991;max-width:820px;width:calc(100% - 32px);background:#fef2f2;border:1.5px solid #fecaca;border-left:5px solid #dc2626;border-radius:12px;padding:14px 20px;box-shadow:0 10px 28px rgba(15,23,42,0.16);display:flex;align-items:center;gap:13px;font-size:14px;line-height:1.45;color:#991b1b;">
+            <i class="fa-solid fa-snowflake" style="font-size:19px;color:#dc2626;flex-shrink:0;" aria-hidden="true"></i>
             <span><strong>Office Intake Submissions Paused</strong> — {{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}</span>
         </div>
         <script>
@@ -391,8 +391,8 @@
         })();
         </script>
     @elseif($dcsIntakeHoursHint !== null)
-        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9990;max-width:720px;width:calc(100% - 32px);background:#eff6ff;border:1.5px solid #bfdbfe;border-left:4px solid #0d2a7a;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.12);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#1e3a8a;">
-            <i class="fa-solid fa-clock" style="font-size:15px;color:#0d2a7a;flex-shrink:0;" aria-hidden="true"></i>
+        <div role="status" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9990;max-width:820px;width:calc(100% - 32px);background:#eff6ff;border:1.5px solid #bfdbfe;border-left:5px solid #0d2a7a;border-radius:12px;padding:14px 20px;box-shadow:0 10px 28px rgba(15,23,42,0.14);display:flex;align-items:center;gap:13px;font-size:14px;line-height:1.45;color:#1e3a8a;">
+            <i class="fa-solid fa-clock" style="font-size:19px;color:#0d2a7a;flex-shrink:0;" aria-hidden="true"></i>
             <span>{{ $dcsIntakeHoursHint }}</span>
         </div>
     @elseif(auth()->check() && \App\Services\DcsWorkingHoursService::isRestrictedNow())
@@ -404,8 +404,8 @@
             $whBannerDays = \App\Services\DcsWorkingHoursService::formatActiveDays($whCfgBanner['active_days']);
             $whBannerNext = ucfirst(\App\Services\DcsWorkingHoursService::nextWorkingDayLabel());
         @endphp
-        <div role="status" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9990;max-width:720px;width:calc(100% - 32px);background:#fffbeb;border:1.5px solid #fde68a;border-left:4px solid #d97706;border-radius:10px;padding:10px 14px;box-shadow:0 8px 24px rgba(15,23,42,0.12);display:flex;align-items:center;gap:10px;font-size:12.5px;color:#92400e;">
-            <i class="fa-solid fa-business-time" style="font-size:15px;color:#d97706;flex-shrink:0;" aria-hidden="true"></i>
+        <div role="status" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9990;max-width:820px;width:calc(100% - 32px);background:#fffbeb;border:1.5px solid #fde68a;border-left:5px solid #d97706;border-radius:12px;padding:14px 20px;box-shadow:0 10px 28px rgba(15,23,42,0.14);display:flex;align-items:center;gap:13px;font-size:14px;line-height:1.45;color:#92400e;">
+            <i class="fa-solid fa-business-time" style="font-size:19px;color:#d97706;flex-shrink:0;" aria-hidden="true"></i>
             <span><strong>Outside DCS Working Hours ({{ \App\Services\DcsWorkingHoursService::windowLabel() }})</strong> — Viewing documents is available; RFIU registration, processing, report generation, and exports resume during working hours.</span>
         </div>
         <style>

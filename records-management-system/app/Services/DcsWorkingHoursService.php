@@ -20,7 +20,7 @@ class DcsWorkingHoursService
     public const KEY_DAYS = 'dcs_working_hours_days';
     public const KEY_DEFERRED_NOTIFS = 'dcs_deferred_rfiu_notifications';
 
-    private const CACHE_KEY = 'sys_setting:dcs_working_hours_config:v2';
+    private const CACHE_KEY = 'sys_setting:dcs_working_hours_config:v3';
 
     /** @var array<int, string> */
     private const DAY_SHORT = [
@@ -97,16 +97,27 @@ class DcsWorkingHoursService
                 }
 
                 $rows = DB::table('sys_system_settings')
-                    ->whereIn('key', [self::KEY_ENABLED, self::KEY_START, self::KEY_END, self::KEY_DAYS])
+                    ->whereIn('key', [
+                        'dts_working_hours_enabled',
+                        'dts_working_hours_start',
+                        'dts_working_hours_end',
+                        'dts_working_hours_days',
+                        self::KEY_ENABLED,
+                        self::KEY_START,
+                        self::KEY_END,
+                        self::KEY_DAYS,
+                    ])
                     ->pluck('value', 'key');
 
-                $start = trim((string) ($rows[self::KEY_START] ?? '08:00'));
-                $end = trim((string) ($rows[self::KEY_END] ?? '17:00'));
-                $rawDays = trim((string) ($rows[self::KEY_DAYS] ?? '1,2,3,4,5'));
+                // Unified Working Hours: prefer shared `dts_working_hours_*` keys, falling back to legacy `dcs_working_hours_*`.
+                $enabledRaw = $rows['dts_working_hours_enabled'] ?? $rows[self::KEY_ENABLED] ?? 'false';
+                $start = trim((string) ($rows['dts_working_hours_start'] ?? $rows[self::KEY_START] ?? '08:00'));
+                $end = trim((string) ($rows['dts_working_hours_end'] ?? $rows[self::KEY_END] ?? '17:00'));
+                $rawDays = trim((string) ($rows['dts_working_hours_days'] ?? $rows[self::KEY_DAYS] ?? '1,2,3,4,5'));
                 $activeDays = self::parseActiveDays($rawDays);
 
                 return [
-                    'enabled' => ($rows[self::KEY_ENABLED] ?? 'false') === 'true',
+                    'enabled' => ($enabledRaw === 'true'),
                     'start' => preg_match('/^\d{2}:\d{2}$/', $start) ? $start : '08:00',
                     'end' => preg_match('/^\d{2}:\d{2}$/', $end) ? $end : '17:00',
                     'days' => implode(',', $activeDays),

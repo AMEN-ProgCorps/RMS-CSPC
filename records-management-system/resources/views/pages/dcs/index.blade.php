@@ -345,7 +345,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @php
                         $drfInProgress = (int) $drfPipe['submitted'] + (int) $drfPipe['correction'] + (int) $drfPipe['print_ready'] + (int) ($drfPipe['printed'] ?? 0);
                         $drfRegistered = (int) $drfPipe['registered'];
-                        $dcnInProgress = (int) $dcnPipe['submitted'] + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
+                        $dcnInProgress = (int) $dcnPipe['submitted'] + (int) ($dcnPipe['pending_approval'] ?? 0) + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
                         $dcnRegistered = (int) $dcnPipe['registered'];
                         $dcnRejected = (int) ($dcnPipe['rejected'] ?? 0);
                     @endphp
@@ -387,7 +387,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                     @endif
                                     </span>
                                             </span>
-                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Submitted' }}</span>
+                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Awaiting RFIU' }}</span>
                                             <i class="fa-solid fa-chevron-right ofi-dash-list-chevron" aria-hidden="true"></i>
                                 </a>
                             </li>
@@ -437,7 +437,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                     @endif
                                     </span>
                                             </span>
-                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Submitted' }}</span>
+                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Awaiting RFIU' }}</span>
                                             <i class="fa-solid fa-chevron-right ofi-dash-list-chevron" aria-hidden="true"></i>
                                 </a>
                             </li>

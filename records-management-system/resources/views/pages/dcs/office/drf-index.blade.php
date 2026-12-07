@@ -38,7 +38,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $this->redirect(route('dcs.requests.index', ['filter' => 'drf'], absolute: false));
         }
 
-        if (! in_array($this->status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+        if (! in_array($this->status, ['all', 'submitted', 'correction', 'print_ready', 'printed', 'registered'], true)) {
             $this->status = 'all';
         }
     }
@@ -50,7 +50,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function setStatus(string $status): void
     {
-        if (in_array($status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+        if (in_array($status, ['all', 'submitted', 'correction', 'print_ready', 'printed', 'registered'], true)) {
             $this->status = $status;
             $this->resetPage();
         }
@@ -112,9 +112,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @php
             $drfTabs = [
                 ['key' => 'all', 'label' => 'All', 'count' => (int) ($counts['total'] ?? 0)],
-                ['key' => 'submitted', 'label' => 'Submitted', 'count' => (int) ($counts['submitted'] ?? 0)],
+                ['key' => 'submitted', 'label' => 'Awaiting RFIU', 'count' => (int) ($counts['submitted'] ?? 0)],
                 ['key' => 'correction', 'label' => 'Needs Correction', 'count' => (int) ($counts['correction'] ?? 0)],
                 ['key' => 'print_ready', 'label' => 'Ready to Print', 'count' => (int) ($counts['print_ready'] ?? 0)],
+                ['key' => 'printed', 'label' => 'Printed', 'count' => (int) ($counts['printed'] ?? 0)],
                 ['key' => 'registered', 'label' => 'Registered', 'count' => (int) ($counts['registered'] ?? 0)],
             ];
             $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
@@ -229,8 +230,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
                                                 <span class="ofi-status-pill is-print-ready" data-status-pill>Ready to print</span>
+                                            @elseif(! empty($row->rfio_print_notified_at) && ! empty($row->office_printed_at))
+                                                <span class="ofi-status-pill is-printed" data-status-pill>Printed</span>
                                             @else
-                                                <span class="ofi-status-pill is-pending" data-status-pill>Submitted</span>
+                                                <span class="ofi-status-pill is-pending" data-status-pill>Awaiting RFIU</span>
                                             @endif
                                             @if($isQueuedRow)
                                                 <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">

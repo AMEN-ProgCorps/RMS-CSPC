@@ -6316,23 +6316,47 @@ body.ofi-modal-open {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: #fffbeb;
-    color: #b45309;
-    border: 1px solid #fde68a;
+    background: #eef2ff;
+    color: #4338ca;
+    border: 1px solid #c7d2fe;
     font-size: 0.66rem;
     padding: 2px 7px;
 }
 
-.ofi-status-pill.is-print-ready {
+.ofi-status-pill.is-registered {
     background: #ecfdf5;
     color: #047857;
     border: 1px solid #a7f3d0;
 }
 
-.ofi-status-pill.is-approval {
+.ofi-status-pill.is-pending {
     background: #eff6ff;
     color: #1d4ed8;
     border: 1px solid #bfdbfe;
+}
+
+.ofi-status-pill.is-approval {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+}
+
+.ofi-status-pill.is-correction {
+    background: #fff7ed;
+    color: #c2410c;
+    border: 1px solid #fed7aa;
+}
+
+.ofi-status-pill.is-print-ready {
+    background: #ecfeff;
+    color: #0e7490;
+    border: 1px solid #a5f3fc;
+}
+
+.ofi-status-pill.is-printed {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #cbd5e1;
 }
 
 .ofi-status-pill.is-rejected {
@@ -6511,21 +6535,49 @@ body.ofi-modal-open {
     color: #cbd5e1;
 }
 [data-theme="dark"] .ofi-status-pill.is-queued {
-    background: rgba(245, 158, 11, 0.16);
-    color: #fcd34d;
-    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(99, 102, 241, 0.18);
+    color: #a5b4fc;
+    border-color: rgba(129, 140, 248, 0.35);
 }
-[data-theme="dark"] .ofi-status-pill.is-print-ready {
+[data-theme="dark"] .ofi-status-pill.is-registered,
+[data-theme="dark"] .ofi-dash-status.is-registered {
     background: rgba(16, 185, 129, 0.16);
     color: #6ee7b7;
     border-color: rgba(16, 185, 129, 0.35);
 }
-[data-theme="dark"] .ofi-status-pill.is-approval {
+[data-theme="dark"] .ofi-status-pill.is-pending,
+[data-theme="dark"] .ofi-dash-status.is-open,
+[data-theme="dark"] .ofi-dash-status.is-submitted {
     background: rgba(59, 130, 246, 0.16);
     color: #93c5fd;
     border-color: rgba(59, 130, 246, 0.35);
 }
-[data-theme="dark"] .ofi-status-pill.is-rejected {
+[data-theme="dark"] .ofi-status-pill.is-approval,
+[data-theme="dark"] .ofi-dash-status.is-awaiting_approval {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border-color: rgba(252, 211, 77, 0.35);
+}
+[data-theme="dark"] .ofi-status-pill.is-correction,
+[data-theme="dark"] .ofi-dash-status.is-correction {
+    background: rgba(234, 88, 12, 0.18);
+    color: #fdba74;
+    border-color: rgba(251, 146, 60, 0.35);
+}
+[data-theme="dark"] .ofi-status-pill.is-print-ready,
+[data-theme="dark"] .ofi-dash-status.is-print_ready {
+    background: rgba(6, 182, 212, 0.16);
+    color: #67e8f9;
+    border-color: rgba(34, 211, 238, 0.35);
+}
+[data-theme="dark"] .ofi-status-pill.is-printed,
+[data-theme="dark"] .ofi-dash-status.is-printed {
+    background: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+    border-color: rgba(148, 163, 184, 0.35);
+}
+[data-theme="dark"] .ofi-status-pill.is-rejected,
+[data-theme="dark"] .ofi-dash-status.is-rejected {
     background: rgba(239, 68, 68, 0.18);
     color: #fca5a5;
     border-color: rgba(239, 68, 68, 0.4);

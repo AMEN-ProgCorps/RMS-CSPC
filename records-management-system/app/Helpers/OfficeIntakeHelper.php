@@ -663,6 +663,9 @@ class OfficeIntakeHelper
         $isPrintReady = $hasPrinted
             ? '('.$isPrintNotified.' AND '.$alias.'.office_printed_at IS NULL)'
             : $isPrintNotified;
+        $isPrinted = $hasPrinted
+            ? '('.$isPrintNotified.' AND '.$alias.'.office_printed_at IS NOT NULL)'
+            : 'false';
 
         match ($status) {
             'registered' => $query->whereRaw($isRegistered),
@@ -670,6 +673,7 @@ class OfficeIntakeHelper
             'pending_approval' => $query->whereRaw($isPendingApproval),
             'correction' => $query->whereRaw($isCorrection),
             'print_ready' => $query->whereRaw($isPrintReady),
+            'printed' => $query->whereRaw($isPrinted),
             'submitted' => $query->whereRaw("NOT {$isRegistered} AND NOT {$isRejected} AND NOT {$isPendingApproval} AND NOT {$isCorrection} AND NOT {$isPrintNotified}"),
             default => null,
         };

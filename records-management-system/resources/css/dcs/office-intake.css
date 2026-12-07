@@ -4420,6 +4420,55 @@ body.ofi-modal-open {
 .ofi-list-table-wrap .ofi-table td:last-child {
     padding-right: 16px;
 }
+
+/* ─── Unified DRF & DCN List Table Column Widths ─── */
+.ofi-list-table-wrap .ofi-intake-list-table {
+    table-layout: fixed;
+    width: 100%;
+}
+.ofi-list-table-wrap .ofi-intake-list-table col.col-title { width: auto; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-originator { width: 19%; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-status { width: 145px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-date { width: 115px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-created { width: 165px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-actions { width: 260px; }
+
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-originator { width: 14%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-office { width: 12%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-submitter { width: 11%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-status { width: 135px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-date { width: 110px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-created { width: 155px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-actions { width: 185px; }
+
+.ofi-list-table-wrap .ofi-intake-list-table th,
+.ofi-list-table-wrap .ofi-intake-list-table td {
+    vertical-align: middle;
+}
+.ofi-list-table-wrap .ofi-intake-list-table .ofi-title-cell {
+    max-width: none;
+    white-space: normal;
+    word-break: break-word;
+}
+.ofi-list-table-wrap .ofi-intake-list-table .ofi-originator-cell {
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.35;
+}
+.ofi-list-table-wrap .ofi-intake-list-table .ofi-actions-col {
+    width: auto;
+}
+.ofi-list-table-wrap .ofi-intake-list-table td.ofi-actions {
+    display: table-cell;
+    white-space: normal;
+    vertical-align: middle;
+}
+.ofi-list-table-wrap .ofi-intake-list-table td.ofi-actions .ofi-icon-action {
+    margin: 2px 6px 2px 0;
+}
+.ofi-list-table-wrap .ofi-intake-list-table td.ofi-actions .ofi-icon-action:last-child {
+    margin-right: 0;
+}
 .ofi-title-cell {
     max-width: 340px;
 }
@@ -6442,6 +6491,131 @@ body.ofi-modal-open {
 }
 
 /* ─── Incoming Bulk Bar & Document Metadata Pills ─── */
+.ofi-incoming-head-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ofi-incoming-head-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: #fff !important;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.ofi-incoming-head-pill.is-appraisal {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: rgba(167, 243, 208, 0.35);
+}
+
+.ofi-incoming-select-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin: 0 0 12px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ofi-incoming-select-bar.has-selection {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+}
+
+.ofi-incoming-select-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+.ofi-incoming-select-hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.82rem;
+    color: #475569;
+    line-height: 1.4;
+}
+
+.ofi-incoming-select-hint > i {
+    color: #2563eb;
+    font-size: 0.92rem;
+    flex-shrink: 0;
+}
+
+.ofi-incoming-select-sub {
+    color: #64748b;
+    font-size: 0.78rem;
+}
+
+.ofi-incoming-select-sub i {
+    color: #16a34a;
+}
+
+.ofi-incoming-select-summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ofi-incoming-select-count {
+    font-size: 0.85rem;
+    color: #1e3a8a;
+}
+
+.ofi-incoming-clear-link {
+    background: none;
+    border: none;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 0.79rem;
+    font-weight: 600;
+    color: #2563eb;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.ofi-incoming-clear-link:hover {
+    color: #1d4ed8;
+    background: rgba(37, 99, 235, 0.08);
+}
+
+.ofi-incoming-hours-note {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 14px;
+    margin: -4px 0 12px;
+    border-radius: 9px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 0.81rem;
+    line-height: 1.4;
+}
+
+.ofi-incoming-hours-note i {
+    color: #d97706;
+    flex-shrink: 0;
+}
+
 .ofi-incoming-bulk-bar {
     display: flex;
     align-items: center;
@@ -6454,6 +6628,76 @@ body.ofi-modal-open {
     height: 16px;
     accent-color: #0d2a7a;
     cursor: pointer;
+}
+
+.ofi-incoming-row-selectable {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.ofi-incoming-row-selectable:hover > td {
+    background: #f8fafc;
+}
+
+.ofi-incoming-row-selectable.is-selected > td {
+    background: #eff6ff;
+}
+
+.ofi-incoming-row-selectable.is-selected > td:first-child {
+    box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.ofi-incoming-received-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #16a34a;
+    font-size: 0.95rem;
+    opacity: 0.85;
+}
+
+[data-theme="dark"] .ofi-incoming-select-bar {
+    background: rgba(30, 41, 59, 0.72);
+    border-color: rgba(148, 163, 184, 0.2);
+}
+
+[data-theme="dark"] .ofi-incoming-select-bar.has-selection {
+    background: rgba(37, 99, 235, 0.16);
+    border-color: rgba(96, 165, 250, 0.35);
+}
+
+[data-theme="dark"] .ofi-incoming-select-hint {
+    color: #cbd5e1;
+}
+
+[data-theme="dark"] .ofi-incoming-select-sub {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .ofi-incoming-select-count {
+    color: #bfdbfe;
+}
+
+[data-theme="dark"] .ofi-incoming-clear-link {
+    color: #93c5fd;
+}
+
+[data-theme="dark"] .ofi-incoming-hours-note {
+    background: rgba(180, 83, 9, 0.18);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #fde68a;
+}
+
+[data-theme="dark"] .ofi-incoming-row-selectable:hover > td {
+    background: rgba(148, 163, 184, 0.08);
+}
+
+[data-theme="dark"] .ofi-incoming-row-selectable.is-selected > td {
+    background: rgba(37, 99, 235, 0.18);
+}
+
+[data-theme="dark"] .ofi-incoming-row-selectable.is-selected > td:first-child {
+    box-shadow: inset 3px 0 0 #60a5fa;
 }
 
 .ofi-doc-no-code {

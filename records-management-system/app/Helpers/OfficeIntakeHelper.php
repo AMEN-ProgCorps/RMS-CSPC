@@ -12854,7 +12854,10 @@ class OfficeIntakeHelper
     {
         self::assertCanAccessIntake();
         if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-            return ['ok' => false, 'message' => \App\Services\DcsWorkingHoursService::restrictionMessage()];
+            return [
+                'ok' => false,
+                'message' => 'Marking documents as received is only allowed during working hours (' . \App\Services\DcsWorkingHoursService::windowLabel() . ').',
+            ];
         }
 
         $officeId = RegisterQueryHelper::currentOfficeId();

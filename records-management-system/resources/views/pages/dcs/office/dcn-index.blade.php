@@ -166,7 +166,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @else
                 <div class="ofi-table-wrap ofi-list-table-wrap">
-                    <table class="ofi-table">
+                    <table class="ofi-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
+                        <colgroup>
+                            <col class="col-title">
+                            <col class="col-originator">
+                            @if($isReviewer ?? false)
+                                <col class="col-office">
+                                <col class="col-submitter">
+                            @endif
+                            <col class="col-status">
+                            <col class="col-date">
+                            <col class="col-created">
+                            <col class="col-actions">
+                        </colgroup>
                         <thead>
                             <tr>
                                 <th>Title</th>

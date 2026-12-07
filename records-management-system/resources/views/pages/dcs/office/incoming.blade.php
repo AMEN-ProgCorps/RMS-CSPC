@@ -11,6 +11,7 @@
 
 use App\Helpers\OfficeIntakeHelper;
 use App\Helpers\RegisterQueryHelper;
+use App\Services\DcsWorkingHoursService;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Title;
@@ -114,6 +115,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function markSelectedReceived(?array $ids = null): void
     {
         OfficeIntakeHelper::assertCanAccessIntake();
+
+        if (DcsWorkingHoursService::isRestrictedNow()) {
+            $this->dispatch(
+                'dcs-toast',
+                message: 'Marking documents as received is only allowed during working hours (' . DcsWorkingHoursService::windowLabel() . ').',
+                type: 'error'
+            );
+            return;
+        }
+
         $targetIds = array_values(array_unique(array_filter(
             array_map('intval', $ids ?? $this->selectedIds),
             fn (int $id) => $id > 0
@@ -126,25 +137,31 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         $okCount = 0;
         $failCount = 0;
+        $firstError = null;
         foreach ($targetIds as $rid) {
             $res = OfficeIntakeHelper::markOfficeDocumentReceived($rid);
             if (! empty($res['ok'])) {
                 $okCount++;
             } else {
                 $failCount++;
+                if ($firstError === null && ! empty($res['message'])) {
+                    $firstError = (string) $res['message'];
+                }
             }
         }
 
-        $this->selectedIds = [];
-        $pending = OfficeIntakeHelper::officeIncomingAttentionTotal();
-        $this->dispatch('office-incoming-count', count: $pending);
+        if ($okCount > 0) {
+            $this->selectedIds = [];
+            $pending = OfficeIntakeHelper::officeIncomingAttentionTotal();
+            $this->dispatch('office-incoming-count', count: $pending);
+        }
 
         if ($okCount > 0 && $failCount === 0) {
             $this->dispatch('dcs-toast', message: "Marked {$okCount} " . ($okCount === 1 ? 'document' : 'documents') . ' as received.', type: 'success');
         } elseif ($okCount > 0) {
             $this->dispatch('dcs-toast', message: "Marked {$okCount} as received; {$failCount} could not be updated.", type: 'info');
         } else {
-            $this->dispatch('dcs-toast', message: 'Could not mark the selected documents as received.', type: 'error');
+            $this->dispatch('dcs-toast', message: $firstError ?: 'Could not mark the selected documents as received.', type: 'error');
         }
     }
 
@@ -191,6 +208,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'officeName' => auth()->user()?->details?->office?->office_name
                 ?? auth()->user()?->details?->office?->office_code
                 ?? 'Your office',
+            'workingHoursRestricted' => DcsWorkingHoursService::isRestrictedNow(),
+            'workingHoursWindow' => DcsWorkingHoursService::windowLabel(),
         ];
     }
 }; ?>
@@ -249,18 +268,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <p>Fetching documents awaiting receipt.</p>
             </div>
             @php
-                $receivableIds = collect($rows->items())
+                $pageItems = collect($rows->items());
+                $receivableIds = $pageItems
                     ->filter(fn ($r) => ! empty($r['can_receive']) && (int) ($r['request_id'] ?? 0) > 0)
                     ->map(fn ($r) => (int) $r['request_id'])
                     ->values()
                     ->all();
-                $selectedCount = count(array_intersect(
-                    array_map('intval', $selectedIds ?? []),
-                    $receivableIds
-                ));
+                $receivableCount = count($receivableIds);
+                $appraisalCountOnPage = $pageItems
+                    ->filter(fn ($r) => empty($r['can_receive']) && (! empty($r['appraisal_url']) || ! empty($r['awaiting_appraisal'])))
+                    ->count();
+                $bulkWrapKey = 'incoming-bulk-' . $activeType . '-' . $rows->currentPage() . '-' . md5(implode(',', $receivableIds));
             @endphp
             <div
                 class="ofi-incoming-wrap"
+                wire:key="{{ $bulkWrapKey }}"
                 x-data="{
                     selected: [],
                     allIds: @js($receivableIds),
@@ -269,6 +291,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         const idx = this.selected.indexOf(s);
                         if (idx === -1) this.selected.push(s);
                         else this.selected.splice(idx, 1);
+                    },
+                    selectAll() {
+                        this.selected = this.allIds.map(String);
+                    },
+                    clearSelection() {
+                        this.selected = [];
                     },
                     toggleAll() {
                         if (this.selected.length === this.allIds.length) {
@@ -280,13 +308,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     async receiveSelected() {
                         if (!this.selected.length) return;
                         const ids = this.selected.map(Number);
-                        this.selected = [];
-                        await $wire.markSelectedReceived(ids);
-                    },
-                    async receiveAll() {
-                        if (!this.allIds.length) return;
-                        const ids = this.allIds.map(Number);
-                        this.selected = [];
                         await $wire.markSelectedReceived(ids);
                     }
                 }"
@@ -296,9 +317,64 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <h2>{{ $activeLabel }}</h2>
                     <span>{{ $activeCount }} {{ $activeCount === 1 ? 'document' : 'documents' }}</span>
+                    @if($receivableCount > 0 || $appraisalCountOnPage > 0)
+                        <div class="ofi-incoming-head-pills">
+                            @if($receivableCount > 0)
+                                <span class="ofi-incoming-head-pill is-pending">{{ $receivableCount }} to receive</span>
+                            @endif
+                            @if($appraisalCountOnPage > 0)
+                                <span class="ofi-incoming-head-pill is-appraisal">{{ $appraisalCountOnPage }} for appraisal</span>
+                            @endif
+                        </div>
+                    @endif
                 </div>
-                @if(count($receivableIds) > 0)
+            </div>
+
+            @if($receivableCount > 0)
+                <div
+                    class="ofi-incoming-select-bar"
+                    :class="{ 'has-selection': selected.length > 0 }"
+                >
+                    <div class="ofi-incoming-select-info">
+                        <template x-if="selected.length === 0">
+                            <div class="ofi-incoming-select-hint">
+                                <i class="fa-regular fa-square-check" aria-hidden="true"></i>
+                                <span>
+                                    Click any row awaiting receipt to select it for bulk receive.
+                                    @if($appraisalCountOnPage > 0)
+                                        <span class="ofi-incoming-select-sub">(Rows marked <i class="fa-solid fa-circle-check" aria-hidden="true"></i> are already received and waiting for Appraisal.)</span>
+                                    @endif
+                                </span>
+                            </div>
+                        </template>
+                        <template x-if="selected.length > 0">
+                            <div class="ofi-incoming-select-summary">
+                                <span class="ofi-incoming-select-count">
+                                    <strong x-text="selected.length"></strong> of <strong>{{ $receivableCount }}</strong> awaiting receipt selected
+                                </span>
+                            </div>
+                        </template>
+                    </div>
                     <div class="ofi-incoming-bulk-bar">
+                        <button
+                            type="button"
+                            class="ofi-btn ofi-btn-sm"
+                            x-show="selected.length > 0"
+                            x-cloak
+                            @click="clearSelection()"
+                        >
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                            Clear
+                        </button>
+                        <button
+                            type="button"
+                            class="ofi-btn ofi-btn-sm"
+                            x-show="selected.length < allIds.length"
+                            @click="selectAll()"
+                        >
+                            <i class="fa-solid fa-list-check" aria-hidden="true"></i>
+                            Select all awaiting receipt ({{ $receivableCount }})
+                        </button>
                         <button
                             type="button"
                             class="ofi-btn ofi-btn-sm primary"
@@ -307,25 +383,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @click="receiveSelected()"
                             wire:loading.attr="disabled"
                             wire:target="markSelectedReceived"
+                            @if($workingHoursRestricted)
+                                title="Receiving is paused outside working hours ({{ $workingHoursWindow }})"
+                            @endif
                         >
                             <i class="fa-solid fa-check-double" aria-hidden="true"></i>
-                            <span>Receive selected (<span x-text="selected.length"></span>)</span>
+                            <span>Mark <span x-text="selected.length"></span> as received</span>
                         </button>
-                        @if(count($receivableIds) > 1)
-                            <button
-                                type="button"
-                                class="ofi-btn ofi-btn-sm"
-                                @click="receiveAll()"
-                                wire:loading.attr="disabled"
-                                wire:target="markSelectedReceived"
-                            >
-                                <i class="fa-solid fa-inbox" aria-hidden="true"></i>
-                                Receive all on page ({{ count($receivableIds) }})
-                            </button>
-                        @endif
+                    </div>
+                </div>
+                @if($workingHoursRestricted)
+                    <div class="ofi-incoming-hours-note" role="status">
+                        <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                        <span>
+                            <strong>Outside working hours ({{ $workingHoursWindow }}):</strong>
+                            Marking incoming documents as received is temporarily paused and will resume during working hours.
+                        </span>
                     </div>
                 @endif
-            </div>
+            @endif
 
             @if($activeCount < 1)
                 <div class="ofi-doc-empty ofi-list-empty" role="status">
@@ -343,14 +419,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <table class="ofi-table">
                         <thead>
                             <tr>
-                                @if(count($receivableIds) > 0)
-                                    <th style="width:40px;text-align:center;">
+                                @if($receivableCount > 0)
+                                    <th style="width:44px;text-align:center;">
                                         <input
                                             type="checkbox"
                                             class="ofi-incoming-chk"
                                             :checked="allIds.length > 0 && selected.length === allIds.length"
+                                            x-effect="$el.indeterminate = selected.length > 0 && selected.length < allIds.length"
                                             @change="toggleAll()"
-                                            aria-label="Select all documents on this page"
+                                            title="Select all documents awaiting receipt on this page"
+                                            aria-label="Select all documents awaiting receipt on this page"
                                         >
                                     </th>
                                 @endif
@@ -364,19 +442,38 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </thead>
                         <tbody>
                             @foreach($rows as $row)
-                                @php $rowCanReceive = ! empty($row['can_receive']) && (int) ($row['request_id'] ?? 0) > 0; @endphp
-                                <tr wire:key="incoming-{{ (int) ($row['request_id'] ?? 0) }}">
-                                    @if(count($receivableIds) > 0)
+                                @php
+                                    $rowReqId = (int) ($row['request_id'] ?? 0);
+                                    $rowCanReceive = ! empty($row['can_receive']) && $rowReqId > 0;
+                                    $rowAlreadyReceived = ! $rowCanReceive && (! empty($row['appraisal_url']) || ! empty($row['awaiting_appraisal']));
+                                @endphp
+                                <tr
+                                    wire:key="incoming-{{ $rowReqId }}"
+                                    @if($rowCanReceive)
+                                        class="ofi-incoming-row-selectable"
+                                        :class="{ 'is-selected': selected.includes('{{ $rowReqId }}') }"
+                                        @click="if (!$event.target.closest('button, a, input, label')) toggle({{ $rowReqId }})"
+                                    @endif
+                                >
+                                    @if($receivableCount > 0)
                                         <td style="text-align:center;">
                                             @if($rowCanReceive)
                                                 <input
                                                     type="checkbox"
                                                     class="ofi-incoming-chk"
-                                                    value="{{ (int) $row['request_id'] }}"
-                                                    :checked="selected.includes('{{ (int) $row['request_id'] }}')"
-                                                    @change="toggle({{ (int) $row['request_id'] }})"
+                                                    value="{{ $rowReqId }}"
+                                                    :checked="selected.includes('{{ $rowReqId }}')"
+                                                    @change="toggle({{ $rowReqId }})"
                                                     aria-label="Select {{ $row['doc_no'] !== '' ? $row['doc_no'] : 'document' }}"
                                                 >
+                                            @elseif($rowAlreadyReceived)
+                                                <span
+                                                    class="ofi-incoming-received-dot"
+                                                    title="Already received — waiting for Appraisal"
+                                                    aria-label="Already received"
+                                                >
+                                                    <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                                                </span>
                                             @endif
                                         </td>
                                     @endif

@@ -169,25 +169,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @else
                 <div class="ofi-table-wrap ofi-list-table-wrap">
-                    <table class="ofi-table ofi-drf-fixed-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
+                    <table class="ofi-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
                         <colgroup>
+                            <col class="col-title">
+                            <col class="col-originator">
                             @if($isReviewer ?? false)
-                                <col style="width: 24%;">
-                                <col style="width: 15%;">
-                                <col style="width: 12%;">
-                                <col style="width: 11%;">
-                                <col style="width: 9%;">
-                                <col style="width: 9%;">
-                                <col style="width: 11%;">
-                                <col style="width: 9%;">
-                            @else
-                                <col style="width: 31%;">
-                                <col style="width: 21%;">
-                                <col style="width: 10%;">
-                                <col style="width: 10%;">
-                                <col style="width: 13%;">
-                                <col style="width: 15%;">
+                                <col class="col-office">
+                                <col class="col-submitter">
                             @endif
+                            <col class="col-status">
+                            <col class="col-date">
+                            <col class="col-created">
+                            <col class="col-actions">
                         </colgroup>
                         <thead>
                             <tr>
@@ -274,34 +267,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tbody>
                     </table>
                 </div>
-                <style>
-                    .ofi-list-table-wrap .ofi-drf-fixed-table {
-                        table-layout: fixed;
-                        width: 100%;
-                        min-width: 860px;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table th,
-                    .ofi-list-table-wrap .ofi-drf-fixed-table td {
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        vertical-align: middle;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-title-cell {
-                        max-width: none;
-                        white-space: normal;
-                        word-break: break-word;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-originator-cell {
-                        white-space: normal;
-                        word-break: break-word;
-                        line-height: 1.35;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-actions-col,
-                    .ofi-list-table-wrap .ofi-drf-fixed-table td.ofi-actions {
-                        width: auto;
-                        overflow: visible;
-                    }
-                </style>
 
                 @include('pages.dcs.partials.list-pagination', [
                     'from' => (int) $rows->firstItem(),

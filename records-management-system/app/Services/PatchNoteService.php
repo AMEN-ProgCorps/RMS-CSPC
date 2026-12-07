@@ -564,6 +564,32 @@ class PatchNoteService
     }
 
     /**
+     * Per-user tracker: return only releases the user has NOT yet seen.
+     */
+    public static function getUnseenReleases(?int $userId, ?string $subsystemFilter = null): array
+    {
+        $releases = self::getReleases($subsystemFilter);
+        if (!$userId || empty($releases)) {
+            return [];
+        }
+
+        $lastSeen = self::getUserLastSeenKey($userId);
+        if ($lastSeen === null || $lastSeen === '') {
+            return $releases;
+        }
+
+        $unseen = [];
+        foreach ($releases as $rel) {
+            if (($rel['release_key'] ?? '') === $lastSeen) {
+                break;
+            }
+            $unseen[] = $rel;
+        }
+
+        return $unseen;
+    }
+
+    /**
      * Per-user tracker: count how many releases the user has NOT yet seen.
      */
     public static function getUnseenCount(?int $userId): int

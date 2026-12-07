@@ -1660,11 +1660,27 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 @endpush
 
-<div class="rms-container">
+<div class="rms-container {{ \App\Helpers\SiteGuideHelper::isEnabledForUser() ? '' : 'dts-guides-off' }}">
+
+    <!-- Breadcrumb -->
+    <div class="dts-create-breadcrumb">
+        <span>Transactions</span>
+        <span class="dts-bc-sep">&rsaquo;</span>
+        <span class="dts-bc-current">Create Transaction</span>
+    </div>
 
     <!-- Header Section -->
     <div class="rms-header dts-cspc-banner-header">
-        <h2>Issuances</h2>
+        <div class="dts-cspc-banner-left">
+            <div class="dts-cspc-banner-icon" aria-hidden="true">
+                <i class="fa-regular fa-file-lines"></i>
+            </div>
+            <div class="dts-cspc-banner-text">
+                <h2>Create Transaction</h2>
+                <div class="dts-cspc-banner-sub">Issuances</div>
+                <p class="dts-cspc-banner-desc">Create a new Issuance document transaction</p>
+            </div>
+        </div>
         <div class="dts-cspc-banner-ribbon" aria-hidden="true"></div>
     </div>
 
@@ -1693,7 +1709,16 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
             <!-- Form Fields -->
             <div>
                     <!-- Control Number Selection Dropdown and Input -->
-                    <div class="control-wrapper" style="margin-bottom: 20px;">
+                    <div class="control-wrapper dts-control-card">
+                        <div class="dts-section-head">
+                            <span class="dts-section-num">#</span>
+                            <i class="fa-solid fa-hashtag dts-section-ico" aria-hidden="true"></i>
+                            <div class="dts-section-meta">
+                                <div class="dts-section-title">Control Number</div>
+                                <div class="dts-section-sub">Select the issuance type and optionally assign or verify a custom sequence number.</div>
+                            </div>
+                        </div>
+                        <div class="dts-control-card-body">
                         <label class="control-label">Control Number Type:</label>
                         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                             <select wire:model.live="issuance_type" class="select-input" style="max-width: 240px; height: 32px; padding: 2px 6px;">
@@ -1739,12 +1764,21 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                                 <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
                             @enderror
                         @endif
+                        </div>
                     </div>
 
                 <!-- 2-Column Renovated Issuances Layout -->
                 <div class="dts-create-grid">
                     <!-- LEFT COLUMN: Subject, Receiving Office(s) / Hub, & Copy Furnished -->
                     <div class="dts-create-col-left">
+                        <div class="dts-section-head">
+                            <span class="dts-section-num">1</span>
+                            <i class="fa-regular fa-user dts-section-ico" aria-hidden="true"></i>
+                            <div class="dts-section-meta">
+                                <div class="dts-section-title">Requestor Information</div>
+                                <div class="dts-section-sub">Provide the details of the issuing requestor and document subject.</div>
+                            </div>
+                        </div>
                         <!-- Subject field -->
                         <div class="dts-field-group">
                             <label class="input-label">Subject:</label>
@@ -2067,6 +2101,14 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
 
                     <!-- RIGHT COLUMN: Transaction Flow & Live Flow Display (or Dedicated Receiving Offices) -->
                     <div class="dts-create-col-right">
+                        <div class="dts-section-head">
+                            <span class="dts-section-num">2</span>
+                            <i class="fa-regular fa-file-lines dts-section-ico" aria-hidden="true"></i>
+                            <div class="dts-section-meta">
+                                <div class="dts-section-title">Document Details &amp; Routing</div>
+                                <div class="dts-section-sub">Specify the transaction routing flow or receiving offices.</div>
+                            </div>
+                        </div>
                         @if($canTransactionFlow)
                             <!-- Transaction Path field -->
                             <div class="dts-field-group">
@@ -2379,26 +2421,91 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                 </div>
 
                 <style>
+                    .dts-create-breadcrumb {
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        font-size: 12px;
+                        color: #64748b;
+                        margin-bottom: 10px;
+                    }
+                    .dts-create-breadcrumb .dts-bc-sep {
+                        color: #94a3b8;
+                        font-size: 13px;
+                    }
+                    .dts-create-breadcrumb .dts-bc-current {
+                        color: #1e3a8a;
+                        font-weight: 600;
+                    }
+                    [data-theme="dark"] .dts-create-breadcrumb {
+                        color: #94a3b8;
+                    }
+                    [data-theme="dark"] .dts-create-breadcrumb .dts-bc-current {
+                        color: #93c5fd;
+                    }
                     .dts-cspc-banner-header {
                         position: relative;
                         overflow: hidden;
                         background: linear-gradient(180deg, #e5eff9 0%, #f1f7fd 100%) !important;
                         border: 1px solid #dbeafe !important;
                         border-bottom: 1px solid #dbeafe !important;
-                        border-radius: 10px;
-                        padding: 16px 220px 16px 22px !important;
+                        border-radius: 12px;
+                        padding: 18px 230px 18px 22px !important;
                         margin-bottom: 22px !important;
                         display: flex;
                         align-items: center;
-                        min-height: 58px;
+                        min-height: 92px;
                         box-sizing: border-box;
+                    }
+                    .dts-cspc-banner-left {
+                        position: relative;
+                        z-index: 1;
+                        display: flex;
+                        align-items: flex-start;
+                        gap: 14px;
+                    }
+                    .dts-cspc-banner-icon {
+                        width: 46px;
+                        height: 46px;
+                        border-radius: 50%;
+                        background: #0052cc;
+                        color: #ffffff;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-size: 20px;
+                        flex-shrink: 0;
+                        margin-top: 2px;
+                        box-shadow: 0 4px 10px rgba(0, 82, 204, 0.22);
+                    }
+                    .dts-cspc-banner-text {
+                        display: flex;
+                        flex-direction: column;
                     }
                     .dts-cspc-banner-header h2 {
                         margin: 0 !important;
                         position: relative;
                         z-index: 1;
-                        color: #003594 !important;
-                        letter-spacing: 0.03em;
+                        color: #0b2559 !important;
+                        font-size: 1.3rem !important;
+                        font-weight: 800 !important;
+                        text-transform: none !important;
+                        letter-spacing: -0.01em !important;
+                        line-height: 1.2 !important;
+                    }
+                    .dts-cspc-banner-sub {
+                        color: #0052cc;
+                        font-size: 0.9rem;
+                        font-weight: 700;
+                        line-height: 1.3;
+                        margin-top: 2px;
+                    }
+                    .dts-cspc-banner-desc {
+                        margin: 6px 0 0 !important;
+                        color: #64748b;
+                        font-size: 0.78rem;
+                        font-weight: 500;
+                        line-height: 1.35;
                     }
                     .dts-cspc-banner-ribbon {
                         position: absolute;
@@ -2423,8 +2530,17 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                         background: linear-gradient(180deg, #172554 0%, #1e293b 100%) !important;
                         border-color: #334155 !important;
                     }
+                    [data-theme="dark"] .dts-cspc-banner-icon {
+                        background: #1d4ed8;
+                    }
                     [data-theme="dark"] .dts-cspc-banner-header h2 {
-                        color: #93c5fd !important;
+                        color: #f8fafc !important;
+                    }
+                    [data-theme="dark"] .dts-cspc-banner-sub {
+                        color: #60a5fa;
+                    }
+                    [data-theme="dark"] .dts-cspc-banner-desc {
+                        color: #94a3b8;
                     }
                     @media (max-width: 640px) {
                         .dts-cspc-banner-header {
@@ -2441,11 +2557,122 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                         align-items: start;
                     }
                     .dts-create-col-left,
-                    .dts-create-col-right {
+                    .dts-create-col-right,
+                    .dts-control-card {
                         display: flex;
                         flex-direction: column;
                         gap: 16px;
                         min-width: 0;
+                        background: #ffffff;
+                        border: 1px solid #dbe4f0;
+                        border-radius: 12px;
+                        padding: 0 18px 18px;
+                        box-sizing: border-box;
+                    }
+                    .dts-control-card {
+                        margin-bottom: 20px;
+                    }
+                    .dts-control-card-body {
+                        display: flex;
+                        flex-direction: column;
+                    }
+                    .dts-section-badge {
+                        display: inline-block;
+                        margin-left: 6px;
+                        padding: 1px 7px;
+                        border-radius: 999px;
+                        font-size: 10px;
+                        font-weight: 700;
+                        text-transform: uppercase;
+                        letter-spacing: 0.04em;
+                        background: #dbeafe;
+                        color: #1d4ed8;
+                        vertical-align: middle;
+                    }
+                    [data-theme="dark"] .dts-control-card {
+                        background: #0f172a;
+                        border-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-section-badge {
+                        background: rgba(59, 130, 246, 0.2);
+                        color: #93c5fd;
+                    }
+                    .dts-section-head {
+                        margin: 0 -18px 2px;
+                        padding: 12px 18px;
+                        background: linear-gradient(180deg, #f3f8ff 0%, #f8fbff 100%);
+                        border-bottom: 1px solid #e2eaf4;
+                        border-radius: 12px 12px 0 0;
+                        display: flex;
+                        align-items: center;
+                        gap: 10px;
+                    }
+                    .dts-section-num {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 50%;
+                        background: #0052cc;
+                        color: #ffffff;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        flex-shrink: 0;
+                    }
+                    .dts-section-ico {
+                        font-size: 18px;
+                        color: #0052cc;
+                        flex-shrink: 0;
+                    }
+                    .dts-section-meta {
+                        display: flex;
+                        flex-direction: column;
+                        min-width: 0;
+                    }
+                    .dts-section-title {
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: #0b2559;
+                        line-height: 1.25;
+                    }
+                    .dts-section-sub {
+                        font-size: 11.5px;
+                        color: #64748b;
+                        line-height: 1.35;
+                        margin-top: 1px;
+                    }
+                    [data-theme="dark"] .dts-create-col-left,
+                    [data-theme="dark"] .dts-create-col-right {
+                        background: #0f172a;
+                        border-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-section-head {
+                        background: linear-gradient(180deg, #172554 0%, #1e293b 100%);
+                        border-bottom-color: #334155;
+                    }
+                    [data-theme="dark"] .dts-section-num {
+                        background: #2563eb;
+                    }
+                    [data-theme="dark"] .dts-section-ico {
+                        color: #60a5fa;
+                    }
+                    [data-theme="dark"] .dts-section-title {
+                        color: #f8fafc;
+                    }
+                    [data-theme="dark"] .dts-section-sub {
+                        color: #94a3b8;
+                    }
+                    .dts-guides-off .dts-section-head {
+                        display: none !important;
+                    }
+                    .dts-guides-off .dts-create-col-left,
+                    .dts-guides-off .dts-create-col-right,
+                    .dts-guides-off .dts-control-card {
+                        background: transparent !important;
+                        border: none !important;
+                        border-radius: 0 !important;
+                        padding: 0 !important;
                     }
                     .dts-field-group {
                         display: flex;

@@ -64,10 +64,10 @@
         @endif
     </div>
     <div class="functions-container">
-        <div class="function-button {{ request()->routeIs('dts.my-transactions') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.my-transactions') }}')">My Transactions</div>
-        <div class="function-button {{ (request()->routeIs('dts.incoming') || (request()->routeIs('dts') && !request()->routeIs('dts.*'))) ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.incoming') }}')">Incoming Transactions</div>
-        <div class="function-button {{ request()->routeIs('dts.received') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.received') }}')">Received Transactions</div>
-        <div class="function-button {{ request()->routeIs('dts.forwarded') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.forwarded') }}')">Forwarded Transactions</div>
+        <div class="function-button {{ request()->routeIs('dts.my-transactions') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['My Transactions'] ?? 'View and track transactions created by you or your office' }}" onclick="proccedto('{{ route('dts.my-transactions') }}')">My Transactions</div>
+        <div class="function-button {{ (request()->routeIs('dts.incoming') || (request()->routeIs('dts') && !request()->routeIs('dts.*'))) ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Incoming Transactions'] ?? 'View incoming documents routed to your office awaiting receipt' }}" onclick="proccedto('{{ route('dts.incoming') }}')">Incoming Transactions</div>
+        <div class="function-button {{ request()->routeIs('dts.received') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Received Transactions'] ?? 'Manage documents currently received and in custody of your office' }}" onclick="proccedto('{{ route('dts.received') }}')">Received Transactions</div>
+        <div class="function-button {{ request()->routeIs('dts.forwarded') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Forwarded Transactions'] ?? 'Track documents your office has forwarded to the next station' }}" onclick="proccedto('{{ route('dts.forwarded') }}')">Forwarded Transactions</div>
     </div>
 </div>
 
@@ -95,16 +95,16 @@
     </div>
     <div class="functions-container">
         @if($canCreateInternal)
-            <div class="function-button {{ request()->routeIs('dts.create.internal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.create.internal') }}')">Internal Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.create.internal') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Create Internal Transaction'] ?? 'Create a new internal document transaction routed within college offices' }}" onclick="proccedto('{{ route('dts.create.internal') }}')">Internal Transaction</div>
         @endif
         @if($canCreateExternal)
-            <div class="function-button {{ request()->routeIs('dts.create.external') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.create.external') }}')">External Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.create.external') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Create External Transaction'] ?? 'Create a new external document transaction from outside requestors or agencies' }}" onclick="proccedto('{{ route('dts.create.external') }}')">External Transaction</div>
         @endif
         @if($canCreateApplication)
-            <div class="function-button {{ request()->routeIs('dts.create.application-letters') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.create.application-letters') }}')">Application Letters</div>
+            <div class="function-button {{ request()->routeIs('dts.create.application-letters') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Create Application Letters'] ?? 'Create a new application document transaction for review and routing' }}" onclick="proccedto('{{ route('dts.create.application-letters') }}')">Application Letters</div>
         @endif
         @if($canCreateIssuance)
-            <div class="function-button {{ request()->routeIs('dts.create.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.create.issuances') }}')">Issuances</div>
+            <div class="function-button {{ request()->routeIs('dts.create.issuances') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Create Issuances'] ?? 'Create an official memo, travel order, endorsement, or administrative issuance' }}" onclick="proccedto('{{ route('dts.create.issuances') }}')">Issuances</div>
         @endif
     </div>
 </div>
@@ -134,16 +134,16 @@
     </div>
     <div class="functions-container">
         @if($canListInternal)
-            <div class="function-button {{ request()->routeIs('dts.list.internal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.list.internal') }}')">Internal Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.list.internal') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['List Internal Transaction'] ?? 'Browse and monitor all ongoing internal document transactions' }}" onclick="proccedto('{{ route('dts.list.internal') }}')">Internal Transaction</div>
         @endif
         @if($canListExternal)
-            <div class="function-button {{ request()->routeIs('dts.list.external') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.list.external') }}')">External Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.list.external') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['List External Transaction'] ?? 'Browse and monitor all ongoing external document transactions' }}" onclick="proccedto('{{ route('dts.list.external') }}')">External Transaction</div>
         @endif
         @if($canListApplication)
-            <div class="function-button {{ request()->routeIs('dts.list.application-letters') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.list.application-letters') }}')">Application Letters</div>
+            <div class="function-button {{ request()->routeIs('dts.list.application-letters') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['List Application Letters'] ?? 'Browse and monitor all ongoing application letter transactions' }}" onclick="proccedto('{{ route('dts.list.application-letters') }}')">Application Letters</div>
         @endif
         @if($canListIssuance)
-            <div class="function-button {{ request()->routeIs('dts.list.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.list.issuances') }}')">Issuances</div>
+            <div class="function-button {{ request()->routeIs('dts.list.issuances') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['List Issuances'] ?? 'Browse and monitor all ongoing official issuances and memos' }}" onclick="proccedto('{{ route('dts.list.issuances') }}')">Issuances</div>
         @endif
     </div>
 </div>
@@ -173,16 +173,16 @@
     </div>
     <div class="functions-container">
         @if($canListInternal)
-            <div class="function-button {{ request()->routeIs('dts.history.internal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.history.internal') }}')">Internal Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.history.internal') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['History Internal Transaction'] ?? 'Review completed and archived internal document transactions' }}" onclick="proccedto('{{ route('dts.history.internal') }}')">Internal Transaction</div>
         @endif
         @if($canListExternal)
-            <div class="function-button {{ request()->routeIs('dts.history.external') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.history.external') }}')">External Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.history.external') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['History External Transaction'] ?? 'Review completed and archived external document transactions' }}" onclick="proccedto('{{ route('dts.history.external') }}')">External Transaction</div>
         @endif
         @if($canListApplication)
-            <div class="function-button {{ request()->routeIs('dts.history.application-letters') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.history.application-letters') }}')">Application Letters</div>
+            <div class="function-button {{ request()->routeIs('dts.history.application-letters') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['History Application Letters'] ?? 'Review completed and archived application letter transactions' }}" onclick="proccedto('{{ route('dts.history.application-letters') }}')">Application Letters</div>
         @endif
         @if($canListIssuance)
-            <div class="function-button {{ request()->routeIs('dts.history.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.history.issuances') }}')">Issuances</div>
+            <div class="function-button {{ request()->routeIs('dts.history.issuances') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['History Issuances'] ?? 'Review completed and archived official issuances' }}" onclick="proccedto('{{ route('dts.history.issuances') }}')">Issuances</div>
         @endif
     </div>
 </div>
@@ -212,16 +212,16 @@
     </div>
     <div class="functions-container">
         @if($canListInternal)
-            <div class="function-button {{ request()->routeIs('dts.logbook.internal') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.internal') }}')">Internal Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.logbook.internal') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Logbook Internal Transaction'] ?? 'View and export the official logbook for internal transactions' }}" onclick="proccedto('{{ route('dts.logbook.internal') }}')">Internal Transaction</div>
         @endif
         @if($canListExternal)
-            <div class="function-button {{ request()->routeIs('dts.logbook.external') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.external') }}')">External Transaction</div>
+            <div class="function-button {{ request()->routeIs('dts.logbook.external') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Logbook External Transaction'] ?? 'View and export the official logbook for external transactions' }}" onclick="proccedto('{{ route('dts.logbook.external') }}')">External Transaction</div>
         @endif
         @if($canListApplication)
-            <div class="function-button {{ request()->routeIs('dts.logbook.application-letters') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.application-letters') }}')">Application Letters</div>
+            <div class="function-button {{ request()->routeIs('dts.logbook.application-letters') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Logbook Application Letters'] ?? 'View and export the official logbook for application letters' }}" onclick="proccedto('{{ route('dts.logbook.application-letters') }}')">Application Letters</div>
         @endif
         @if($canListIssuance)
-            <div class="function-button {{ request()->routeIs('dts.logbook.issuances') ? 'force-active' : '' }}" onclick="proccedto('{{ route('dts.logbook.issuances') }}')">Issuances</div>
+            <div class="function-button {{ request()->routeIs('dts.logbook.issuances') ? 'force-active' : '' }}" data-nav-guide="{{ $navGuides['Logbook Issuances'] ?? 'View and export the official logbook for official issuances' }}" onclick="proccedto('{{ route('dts.logbook.issuances') }}')">Issuances</div>
         @endif
     </div>
 </div>
@@ -280,6 +280,15 @@
     .button-container[data-nav-guide]:hover::before {
         opacity: 1;
         visibility: visible;
+    }
+    /* Replaced by unified fixed floating tooltip in dashboard.js (works in both expanded & collapsed modes without clipping) */
+    .button-container[data-nav-guide]::before,
+    .button-container[data-nav-guide]::after,
+    .button-container[data-nav-guide]:hover::before,
+    .button-container[data-nav-guide]:hover::after {
+        display: none !important;
+        opacity: 0 !important;
+        visibility: hidden !important;
     }
     [data-theme="dark"] .button-container[data-nav-guide]::after {
         background: #1e293b;

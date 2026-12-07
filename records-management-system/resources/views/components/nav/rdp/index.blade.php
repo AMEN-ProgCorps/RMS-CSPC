@@ -317,6 +317,15 @@
         opacity: 1;
         visibility: visible;
     }
+    /* Replaced by unified fixed floating tooltip in dashboard.js (works in both expanded & collapsed modes without clipping) */
+    .button-container[data-nav-guide]::before,
+    .button-container[data-nav-guide]::after,
+    .button-container[data-nav-guide]:hover::before,
+    .button-container[data-nav-guide]:hover::after {
+        display: none !important;
+        opacity: 0 !important;
+        visibility: hidden !important;
+    }
     [data-theme="dark"] .button-container[data-nav-guide]::after {
         background: #1e293b;
         border-color: #334155;

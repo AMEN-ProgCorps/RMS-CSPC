@@ -33,6 +33,7 @@ class PersonalSetting extends Model
         'notification_sound_tone',
         'urgent_sound_tone',
         'urgent_sound_alert',
+        'show_site_guides',
     ];
 
     protected $casts = [
@@ -47,6 +48,7 @@ class PersonalSetting extends Model
         'follow_scroll_side' => 'boolean',
         'follow_scroll_vertical' => 'boolean',
         'muted_notification_types' => 'array',
+        'show_site_guides' => 'boolean',
     ];
 
     /**

@@ -2,6 +2,18 @@
 
 All notable updates, fixes, improvements, and changes across the Records Management System (RMS) are documented here.
 
+## [Admin v1.5.2] - 2026-12-07
+### Added
+- **Developer-Only Permanent Delete in Recycle Bin**: Added single and bulk **Permanent Delete** actions across all Admin Recycle Bin tabs (Offices, Clusters, Roles, Flows, Users, Record Series, Series Types, DCS Documents, and DCS Settings), visible and usable only when **Developer Clearance** (`is_developer`) is enabled, with a confirmation modal and automatic foreign-key cascade cleanup.
+
+### Changed
+- **Simplified "What's New" Patch Notes Widget**: Filtered the floating **What's New** widget to show only unseen releases since the user's last view, grouped into a single scrollable page per subsystem so multiple missed versions can be read continuously.
+
+### Fixed
+- **Google SSO HTTPS Redirect Behind Proxies & Cloudflare Tunnel**: Updated URL scheme detection in `AppServiceProvider` to honor `X-Forwarded-Proto: https` and Cloudflare `CF-Visitor` headers during boot, resolving `Error 400: redirect_uri_mismatch` when using `GOOGLE_REDIRECT_URI=dynamic` on HTTPS deployments.
+
+---
+
 ## [DTS v2.4.3] - 2026-12-06
 ### Added
 - **QR Print Paper Size Selector**: Added paper size options (`Short / Letter`, `A4`, `Long / Folio`, and `Legal`) in the **Arrange QR Code for Printing** editor with matching Portrait/Landscape orientation and `@page` print output.

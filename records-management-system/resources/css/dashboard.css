@@ -543,6 +543,136 @@ body > section{
         border-style: solid;
         border-color: transparent #1e293b transparent transparent;
     }
+    .nav-tooltip .nav-tooltip-title {
+        display: block;
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffffff;
+        line-height: 1.3;
+    }
+    .nav-tooltip .nav-tooltip-desc {
+        display: block;
+        font-size: 11px;
+        font-weight: 400;
+        color: #cbd5e1;
+        margin-top: 3px;
+        line-height: 1.35;
+        white-space: normal;
+        width: max-content;
+        max-width: 240px;
+    }
+
+    /* Unified Fixed Floating Nav Tooltip (matches .nav-flyout-popover white card layout) */
+    .rms-nav-floating-tooltip {
+        position: fixed;
+        transform: translateY(-50%) translateX(-4px);
+        background-color: #ffffff;
+        color: #334155;
+        padding: 12px 15px;
+        border-radius: 14px;
+        border: 1px solid #e2e8f0;
+        font-family: 'Inter', Roboto, sans-serif;
+        z-index: 999999;
+        box-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+        pointer-events: none;
+        opacity: 0;
+        visibility: hidden;
+        min-width: 170px;
+        max-width: 270px;
+        transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+    }
+    .rms-nav-floating-tooltip.is-visible {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(-50%) translateX(0);
+    }
+    .rms-nav-floating-tooltip.is-top-aligned {
+        transform: translateX(-4px);
+    }
+    .rms-nav-floating-tooltip.is-top-aligned.is-visible {
+        transform: translateX(0);
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-header {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-header.has-desc {
+        padding-bottom: 9px;
+        margin-bottom: 9px;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-icon svg {
+        width: 17px !important;
+        height: 17px !important;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-icon svg path {
+        fill: #475569 !important;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-title {
+        display: block;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: #334155;
+        line-height: 1.3;
+        white-space: nowrap;
+    }
+    .rms-nav-floating-tooltip .nav-tooltip-desc {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 450;
+        color: #64748b;
+        line-height: 1.45;
+        white-space: normal;
+    }
+    [data-theme="dark"] .rms-nav-floating-tooltip {
+        background-color: #1e293b;
+        border-color: #334155;
+        box-shadow: 0 14px 34px -4px rgba(0, 0, 0, 0.55);
+    }
+    [data-theme="dark"] .rms-nav-floating-tooltip .nav-tooltip-header.has-desc {
+        border-bottom-color: #334155;
+    }
+    [data-theme="dark"] .rms-nav-floating-tooltip .nav-tooltip-icon svg path {
+        fill: #94a3b8 !important;
+    }
+    [data-theme="dark"] .rms-nav-floating-tooltip .nav-tooltip-title {
+        color: #f1f5f9;
+    }
+    [data-theme="dark"] .rms-nav-floating-tooltip .nav-tooltip-desc {
+        color: #94a3b8;
+    }
+
+    /* Combined description bar inside collapsed-sidebar flyout popover (fixed dimensions prevent hover layout shift) */
+    .nav-flyout-popover .flyout-guide-desc {
+        font-size: 11.5px;
+        line-height: 1.4;
+        color: #64748b;
+        padding: 0 2px 10px;
+        margin: -2px 0 8px;
+        border-bottom: 1px solid #f1f5f9;
+        width: 240px;
+        height: 48px;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        box-sizing: content-box;
+    }
+    [data-theme="dark"] .nav-flyout-popover .flyout-guide-desc {
+        color: #94a3b8;
+        border-bottom-color: #334155;
+    }
 
     /* Expanded Navigation State (.navigation.imup) */
     .navigation.imup .nav{

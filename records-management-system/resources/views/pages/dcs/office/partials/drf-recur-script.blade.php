@@ -9,6 +9,8 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
 <script>
 (function () {
     const form = document.getElementById('ofiDrfForm');
+    const searchInput = document.getElementById('drfFinderSearch');
+    const searchArea = document.getElementById('drfFinderSearchArea');
     const finderNo = document.getElementById('drfFinderDocumentNo');
     const finderTitle = document.getElementById('drfFinderCurrentTitle');
     const finderOriginator = document.getElementById('drfFinderOriginator');
@@ -34,6 +36,8 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
     let duplicateUrl = '';
     let duplicateId = 0;
     let duplicateType = '';
+    let searchTimer = null;
+    let searchSeq = 0;
 
     /**
      * Sets the status value.
@@ -86,9 +90,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      * @param {*} locked
      */
     function lockFinder(locked) {
-        [finderNo, finderTitle, finderOriginator].forEach(function (el) {
-            el.readOnly = locked;
-        });
+        if (searchArea) searchArea.hidden = locked;
         if (findBtn) findBtn.hidden = locked;
         if (finderCard) finderCard.classList.toggle('is-selected', locked);
         if (selectedBox) selectedBox.hidden = !locked;
@@ -111,7 +113,8 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         setFieldText('drfSelectedTitle', title);
         setFieldText('drfSelectedOriginator', originator);
         setFieldText('drfSelectedType', type);
-        setFieldText('drfSelectedRev', rev !== '' ? ('Rev ' + rev + ' · latest') : 'Latest');
+        setFieldText('drfSelectedRev', rev !== '' ? ('Rev ' + rev + ' · Latest') : 'Latest');
+        setFieldText('drfSelectedRevBadge', rev !== '' ? ('Rev ' + rev) : 'Latest');
         lockFinder(true);
     }
 
@@ -762,16 +765,48 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         const label = document.createElement('p');
         label.className = 'ofi-suggest-label';
         label.textContent = matches.length === 1
-            ? 'Select this document to continue:'
-            : 'Select the document that matches your copy:';
+            ? '1 matching document — click to select and confirm:'
+            : matches.length + ' matching documents — click one to select and confirm:';
         suggestEl.appendChild(label);
         matches.forEach(function (item) {
-            const rev = item.revise_no != null && item.revise_no !== '' ? ('Rev ' + item.revise_no) : '';
-            const type = (item.doc_type || '').trim();
-            const bits = [item.document_no, item.current_title, item.originator, type, rev].filter(Boolean);
-            suggestEl.appendChild(suggestionButton(bits.join(' · '), function () {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ofi-suggest-item ofi-finder-suggest-row';
+
+            const top = document.createElement('div');
+            top.className = 'ofi-finder-suggest-top';
+
+            if (item.document_no) {
+                const code = document.createElement('span');
+                code.className = 'ofi-doc-no-code';
+                code.textContent = item.document_no;
+                top.appendChild(code);
+            }
+
+            const revBadge = document.createElement('span');
+            revBadge.className = 'ofi-rev-badge';
+            revBadge.textContent = item.revise_no != null && item.revise_no !== '' ? ('Rev ' + item.revise_no) : 'Rev 0';
+            top.appendChild(revBadge);
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'ofi-finder-suggest-title';
+            titleSpan.textContent = item.current_title || 'Untitled document';
+            top.appendChild(titleSpan);
+
+            btn.appendChild(top);
+
+            const metaBits = [item.originator, (item.doc_type || '').trim()].filter(Boolean);
+            if (metaBits.length) {
+                const meta = document.createElement('div');
+                meta.className = 'ofi-finder-suggest-meta';
+                meta.textContent = metaBits.join(' · ');
+                btn.appendChild(meta);
+            }
+
+            btn.addEventListener('click', function () {
                 applyMatch(item);
-            }));
+            });
+            suggestEl.appendChild(btn);
         });
     }
 
@@ -797,52 +832,60 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
     }
 
     /**
-     * Retrieves and returns document.
+     * Retrieves and returns matching documents by document number or title.
      */
-    async function findDocument() {
-        const docNo = finderNo.value.trim();
-        const title = finderTitle.value.trim();
-        const originator = finderOriginator.value.trim();
-        if (!docNo || !title || !originator) {
-            clearMatch();
-            setStatus('Enter the document number, current title, and originator from your copy.', false);
+    async function findDocument(isLive) {
+        const q = searchInput ? searchInput.value.trim() : finderNo.value.trim();
+        if (!q) {
+            clearSuggestions();
+            if (!isLive) {
+                setStatus('Type a document number or document title to search.', false);
+            } else if (statusEl) {
+                statusEl.hidden = true;
+            }
             return;
         }
-        if (findBtn) findBtn.disabled = true;
-        const scrollY = window.scrollY || window.pageYOffset || 0;
+        if (isLive && q.length < 2) {
+            clearSuggestions();
+            return;
+        }
+        const seq = ++searchSeq;
+        if (!isLive && findBtn) findBtn.disabled = true;
         try {
-            resetSelectionForNewSearch();
             const params = new URLSearchParams({
-                documentNo: docNo,
-                currentTitle: title,
-                originator: originator,
+                q: q,
                 purpose: 'recur',
             });
             const res = await fetch(searchUrl + '?' + params.toString(), {
                 headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                 credentials: 'same-origin',
             });
+            if (seq !== searchSeq) return;
+            if (searchInput && searchInput.value.trim() === '') {
+                clearSuggestions();
+                if (statusEl) statusEl.hidden = true;
+                return;
+            }
             const data = res.ok ? await res.json() : { found: false, matches: [] };
             const matches = Array.isArray(data.matches) && data.matches.length
                 ? data.matches.slice()
                 : (Array.isArray(data.suggestions) ? data.suggestions.slice() : []);
-            // Exact single hit from older API shape — still list it; do not auto-select.
             if (!matches.length && data && data.found === true && data.document_no) {
                 matches.push(data);
             }
             if (matches.length) {
-                setStatus('Select a document from the list below.', true);
+                if (statusEl) statusEl.hidden = true;
                 showMatchList(matches);
             } else {
-                setStatus('No document matched those details.', false);
+                clearSuggestions();
+                setStatus('No matching controlled document found for "' + q + '".', false);
             }
         } catch (err) {
-            clearMatch();
-            setStatus('Could not check the document. Try again.', false);
+            if (seq !== searchSeq) return;
+            clearSuggestions();
+            setStatus('Could not search documents. Try again.', false);
         } finally {
-            if (findBtn) findBtn.disabled = false;
-            // Restore scroll if anything below the finder shifted the viewport.
-            window.scrollTo(0, scrollY);
+            if (!isLive && findBtn) findBtn.disabled = false;
         }
     }
 
@@ -863,8 +906,11 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 originInput.placeholder = 'Separate multiple originators with a comma';
             }
             clearSeededSignatories();
-            setStatus('Enter the latest document number, title, and originator, then find it again.', false);
-            finderNo.focus({ preventScroll: true });
+            if (searchInput) {
+                searchInput.value = '';
+                searchInput.focus({ preventScroll: true });
+            }
+            setStatus('Search by document number or title to select a different document.', false);
             window.scrollTo(0, scrollY);
         });
     }
@@ -878,16 +924,39 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         });
     }
 
-    if (findBtn) findBtn.addEventListener('click', findDocument);
-    [finderNo, finderTitle, finderOriginator].forEach(function (el) {
-        el.addEventListener('input', clearMatch);
-        el.addEventListener('keydown', function (e) {
+    if (findBtn) findBtn.addEventListener('click', function () { findDocument(false); });
+    if (searchInput) {
+        searchInput.addEventListener('input', function () {
+            clearTimeout(searchTimer);
+            const val = searchInput.value.trim();
+            if (val.length < 2) {
+                searchSeq++;
+                clearSuggestions();
+                if (statusEl) statusEl.hidden = true;
+                return;
+            }
+            searchTimer = setTimeout(function () {
+                findDocument(true);
+            }, 220);
+        });
+        searchInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                searchSeq++;
+                clearSuggestions();
+                return;
+            }
             if (e.key === 'Enter') {
                 e.preventDefault();
-                findDocument();
+                clearTimeout(searchTimer);
+                findDocument(false);
             }
         });
-    });
+        document.addEventListener('click', function (e) {
+            if (searchArea && !searchArea.contains(e.target)) {
+                clearSuggestions();
+            }
+        });
+    }
     document.addEventListener('submit', function (e) {
         if (e.target !== form) return;
         const submitter = e.submitter;

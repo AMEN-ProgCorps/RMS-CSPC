@@ -795,6 +795,11 @@ class OfficeIntakeHelper
             if (self::hasColumnCached($table, 'originator_name')) {
             $cols[] = 'drf.originator_name';
         }
+            foreach (['doc_type_id', 'sub_type_id', 'doc_type_kind'] as $tc) {
+                if (self::hasColumnCached($table, $tc)) {
+                    $cols[] = 'drf.' . $tc;
+                }
+            }
         } else {
             $cols = array_values(array_filter([
                 'dcn.id',
@@ -806,6 +811,9 @@ class OfficeIntakeHelper
                 'dcn.created_at',
                 'dcn.created_by',
                 self::hasColumnCached($table, 'expects_drf') ? 'dcn.expects_drf' : null,
+                self::hasColumnCached($table, 'source_masterlist_id') ? 'dcn.source_masterlist_id' : null,
+                self::hasColumnCached($table, 'doc_type_id') ? 'dcn.doc_type_id' : null,
+                self::hasColumnCached($table, 'sub_type_id') ? 'dcn.sub_type_id' : null,
             ]));
         }
 
@@ -908,7 +916,7 @@ class OfficeIntakeHelper
             $mlRows = DB::table('dcs_masterlist_registration')
                 ->whereIn('request_id', $requestIds)
                 ->orderByDesc('id')
-                ->get(['request_id', 'doc_no', 'doc_title']);
+                ->get(['request_id', 'doc_no', 'doc_title', 'revise_no']);
             foreach ($mlRows as $ml) {
                 $rid = (int) $ml->request_id;
                 if (! isset($mlByRequest[$rid])) {
@@ -952,7 +960,93 @@ class OfficeIntakeHelper
 
         $linkedDrfIds = $type === 'dcn' ? self::linkedDrfIdsForOfficeDcns($ids) : [];
 
-        return $rows->map(function ($row) use ($type, $draftByRequest, $mlByRequest, $withSubmissionMeta, $officesByParent, $people, $linkedDrfIds) {
+        $sourceRevByMlId = [];
+        $latestRevByDocNo = [];
+        if ($type === 'dcn' && self::hasTableCached('dcs_masterlist_registration')) {
+            $srcMlIds = $rows->pluck('source_masterlist_id')->map(fn ($v) => (int) $v)->filter(fn ($v) => $v > 0)->unique()->values()->all();
+            if ($srcMlIds !== []) {
+                $sourceRevByMlId = DB::table('dcs_masterlist_registration')
+                    ->whereIn('id', $srcMlIds)
+                    ->pluck('revise_no', 'id')
+                    ->mapWithKeys(fn ($rev, $id) => [(int) $id => $rev !== null ? (int) $rev : null])
+                    ->all();
+            }
+            $lookupDocNos = $rows->pluck('document_no')->map(fn ($v) => strtolower(trim((string) $v)))->filter()->unique()->values()->all();
+            if ($lookupDocNos !== []) {
+                $revRows = DB::table('dcs_masterlist_registration as ml')
+                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                    ->whereIn(DB::raw('LOWER(TRIM(ml.doc_no))'), $lookupDocNos)
+                    ->orderByDesc('ml.revise_no')
+                    ->orderByDesc('ml.id')
+                    ->get(['ml.doc_no', 'ml.revise_no']);
+                foreach ($revRows as $rr) {
+                    $k = strtolower(trim((string) ($rr->doc_no ?? '')));
+                    if ($k !== '' && ! array_key_exists($k, $latestRevByDocNo)) {
+                        $latestRevByDocNo[$k] = $rr->revise_no !== null ? (int) $rr->revise_no : null;
+                    }
+                }
+            }
+        }
+
+        $docTypeNameById = [];
+        $sourceTypeByMlId = [];
+        $reqTypeByReqId = [];
+        if (self::hasTableCached('dcs_doc_types')) {
+            $docTypeNameById = DB::table('dcs_doc_types')
+                ->pluck('doc_type_name', 'id')
+                ->mapWithKeys(fn ($n, $i) => [(int) $i => trim((string) $n)])
+                ->all();
+            if ($requestIds !== [] && self::hasTableCached('dcs_document_requests')) {
+                foreach (DB::table('dcs_document_requests')->whereIn('id', $requestIds)->get(['id', 'doc_type_id', 'sub_type_id']) as $dr) {
+                    $reqTypeByReqId[(int) $dr->id] = [
+                        'doc_type_id' => (int) ($dr->doc_type_id ?? 0),
+                        'sub_type_id' => (int) ($dr->sub_type_id ?? 0),
+                    ];
+                }
+            }
+            if ($type === 'dcn' && self::hasTableCached('dcs_masterlist_registration') && self::hasTableCached('dcs_document_requests')) {
+                $srcMlIdsForType = $rows->pluck('source_masterlist_id')->map(fn ($v) => (int) $v)->filter(fn ($v) => $v > 0)->unique()->values()->all();
+                if ($srcMlIdsForType !== []) {
+                    foreach (
+                        DB::table('dcs_masterlist_registration as ml')
+                            ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                            ->whereIn('ml.id', $srcMlIdsForType)
+                            ->get(['ml.id', 'dr.doc_type_id', 'dr.sub_type_id']) as $st
+                    ) {
+                        $sourceTypeByMlId[(int) $st->id] = [
+                            'doc_type_id' => (int) ($st->doc_type_id ?? 0),
+                            'sub_type_id' => (int) ($st->sub_type_id ?? 0),
+                        ];
+                    }
+                }
+                $dcnDocNosForType = $rows->pluck('document_no')->map(fn ($v) => strtolower(trim((string) $v)))->filter()->unique()->values()->all();
+                $docNoTypeMap = [];
+                if ($dcnDocNosForType !== []) {
+                    foreach (
+                        DB::table('dcs_masterlist_registration as ml')
+                            ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                            ->whereIn(DB::raw('LOWER(TRIM(ml.doc_no))'), $dcnDocNosForType)
+                            ->orderByDesc('ml.revise_no')
+                            ->orderByDesc('ml.id')
+                            ->get(['ml.doc_no', 'dr.doc_type_id', 'dr.sub_type_id']) as $dt
+                    ) {
+                        $k = strtolower(trim((string) ($dt->doc_no ?? '')));
+                        if ($k !== '' && ! isset($docNoTypeMap[$k])) {
+                            $docNoTypeMap[$k] = [
+                                'doc_type_id' => (int) ($dt->doc_type_id ?? 0),
+                                'sub_type_id' => (int) ($dt->sub_type_id ?? 0),
+                            ];
+                        }
+                    }
+                }
+            } else {
+                $docNoTypeMap = [];
+            }
+        } else {
+            $docNoTypeMap = [];
+        }
+
+        return $rows->map(function ($row) use ($type, $draftByRequest, $mlByRequest, $withSubmissionMeta, $officesByParent, $people, $linkedDrfIds, $sourceRevByMlId, $latestRevByDocNo, $docTypeNameById, $sourceTypeByMlId, $reqTypeByReqId, $docNoTypeMap) {
             $registeredAt = $row->rfio_registered_at ?? null;
             $registeredRequestId = (int) ($row->registered_request_id ?? 0);
             $isDraft = $registeredRequestId > 0 && ! empty($draftByRequest[$registeredRequestId]);
@@ -962,6 +1056,55 @@ class OfficeIntakeHelper
             $row->is_registered = $isRegistered;
             $row->registered_doc_no = $ml ? trim((string) ($ml->doc_no ?? '')) : '';
             $row->registered_doc_title = $ml ? trim((string) ($ml->doc_title ?? '')) : '';
+            $dtId = (int) ($row->doc_type_id ?? 0);
+            $stId = (int) ($row->sub_type_id ?? 0);
+            if ($dtId < 1 && $stId < 1 && $registeredRequestId > 0 && isset($reqTypeByReqId[$registeredRequestId])) {
+                $dtId = $reqTypeByReqId[$registeredRequestId]['doc_type_id'];
+                $stId = $reqTypeByReqId[$registeredRequestId]['sub_type_id'];
+            }
+            if ($dtId < 1 && $stId < 1 && $type === 'dcn') {
+                $srcIdT = (int) ($row->source_masterlist_id ?? 0);
+                if ($srcIdT > 0 && isset($sourceTypeByMlId[$srcIdT])) {
+                    $dtId = $sourceTypeByMlId[$srcIdT]['doc_type_id'];
+                    $stId = $sourceTypeByMlId[$srcIdT]['sub_type_id'];
+                } else {
+                    $dk = strtolower(trim((string) ($row->document_no ?? '')));
+                    if ($dk !== '' && isset($docNoTypeMap[$dk])) {
+                        $dtId = $docNoTypeMap[$dk]['doc_type_id'];
+                        $stId = $docNoTypeMap[$dk]['sub_type_id'];
+                    }
+                }
+            }
+            $dtName = $dtId > 0 ? ($docTypeNameById[$dtId] ?? '') : '';
+            $stName = $stId > 0 ? ($docTypeNameById[$stId] ?? '') : '';
+            if ($dtName !== '' && $stName !== '' && strcasecmp($dtName, $stName) !== 0) {
+                $row->display_doc_type = $dtName . ' › ' . $stName;
+            } elseif ($stName !== '') {
+                $row->display_doc_type = $stName;
+            } elseif ($dtName !== '') {
+                $row->display_doc_type = $dtName;
+            } elseif (!empty($row->doc_type_kind)) {
+                $row->display_doc_type = ucfirst(str_replace('_', ' ', (string) $row->doc_type_kind));
+            } else {
+                $row->display_doc_type = '';
+            }
+            if ($type === 'dcn') {
+                $dispRev = null;
+                if ($ml && $ml->revise_no !== null) {
+                    $dispRev = (int) $ml->revise_no;
+                } else {
+                    $srcId = (int) ($row->source_masterlist_id ?? 0);
+                    if ($srcId > 0 && array_key_exists($srcId, $sourceRevByMlId) && $sourceRevByMlId[$srcId] !== null) {
+                        $dispRev = (int) $sourceRevByMlId[$srcId];
+                    } else {
+                        $docKey = strtolower(trim((string) ($row->document_no ?? '')));
+                        if ($docKey !== '' && array_key_exists($docKey, $latestRevByDocNo) && $latestRevByDocNo[$docKey] !== null) {
+                            $dispRev = (int) $latestRevByDocNo[$docKey];
+                        }
+                    }
+                }
+                $row->display_rev_no = $dispRev;
+            }
 
             if ($withSubmissionMeta) {
                 $id = (int) $row->id;
@@ -1968,16 +2111,41 @@ class OfficeIntakeHelper
     {
         self::assertCanAccessIntake();
 
-        $docNo = trim((string) $request->input('documentNo', ''));
-        $title = trim((string) $request->input('currentTitle', ''));
-        $originator = trim((string) $request->input('originator', ''));
-        if ($docNo === '' || $title === '' || $originator === '') {
-            return ['found' => false, 'matches' => [], 'suggestions' => []];
-        }
-
         $exceptId = (int) $request->input('exceptId', 0);
         $exceptId = $exceptId > 0 ? $exceptId : null;
         $purpose = self::revisableSearchPurpose($request);
+
+        $q = trim((string) $request->input('q', ''));
+        $docNo = trim((string) $request->input('documentNo', ''));
+        $title = trim((string) $request->input('currentTitle', ''));
+        $originator = trim((string) $request->input('originator', ''));
+
+        // Flexible live search: single query box (Document No. or Document Title or Originator)
+        if ($q !== '') {
+            $matches = self::searchRevisableByQuery($q, $exceptId, $purpose);
+
+            return [
+                'found' => $matches !== [],
+                'matches' => $matches,
+                'suggestions' => $matches,
+            ];
+        }
+
+        // Legacy 3-field lookup (or partial 1-2 field fallback)
+        if ($docNo === '' && $title === '' && $originator === '') {
+            return ['found' => false, 'matches' => [], 'suggestions' => []];
+        }
+        if ($docNo === '' || $title === '' || $originator === '') {
+            $fallbackQ = $docNo !== '' ? $docNo : ($title !== '' ? $title : $originator);
+            $matches = self::searchRevisableByQuery($fallbackQ, $exceptId, $purpose);
+
+            return [
+                'found' => $matches !== [],
+                'matches' => $matches,
+                'suggestions' => $matches,
+            ];
+        }
+
         $matches = [];
         $matched = self::findRevisableRegistrationMatch($docNo, $title, $originator, $purpose);
         if ($matched) {
@@ -1992,6 +2160,109 @@ class OfficeIntakeHelper
             'matches' => $matches,
             'suggestions' => $matches,
         ];
+    }
+
+    /**
+     * Flexible live suggestion search for DCN and Recurring DRF by Document No., Document Title, or Originator.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function searchRevisableByQuery(string $q, ?int $exceptId, string $purpose): array
+    {
+        $q = trim($q);
+        if ($q === '' || mb_strlen($q) < 1) {
+            return [];
+        }
+
+        $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], mb_strtolower($q));
+        $like = '%' . $escaped . '%';
+
+        $originDisplay = RegisterQueryHelper::masterlistOriginatorNameSql('ml');
+
+        $query = DB::table('dcs_masterlist_registration as ml')
+            ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+            ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
+            ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
+            ->where(function ($w) use ($like, $originDisplay) {
+                $w->whereRaw("LOWER(COALESCE(ml.doc_no, '')) LIKE ?", [$like])
+                    ->orWhereRaw("LOWER(COALESCE(ml.doc_title, '')) LIKE ?", [$like])
+                    ->orWhereRaw("LOWER(COALESCE({$originDisplay}, '')) LIKE ?", [$like]);
+            });
+
+        RegisterQueryHelper::applyNotDeleted($query, 'dr');
+        RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
+        RegisterQueryHelper::applyExcludeOfficeIntakeRequests($query, 'dr');
+        if ($purpose !== 'recur') {
+            RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+        }
+        self::excludeObsoleteRevisions($query);
+
+        $select = [
+            'ml.id as ml_id',
+            'ml.request_id',
+            'ml.doc_no',
+            'ml.doc_title',
+            'ml.revise_no',
+            'dr.doc_type_id',
+            'dr.sub_type_id',
+            'dt.doc_type_name',
+            'st.doc_type_name as sub_type_name',
+            DB::raw($originDisplay . ' as originator_label'),
+        ];
+        if (RegisterQueryHelper::supportsRevisionStatus()) {
+            $select[] = 'ml.revision_status';
+        }
+        if (RegisterQueryHelper::supportsAllowsRevisionColumn()) {
+            $select[] = 'ml.allows_revision';
+        }
+
+        $qLower = mb_strtolower($q);
+        $latestByDocument = [];
+        foreach ($query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->limit(60)->get($select) as $row) {
+            if (! self::rowEligibleForRevisablePurpose($row, $purpose)) {
+                continue;
+            }
+            $docNo = trim((string) ($row->doc_no ?? ''));
+            $storedTitle = trim((string) ($row->doc_title ?? ''));
+            $storedOrigin = trim((string) ($row->originator_label ?? ''));
+            $key = mb_strtolower($docNo) . '|' . mb_strtolower($storedTitle) . '|' . mb_strtolower($storedOrigin);
+            $reviseNo = (int) ($row->revise_no ?? 0);
+            $rowId = (int) ($row->ml_id ?? 0);
+
+            $docNoLower = mb_strtolower($docNo);
+            $titleLower = mb_strtolower($storedTitle);
+            $rank = 4;
+            if ($docNoLower === $qLower) {
+                $rank = 0;
+            } elseif ($docNoLower !== '' && str_starts_with($docNoLower, $qLower)) {
+                $rank = 1;
+            } elseif ($titleLower !== '' && str_starts_with($titleLower, $qLower)) {
+                $rank = 2;
+            } elseif ($docNoLower !== '' && str_contains($docNoLower, $qLower)) {
+                $rank = 3;
+            }
+
+            $current = $latestByDocument[$key] ?? null;
+            if ($current === null || $reviseNo > $current['revise_no'] || ($reviseNo === $current['revise_no'] && $rowId > $current['id'])) {
+                $latestByDocument[$key] = ['rank' => $rank, 'revise_no' => $reviseNo, 'id' => $rowId, 'row' => $row];
+            }
+        }
+
+        $items = array_values($latestByDocument);
+        usort($items, static function (array $a, array $b): int {
+            if ($a['rank'] !== $b['rank']) {
+                return $a['rank'] <=> $b['rank'];
+            }
+
+            return $b['id'] <=> $a['id'];
+        });
+
+        $out = [];
+        foreach (array_slice($items, 0, 12) as $picked) {
+            $out[] = self::revisableMatchPayload($picked['row'], false, $exceptId, $purpose);
+        }
+
+        return $out;
     }
 
     /**

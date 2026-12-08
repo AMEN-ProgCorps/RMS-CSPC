@@ -16,51 +16,47 @@ DCS file: DCN finder. The office types the current document number, title, and o
     $docType = old('finderDocType', $initialDocType ?? '');
     $storedNo = trim((string) old('documentNo', $confirmed ? $finderNo : ($initialDocNo ?? '')));
 @endphp
-<section class="reg-card ofi-dcn-finder-card">
+<section class="reg-card ofi-dcn-finder-card{{ $confirmed ? ' is-selected' : '' }}">
     <div class="reg-card-header">
         <span>Find the document to revise</span>
     </div>
     <div class="reg-card-body">
-        <p class="ofi-hint ofi-dcn-finder-lead">Type the document number, title, and originator printed on the controlled copy, then Find document. Pick the matching document from the list. Only the latest revision can be revised.</p>
-        <div class="ofi-dcn-finder-grid">
-            <div class="reg-field">
-                <label for="dcnFinderDocumentNo">Registered document no. <span class="ofi-req">*</span></label>
-                <input type="text" id="dcnFinderDocumentNo" name="finderDocumentNo"
-                    value="{{ $finderNo }}"
-                    required maxlength="150"
-                    placeholder="Type the full document number from your copy"
-                    autocomplete="off">
+        <div class="ofi-finder-search-area" id="dcnFinderSearchArea" @if($confirmed) hidden @endif>
+            <p class="ofi-hint ofi-dcn-finder-lead">Search by document number or document title, then select the matching controlled document from the suggestions. Only the latest revision can be revised.</p>
+            <div class="ofi-finder-search-anchor">
+                <div class="ofi-finder-search-bar">
+                    <div class="ofi-finder-search-input-wrap">
+                        <i class="fa-solid fa-magnifying-glass ofi-finder-search-icon" aria-hidden="true"></i>
+                        <input
+                            type="text"
+                            id="dcnFinderSearch"
+                            class="ofi-finder-search-input"
+                            value="{{ $finderNo !== '' ? $finderNo : $finderTitle }}"
+                            placeholder="Search by document no. or document title…"
+                            autocomplete="off"
+                        >
+                    </div>
+                    <button type="button" class="reg-btn reg-btn-save" id="dcnDocNoFind">Search</button>
+                </div>
+                <div id="dcnDocNoSuggestions" class="ofi-suggest ofi-finder-suggestions" hidden></div>
             </div>
-            <div class="reg-field">
-                <label for="dcnFinderCurrentTitle">Current document title <span class="ofi-req">*</span></label>
-                <input type="text" id="dcnFinderCurrentTitle" name="finderCurrentTitle"
-                    value="{{ $finderTitle }}"
-                    required
-                    placeholder="Type the title printed on the current document"
-                    autocomplete="off">
-            </div>
-            <div class="reg-field">
-                <label for="dcnFinderOriginator">Registered originator <span class="ofi-req">*</span></label>
-                <input type="text" id="dcnFinderOriginator" name="finderOriginator"
-                    value="{{ $finderOriginator }}"
-                    required
-                    placeholder="Type the originator on the current document"
-                    autocomplete="off">
-            </div>
-        </div>
-        <div class="ofi-dcn-finder-actions">
-            <button type="button" class="reg-btn reg-btn-save" id="dcnDocNoFind">Find document</button>
             <p id="dcnDocNoFindStatus" class="ofi-hint" role="status" @if(! $confirmed) hidden @endif>
                 @if($confirmed)
-                    Document found{{ $docType !== '' ? ' · ' . $docType : '' }}{{ $reviseNo !== '' && $reviseNo !== null ? ' · Rev ' . $reviseNo : '' }}.
+                    Document selected{{ $docType !== '' ? ' · ' . $docType : '' }}{{ $reviseNo !== '' && $reviseNo !== null ? ' · Rev ' . $reviseNo : '' }}.
                 @endif
             </p>
         </div>
-        <div id="dcnDocNoSuggestions" class="ofi-suggest" hidden></div>
-        <div id="dcnSelectedDocument" class="ofi-dcn-selected" @if(! $confirmed) hidden @endif>
-            <div class="ofi-dcn-selected-head">
-                <span>Selected document</span>
-                <button type="button" class="ofi-dcn-reselect" id="dcnDocNoReselect">Select a different document</button>
+
+        <div id="dcnSelectedDocument" class="ofi-dcn-selected ofi-recur-selected-card" @if(! $confirmed) hidden @endif>
+            <div class="ofi-dcn-selected-head ofi-recur-selected-head">
+                <div class="ofi-recur-selected-badge">
+                    <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                    <span>Selected document</span>
+                    <span id="dcnSelectedRevBadge" class="ofi-rev-badge">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev ' . $reviseNo : 'Latest' }}</span>
+                </div>
+                <button type="button" class="ofi-dcn-reselect" id="dcnDocNoReselect">
+                    <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Select a different document
+                </button>
             </div>
             <p id="dcnSelectedDuplicate" class="ofi-alert err" hidden></p>
             <dl class="ofi-dcn-selected-meta">
@@ -81,11 +77,15 @@ DCS file: DCN finder. The office types the current document number, title, and o
                     <dd id="dcnSelectedType">{{ $docType !== '' ? $docType : '—' }}</dd>
                 </div>
                 <div>
-                    <dt>Revision</dt>
-                    <dd id="dcnSelectedRev">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev '.$reviseNo : 'Latest' }}</dd>
+                    <dt>Revision no.</dt>
+                    <dd id="dcnSelectedRev">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev ' . $reviseNo . ' · Latest' : 'Latest' }}</dd>
                 </div>
             </dl>
         </div>
+
+        <input type="hidden" id="dcnFinderDocumentNo" name="finderDocumentNo" value="{{ $finderNo }}">
+        <input type="hidden" id="dcnFinderCurrentTitle" name="finderCurrentTitle" value="{{ $finderTitle }}">
+        <input type="hidden" id="dcnFinderOriginator" name="finderOriginator" value="{{ $finderOriginator }}">
         <input type="hidden" id="dcnDocumentNo" name="documentNo" value="{{ $storedNo }}">
         <input type="hidden" id="dcnDocNoConfirmed" name="documentNoConfirmed" value="{{ $confirmed ? '1' : '' }}">
         <input type="hidden" id="dcnFinderReviseNo" name="finderReviseNo" value="{{ $reviseNo }}">

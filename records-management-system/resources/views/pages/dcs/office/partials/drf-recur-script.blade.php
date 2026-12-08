@@ -831,6 +831,24 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         lockFinder(false);
     }
 
+    function showEmptySuggestions(q) {
+        if (!suggestEl) return;
+        suggestEl.hidden = false;
+        suggestEl.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'ofi-finder-suggest-empty';
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-magnifying-glass';
+        icon.setAttribute('aria-hidden', 'true');
+        const textWrap = document.createElement('div');
+        const msg = document.createElement('strong');
+        msg.textContent = 'No matching controlled document found for "' + q + '".';
+        textWrap.appendChild(msg);
+        box.appendChild(icon);
+        box.appendChild(textWrap);
+        suggestEl.appendChild(box);
+    }
+
     /**
      * Retrieves and returns matching documents by document number or title.
      */
@@ -877,8 +895,8 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 if (statusEl) statusEl.hidden = true;
                 showMatchList(matches);
             } else {
-                clearSuggestions();
-                setStatus('No matching controlled document found for "' + q + '".', false);
+                if (statusEl) statusEl.hidden = true;
+                showEmptySuggestions(q);
             }
         } catch (err) {
             if (seq !== searchSeq) return;

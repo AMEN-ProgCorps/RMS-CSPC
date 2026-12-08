@@ -29,10 +29,15 @@
 
         <div class="dash-search-results" x-show="open && query.trim().length > 0" x-cloak>
             <div class="dash-search-results-head">
-                <span x-show="loading">Searching...</span>
-                <span x-show="!loading && searchError">Search took too long or failed</span>
-                <span x-show="!loading && !searchError && results.length > 0" x-text="results.length + (results.length === 1 ? ' document found' : ' documents found')"></span>
-                <span x-show="!loading && !searchError && results.length === 0">No matching documents</span>
+                <div>
+                    <span x-show="loading">Searching...</span>
+                    <span x-show="!loading && searchError">Search took too long or failed</span>
+                    <span x-show="!loading && !searchError && results.length > 0" x-text="results.length + (results.length === 1 ? ' document found' : ' documents found')"></span>
+                    <span x-show="!loading && !searchError && results.length === 0">No matching documents</span>
+                </div>
+                <span class="dash-search-head-tip" x-show="!loading && !searchError && results.length > 0">
+                    Click a document to view details &amp; revisions
+                </span>
             </div>
 
             <template x-if="loading && results.length === 0">
@@ -61,26 +66,32 @@
                 <div class="dash-search-list" :class="{ 'is-refreshing': loading }">
                     <template x-for="doc in (results || [])" :key="doc.masterlist_id">
                         <article class="dash-search-item dash-search-item-clickable" @click="openDetail(doc)" role="button" tabindex="0" @keydown.enter.prevent="openDetail(doc)">
-                            <div class="dash-search-item-top">
+                            <div class="dash-search-row">
                                 <div class="dash-search-item-main">
-                                    <code class="dash-search-docno" x-text="doc.doc_no || 'No number'"></code>
-                                    <h3 class="dash-search-title" x-text="doc.doc_title || 'Untitled'"></h3>
-                                    <div class="dash-search-meta" x-show="doc.type_name || doc.sub_type_name">
-                                        <span class="dash-search-meta-item" x-show="doc.type_name">
-                                            <span class="dash-search-meta-label">Type</span>
-                                            <span x-text="doc.type_name"></span>
+                                    <div class="dash-search-title-line">
+                                        <code class="dash-search-docno" x-text="doc.doc_no || 'No number'"></code>
+                                        <span
+                                            class="dash-search-rev-pill"
+                                            :class="{
+                                                'is-obsolete': doc.revision_status === 'obsolete',
+                                                'is-superseded': doc.revision_status === 'superseded'
+                                            }"
+                                            x-text="'Rev ' + (doc.revise_no ?? 0) + (doc.revision_status === 'obsolete' ? ' · Obsolete' : (doc.revision_status === 'superseded' ? ' · Superseded' : ''))"
+                                        ></span>
+                                        <h3 class="dash-search-title" x-text="doc.doc_title || 'Untitled'"></h3>
+                                    </div>
+                                    <div class="dash-search-sub-line" x-show="doc.type_name || doc.sub_type_name || doc.originator">
+                                        <span class="dash-search-type-chip" x-show="doc.type_name || doc.sub_type_name">
+                                            <span x-text="doc.type_name || ''"></span>
+                                            <template x-if="doc.type_name && doc.sub_type_name">
+                                                <span class="dash-search-type-sep">›</span>
+                                            </template>
+                                            <span x-text="doc.sub_type_name || ''"></span>
                                         </span>
-                                        <span class="dash-search-meta-item" x-show="doc.sub_type_name">
-                                            <span class="dash-search-meta-label">Sub type</span>
-                                            <span x-text="doc.sub_type_name"></span>
-                                        </span>
+                                        <span class="dash-search-originator" x-show="doc.originator" x-text="doc.originator"></span>
                                     </div>
                                 </div>
-                                <span class="dash-search-rev" x-text="'Rev ' + (doc.revise_no ?? 0) + (doc.revision_status === 'obsolete' ? ' · Obsolete' : '')"></span>
-                            </div>
-                            <div class="dash-search-item-hint">
-                                <span>Click to view checklists and revisions</span>
-                                <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                                <i class="fa-solid fa-chevron-right dash-search-chevron" aria-hidden="true"></i>
                             </div>
                         </article>
                     </template>

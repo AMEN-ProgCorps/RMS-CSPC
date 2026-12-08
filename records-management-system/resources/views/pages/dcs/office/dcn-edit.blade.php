@@ -446,3 +446,4 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 </script>
 @include('pages.dcs.office.partials.dcn-reviewers-script')
 @include('pages.dcs.office.partials.dcn-approvals-script')
+@include('pages.dcs.office.partials.originator-autocomplete-script')

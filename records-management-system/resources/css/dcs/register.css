@@ -2137,7 +2137,8 @@ body:has(.dcs-top-tabs-host .top-nav-tabs-wrapper) .reg-container {
 }
 
 .reg-scan-name-preview code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
     font-size: 0.8rem;
     color: var(--reg-accent, #0f766e);
     font-weight: 600;
@@ -4787,7 +4788,8 @@ select.reg-field-locked:disabled {
 
 .reg-insert-select-table .col-from code,
 .reg-insert-select-table .col-to {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     font-weight: 600;
 }

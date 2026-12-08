@@ -579,7 +579,8 @@
 .rc-table .col-notes { min-width: 190px; }
 
 .rc-doc-no {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     font-weight: 600;
     color: var(--db-primary);

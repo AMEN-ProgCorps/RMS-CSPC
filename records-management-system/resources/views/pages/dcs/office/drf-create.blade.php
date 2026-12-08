@@ -1017,6 +1017,7 @@ window.__ofiSourceConfigs = [
 })();
 </script>
 @include('pages.dcs.office.partials.drf-syllabi-context-script')
+@include('pages.dcs.office.partials.originator-autocomplete-script')
 @if($isRecurring ?? false)
     @include('pages.dcs.office.partials.drf-recur-script')
 @endif

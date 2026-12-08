@@ -2167,6 +2167,150 @@ class OfficeIntakeHelper
      *
      * @return list<array<string, mixed>>
      */
+    /**
+     * Office-scoped Originator name catalog for Office Intake autocomplete (data-privacy safe).
+     * Admin/RFIU users see the full dcs_originators catalog; Office Intake users only see
+     * originators associated with their own office (own DRF/DCN, own Masterlist docs, and own office staff).
+     *
+     * @return list<string>
+     */
+    public static function originatorCatalogForCurrentOffice(): array
+    {
+        $seen = [];
+        $names = [];
+        $push = static function (?string $raw) use (&$seen, &$names): void {
+            $clean = trim((string) $raw);
+            if ($clean === '') {
+                return;
+            }
+            $low = mb_strtolower($clean);
+            if (isset($seen[$low])) {
+                return;
+            }
+            $seen[$low] = true;
+            $names[] = $clean;
+        };
+
+        try {
+            $hasOriginators = self::hasTableCached('dcs_originators');
+
+            // Admin / RFIU can see the full global catalog.
+            if (RegisterQueryHelper::canBrowseAllOfficeIntake()) {
+                if ($hasOriginators) {
+                    $q = DB::table('dcs_originators')->orderBy('originator_name');
+                    if (class_exists(SettingsRecycleHelper::class)) {
+                        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators');
+                    }
+                    foreach ($q->pluck('originator_name') as $n) {
+                        $push($n);
+                    }
+                }
+
+                return $names;
+            }
+
+            $officeId = RegisterQueryHelper::currentOfficeId();
+            if (! $officeId || $officeId < 1) {
+                return [];
+            }
+
+            // 1) Originators on this office's Masterlist documents
+            if ($hasOriginators && self::hasTableCached('dcs_masterlist_originators') && self::hasTableCached('dcs_masterlist_source_offices')) {
+                $q = DB::table('dcs_originators as og')
+                    ->join('dcs_masterlist_originators as mo', 'mo.originator_id', '=', 'og.id')
+                    ->join('dcs_masterlist_source_offices as mso', 'mso.masterlist_id', '=', 'mo.masterlist_id')
+                    ->where('mso.office_id', $officeId);
+                if (class_exists(SettingsRecycleHelper::class)) {
+                    SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators', 'og');
+                }
+                foreach ($q->distinct()->pluck('og.originator_name') as $n) {
+                    $push($n);
+                }
+            }
+
+            // 2) Originators on this office's DRF submissions
+            if ($hasOriginators && self::hasTableCached('dcs_office_drf_originators') && self::hasTableCached(self::DRF_OFFICES_TABLE)) {
+                $q = DB::table('dcs_originators as og')
+                    ->join('dcs_office_drf_originators as j', 'j.originator_id', '=', 'og.id')
+                    ->join(self::DRF_OFFICES_TABLE . ' as o', 'o.office_intake_drf_id', '=', 'j.office_intake_drf_id')
+                    ->where('o.office_id', $officeId);
+                if (class_exists(SettingsRecycleHelper::class)) {
+                    SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators', 'og');
+                }
+                foreach ($q->distinct()->pluck('og.originator_name') as $n) {
+                    $push($n);
+                }
+            }
+
+            // 3) Originators on this office's DCN submissions
+            if ($hasOriginators && self::hasTableCached('dcs_office_dcn_originators') && self::hasTableCached(self::DCN_OFFICES_TABLE)) {
+                $q = DB::table('dcs_originators as og')
+                    ->join('dcs_office_dcn_originators as j', 'j.originator_id', '=', 'og.id')
+                    ->join(self::DCN_OFFICES_TABLE . ' as o', 'o.office_intake_dcn_id', '=', 'j.office_intake_dcn_id')
+                    ->where('o.office_id', $officeId);
+                if (class_exists(SettingsRecycleHelper::class)) {
+                    SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators', 'og');
+                }
+                foreach ($q->distinct()->pluck('og.originator_name') as $n) {
+                    $push($n);
+                }
+            }
+
+            // 4) Active staff/faculty accounts assigned to this office
+            $accDetails = self::hasTableCached('sys_account_details') ? 'sys_account_details' : ('account_details');
+            $accTable = self::hasTableCached('sys_account') ? 'sys_account' : ('account');
+            if (self::hasTableCached($accDetails) && self::hasColumnCached($accDetails, 'office_id')) {
+                $aq = DB::table($accDetails . ' as ad')
+                    ->where('ad.office_id', $officeId);
+                if (self::hasTableCached($accTable) && self::hasColumnCached($accTable, 'is_active')) {
+                    $aq->join($accTable . ' as a', 'a.id', '=', 'ad.account_id')
+                        ->where('a.is_active', true);
+                }
+                foreach ($aq->get(['ad.first_name', 'ad.last_name']) as $person) {
+                    $full = trim(trim((string) ($person->first_name ?? '')) . ' ' . trim((string) ($person->last_name ?? '')));
+                    $push($full);
+                }
+            }
+
+            usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return $names;
+    }
+
+    /**
+     * Live Originator name suggestions for Office Intake forms (office-scoped for data privacy).
+     *
+     * @return array{suggestions: list<string>}
+     */
+    public static function searchOriginators(\Illuminate\Http\Request $request): array
+    {
+        self::assertCanAccessIntake();
+
+        $q = trim((string) $request->input('q', ''));
+        if ($q === '') {
+            return ['suggestions' => []];
+        }
+
+        $qLower = mb_strtolower($q);
+        $starts = [];
+        $contains = [];
+        foreach (self::originatorCatalogForCurrentOffice() as $name) {
+            $low = mb_strtolower($name);
+            if (str_starts_with($low, $qLower)) {
+                $starts[] = $name;
+            } elseif (str_contains($low, $qLower)) {
+                $contains[] = $name;
+            }
+        }
+
+        return [
+            'suggestions' => array_slice(array_merge($starts, $contains), 0, 12),
+        ];
+    }
+
     private static function searchRevisableByQuery(string $q, ?int $exceptId, string $purpose): array
     {
         $q = trim($q);
@@ -2218,7 +2362,7 @@ class OfficeIntakeHelper
 
         $qLower = mb_strtolower($q);
         $latestByDocument = [];
-        foreach ($query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->limit(60)->get($select) as $row) {
+        foreach ($query->orderByDesc('ml.revise_no')->orderByDesc('ml.id')->limit(200)->get($select) as $row) {
             if (! self::rowEligibleForRevisablePurpose($row, $purpose)) {
                 continue;
             }
@@ -2258,7 +2402,7 @@ class OfficeIntakeHelper
         });
 
         $out = [];
-        foreach (array_slice($items, 0, 12) as $picked) {
+        foreach (array_slice($items, 0, 20) as $picked) {
             $out[] = self::revisableMatchPayload($picked['row'], false, $exceptId, $purpose);
         }
 
@@ -2346,6 +2490,22 @@ class OfficeIntakeHelper
      */
     private static function rowEligibleForRevisablePurpose(object $row, string $purpose): bool
     {
+        $subTypeId = (int) ($row->sub_type_id ?? 0);
+        if ($purpose === 'dcn') {
+            // Syllabi & TOS/Rubrics (including under Internal Forms) are updated via Recurring DRF, not DCN.
+            if (
+                self::isOfficeDrfSyllabiLike($subTypeId)
+                || RegisterQueryHelper::isSyllabiLikeName(isset($row->sub_type_name) ? (string) $row->sub_type_name : null)
+                || RegisterQueryHelper::isSyllabiLikeName(isset($row->doc_type_name) ? (string) $row->doc_type_name : null)
+            ) {
+                return false;
+            }
+            // Exclude documents explicitly marked non-revisable.
+            if (property_exists($row, 'allows_revision') && $row->allows_revision !== null && ! (bool) $row->allows_revision) {
+                return false;
+            }
+        }
+
         $status = strtolower(trim((string) ($row->revision_status ?? 'latest')));
         if ($status === '' || $status === 'latest') {
             return true;
@@ -2353,7 +2513,6 @@ class OfficeIntakeHelper
         if ($purpose !== 'recur' || $status !== 'superseded') {
             return false;
         }
-        $subTypeId = (int) ($row->sub_type_id ?? 0);
         if (! self::isOfficeDrfSyllabiLike($subTypeId)) {
             return false;
         }

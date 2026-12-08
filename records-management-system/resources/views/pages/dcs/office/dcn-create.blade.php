@@ -390,3 +390,4 @@ window.__ofiPrevDcnSignatories = @json($prevDcnSignatories ?? ['reviewers' => []
     });
 })();
 </script>
+@include('pages.dcs.office.partials.originator-autocomplete-script')

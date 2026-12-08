@@ -59,24 +59,24 @@ DCS file: DCN finder. The office types the current document number, title, and o
                 </button>
             </div>
             <p id="dcnSelectedDuplicate" class="ofi-alert err" hidden></p>
-            <dl class="ofi-dcn-selected-meta">
-                <div>
+            <div class="ofi-recur-selected-title-row">
+                <span class="ofi-recur-meta-label">Document title</span>
+                <div id="dcnSelectedTitle" class="ofi-recur-selected-title">{{ $finderTitle !== '' ? $finderTitle : '—' }}</div>
+            </div>
+            <dl class="ofi-dcn-selected-meta ofi-recur-selected-grid">
+                <div class="ofi-recur-meta-cell">
                     <dt>Document no.</dt>
                     <dd id="dcnSelectedNo">{{ $storedNo !== '' ? $storedNo : $finderNo }}</dd>
                 </div>
-                <div>
-                    <dt>Title</dt>
-                    <dd id="dcnSelectedTitle">{{ $finderTitle }}</dd>
-                </div>
-                <div>
+                <div class="ofi-recur-meta-cell">
                     <dt>Originator</dt>
-                    <dd id="dcnSelectedOriginator">{{ $finderOriginator }}</dd>
+                    <dd id="dcnSelectedOriginator">{{ $finderOriginator !== '' ? $finderOriginator : '—' }}</dd>
                 </div>
-                <div>
+                <div class="ofi-recur-meta-cell">
                     <dt>Type</dt>
                     <dd id="dcnSelectedType">{{ $docType !== '' ? $docType : '—' }}</dd>
                 </div>
-                <div>
+                <div class="ofi-recur-meta-cell">
                     <dt>Revision no.</dt>
                     <dd id="dcnSelectedRev">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev ' . $reviseNo . ' · Latest' : 'Latest' }}</dd>
                 </div>

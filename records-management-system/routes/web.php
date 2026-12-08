@@ -1589,6 +1589,9 @@ Route::middleware(['auth'])
             Route::get('/api/office/revisable-documents', function (Request $request) {
                 return response()->json(OfficeIntakeHelper::searchRevisableDocuments($request));
             })->name('api.office.revisable-documents');
+            Route::get('/api/office/originators', function (Request $request) {
+                return response()->json(OfficeIntakeHelper::searchOriginators($request));
+            })->name('api.office.originators');
             Route::get('/api/offices', fn () => response()->json(
                 collect(RegisterQueryHelper::jsCatalog()['offices'] ?? [])->values()
             ));

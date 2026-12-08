@@ -486,6 +486,29 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         });
     }
 
+    function showEmptySuggestions(q) {
+        if (!suggestEl) return;
+        suggestEl.hidden = false;
+        suggestEl.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'ofi-finder-suggest-empty';
+        const icon = document.createElement('i');
+        icon.className = 'fa-solid fa-magnifying-glass';
+        icon.setAttribute('aria-hidden', 'true');
+        const textWrap = document.createElement('div');
+        const msg = document.createElement('strong');
+        msg.textContent = 'No matching controlled document found for "' + q + '".';
+        textWrap.appendChild(msg);
+        if (/syllab|tos|rubric/i.test(q)) {
+            const sub = document.createElement('p');
+            sub.textContent = 'Syllabi and TOS/Rubrics are updated through Recurring DRF, not DCN.';
+            textWrap.appendChild(sub);
+        }
+        box.appendChild(icon);
+        box.appendChild(textWrap);
+        suggestEl.appendChild(box);
+    }
+
     /**
      * Retrieves and returns matching documents by document number or title.
      */
@@ -533,8 +556,8 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                 if (statusEl) statusEl.hidden = true;
                 showMatchList(matches);
             } else {
-                clearSuggestions();
-                setStatus('No matching controlled document found for "' + q + '".', false);
+                if (statusEl) statusEl.hidden = true;
+                showEmptySuggestions(q);
             }
         } catch (err) {
             if (seq !== searchSeq) return;

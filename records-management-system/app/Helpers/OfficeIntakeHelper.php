@@ -2340,6 +2340,7 @@ class OfficeIntakeHelper
             RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
         }
         self::excludeObsoleteRevisions($query);
+        self::applyDcnOfficeVisibilityScope($query, $purpose);
 
         $select = [
             'ml.id as ml_id',
@@ -2457,6 +2458,7 @@ class OfficeIntakeHelper
             RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
         }
         self::excludeObsoleteRevisions($query);
+        self::applyDcnOfficeVisibilityScope($query, $purpose);
 
         $select = [
             'ml.id as ml_id',
@@ -2538,6 +2540,64 @@ class OfficeIntakeHelper
     }
 
     /**
+     * For Office Intake DCN searches/submissions, only expose controlled documents that
+     * belong to this office as Source Unit OR were distributed to and received by this office.
+     * RFIU / Admin users (canBrowseAllOfficeIntake) keep full visibility.
+     */
+    private static function applyDcnOfficeVisibilityScope($query, string $purpose): void
+    {
+        if ($purpose !== 'dcn' || RegisterQueryHelper::canBrowseAllOfficeIntake()) {
+            return;
+        }
+
+        $officeId = RegisterQueryHelper::currentOfficeId();
+        if (! $officeId || $officeId < 1) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $hasSource = self::hasTableCached('dcs_masterlist_source_offices');
+        $hasDist = self::hasTableCached('dcs_document_distribution')
+            && self::hasTableCached('dcs_distribution_offices');
+        $hasReceivedAt = $hasDist && self::hasColumnCached('dcs_distribution_offices', 'office_received_at');
+
+        if (! $hasSource && ! $hasDist) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $query->where(function ($scope) use ($officeId, $hasSource, $hasDist, $hasReceivedAt) {
+            $applied = false;
+            if ($hasSource) {
+                $scope->whereExists(function ($q) use ($officeId) {
+                    $q->select(DB::raw(1))
+                        ->from('dcs_masterlist_source_offices as dcn_so')
+                        ->whereColumn('dcn_so.masterlist_id', 'ml.id')
+                        ->where('dcn_so.office_id', $officeId)
+                        ->whereNotNull('dcn_so.office_id');
+                });
+                $applied = true;
+            }
+            if ($hasDist) {
+                $method = $applied ? 'orWhereExists' : 'whereExists';
+                $scope->{$method}(function ($q) use ($officeId, $hasReceivedAt) {
+                    $q->select(DB::raw(1))
+                        ->from('dcs_document_distribution as dcn_dist')
+                        ->join('dcs_distribution_offices as dcn_doff', 'dcn_doff.distribution_id', '=', 'dcn_dist.id')
+                        ->whereColumn('dcn_dist.request_id', 'ml.request_id')
+                        ->where('dcn_doff.office_id', $officeId)
+                        ->whereNotNull('dcn_doff.office_id');
+                    if ($hasReceivedAt) {
+                        $q->whereNotNull('dcn_doff.office_received_at');
+                    }
+                });
+            }
+        });
+    }
+
+    /**
      * Same document number, with a title or originator close to what was typed.
      * @return list<array<string, mixed>>
      */
@@ -2567,6 +2627,7 @@ class OfficeIntakeHelper
             RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
         }
         self::excludeObsoleteRevisions($query);
+        self::applyDcnOfficeVisibilityScope($query, $purpose);
 
         $select = [
             'ml.id as ml_id',

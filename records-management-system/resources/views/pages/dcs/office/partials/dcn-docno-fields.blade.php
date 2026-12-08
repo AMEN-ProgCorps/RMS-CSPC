@@ -22,7 +22,7 @@ DCS file: DCN finder. The office types the current document number, title, and o
     </div>
     <div class="reg-card-body">
         <div class="ofi-finder-search-area" id="dcnFinderSearchArea" @if($confirmed) hidden @endif>
-            <p class="ofi-hint ofi-dcn-finder-lead">Search by document number or document title, then select the matching controlled document from the suggestions. Only the latest revision can be revised.</p>
+            <p class="ofi-hint ofi-dcn-finder-lead">Search by document number or document title, then select the matching controlled document from the suggestions. Only the latest revision of documents owned by or received in your office can be revised.</p>
             <div class="ofi-finder-search-anchor">
                 <div class="ofi-finder-search-bar">
                     <div class="ofi-finder-search-input-wrap">

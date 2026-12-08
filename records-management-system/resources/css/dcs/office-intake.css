@@ -6827,9 +6827,12 @@ body.ofi-modal-open {
 
 .ofi-finder-suggest-empty {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    justify-content: flex-start;
     gap: 10px;
+    margin-top: 10px;
     padding: 12px 14px;
+    text-align: left;
     color: #475569;
     font-size: 0.84rem;
     line-height: 1.45;
@@ -6838,7 +6841,6 @@ body.ofi-modal-open {
 .ofi-finder-suggest-empty > i {
     color: #94a3b8;
     font-size: 0.9rem;
-    margin-top: 3px;
     flex-shrink: 0;
 }
 

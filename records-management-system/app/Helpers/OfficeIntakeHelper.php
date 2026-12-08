@@ -2653,14 +2653,33 @@ class OfficeIntakeHelper
         $hasDist = self::hasTableCached('dcs_document_distribution')
             && self::hasTableCached('dcs_distribution_offices');
         $hasReceivedAt = $hasDist && self::hasColumnCached('dcs_distribution_offices', 'office_received_at');
+        $hasDrfOwn = self::hasTableCached(self::DRF_TABLE)
+            && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id');
+        $hasDrfOffices = self::hasTableCached(self::DRF_OFFICES_TABLE);
+        $hasDcnOwn = self::hasTableCached(self::DCN_TABLE)
+            && self::hasColumnCached(self::DCN_TABLE, 'registered_request_id');
+        $hasDcnOffices = self::hasTableCached(self::DCN_OFFICES_TABLE);
+        $accDetails = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+        $hasAccDetails = self::hasTableCached($accDetails) && self::hasColumnCached($accDetails, 'office_id');
 
-        if (! $hasSource && ! $hasDist) {
+        if (! $hasSource && ! $hasDist && ! $hasDrfOwn && ! $hasDcnOwn) {
             $query->whereRaw('1 = 0');
 
             return;
         }
 
-        $query->where(function ($scope) use ($officeId, $hasSource, $hasDist, $hasReceivedAt) {
+        $query->where(function ($scope) use (
+            $officeId,
+            $hasSource,
+            $hasDist,
+            $hasReceivedAt,
+            $hasDrfOwn,
+            $hasDrfOffices,
+            $hasDcnOwn,
+            $hasDcnOffices,
+            $accDetails,
+            $hasAccDetails
+        ) {
             $applied = false;
             if ($hasSource) {
                 $scope->whereExists(function ($q) use ($officeId) {
@@ -2669,6 +2688,66 @@ class OfficeIntakeHelper
                         ->whereColumn('dcn_so.masterlist_id', 'ml.id')
                         ->where('dcn_so.office_id', $officeId)
                         ->whereNotNull('dcn_so.office_id');
+                });
+                $applied = true;
+            }
+            if ($hasDrfOwn && ($hasDrfOffices || $hasAccDetails)) {
+                $method = $applied ? 'orWhereExists' : 'whereExists';
+                $scope->{$method}(function ($q) use ($officeId, $hasDrfOffices, $accDetails, $hasAccDetails) {
+                    $q->select(DB::raw(1))
+                        ->from(self::DRF_TABLE . ' as dcn_own_drf')
+                        ->whereColumn('dcn_own_drf.registered_request_id', 'ml.request_id')
+                        ->where(function ($owner) use ($officeId, $hasDrfOffices, $accDetails, $hasAccDetails) {
+                            $used = false;
+                            if ($hasDrfOffices) {
+                                $owner->whereExists(function ($sub) use ($officeId) {
+                                    $sub->select(DB::raw(1))
+                                        ->from(self::DRF_OFFICES_TABLE . ' as dcn_own_drf_o')
+                                        ->whereColumn('dcn_own_drf_o.office_intake_drf_id', 'dcn_own_drf.id')
+                                        ->where('dcn_own_drf_o.office_id', $officeId);
+                                });
+                                $used = true;
+                            }
+                            if ($hasAccDetails) {
+                                $m = $used ? 'orWhereExists' : 'whereExists';
+                                $owner->{$m}(function ($sub) use ($officeId, $accDetails) {
+                                    $sub->select(DB::raw(1))
+                                        ->from($accDetails . ' as dcn_own_drf_ad')
+                                        ->whereColumn('dcn_own_drf_ad.account_id', 'dcn_own_drf.created_by')
+                                        ->where('dcn_own_drf_ad.office_id', $officeId);
+                                });
+                            }
+                        });
+                });
+                $applied = true;
+            }
+            if ($hasDcnOwn && ($hasDcnOffices || $hasAccDetails)) {
+                $method = $applied ? 'orWhereExists' : 'whereExists';
+                $scope->{$method}(function ($q) use ($officeId, $hasDcnOffices, $accDetails, $hasAccDetails) {
+                    $q->select(DB::raw(1))
+                        ->from(self::DCN_TABLE . ' as dcn_own_dcn')
+                        ->whereColumn('dcn_own_dcn.registered_request_id', 'ml.request_id')
+                        ->where(function ($owner) use ($officeId, $hasDcnOffices, $accDetails, $hasAccDetails) {
+                            $used = false;
+                            if ($hasDcnOffices) {
+                                $owner->whereExists(function ($sub) use ($officeId) {
+                                    $sub->select(DB::raw(1))
+                                        ->from(self::DCN_OFFICES_TABLE . ' as dcn_own_dcn_o')
+                                        ->whereColumn('dcn_own_dcn_o.office_intake_dcn_id', 'dcn_own_dcn.id')
+                                        ->where('dcn_own_dcn_o.office_id', $officeId);
+                                });
+                                $used = true;
+                            }
+                            if ($hasAccDetails) {
+                                $m = $used ? 'orWhereExists' : 'whereExists';
+                                $owner->{$m}(function ($sub) use ($officeId, $accDetails) {
+                                    $sub->select(DB::raw(1))
+                                        ->from($accDetails . ' as dcn_own_dcn_ad')
+                                        ->whereColumn('dcn_own_dcn_ad.account_id', 'dcn_own_dcn.created_by')
+                                        ->where('dcn_own_dcn_ad.office_id', $officeId);
+                                });
+                            }
+                        });
                 });
                 $applied = true;
             }

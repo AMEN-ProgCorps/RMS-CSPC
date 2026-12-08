@@ -237,6 +237,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <table class="upd-table ofi-request-table">
                 <thead>
                     <tr>
+                        <th style="width:52px;text-align:center;">No.</th>
                         <th>Type</th>
                         <th>Requestor</th>
                         <th>Title</th>
@@ -249,6 +250,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <tbody>
                     @forelse($rows as $row)
                         <tr>
+                            <td style="text-align:center;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums;">{{ (((int) ($page ?? 1) - 1) * 20) + $loop->iteration }}</td>
                             <td>
                                 <div class="ofi-type-pill-group">
                                     @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
@@ -293,7 +295,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="ofi-empty">
+                            <td colspan="8" class="ofi-empty">
                                 <div class="ofi-request-empty">
                                     <i class="fa-regular fa-inbox"></i>
                                     @if(trim((string) ($search ?? '')) !== '')

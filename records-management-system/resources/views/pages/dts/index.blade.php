@@ -5804,9 +5804,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                             $isReceivedPageModal = ($activeTab === 'received' || request()->routeIs('dts.received') || ($this->currentRouteName ?? '') === 'dts.received');
                         @endphp
                         @if ($isReceivedPageModal && \App\Services\DtsCancellationService::canCancel($selectedTransaction))
-                            <button type="button" class="dts-im-btn" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), originOffice: @js($selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? '')) })" style="background: #dc2626 !important; color: #ffffff !important; border-color: #dc2626 !important;" title="Permanently cancel this transaction">
+                            <button type="button" class="dts-im-btn" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), originOffice: @js($selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? '')) })" style="background: rgba(220, 38, 38, 0.25) !important; color: #991b1b !important; border-color: rgba(220, 38, 38, 0.35) !important;" title="Permanently cancel this transaction">
                                 <i class="fa-solid fa-ban"></i>
-                                <span>Cancel This Transaction</span>
+                                <span>Cancel Transaction?</span>
                             </button>
                         @endif
 

@@ -895,8 +895,8 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                                             📷 Scan
                                         </button>
                                         @if(\App\Services\DtsCancellationService::canCancel($t))
-                                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="background: #dc2626; box-shadow: 0 2px 4px rgba(220, 38, 38, 0.25);" title="Permanently cancel this transaction">
-                                                <i class="fa-solid fa-ban"></i> Cancel This Transaction
+                                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); box-shadow: none;" title="Permanently cancel this transaction">
+                                                <i class="fa-solid fa-ban"></i> Cancel Transaction?
                                             </button>
                                         @elseif(\App\Services\DtsCancellationService::canReturnForCancellation($t))
                                             <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="background: #d97706; box-shadow: 0 2px 4px rgba(217, 119, 6, 0.25);" title="Return to originating office so they can cancel it">
@@ -935,8 +935,8 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                                 📷 Scan
                             </button>
                             @if(\App\Services\DtsCancellationService::canCancel($t))
-                                <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="width: 100%; justify-content: center; background: #dc2626; box-shadow: 0 2px 4px rgba(220, 38, 38, 0.25);">
-                                    <i class="fa-solid fa-ban"></i> Cancel This Transaction
+                                <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="width: 100%; justify-content: center; background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); box-shadow: none;">
+                                    <i class="fa-solid fa-ban"></i> Cancel Transaction?
                                 </button>
                             @elseif(\App\Services\DtsCancellationService::canReturnForCancellation($t))
                                 <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="width: 100%; justify-content: center; background: #d97706; box-shadow: 0 2px 4px rgba(217, 119, 6, 0.25);">
@@ -1042,8 +1042,8 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                     <div>
                         @php $fwdTxObj = !empty($forwardTransData) ? (object) $forwardTransData : null; @endphp
                         @if($fwdTxObj && \App\Services\DtsCancellationService::canCancel($fwdTxObj))
-                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($forwardTransData['transaction_id'] ?? ''), controlNumber: @js($forwardTransData['control_number'] ?? ''), originOffice: @js($forwardTransData['originated_office_name'] ?? ($forwardTransData['originated_from'] ?? '')) })" style="background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; padding: 8px 12px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                                <i class="fa-solid fa-ban"></i> Cancel This Transaction
+                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($forwardTransData['transaction_id'] ?? ''), controlNumber: @js($forwardTransData['control_number'] ?? ''), originOffice: @js($forwardTransData['originated_office_name'] ?? ($forwardTransData['originated_from'] ?? '')) })" style="background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); padding: 8px 12px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                <i class="fa-solid fa-ban"></i> Cancel Transaction?
                             </button>
                         @elseif($fwdTxObj && \App\Services\DtsCancellationService::canReturnForCancellation($fwdTxObj))
                             <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($forwardTransData['transaction_id'] ?? ''), controlNumber: @js($forwardTransData['control_number'] ?? ''), originOffice: @js($forwardTransData['originated_office_name'] ?? ($forwardTransData['originated_from'] ?? '')) })" style="background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; padding: 8px 12px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">

@@ -16,6 +16,12 @@
         var MIN_DESKTOP_WIDTH = 1024;
 
         var enabled = {{ $rmsUiScalingEnabled ? 'true' : 'false' }};
+
+        if (window.__rmsViewportScaler && typeof window.RMS_SET_VIEWPORT_SCALING === 'function') {
+            window.RMS_SET_VIEWPORT_SCALING(enabled);
+            return;
+        }
+
         var isApplying = false;
         var resizeRaf = null;
         var lastScale = null;
@@ -77,7 +83,37 @@
             computeAndApply(true);
         };
 
+        window.__rmsViewportScaler = {
+            apply: function () {
+                lastScale = null;
+                computeAndApply(true);
+            },
+        };
+
+        function reapplyScaling() {
+            lastScale = null;
+            computeAndApply(true);
+        }
+
         computeAndApply(true);
+
+        // Livewire SPA navigation (wire:navigate / $this->redirect(..., navigate: true))
+        // strips dynamic attributes (style, data-rms-scaling) from <html> and skips
+        // re-running identical <head> scripts, so re-apply after every navigation.
+        document.addEventListener('livewire:navigated', reapplyScaling);
+
+        // New/background tabs (e.g. redirect links opened from Chatify) may report
+        // viewportWidth === 0 during <head> execution before layout or tab activation.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', reapplyScaling, { once: true });
+        }
+        window.addEventListener('load', reapplyScaling, { once: true });
+        window.addEventListener('pageshow', reapplyScaling);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) {
+                reapplyScaling();
+            }
+        });
 
         window.addEventListener('resize', function () {
             if (!enabled || isApplying) return;

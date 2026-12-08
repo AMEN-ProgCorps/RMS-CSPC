@@ -3182,8 +3182,16 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
 
             </div>
 
-            <!-- Submit button -->
-            <div class="actions-row" style="display: flex; gap: 12px; align-items: center; margin-top: 24px; clear: both;">
+            <!-- Step 3: Email Access & Finalize -->
+            <div class="actions-row" style="display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin-top: 22px; flex-wrap: wrap; clear: both;">
+                <div class="dts-section-head" style="margin: 0; padding: 8px 14px; border: 1px solid #dbe4f0; border-radius: 10px;">
+                    <span class="dts-section-num">3</span>
+                    <i class="fa-solid fa-paper-plane dts-section-ico" aria-hidden="true"></i>
+                    <div class="dts-section-meta">
+                        <div class="dts-section-title">Email Access &amp; Finalize</div>
+                        <div class="dts-section-sub">Set tracking access, then create transaction.</div>
+                    </div>
+                </div>
                 @if (session()->has('error'))
                     <span style="color: #dc2626; font-size: 13px; align-self: center; margin-right: 15px;">{{ session('error') }}</span>
                 @endif

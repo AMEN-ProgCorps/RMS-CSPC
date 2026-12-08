@@ -362,7 +362,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DTS Transactions Logs')]
                 <option value="in_transit">⏳ In Transit (Awaiting Receipt)</option>
                 <option value="holding">📥 Received (Currently Holding)</option>
                 <option value="forwarded">📤 Released / Forwarded</option>
-                <option value="returned">↺ Returned for Revision</option>
+                <option value="returned">↺ Returned for Revision / Cancellation</option>
+                <option value="cancelled">🚫 Cancelled</option>
+                <option value="deleted">🗑 Deleted (Soft-Deleted)</option>
             </select>
 
             <!-- Office Filter -->
@@ -402,16 +404,26 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DTS Transactions Logs')]
                             $isInTransit = is_null($log->date_in);
                             $isHolding = !is_null($log->date_in) && is_null($log->date_out);
                             $isReleased = !is_null($log->date_out);
+                            $isCancelled = ($log->type === 'cancelled');
+                            $isDeleted = ($log->type === 'deleted');
                             $isReturned = ($log->type === 'returned') || str_contains(strtolower($log->notes ?? ''), 'revision') || str_contains(strtolower($log->notes ?? ''), 'returned');
 
-                            if ($isInTransit) {
+                            if ($isCancelled) {
+                                $badgeClass = 'badge-returned';
+                                $badgeIcon = 'fa-ban';
+                                $badgeLabel = 'Cancelled';
+                            } elseif ($isDeleted) {
+                                $badgeClass = 'badge-default';
+                                $badgeIcon = 'fa-trash-can';
+                                $badgeLabel = 'Deleted';
+                            } elseif ($isInTransit) {
                                 $badgeClass = 'badge-in-transit';
                                 $badgeIcon = 'fa-hourglass-half';
                                 $badgeLabel = 'In Transit';
                             } elseif ($isReturned) {
                                 $badgeClass = 'badge-returned';
                                 $badgeIcon = 'fa-rotate-left';
-                                $badgeLabel = 'Returned for Revision';
+                                $badgeLabel = str_contains(strtolower($log->notes ?? ''), 'cancellation') ? 'Returned for Cancellation' : 'Returned for Revision';
                             } elseif ($isHolding) {
                                 $badgeClass = 'badge-holding';
                                 $badgeIcon = 'fa-inbox';

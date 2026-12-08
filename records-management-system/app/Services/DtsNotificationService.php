@@ -133,4 +133,46 @@ class DtsNotificationService
         $url = '/dts?open=' . urlencode($transactionId);
         static::createNotification($originOfficeCode, $message, $url);
     }
+
+    /**
+     * Trigger notification for originating office when a holding office returns a transaction for cancellation.
+     */
+    public static function notifyReturnedForCancellation(
+        string $originOfficeCode,
+        string $returningOfficeCode,
+        string $controlNumber,
+        string $transactionId,
+        ?string $reason = null
+    ): void {
+        if (empty($originOfficeCode)) {
+            return;
+        }
+        $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $returningName = DB::table($officeTbl)->where('office_code', $returningOfficeCode)->value('office_name') ?: $returningOfficeCode;
+        $reasonSuffix = !empty(trim((string) $reason)) ? (' Reason: ' . trim((string) $reason)) : '';
+        $message = "Transaction {$controlNumber} has been returned by {$returningName} ({$returningOfficeCode}) for cancellation.{$reasonSuffix}";
+        $url = '/dts?open=' . urlencode($transactionId);
+        static::createNotification($originOfficeCode, $message, $url);
+    }
+
+    /**
+     * Trigger notification for previously involved offices when a transaction is permanently cancelled by its originating office.
+     */
+    public static function notifyCancelled(
+        string $targetOfficeCode,
+        string $originOfficeCode,
+        string $controlNumber,
+        string $transactionId,
+        ?string $reason = null
+    ): void {
+        if (empty($targetOfficeCode)) {
+            return;
+        }
+        $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $originName = DB::table($officeTbl)->where('office_code', $originOfficeCode)->value('office_name') ?: $originOfficeCode;
+        $reasonSuffix = !empty(trim((string) $reason)) ? (' Reason: ' . trim((string) $reason)) : '';
+        $message = "Transaction {$controlNumber} has been cancelled by {$originName} ({$originOfficeCode}).{$reasonSuffix}";
+        $url = '/dts?open=' . urlencode($transactionId);
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
 }

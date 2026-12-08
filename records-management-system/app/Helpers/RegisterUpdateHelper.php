@@ -971,20 +971,25 @@ class RegisterUpdateHelper
 
             $publishedFromDraft = $isDraftRecord && ! $saveAsDraft;
 
+            $diffSummary = '';
             if (is_array($editHistoryBefore)) {
                 $editHistoryAfter = RegisterEditHistoryHelper::snapshot((int) $id);
                 $historyAction = $saveAsDraft
                     ? 'draft'
                     : ($publishedFromDraft ? 'register' : 'update');
                 RegisterEditHistoryHelper::record((int) $id, $editHistoryBefore, $editHistoryAfter, $historyAction);
+                $diffSummary = RegisterEditHistoryHelper::summarizeDiff($editHistoryBefore, $editHistoryAfter, 4);
             }
 
+            $updDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
+            $updTitle = trim((string) (!empty($savedTitle) ? $savedTitle : ($ml->doc_title ?? '')));
+            $updLabel = trim(($updDocNo !== '' ? $updDocNo . ($updTitle !== '' ? ': ' : '') : '') . $updTitle);
             RegisterPersistHelper::logAdminChange(
                 ($saveAsDraft
-                    ? 'Saved draft #'
-                    : ($publishedFromDraft ? 'Registered document #' : 'Updated document #')) . $id
-                . (!empty($ml->doc_no ?? $docNo) ? ' — ' . ($ml->doc_no ?? $docNo) : '')
-                . (!empty($savedTitle) ? ': ' . $savedTitle : (!empty($ml->doc_title) ? ': ' . $ml->doc_title : ''))
+                    ? 'Saved draft'
+                    : ($publishedFromDraft ? 'Registered document' : 'Updated document'))
+                . ($updLabel !== '' ? ' — ' . $updLabel : '')
+                . ($diffSummary !== '' ? ' — Changes: ' . $diffSummary : '')
             );
 
             \App\Services\DcsAuditService::log(
@@ -1287,10 +1292,23 @@ class RegisterUpdateHelper
             RegisterQueryHelper::bumpDocumentListCache();
 
             RegisterPersistHelper::logAdminChange(
-                ($isDraft ? 'Deleted draft #' : 'Deleted document #') . $id
-                . (!empty($ml->doc_no) ? ' — ' . $ml->doc_no : '')
-                . (!empty($ml->doc_title) ? ': ' . $ml->doc_title : '')
-                . ' — reason: ' . $reason
+                ($isDraft ? 'Deleted draft' : 'Deleted document')
+                . (!empty($ml->doc_no) || !empty($ml->doc_title)
+                    ? ' — ' . trim((!empty($ml->doc_no) ? $ml->doc_no . (!empty($ml->doc_title) ? ': ' : '') : '') . (string) ($ml->doc_title ?? ''))
+                    : '')
+                . ' (Reason: ' . $reason . ')'
+            );
+            \App\Services\DcsAuditService::log(
+                $isDraft ? 'draft.delete' : 'document.delete',
+                'register',
+                $id,
+                null,
+                [
+                    'doc_no' => $ml->doc_no ?? null,
+                    'doc_title' => $ml->doc_title ?? null,
+                    'is_draft' => $isDraft,
+                    'reason' => $reason,
+                ]
             );
 
             return self::flashRedirect(
@@ -1376,10 +1394,24 @@ class RegisterUpdateHelper
         }
 
         RegisterQueryHelper::bumpDocumentListCache();
+        $restoredLabel = trim(
+            (!empty($ml->doc_no) ? $ml->doc_no . (!empty($ml->doc_title) ? ': ' : '') : '')
+            . (string) ($ml->doc_title ?? '')
+        );
         RegisterPersistHelper::logAdminChange(
-            'Restored document #' . $id
-            . (!empty($ml->doc_no) ? ' — ' . $ml->doc_no : '')
-            . (!empty($ml->doc_title) ? ': ' . $ml->doc_title : '')
+            'Restored document'
+            . ($restoredLabel !== '' ? ' — ' . $restoredLabel : '')
+        );
+        \App\Services\DcsAuditService::log(
+            'document.restore',
+            'recycle_bin',
+            $id,
+            null,
+            [
+                'doc_no' => $ml->doc_no ?? null,
+                'doc_title' => $ml->doc_title ?? null,
+                'rev_no' => isset($ml->revise_no) ? (int) $ml->revise_no : null,
+            ]
         );
 
         return self::flashRedirect(
@@ -1595,6 +1627,10 @@ class RegisterUpdateHelper
             abort(404);
         }
 
+        $mlSnapshot = DB::table('dcs_masterlist_registration')
+            ->where('request_id', $id)
+            ->first(['doc_no', 'doc_title', 'revise_no']);
+
         DB::beginTransaction();
         try {
             $filesToDelete = self::purgeRequestRecords($id);
@@ -1605,6 +1641,23 @@ class RegisterUpdateHelper
             foreach ($filesToDelete as $file) {
                 DocumentStorageService::deleteDcsScan($file);
             }
+
+            \App\Services\DcsAuditService::log(
+                'document.purge',
+                'recycle_bin',
+                $id,
+                null,
+                [
+                    'doc_no' => $mlSnapshot->doc_no ?? null,
+                    'doc_title' => $mlSnapshot->doc_title ?? null,
+                    'rev_no' => isset($mlSnapshot->revise_no) ? (int) $mlSnapshot->revise_no : null,
+                    'files_deleted' => count($filesToDelete),
+                ],
+                'Permanently deleted document'
+                    . (!empty($mlSnapshot->doc_no) || !empty($mlSnapshot->doc_title)
+                        ? ' — ' . trim((!empty($mlSnapshot->doc_no) ? $mlSnapshot->doc_no . (!empty($mlSnapshot->doc_title) ? ': ' : '') : '') . (string) ($mlSnapshot->doc_title ?? ''))
+                        : '')
+            );
 
             if (!$redirect) {
                 return null;

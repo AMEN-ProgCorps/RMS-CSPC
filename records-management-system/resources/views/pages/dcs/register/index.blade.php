@@ -3287,8 +3287,6 @@ function seedSyllabiFacultyFromOriginator(name, row) {
         if (typeof setSyllabiFacultyMode === 'function') setSyllabiFacultyMode(uid, 'multi');
         const state = window.__syllabiFaculty[uid];
         if (!state) return;
-        // Cap is 2 — leave as-is when full (registrar can bump copies manually).
-        if (state.selected.length >= 2) return;
         if (typeof window.addSyllabiFaculty === 'function') {
             window.addSyllabiFaculty(uid, label, false);
         } else {
@@ -3348,7 +3346,12 @@ function officeIntakeSyllabiOriginatorNames(prefill) {
         seen.add(key);
         names.push(n);
     };
-    push(prefill?.originatorName);
+    const parsedNames = prefill?.syllabi?.originator_names;
+    if (Array.isArray(parsedNames) && parsedNames.length) {
+        parsedNames.forEach(push);
+    } else {
+        push(prefill?.originatorName);
+    }
     const peers = prefill?.syllabi?.peer_originators;
     if (Array.isArray(peers)) {
         peers.forEach(push);
@@ -11228,10 +11231,6 @@ function renderSyllabiCpPrograms(collegeId) {
         host.innerHTML = '<div class="reg-cp-programs-empty">Hover or click a college</div>';
         return;
     }
-    if (!programs.length) {
-        host.innerHTML = `<div class="reg-cp-programs-empty">No programs in ${escapeHtml(collegeName || 'this college')}</div>`;
-        return;
-    }
     const lockedCollegeId = getSyllabiSelectedProgramCollegeId();
     const lockedOut = !!(lockedCollegeId && String(collegeId) !== String(lockedCollegeId));
     const lockedName = lockedOut
@@ -11239,19 +11238,74 @@ function renderSyllabiCpPrograms(collegeId) {
             || collegeNameById(lockedCollegeId)
             || 'another college')
         : '';
-    const note = lockedOut
-        ? `<div class="reg-cp-programs-empty">Programs already selected from ${escapeHtml(lockedName)}. Uncheck those first to choose from this college.</div>`
+
+    const actionsHtml = programs.length
+        ? `<span class="reg-cp-head-actions"><button type="button" data-cp-act="all"${lockedOut ? ' disabled' : ''}>All</button><button type="button" data-cp-act="clear">Clear</button></span>`
         : '';
-    host.innerHTML = `<div class="reg-cp-programs-heading">${escapeHtml(collegeName || 'Programs')}</div>${note}` + programs.map((p) => {
-        const id = String(p.program_id);
-        const checked = window.__syllabiSelectedPrograms.has(id) ? 'checked' : '';
-        const label = String(p.program_name || '') + (p.program_code ? ` (${p.program_code})` : '');
-        const disabledAttr = lockedOut ? 'disabled' : '';
-        return `<label class="reg-cp-program${lockedOut ? ' is-locked-out' : ''}">
-            <input type="checkbox" value="${escapeHtml(id)}" data-college-id="${escapeHtml(String(collegeId))}" data-college-name="${escapeHtml(collegeName)}" data-program-name="${escapeHtml(p.program_name || '')}" data-program-code="${escapeHtml(p.program_code || '')}" ${checked} ${disabledAttr}>
-            <span>${escapeHtml(label)}</span>
-        </label>`;
-    }).join('');
+    const note = lockedOut
+        ? `<div class="reg-cp-lock-warn" role="alert"><span><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> Programs are already selected from ${escapeHtml(lockedName)}. Uncheck them first to pick from ${escapeHtml(collegeName || 'this college')}.</span><button type="button" class="reg-cp-lock-clear-btn" data-cp-act="clear-locked">Clear selected</button></div>`
+        : '';
+
+    if (!programs.length) {
+        host.innerHTML = `<div class="reg-cp-programs-heading"><span>${escapeHtml(collegeName || 'Programs')}</span></div>${note}<div class="reg-cp-programs-empty">No programs for this college</div>`;
+    } else {
+        host.innerHTML = `<div class="reg-cp-programs-heading"><span>${escapeHtml(collegeName || 'Programs')}</span>${actionsHtml}</div>${note}` + programs.map((p) => {
+            const id = String(p.program_id);
+            const isChecked = window.__syllabiSelectedPrograms.has(id);
+            const checked = isChecked ? 'checked' : '';
+            const label = String(p.program_name || '') + (p.program_code ? ` (${p.program_code})` : '');
+            return `<label class="reg-cp-program${isChecked ? ' is-checked' : ''}${lockedOut ? ' is-locked-out' : ''}">
+                <input type="checkbox" value="${escapeHtml(id)}" data-college-id="${escapeHtml(String(collegeId))}" data-college-name="${escapeHtml(collegeName)}" data-program-name="${escapeHtml(p.program_name || '')}" data-program-code="${escapeHtml(p.program_code || '')}" ${checked}>
+                <span>${escapeHtml(label)}</span>
+            </label>`;
+        }).join('');
+    }
+
+    const allBtn = host.querySelector('button[data-cp-act="all"]');
+    if (allBtn) {
+        allBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (lockedOut) {
+                syllabiNotifyOneCollegeOnly(lockedName);
+                return;
+            }
+            programs.forEach((p) => {
+                const id = String(p.program_id);
+                window.__syllabiSelectedPrograms.set(id, {
+                    program_id: id,
+                    program_name: p.program_name || '',
+                    program_code: p.program_code || '',
+                    college_id: String(collegeId),
+                    college_name: collegeName || collegeNameById(collegeId),
+                });
+            });
+            onSyllabiProgramToggle();
+        });
+    }
+
+    const clearBtn = host.querySelector('button[data-cp-act="clear"]');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            programs.forEach((p) => {
+                window.__syllabiSelectedPrograms.delete(String(p.program_id));
+            });
+            onSyllabiProgramToggle();
+        });
+    }
+
+    const clearLockedBtn = host.querySelector('button[data-cp-act="clear-locked"]');
+    if (clearLockedBtn) {
+        clearLockedBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            window.__syllabiSelectedPrograms.clear();
+            onSyllabiProgramToggle();
+        });
+    }
+
     host.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
         cb.addEventListener('change', () => {
             toggleSyllabiProgramSelection(cb.value, cb.checked, {
@@ -11283,11 +11337,15 @@ function renderSyllabiCpColleges(preferCollegeId = '') {
         : String(preferCollegeId || window.__syllabiCpActiveCollegeId || selectedCollegeId || colleges[0].college_id || '');
     host.innerHTML = colleges.map((c) => {
         const id = String(c.college_id);
-        const count = catalogProgramsForCollege(id).length;
+        const colProgs = catalogProgramsForCollege(id);
+        const count = colProgs.length;
+        const selectedInCol = colProgs.filter((p) => window.__syllabiSelectedPrograms.has(String(p.program_id))).length;
         const isActive = id === String(active) ? ' is-active' : '';
-        return `<button type="button" class="reg-cp-college${isActive}" data-college-id="${escapeHtml(id)}">
+        const hasPicked = selectedInCol > 0 ? ' has-picked' : '';
+        const countLabel = selectedInCol > 0 ? `${selectedInCol}/${count}` : String(count);
+        return `<button type="button" class="reg-cp-college${isActive}${hasPicked}" data-college-id="${escapeHtml(id)}">
             <span>${escapeHtml(c.college_name || ('College #' + id))}</span>
-            <span class="reg-cp-college-count">${count}</span>
+            <span class="reg-cp-college-count">${escapeHtml(countLabel)}</span>
             <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
         </button>`;
     }).join('');
@@ -11494,41 +11552,54 @@ function pruneUnselectedProgramSyllabiRows() {
     });
 }
 
+let __syllabiProgramToggleRaf = 0;
+let __syllabiProgramToggleTimer = 0;
+
 function onSyllabiProgramToggle() {
+    // 1. Instant UI paint (picker checkboxes, college pill count, trigger label, hidden inputs)
     syncSyllabiProgramIdsHiddens();
     syncSyllabiProgramIdMirror();
     updateSyllabiCpTriggerLabel();
-    // Keep College/Program clickable after selections; refresh open panel lock state.
     setSyllabiCpTriggerEnabled(syllabiCollegeProgramReady());
     if (window.__syllabiCpActiveCollegeId) {
-        renderSyllabiCpPrograms(window.__syllabiCpActiveCollegeId);
+        renderSyllabiCpColleges(window.__syllabiCpActiveCollegeId);
     }
-    const semSel = document.getElementById('syllabiSemester');
-    const hasPrograms = getSelectedSyllabiProgramIds().length > 0;
-    if (semSel && !window.__officeIntakeSyllabiLocked) {
-        semSel.disabled = !hasPrograms;
-        if (!hasPrograms) semSel.value = '';
-    }
-    syncSyllabiContextCascade();
-    refreshSyllabiYearLevelDisplay(yearLevelsFromCourses(catalogCoursesForContext()));
-    updateSyllabiTitle();
-    persistSyllabiContextSelection();
-    window.__facultiesCacheKey = null;
-    reloadFacultiesForCollege();
-    if (!hasPrograms) {
-        clearSyllabiCourseRows();
-        return;
-    }
-    pruneUnselectedProgramSyllabiRows();
-    if (!window.__officeIntakeSyllabiLocked && typeof syllabiContextComplete === 'function' && syllabiContextComplete()) {
-        const tbody = document.getElementById('syllabiTableBody');
-        const hasExistingRows = !!(tbody && tbody.querySelector('tr[data-is-first="true"]'));
-        if (!hasExistingRows && typeof autoPopulateSyllabiCourses === 'function') {
-            autoPopulateSyllabiCourses();
-        } else if (typeof applySyllabiYearLevelFilterToTable === 'function') {
-            applySyllabiYearLevelFilterToTable();
-        }
-    }
+
+    // 2. Defer heavy downstream table/faculty/context sync until after the paint frame
+    if (__syllabiProgramToggleRaf) cancelAnimationFrame(__syllabiProgramToggleRaf);
+    if (__syllabiProgramToggleTimer) clearTimeout(__syllabiProgramToggleTimer);
+    __syllabiProgramToggleRaf = requestAnimationFrame(() => {
+        __syllabiProgramToggleRaf = 0;
+        __syllabiProgramToggleTimer = setTimeout(() => {
+            __syllabiProgramToggleTimer = 0;
+            const semSel = document.getElementById('syllabiSemester');
+            const hasPrograms = getSelectedSyllabiProgramIds().length > 0;
+            if (semSel && !window.__officeIntakeSyllabiLocked) {
+                semSel.disabled = !hasPrograms;
+                if (!hasPrograms) semSel.value = '';
+            }
+            syncSyllabiContextCascade();
+            refreshSyllabiYearLevelDisplay(yearLevelsFromCourses(catalogCoursesForContext()));
+            updateSyllabiTitle();
+            persistSyllabiContextSelection();
+            window.__facultiesCacheKey = null;
+            reloadFacultiesForCollege();
+            if (!hasPrograms) {
+                clearSyllabiCourseRows();
+                return;
+            }
+            pruneUnselectedProgramSyllabiRows();
+            if (!window.__officeIntakeSyllabiLocked && typeof syllabiContextComplete === 'function' && syllabiContextComplete()) {
+                const tbody = document.getElementById('syllabiTableBody');
+                const hasExistingRows = !!(tbody && tbody.querySelector('tr[data-is-first="true"]'));
+                if (!hasExistingRows && typeof autoPopulateSyllabiCourses === 'function') {
+                    autoPopulateSyllabiCourses();
+                } else if (typeof applySyllabiYearLevelFilterToTable === 'function') {
+                    applySyllabiYearLevelFilterToTable();
+                }
+            }
+        }, 0);
+    });
 }
 
 function syllabiCollegeProgramReady() {
@@ -11590,9 +11661,9 @@ const __hasDraftParamOnLoad = (() => {
     }
 })();
 
-// On a fresh navigation to Register Document (not a page reload and not resuming a draft),
-// clear any stale Syllabi dropdown state so new registrations always start blank.
-if (!__isSyllabiPageReload && !__hasDraftParamOnLoad) {
+// Clear any stale Syllabi dropdown state on page load or refresh (unless resuming a draft)
+// so Register Document always starts blank after refreshing.
+if (!__hasDraftParamOnLoad) {
     try {
         sessionStorage.removeItem(SYLLABI_CTX_STORAGE_KEY);
     } catch (_) {
@@ -11631,7 +11702,7 @@ function persistSyllabiContextSelection() {
 
 async function restoreSyllabiContextSelection() {
     if (window.__officeIntakeSyllabiLocked || window.__officeIntakePrefill) return false;
-    if (!__isSyllabiPageReload && !__hasDraftParamOnLoad && !window.activeDraftId) return false;
+    if (!__hasDraftParamOnLoad && !window.activeDraftId) return false;
     let raw = null;
     try {
         raw = sessionStorage.getItem(SYLLABI_CTX_STORAGE_KEY);
@@ -12958,7 +13029,7 @@ function getOrCreateSyllabiFacultyDropdown(uid) {
 function canAddMoreSyllabiFaculty(state) {
     if (!state) return false;
     if (state.mode === 'single') return state.selected.length < 1;
-    return state.selected.length < 2;
+    return true;
 }
 
 /**
@@ -12981,10 +13052,13 @@ function getSyllabiFacultySearchQuery(input, state) {
 
     const val = input.value;
     if (state.mode === 'multi' && state.selected.length > 0) {
-        const lastComma = val.lastIndexOf(',');
-        if (lastComma >= 0) return val.slice(lastComma + 1).trim();
         const display = getSyllabiFacultyDisplayValue(state);
         if (val.trim() === display) return '';
+        if (display && val.startsWith(display + ',')) {
+            return val.slice(display.length + 1).trim();
+        }
+        const lastComma = val.lastIndexOf(',');
+        if (lastComma >= 0) return val.slice(lastComma + 1).trim();
         return val.trim();
     }
 
@@ -13341,7 +13415,6 @@ window.addSyllabiFaculty = function (uid, name, focusNext) {
     if (state.mode === 'single') {
         state.selected = [{ label: facultyName }];
     } else {
-        if (state.selected.length >= 2) return;
         if (!state.selected.some(s => s.label.toLowerCase() === facultyName.toLowerCase())) {
             state.selected.push({ label: facultyName });
         }

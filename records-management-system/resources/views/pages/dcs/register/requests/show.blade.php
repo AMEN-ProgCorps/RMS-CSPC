@@ -166,6 +166,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ]];
         }
 
+        $rawRecord = $this->type === 'dcn'
+            ? OfficeIntakeHelper::findOfficeDcn($this->id)
+            : OfficeIntakeHelper::findOfficeDrf($this->id);
+        $dateEditState = $rawRecord
+            ? OfficeIntakeHelper::dateEditState($this->type, $rawRecord)
+            : [];
+
         return [
             'payload' => $payload,
             'printUrl' => $printUrl,
@@ -174,6 +181,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'linkedDrfId' => $linkedDrfId,
             'linkedDcnId' => $linkedDcnId,
             'actionPanels' => $actionPanels,
+            'dateEditState' => $dateEditState,
         ];
     }
 }; ?>
@@ -253,6 +261,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             </section>
 
+            @if(! empty($payload['isDateEditReview']))
+                <aside class="ofi-request-actions">
+                    <div class="ofi-request-actions-head">
+                        <h2>Date edit approval</h2>
+                        <p>Review the office's reason alongside the print preview, then approve or decline the one-time {{ strtoupper($type) }} date correction.</p>
+                    </div>
+                    @include('pages.dcs.office.partials.date-edit-workflow', [
+                        'dateEditType' => $type,
+                        'dateEditId' => $id,
+                        'dateEditState' => $dateEditState ?? [],
+                        'dateEditInSidebar' => true,
+                    ])
+                </aside>
+            @else
             @foreach($actionPanels as $panel)
                 @php
                     $ap = $panel['payload'];
@@ -296,6 +318,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <h2>{{ $panelDisplayLabel }} actions</h2>
                         <p>Notify the office when {{ $panelIsPaired ? 'these forms are' : 'this ' . $panelDisplayLabel . ' is' }} correct, confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed to registration.</p>
                     </div>
+                    @if(! empty($dateEditState['status']))
+                        @include('pages.dcs.office.partials.date-edit-workflow', [
+                            'dateEditType' => $type,
+                            'dateEditId' => $id,
+                            'dateEditState' => $dateEditState ?? [],
+                            'dateEditInSidebar' => true,
+                        ])
+                    @endif
 
                     @php
                         $panelReviewLinks = array_values(array_unique(array_filter([
@@ -505,6 +535,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                 </aside>
             @endforeach
+            @endif
         </div>
     </div>
 

@@ -345,6 +345,20 @@ new class extends Component {
                 }
 
                 if (\App\Helpers\RegisterQueryHelper::canBrowseAllOfficeIntake()) {
+                    $notifQuery = (string) (parse_url((string) $notification->redirect_url, PHP_URL_QUERY) ?? '');
+                    parse_str($notifQuery, $notifQueryParams);
+                    $isDateEditNotif = ! empty($notifQueryParams['date_edit'])
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'date edit')
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'edit the drf date')
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'edit the dcn date');
+                    if ($isDateEditNotif) {
+                        $this->redirect(
+                            route('dcs.requests.show', ['type' => $intake['type'], 'id' => $intake['id']], absolute: false),
+                            navigate: false
+                        );
+
+                        return;
+                    }
                     $this->redirect(
                         \App\Helpers\OfficeIntakeHelper::rfioOpenIntakeUrl($intake['type'], $intake['id']),
                         navigate: false
@@ -735,7 +749,7 @@ new class extends Component {
     data-notif-sound-url="{{ asset('sfx/ping-message.mp3') }}"
     data-notif-tone="{{ Auth::user()?->notificationSoundTone() ?? 'ping-default' }}"
     x-data="{
-        open: @entangle('showDropdown'),
+        dropdownOpen: @entangle('showDropdown'),
         popoutEnabled: @entangle('popoutNotificationsEnabled'),
         activeTab: 'all',
         overlayVisible: false,
@@ -815,7 +829,7 @@ new class extends Component {
         handleOverlayClick() {
             if (!this.overlayData) return;
             if (this.overlayData.is_catchup) {
-                this.open = true;
+                this.dropdownOpen = true;
                 this.closeOverlay();
                 return;
             }
@@ -828,14 +842,14 @@ new class extends Component {
                 this.closeOverlay();
                 window.location.href = url;
             } else {
-                this.open = true;
+                this.dropdownOpen = true;
                 this.closeOverlay();
             }
         }
     }"
-    @click.outside="open = false"
-    @close-notifications.window="open = false"
-    @keydown.escape.window="open = false"
+    @click.outside="dropdownOpen = false"
+    @close-notifications.window="dropdownOpen = false"
+    @keydown.escape.window="dropdownOpen = false"
     @rms-popout-setting-changed.window="popoutEnabled = !!($event.detail?.enabled ?? $event.detail)"
     @rms-notification-overlay-show.window="triggerOverlay($event.detail)"
 >
@@ -875,8 +889,8 @@ new class extends Component {
     <button
         class="notif-bell-btn"
         @click="
-            open = !open;
-            if (open) {
+            dropdownOpen = !dropdownOpen;
+            if (dropdownOpen) {
                 $wire.loadNotifications();
                 window.dispatchEvent(new CustomEvent('close-urgent-notices'));
                 window.closeActionsDropdown ? window.closeActionsDropdown() : (typeof closeActionsDropdown !== 'undefined' ? closeActionsDropdown() : null);
@@ -898,7 +912,7 @@ new class extends Component {
     </button>
 
     <!-- Dropdown Menu -->
-    <div class="notif-dropdown" x-show="open" x-transition.opacity.scale x-cloak>
+    <div class="notif-dropdown" x-show="dropdownOpen" x-transition.opacity.scale x-cloak>
         <div class="notif-dropdown-header">
             <h3>Notifications</h3>
             <div class="notif-header-actions">
@@ -1036,7 +1050,7 @@ new class extends Component {
                         <template x-if="unseenQueueCount > 0">
                             <span
                                 class="notif-overlay-more-badge"
-                                @click.stop="open = true; closeOverlay()"
+                                @click.stop="dropdownOpen = true; closeOverlay()"
                                 title="Multiple new notifications arrived! Click to view all in notification bell"
                             >
                                 +<span x-text="unseenQueueCount"></span> more

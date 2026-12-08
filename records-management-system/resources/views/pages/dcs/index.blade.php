@@ -345,7 +345,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @php
                         $drfInProgress = (int) $drfPipe['submitted'] + (int) $drfPipe['correction'] + (int) $drfPipe['print_ready'] + (int) ($drfPipe['printed'] ?? 0);
                         $drfRegistered = (int) $drfPipe['registered'];
-                        $dcnInProgress = (int) $dcnPipe['submitted'] + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
+                        $dcnInProgress = (int) $dcnPipe['submitted'] + (int) ($dcnPipe['pending_approval'] ?? 0) + (int) $dcnPipe['correction'] + (int) $dcnPipe['print_ready'] + (int) ($dcnPipe['printed'] ?? 0);
                         $dcnRegistered = (int) $dcnPipe['registered'];
                         $dcnRejected = (int) ($dcnPipe['rejected'] ?? 0);
                     @endphp
@@ -373,7 +373,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     @php
                                         $pipe = $row->pipeline_status ?? (!empty($row->is_registered) ? 'registered' : 'submitted');
                                         $rowTitle = $row->doc_title ?: 'Untitled DRF';
-                                        $rowCode = !empty($row->registered_doc_no) ? $row->registered_doc_no : (!empty($row->drf_no) ? $row->drf_no : null);
+                                        $rowType = trim((string) ($row->display_doc_type ?? ''));
                                     @endphp
                             <li>
                                 <a href="{{ route('dcs.office.drf.show', $row->id, absolute: false) }}" title="{{ $rowTitle }}">
@@ -382,12 +382,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <span class="ofi-dash-list-title">{{ $rowTitle }}</span>
                                     <span class="ofi-dash-list-meta">
                                                     <span class="ofi-dash-list-date"><i class="fa-regular fa-calendar" aria-hidden="true"></i>{{ $row->drf_date ? \App\Helpers\RegisterQueryHelper::formatSmartDate($row->drf_date) : 'No date' }}</span>
-                                                    @if($rowCode)
-                                                        <span class="ofi-dash-list-code">{{ $rowCode }}</span>
+                                                    @if($rowType !== '')
+                                                        <span class="ofi-dash-list-type">{{ $rowType }}</span>
                                                     @endif
                                     </span>
                                             </span>
-                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Submitted' }}</span>
+                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Awaiting RFIU' }}</span>
                                             <i class="fa-solid fa-chevron-right ofi-dash-list-chevron" aria-hidden="true"></i>
                                 </a>
                             </li>
@@ -424,6 +424,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         $pipe = $row->pipeline_status ?? (!empty($row->is_registered) ? 'registered' : 'submitted');
                                         $rowTitle = $row->document_title ?? $row->originator_name ?? ($row->dcn_no ?: 'Untitled DCN');
                                         $rowCode = !empty($row->registered_doc_no) ? $row->registered_doc_no : (!empty($row->document_no) ? $row->document_no : (!empty($row->dcn_no) ? $row->dcn_no : null));
+                                        $rowRev = isset($row->display_rev_no) && $row->display_rev_no !== null && $row->display_rev_no !== '' ? (int) $row->display_rev_no : null;
+                                        $rowType = trim((string) ($row->display_doc_type ?? ''));
                                     @endphp
                             <li>
                                 <a href="{{ route('dcs.office.dcn.show', $row->id, absolute: false) }}" title="{{ $rowTitle }}">
@@ -435,9 +437,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                     @if($rowCode)
                                                         <span class="ofi-dash-list-code">{{ $rowCode }}</span>
                                                     @endif
+                                                    @if($rowRev !== null)
+                                                        <span class="ofi-rev-badge">Rev {{ $rowRev }}</span>
+                                                    @endif
+                                                    @if($rowType !== '')
+                                                        <span class="ofi-dash-list-type">{{ $rowType }}</span>
+                                                    @endif
                                     </span>
                                             </span>
-                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Submitted' }}</span>
+                                            <span class="ofi-dash-status is-{{ $pipe }}">{{ $statusLabel[$pipe] ?? 'Awaiting RFIU' }}</span>
                                             <i class="fa-solid fa-chevron-right ofi-dash-list-chevron" aria-hidden="true"></i>
                                 </a>
                             </li>

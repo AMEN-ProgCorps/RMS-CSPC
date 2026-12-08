@@ -38,7 +38,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $this->redirect(route('dcs.requests.index', ['filter' => 'drf'], absolute: false));
         }
 
-        if (! in_array($this->status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+        if (! in_array($this->status, ['all', 'submitted', 'correction', 'print_ready', 'printed', 'registered'], true)) {
             $this->status = 'all';
         }
     }
@@ -50,7 +50,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function setStatus(string $status): void
     {
-        if (in_array($status, ['all', 'submitted', 'correction', 'print_ready', 'registered'], true)) {
+        if (in_array($status, ['all', 'submitted', 'correction', 'print_ready', 'printed', 'registered'], true)) {
             $this->status = $status;
             $this->resetPage();
         }
@@ -85,17 +85,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <p>Create a DRF and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.</p>
                 @endif
             </div>
-            @unless($isReviewer ?? false)
-                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
-                <div class="ofi-header-actions">
-                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
-                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DRF
-                    </a>
-                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" title="{{ $ofiFrozen ? \App\Services\DcsGovernanceService::intakeFreezeMessage() : 'Revise a registered document with a recurring DRF' }}" @if($ofiFrozen) style="opacity:0.55;" @endif>
-                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-rotate' }}"></i> Recurring DRF
-                    </a>
-                </div>
-            @endunless
         </div>
 
 
@@ -112,26 +101,40 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @php
             $drfTabs = [
                 ['key' => 'all', 'label' => 'All', 'count' => (int) ($counts['total'] ?? 0)],
-                ['key' => 'submitted', 'label' => 'Submitted', 'count' => (int) ($counts['submitted'] ?? 0)],
+                ['key' => 'submitted', 'label' => 'Awaiting RFIU', 'count' => (int) ($counts['submitted'] ?? 0)],
                 ['key' => 'correction', 'label' => 'Needs Correction', 'count' => (int) ($counts['correction'] ?? 0)],
                 ['key' => 'print_ready', 'label' => 'Ready to Print', 'count' => (int) ($counts['print_ready'] ?? 0)],
+                ['key' => 'printed', 'label' => 'Printed', 'count' => (int) ($counts['printed'] ?? 0)],
                 ['key' => 'registered', 'label' => 'Registered', 'count' => (int) ($counts['registered'] ?? 0)],
             ];
             $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
         @endphp
-        <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DRFs by status">
-            @foreach($drfTabs as $tab)
-                <button
-                    type="button"
-                    role="tab"
-                    class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
-                    aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
-                    wire:click="setStatus('{{ $tab['key'] }}')"
-                >
-                    <span>{{ $tab['label'] }}</span>
-                    <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
-                </button>
-            @endforeach
+        <div class="ofi-status-filter-row">
+            <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DRFs by status">
+                @foreach($drfTabs as $tab)
+                    <button
+                        type="button"
+                        role="tab"
+                        class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
+                        aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
+                        wire:click="setStatus('{{ $tab['key'] }}')"
+                    >
+                        <span>{{ $tab['label'] }}</span>
+                        <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
+                    </button>
+                @endforeach
+            </div>
+            @unless($isReviewer ?? false)
+                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
+                <div class="ofi-header-actions ofi-filter-bar-actions">
+                    <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DRF
+                    </a>
+                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" title="{{ $ofiFrozen ? \App\Services\DcsGovernanceService::intakeFreezeMessage() : 'Revise a registered document with a recurring DRF' }}" @if($ofiFrozen) style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-rotate' }}"></i> Recurring DRF
+                    </a>
+                </div>
+            @endunless
         </div>
 
         <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">
@@ -168,25 +171,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @else
                 <div class="ofi-table-wrap ofi-list-table-wrap">
-                    <table class="ofi-table ofi-drf-fixed-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
+                    <table class="ofi-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
                         <colgroup>
+                            <col class="col-title">
+                            <col class="col-originator">
                             @if($isReviewer ?? false)
-                                <col style="width: 24%;">
-                                <col style="width: 15%;">
-                                <col style="width: 12%;">
-                                <col style="width: 11%;">
-                                <col style="width: 9%;">
-                                <col style="width: 9%;">
-                                <col style="width: 11%;">
-                                <col style="width: 9%;">
-                            @else
-                                <col style="width: 31%;">
-                                <col style="width: 21%;">
-                                <col style="width: 10%;">
-                                <col style="width: 10%;">
-                                <col style="width: 13%;">
-                                <col style="width: 15%;">
+                                <col class="col-office">
+                                <col class="col-submitter">
                             @endif
+                            <col class="col-status">
+                            <col class="col-date">
+                            <col class="col-created">
+                            <col class="col-actions">
                         </colgroup>
                         <thead>
                             <tr>
@@ -229,8 +225,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
                                                 <span class="ofi-status-pill is-print-ready" data-status-pill>Ready to print</span>
+                                            @elseif(! empty($row->rfio_print_notified_at) && ! empty($row->office_printed_at))
+                                                <span class="ofi-status-pill is-printed" data-status-pill>Printed</span>
                                             @else
-                                                <span class="ofi-status-pill is-pending" data-status-pill>Submitted</span>
+                                                <span class="ofi-status-pill is-pending" data-status-pill>Awaiting RFIU</span>
                                             @endif
                                             @if($isQueuedRow)
                                                 <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">
@@ -271,34 +269,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tbody>
                     </table>
                 </div>
-                <style>
-                    .ofi-list-table-wrap .ofi-drf-fixed-table {
-                        table-layout: fixed;
-                        width: 100%;
-                        min-width: 860px;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table th,
-                    .ofi-list-table-wrap .ofi-drf-fixed-table td {
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        vertical-align: middle;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-title-cell {
-                        max-width: none;
-                        white-space: normal;
-                        word-break: break-word;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-originator-cell {
-                        white-space: normal;
-                        word-break: break-word;
-                        line-height: 1.35;
-                    }
-                    .ofi-list-table-wrap .ofi-drf-fixed-table .ofi-actions-col,
-                    .ofi-list-table-wrap .ofi-drf-fixed-table td.ofi-actions {
-                        width: auto;
-                        overflow: visible;
-                    }
-                </style>
 
                 @include('pages.dcs.partials.list-pagination', [
                     'from' => (int) $rows->firstItem(),

@@ -380,7 +380,7 @@ new class extends Component {
     data-has-urgent="{{ ($totalCount > 0 && $monitoringEnabled) ? '1' : '0' }}"
     @if($totalCount === 0 || !$monitoringEnabled) style="display: none !important;" @endif
     x-data="{
-        open: @entangle('showDropdown'),
+        dropdownOpen: @entangle('showDropdown'),
         lastAlertAt: 0,
         playUrgentPing() {
             const enabled = $el.getAttribute('data-urgent-sound-enabled') === '1';
@@ -401,17 +401,17 @@ new class extends Component {
             }
         }
     }"
-    @click.outside="open = false"
-    @close-urgent-notices.window="open = false"
-    @keydown.escape.window="open = false"
+    @click.outside="dropdownOpen = false"
+    @close-urgent-notices.window="dropdownOpen = false"
+    @keydown.escape.window="dropdownOpen = false"
     @rms-urgent-alert-ping.window="playUrgentPing()"
 >
     <!-- Notice/Urgent Button -->
     <button
         class="notif-bell-btn"
         @click="
-            open = !open;
-            if (open) {
+            dropdownOpen = !dropdownOpen;
+            if (dropdownOpen) {
                 $wire.loadUrgentItems();
                 if (window.dispatchEvent) {
                     window.dispatchEvent(new CustomEvent('close-notifications'));
@@ -441,7 +441,7 @@ new class extends Component {
     </button>
 
     <!-- Dropdown Menu (Matches Notification Dropbox Container Design) -->
-    <div class="notif-dropdown" x-show="open" x-transition.opacity.scale x-cloak style="right: -25px;">
+    <div class="notif-dropdown" x-show="dropdownOpen" x-transition.opacity.scale x-cloak style="right: -25px;">
         <div class="notif-dropdown-header">
             <h3>Urgent Actions</h3>
             <div class="notif-header-actions">

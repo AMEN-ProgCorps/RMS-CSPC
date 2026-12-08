@@ -17,6 +17,15 @@ class DrrOcrService
 
     public static function ocrPages(Request $request): array
     {
+        if (! DcsGovernanceService::isOcrEnabled()) {
+            return [
+                'ok' => false,
+                'reason' => 'ocr_disabled',
+                'message' => 'Scanned PDF OCR extraction is currently disabled by Admin Console policy.',
+                'pages' => [],
+            ];
+        }
+
         @set_time_limit(240);
 
         $rateCheck = RateLimiterService::check('dcs_ocr');

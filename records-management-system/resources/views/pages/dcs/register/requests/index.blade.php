@@ -237,6 +237,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <table class="upd-table ofi-request-table">
                 <thead>
                     <tr>
+                        <th style="width:52px;text-align:center;">No.</th>
                         <th>Type</th>
                         <th>Requestor</th>
                         <th>Title</th>
@@ -249,6 +250,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <tbody>
                     @forelse($rows as $row)
                         <tr>
+                            <td style="text-align:center;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums;">{{ (((int) ($page ?? 1) - 1) * 20) + $loop->iteration }}</td>
                             <td>
                                 <div class="ofi-type-pill-group">
                                     @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
@@ -267,7 +269,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </td>
                             <td>{{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}</td>
                             <td class="ofi-status-col">
-                                @if(($row->non_origin_approval_status ?? '') === 'pending')
+                                @if(($row->date_edit_status ?? '') === 'pending')
+                                    <span class="ofi-status-pill is-pending" title="Office requested Admin approval to edit the form date">Date edit approval</span>
+                                @elseif(($row->non_origin_approval_status ?? '') === 'pending')
                                     <span class="ofi-status-pill is-pending" title="Non-originating office revision — requires Admin approval before print & sign">Needs approval</span>
                                 @elseif(!empty($row->received))
                                     <span class="ofi-status-pill is-received">Received</span>
@@ -291,7 +295,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="ofi-empty">
+                            <td colspan="8" class="ofi-empty">
                                 <div class="ofi-request-empty">
                                     <i class="fa-regular fa-inbox"></i>
                                     @if(trim((string) ($search ?? '')) !== '')

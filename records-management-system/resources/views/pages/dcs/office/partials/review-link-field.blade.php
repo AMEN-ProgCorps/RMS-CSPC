@@ -14,7 +14,7 @@
                 <label for="{{ $reviewLinkId }}">Document link for review</label>
                 <span class="ofi-review-link-opt">Optional</span>
             </div>
-            <p class="ofi-review-link-sub">Share a Google Docs / Drive link if you want Records to review and comment on the main document before registration.</p>
+            <p class="ofi-review-link-sub">Share a Google Docs / Drive link if you want RFIU to review and comment on the main document before registration.</p>
         </div>
     </div>
     <div class="ofi-review-link-input-row">
@@ -39,6 +39,17 @@
         >
             <i class="fa-solid fa-arrow-up-right-from-square"></i> Open
         </a>
+    </div>
+    <div class="ofi-review-link-access{{ $reviewLinkValue !== '' ? ' is-active' : '' }}" id="{{ $reviewLinkId }}AccessHint" role="note">
+        <i class="fa-solid fa-user-shield" aria-hidden="true"></i>
+        <span class="ofi-review-link-access-text">
+            Please make sure
+            <code class="ofi-review-link-email">documentcontroller@cspc.edu.ph</code>
+            has <strong>Commenter</strong> or <strong>Editor</strong> access to this file so RFIU can review and comment.
+        </span>
+        <button type="button" class="ofi-review-link-copy" id="{{ $reviewLinkId }}CopyEmailBtn" data-copy-email="documentcontroller@cspc.edu.ph" title="Copy email address">
+            <i class="fa-regular fa-copy" aria-hidden="true"></i> <span>Copy</span>
+        </button>
     </div>
 </div>
 <style>
@@ -162,17 +173,94 @@
     color: #94a3b8 !important;
     pointer-events: none;
 }
+.ofi-review-link-access {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid #dbe6f7;
+    background: #f1f6ff;
+    color: #334155;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.ofi-review-link-access > i {
+    color: #0d2a7a;
+    font-size: 0.82rem;
+    flex-shrink: 0;
+}
+.ofi-review-link-access.is-active {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #78350f;
+}
+.ofi-review-link-access.is-active > i {
+    color: #d97706;
+}
+.ofi-review-link-access-text {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+.ofi-review-link-email {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #0d2a7a;
+    font-family: inherit;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+.ofi-review-link-access.is-active .ofi-review-link-email {
+    border-color: #f59e0b;
+    color: #92400e;
+}
+.ofi-review-link-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    font-family: inherit;
+    font-size: 0.73rem;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ofi-review-link-copy:hover {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+.ofi-review-link-copy.is-copied {
+    background: #dcfce7;
+    border-color: #86efac;
+    color: #166534;
+}
 </style>
 <script>
 (function () {
     var inp = document.getElementById(@json($reviewLinkId));
     var btn = document.getElementById(@json($reviewLinkId . 'OpenBtn'));
+    var hint = document.getElementById(@json($reviewLinkId . 'AccessHint'));
+    var copyBtn = document.getElementById(@json($reviewLinkId . 'CopyEmailBtn'));
     if (!inp || !btn) return;
     function sync() {
         var val = (inp.value || '').trim();
         var ok = /^https?:\/\/.+/i.test(val);
         btn.href = ok ? val : '#';
         btn.classList.toggle('is-disabled', !ok);
+        if (hint) {
+            hint.classList.toggle('is-active', val.length > 0);
+        }
         if (ok) {
             btn.removeAttribute('aria-disabled');
             btn.removeAttribute('tabindex');
@@ -183,5 +271,32 @@
     }
     inp.addEventListener('input', sync);
     sync();
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+            var email = copyBtn.getAttribute('data-copy-email') || 'documentcontroller@cspc.edu.ph';
+            var done = function () {
+                var lbl = copyBtn.querySelector('span');
+                copyBtn.classList.add('is-copied');
+                if (lbl) lbl.textContent = 'Copied!';
+                setTimeout(function () {
+                    copyBtn.classList.remove('is-copied');
+                    if (lbl) lbl.textContent = 'Copy';
+                }, 1800);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(email).then(done).catch(function () {});
+            } else {
+                var ta = document.createElement('textarea');
+                ta.value = email;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); done(); } catch (e) {}
+                document.body.removeChild(ta);
+            }
+        });
+    }
 })();
 </script>

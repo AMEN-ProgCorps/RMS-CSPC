@@ -27,6 +27,15 @@ class RegisterScanService
      */
     public static function extract(Request $request)
     {
+        if (! DcsGovernanceService::isOcrEnabled()) {
+            return [
+                'extracted' => false,
+                'reason' => 'ocr_disabled',
+                'message' => 'Scanned PDF OCR extraction is currently disabled by Admin Console policy.',
+                'fields' => self::emptyFields(),
+            ];
+        }
+
         $rateCheck = RateLimiterService::check('dcs_ocr');
         if (!$rateCheck['allowed']) {
             return [
@@ -62,14 +71,15 @@ class RegisterScanService
     private static function extractLocked(Request $request)
     {
         try {
+            $maxKb = DcsGovernanceService::pdfMaxKb();
             $request->validate([
-                'scan' => ['required', 'file', 'max:10240', function (string $attribute, mixed $value, \Closure $fail): void {
+                'scan' => ['required', 'file', 'max:' . $maxKb, function (string $attribute, mixed $value, \Closure $fail) use ($maxKb): void {
                     if (! $value instanceof \Illuminate\Http\UploadedFile) {
                         $fail('Only a PDF file can be uploaded.');
 
                         return;
                     }
-                    $problem = \App\Support\DcsUploadGuard::pdfProblem($value, 10240);
+                    $problem = \App\Support\DcsUploadGuard::pdfProblem($value, $maxKb);
                     if ($problem !== null) {
                         $fail($problem);
                     }

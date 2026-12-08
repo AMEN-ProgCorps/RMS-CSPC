@@ -203,6 +203,64 @@ class DcsGovernanceService
     }
 
     /**
+     * Auto-expire stale DCS registration drafts older than `draft_expiry_days` (0 = Never).
+     * Moves expired drafts safely to the Admin Recycle Bin (soft-delete) when supported.
+     */
+    public static function purgeExpiredDraftsIfDue(): int
+    {
+        $days = (int) (self::config()['draft_expiry_days'] ?? 0);
+        if ($days <= 0) {
+            return 0;
+        }
+
+        try {
+            if (! Schema::hasTable('dcs_document_requests') || ! Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+                return 0;
+            }
+
+            $cutoff = now()->subDays($days);
+            $q = DB::table('dcs_document_requests')
+                ->where('is_draft', true)
+                ->where('updated_at', '<=', $cutoff);
+
+            $hasSoftDelete = Schema::hasColumn('dcs_document_requests', 'deleted_at');
+            if ($hasSoftDelete) {
+                $q->whereNull('deleted_at');
+            }
+
+            $ids = $q->pluck('id')->map(fn ($v) => (int) $v)->all();
+            if ($ids === []) {
+                return 0;
+            }
+
+            $count = 0;
+            if ($hasSoftDelete) {
+                $now = now();
+                $update = ['deleted_at' => $now, 'updated_at' => $now];
+                if (Schema::hasColumn('dcs_document_requests', 'deleted_reason')) {
+                    $update['deleted_reason'] = "Auto-expired draft after {$days} day(s) of inactivity";
+                }
+                $count = DB::table('dcs_document_requests')
+                    ->whereIn('id', $ids)
+                    ->update($update);
+            } else {
+                foreach ($ids as $id) {
+                    \App\Helpers\RegisterUpdateHelper::destroyDraftPermanently($id, false);
+                    $count++;
+                }
+            }
+
+            if ($count > 0) {
+                \App\Helpers\RegisterQueryHelper::bumpDocumentListCache();
+            }
+
+            return $count;
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
      * Save a validated subset of governance keys into sys_system_settings.
      *
      * @param  array<string, string|int|bool>  $pairs

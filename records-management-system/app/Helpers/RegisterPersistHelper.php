@@ -214,13 +214,28 @@ class RegisterPersistHelper
      */
     public static function normalizeLogArea(?string $stored, string $action = ''): ?string
     {
-        if ($stored === 'Office Intake' || self::inferIsOfficeIntakeAction($action)) {
+        $lower = mb_strtolower($action);
+        // RFIU-only actions on intake forms always happen on the main DCS side, never in Office Intake.
+        if (
+            str_starts_with($lower, 'began registration from office')
+            || str_starts_with($lower, 'linked office ')
+            || str_starts_with($lower, 'received signed office')
+            || str_starts_with($lower, 'cleared receipt on office')
+        ) {
+            return 'DCS';
+        }
+
+        if ($stored === 'Office Intake') {
             return 'Office Intake';
         }
 
         if ($stored !== null && $stored !== '') {
-            // Older Side values (Admin DCS / Main DCS / Super Admin) → DCS
+            // Explicit Area/Side stored (DCS / Admin DCS / Main DCS / Super Admin) → DCS
             return 'DCS';
+        }
+
+        if (self::inferIsOfficeIntakeAction($action)) {
+            return 'Office Intake';
         }
 
         if ($action !== '') {
@@ -237,12 +252,18 @@ class RegisterPersistHelper
     {
         $lower = mb_strtolower($action);
 
+        if (
+            str_starts_with($lower, 'began registration from office')
+            || str_starts_with($lower, 'linked office ')
+            || str_starts_with($lower, 'received signed office')
+            || str_starts_with($lower, 'cleared receipt on office')
+        ) {
+            return false;
+        }
+
         return str_contains($lower, 'office drf')
             || str_contains($lower, 'office dcn')
             || str_contains($lower, 'office intake')
-            || str_starts_with($lower, 'began registration from office')
-            || str_starts_with($lower, 'linked office ')
-            || str_starts_with($lower, 'received signed office')
             || str_starts_with($lower, 'cleared receipt on office')
             || str_contains($lower, 'opened office ')
             || str_contains($lower, 'viewed office ')
@@ -438,33 +459,47 @@ class RegisterPersistHelper
     {
         $details = '';
 
-        if ($routeName === 'dcs.register.edit') {
-            $id = $request->route('id');
-            if ($id) {
-                $details = ' #' . $id;
+        try {
+            if ($routeName === 'dcs.register.edit' || $routeName === 'dcs.register.historyByRequest') {
+                $id = (int) ($request->route('id') ?? $request->route('requestId') ?? 0);
+                if ($id > 0 && Schema::hasTable('dcs_masterlist_registration')) {
+                    $ml = DB::table('dcs_masterlist_registration')
+                        ->where('request_id', $id)
+                        ->first(['doc_no', 'doc_title']);
+                    $docNo = trim((string) ($ml->doc_no ?? ''));
+                    $title = trim((string) ($ml->doc_title ?? ''));
+                    $label = trim(($docNo !== '' ? $docNo . ($title !== '' ? ': ' : '') : '') . $title);
+                    $details = $label !== '' ? ' — ' . $label : '';
+                }
+            } elseif ($routeName === 'dcs.register.history') {
+                $docNo = trim((string) $request->route('docNo'));
+                if ($docNo !== '') {
+                    $title = Schema::hasTable('dcs_masterlist_registration')
+                        ? trim((string) DB::table('dcs_masterlist_registration')
+                            ->where('doc_no', $docNo)
+                            ->orderByDesc('id')
+                            ->value('doc_title'))
+                        : '';
+                    $details = ' — ' . $docNo . ($title !== '' ? ': ' . $title : '');
+                }
+            } elseif (in_array($routeName, ['dcs.office.drf.show', 'dcs.office.drf.print', 'dcs.office.drf.edit'], true)) {
+                $id = (int) $request->route('id');
+                if ($id > 0 && Schema::hasTable('dcs_office_intake_drf')) {
+                    $title = trim((string) DB::table('dcs_office_intake_drf')->where('id', $id)->value('doc_title'));
+                    $details = $title !== '' ? ' — ' . $title : '';
+                }
+            } elseif (in_array($routeName, ['dcs.office.dcn.show', 'dcs.office.dcn.print', 'dcs.office.dcn.edit'], true)) {
+                $id = (int) $request->route('id');
+                if ($id > 0 && Schema::hasTable('dcs_office_intake_dcn')) {
+                    $dcn = DB::table('dcs_office_intake_dcn')->where('id', $id)->first(['document_no', 'document_title']);
+                    $docNo = trim((string) ($dcn->document_no ?? ''));
+                    $title = trim((string) ($dcn->document_title ?? ''));
+                    $label = trim(($docNo !== '' ? $docNo . ($title !== '' ? ': ' : '') : '') . $title);
+                    $details = $label !== '' ? ' — ' . $label : '';
+                }
             }
-        } elseif ($routeName === 'dcs.register.history') {
-            $docNo = $request->route('docNo');
-            if ($docNo) {
-                $details = ' — ' . $docNo;
-            }
-        } elseif ($routeName === 'dcs.register.historyByRequest') {
-            $id = $request->route('requestId');
-            if ($id) {
-                $details = ' #' . $id;
-            }
-        } elseif (in_array($routeName, [
-            'dcs.office.drf.show',
-            'dcs.office.drf.print',
-            'dcs.office.drf.edit',
-            'dcs.office.dcn.show',
-            'dcs.office.dcn.print',
-            'dcs.office.dcn.edit',
-        ], true)) {
-            $id = $request->route('id');
-            if ($id) {
-                $details = ' #' . $id;
-            }
+        } catch (\Throwable) {
+            // Non-fatal.
         }
 
         return $details;
@@ -479,11 +514,12 @@ class RegisterPersistHelper
      */
     public static function scanFileRules(): array
     {
-        $rule = ['nullable', 'file', 'max:'.self::SCAN_MAX_KB, function (string $attribute, mixed $value, \Closure $fail): void {
+        $maxKb = \App\Services\DcsGovernanceService::pdfMaxKb();
+        $rule = ['nullable', 'file', 'max:'.$maxKb, function (string $attribute, mixed $value, \Closure $fail) use ($maxKb): void {
             if (! $value instanceof \Illuminate\Http\UploadedFile) {
                 return;
             }
-            $problem = \App\Support\DcsUploadGuard::pdfProblem($value, self::SCAN_MAX_KB);
+            $problem = \App\Support\DcsUploadGuard::pdfProblem($value, $maxKb);
             if ($problem !== null) {
                 $fail($problem);
             }
@@ -2699,11 +2735,14 @@ class RegisterPersistHelper
                 );
             }
 
-            RegisterPersistHelper::logAdminChange(
-                ($saveAsDraft ? 'Saved draft #' : 'Registered document #') . $requestId
-                . (!empty($savedMl?->doc_no) ? ' — ' . $savedMl->doc_no : '')
+            $savedLabel = trim(
+                (!empty($savedMl?->doc_no) ? (string) $savedMl->doc_no : '')
                 . (isset($savedMl?->revise_no) ? ' (Rev ' . $savedMl->revise_no . ')' : '')
-                . (!empty($savedMl?->doc_title) ? ': ' . $savedMl->doc_title : '')
+                . (!empty($savedMl?->doc_title) ? (!empty($savedMl?->doc_no) || isset($savedMl?->revise_no) ? ': ' : '') . $savedMl->doc_title : '')
+            );
+            RegisterPersistHelper::logAdminChange(
+                ($saveAsDraft ? 'Saved draft' : 'Registered document')
+                . ($savedLabel !== '' ? ' — ' . $savedLabel : '')
             );
 
             \App\Services\DcsAuditService::log(

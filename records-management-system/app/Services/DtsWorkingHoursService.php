@@ -137,9 +137,14 @@ class DtsWorkingHoursService
             $val = DB::table(self::getSettingsTable())
                 ->where('key', 'dts_working_hours_days')
                 ->value('value');
-            self::$cachedDays = (!empty($val) && in_array(strtolower(trim($val)), ['mon-fri', 'all']))
-                ? strtolower(trim($val))
-                : 'mon-fri';
+            $trimmed = strtolower(trim((string) ($val ?? '')));
+            if ($trimmed === 'mon-fri' || $trimmed === 'all') {
+                self::$cachedDays = $trimmed;
+            } elseif ($trimmed !== '' && preg_match('/^[1-7](?:\s*,\s*[1-7])*$/', $trimmed)) {
+                self::$cachedDays = implode(',', DcsWorkingHoursService::parseActiveDays($trimmed));
+            } else {
+                self::$cachedDays = 'mon-fri';
+            }
         } catch (\Throwable) {
             self::$cachedDays = 'mon-fri';
         }
@@ -194,14 +199,9 @@ class DtsWorkingHoursService
     public static function isWorkingDay(Carbon|string|null $date = null): bool
     {
         $c = self::resolveTime($date);
-        $daysConfig = self::getWorkingDays();
+        $activeDays = DcsWorkingHoursService::parseActiveDays(self::getWorkingDays());
 
-        if ($daysConfig === 'all') {
-            return true;
-        }
-
-        // 'mon-fri': Monday (1) to Friday (5)
-        return !$c->isWeekend();
+        return in_array((int) $c->dayOfWeekIso, $activeDays, true);
     }
 
     /**

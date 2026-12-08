@@ -67,7 +67,7 @@ header.rms-app-header .label-container {
 }
 
 header.rms-app-header .label-container .subtitle {
-    font-family: Roboto, Inter, sans-serif;
+    font-family: var(--dcs-font, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
     font-weight: 400;
     font-size: 15px;
     line-height: 117%;
@@ -76,7 +76,7 @@ header.rms-app-header .label-container .subtitle {
 }
 
 header.rms-app-header .label-container .title {
-    font-family: Roboto, Inter, sans-serif;
+    font-family: var(--dcs-font, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
     font-weight: 700;
     font-size: 27px;
     line-height: 117%;
@@ -88,7 +88,7 @@ header.rms-app-header .office_name {
     position: absolute;
     bottom: 2px;
     right: 20px;
-    font-family: Roboto, Inter, sans-serif;
+    font-family: var(--dcs-font, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
     font-weight: 400;
     font-size: 15px;
     line-height: 117%;

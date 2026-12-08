@@ -88,6 +88,7 @@ new #[Layout('layouts.portal')] #[Title('Track Document')] class extends Compone
             // Phase 2: Check if tracking number exists in dts_transactions or transaction details and has email access
             $exists = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
+                ->where('dtd.is_active', 1)
                 ->where(function($q) use ($code) {
                     $q->where('dt.qr_code', $code)
                       ->orWhere('dtd.control_number', $code);

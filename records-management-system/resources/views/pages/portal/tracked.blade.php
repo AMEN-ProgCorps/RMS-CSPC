@@ -58,6 +58,7 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
     public string $currentLocation = '';
     public string $docStatus = 'Ongoing';
     public string $docStatusColor = '#2563EB';
+    public string $cancellationReason = '';
 
     /**
      * Initializes component state, authorization gates, and default configurations.
@@ -91,6 +92,7 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
         try {
             $this->documentFound = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
+                ->where('dtd.is_active', 1)
                 ->where(function($q) use ($code) {
                     $q->where('dt.qr_code', $code)
                       ->orWhere('dtd.control_number', $code);
@@ -179,6 +181,7 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
             $code = $this->trackingNumber;
             $transactionDetails = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
+                ->where('dtd.is_active', 1)
                 ->leftJoin('dts_email_access as dea', 'dea.id', '=', 'dtd.email_access')
                 ->where(function($q) use ($code) {
                     $q->where('dt.qr_code', $code)
@@ -301,6 +304,7 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
             $code = $this->trackingNumber;
             $data = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
+                ->where('dtd.is_active', 1)
                 ->where(function($q) use ($code) {
                     $q->where('dt.qr_code', $code)
                       ->orWhere('dtd.control_number', $code);
@@ -330,6 +334,15 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
                     'drafted'   => '#6B7280',
                     default     => '#2563EB',
                 };
+                if (strtolower($data->status ?? '') === 'cancelled' && \Illuminate\Support\Facades\Schema::hasColumn('dts_transaction_details', 'cancellation_reason')) {
+                    $this->cancellationReason = (string) (DB::table('dts_transaction_details')
+                        ->join('dts_transactions as dt', 'dt.transaction_id', '=', 'dts_transaction_details.id')
+                        ->where('dts_transaction_details.is_active', 1)
+                        ->where(function ($q) use ($code) {
+                            $q->where('dt.qr_code', $code)->orWhere('dts_transaction_details.control_number', $code);
+                        })
+                        ->value('dts_transaction_details.cancellation_reason') ?? '');
+                }
             }
 
             $this->dispatch('log-audit-now');
@@ -537,6 +550,12 @@ new #[Layout('layouts.portal')] #[Title('Track Document — Results')] class ext
                                     <span class="doc-detail-label">Current Location</span>
                                     <span class="doc-detail-value">{{ $currentLocation ?: 'N/A' }}</span>
                                 </div>
+                                @if (strtolower($docStatus) === 'cancelled' && !empty($cancellationReason))
+                                    <div class="doc-detail-row" style="grid-column: 1 / -1; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 12px;">
+                                        <span class="doc-detail-label" style="color: #b91c1c;">Cancellation Reason</span>
+                                        <span class="doc-detail-value" style="color: #7f1d1d;">{{ $cancellationReason }}</span>
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     @endif

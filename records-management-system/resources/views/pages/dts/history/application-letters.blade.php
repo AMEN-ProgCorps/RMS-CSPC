@@ -121,14 +121,17 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters History')] class
             ->leftJoin((\Illuminate\Support\Facades\Schema::hasTable('sys_document_data') ? 'sys_document_data' : 'document_data') . ' as doc', 'doc.document_path', '=', 'dt.doc_dir')
             ->where('dt.trans_type', 'others')
             ->where('dtd.is_active', 1)
-            ->where('dtd.originated_from', '!=', $userOfficeCode)
+            ->where(function($q) use ($userOfficeCode) {
+                $q->where('dtd.originated_from', '!=', $userOfficeCode)
+                  ->orWhere('dt.status', 'cancelled');
+            })
             ->whereExists(function($q) use ($userOfficeCode) {
                 $q->select(DB::raw(1))
                   ->from((\Illuminate\Support\Facades\Schema::hasTable('dts_transaction_logs') ? 'dts_transaction_logs' : 'sub_document_tracking_system_logs') . ' as log')
                   ->whereColumn('log.transaction_id', 'dt.transaction_id')
                   ->where('log.office_code', $userOfficeCode)
                   ->where(function($sub) {
-                      $sub->whereIn('log.type', ['received', 'forwarded'])
+                      $sub->whereIn('log.type', ['received', 'forwarded', 'cancelled'])
                           ->orWhereNotNull('log.date_in')
                           ->orWhereNotNull('log.date_out');
                   });
@@ -300,7 +303,14 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters History')] class
                 <tbody>
                     @forelse ($this->transactions as $t)
                         <tr>
-                            <td style="font-weight: 600; color: #1e40af;">{{ $t->control_number }}</td>
+                            <td style="font-weight: 600; color: #1e40af;">
+                                {{ $t->control_number }}
+                                @if(strtolower($t->status ?? '') === 'cancelled')
+                                    <span style="display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+                                        <i class="fa-solid fa-ban" style="font-size: 9px;"></i> Cancelled
+                                    </span>
+                                @endif
+                            </td>
                             <td>{{ $t->doc_type_name ?: ucfirst($t->trans_type) }}</td>
                             <td style="max-width: 280px;" title="{{ $t->subject }}">{{ Str::limit($t->subject, 50) }}</td>
                             <td>{{ $t->originated_office_name ?: $t->originated_from }}</td>
@@ -328,8 +338,13 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters History')] class
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; margin-top: 16px;">
             @forelse ($this->transactions as $t)
                 <div style="background: white; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.04);">
-                    <div style="margin-bottom: 10px;">
+                    <div style="margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                         <span style="font-weight: 700; color: #1e40af; font-size: 0.95rem;">{{ $t->control_number }}</span>
+                        @if(strtolower($t->status ?? '') === 'cancelled')
+                            <span style="display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+                                <i class="fa-solid fa-ban" style="font-size: 9px;"></i> Cancelled
+                            </span>
+                        @endif
                     </div>
                     <h4 style="font-size: 0.9rem; font-weight: 600; color: #1e293b; margin: 0 0 8px 0;" title="{{ $t->subject }}">{{ Str::limit($t->subject, 55) }}</h4>
                     <div style="font-size: 0.8rem; color: #64748b; line-height: 1.5;">

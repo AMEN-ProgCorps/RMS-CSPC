@@ -17,10 +17,12 @@
 
         let wrap = input.parentElement;
         if (!wrap || !wrap.classList.contains('ofi-origin-ac-wrap')) {
+            const wasFocused = document.activeElement === input;
             wrap = document.createElement('div');
             wrap.className = 'ofi-origin-ac-wrap';
             input.parentNode.insertBefore(wrap, input);
             wrap.appendChild(input);
+            if (wasFocused) input.focus();
         }
 
         const list = document.createElement('div');
@@ -41,21 +43,40 @@
 
         function activeTokenInfo() {
             const raw = input.value || '';
+            const rawTrim = raw.trim();
+            const rawLower = rawTrim.toLowerCase();
+
+            // If the field currently ends with an already-complete catalog name (including ones
+            // containing a comma like "Marisol B. Latagan, MPH"), wait until the user types a
+            // trailing comma + next name instead of treating ", MPH" as a new search token.
+            if (rawTrim !== '' && !raw.endsWith(',')) {
+                for (let i = 0; i < catalog.length; i++) {
+                    const low = catalog[i].toLowerCase();
+                    if (rawLower === low || rawLower.endsWith(', ' + low) || rawLower.endsWith(',' + low)) {
+                        return { prefix: rawTrim + ',', token: '', existing: [], rawLower: rawLower };
+                    }
+                }
+            }
+
             const lastComma = raw.lastIndexOf(',');
             const prefix = lastComma === -1 ? '' : raw.slice(0, lastComma + 1);
             const token = (lastComma === -1 ? raw : raw.slice(lastComma + 1)).trim();
             const existing = lastComma === -1
                 ? []
                 : raw.slice(0, lastComma).split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
-            return { prefix: prefix, token: token, existing: existing };
+            return { prefix: prefix, token: token, existing: existing, rawLower: rawLower };
         }
+
+        let suppressNextInput = false;
 
         function pickName(name) {
             const info = activeTokenInfo();
             const prefixClean = info.prefix.trimEnd();
             input.value = prefixClean ? (prefixClean + ' ' + name) : name;
             closeMenu();
+            suppressNextInput = true;
             input.dispatchEvent(new Event('input', { bubbles: true }));
+            suppressNextInput = false;
             input.focus();
         }
 
@@ -100,6 +121,7 @@
         }
 
         function updateSuggestions() {
+            if (suppressNextInput) return;
             const info = activeTokenInfo();
             const q = info.token.toLowerCase();
             if (q.length < 2) {
@@ -111,7 +133,7 @@
             for (let i = 0; i < catalog.length; i++) {
                 const name = catalog[i];
                 const low = name.toLowerCase();
-                if (low === q || info.existing.includes(low)) continue;
+                if (low === q || low === info.rawLower || info.existing.includes(low) || info.rawLower.includes(low)) continue;
                 if (low.startsWith(q)) {
                     starts.push(name);
                 } else if (low.includes(q)) {
@@ -150,9 +172,20 @@
         });
     }
 
+    const ORIGINATOR_SELECTOR = 'input[name="originatorName"], input[name$="[originatorName]"]';
+
     function initAll() {
-        document.querySelectorAll('input[name="originatorName"]').forEach(attachOriginatorAutocomplete);
+        document.querySelectorAll(ORIGINATOR_SELECTOR).forEach(attachOriginatorAutocomplete);
     }
+
+    window.ofiAttachOriginatorAutocomplete = attachOriginatorAutocomplete;
+
+    document.addEventListener('focusin', function (e) {
+        const target = e.target;
+        if (target && target.matches && target.matches(ORIGINATOR_SELECTOR)) {
+            attachOriginatorAutocomplete(target);
+        }
+    });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initAll);

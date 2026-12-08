@@ -8787,7 +8787,7 @@ function getOrCreateSyllabiFacultyDropdown(uid) {
 function canAddMoreSyllabiFaculty(state) {
     if (!state) return false;
     if (state.mode === 'single') return state.selected.length < 1;
-    return state.selected.length < 2;
+    return true;
 }
 
 /**
@@ -8810,10 +8810,13 @@ function getSyllabiFacultySearchQuery(input, state) {
 
     const val = input.value;
     if (state.mode === 'multi' && state.selected.length > 0) {
-        const lastComma = val.lastIndexOf(',');
-        if (lastComma >= 0) return val.slice(lastComma + 1).trim();
         const display = getSyllabiFacultyDisplayValue(state);
         if (val.trim() === display) return '';
+        if (display && val.startsWith(display + ',')) {
+            return val.slice(display.length + 1).trim();
+        }
+        const lastComma = val.lastIndexOf(',');
+        if (lastComma >= 0) return val.slice(lastComma + 1).trim();
         return val.trim();
     }
 
@@ -9168,7 +9171,6 @@ window.addSyllabiFaculty = function (uid, name, focusNext) {
     if (state.mode === 'single') {
         state.selected = [{ label: facultyName }];
     } else {
-        if (state.selected.length >= 2) return;
         if (!state.selected.some(s => s.label.toLowerCase() === facultyName.toLowerCase())) {
             state.selected.push({ label: facultyName });
         }
@@ -9382,7 +9384,6 @@ function seedSyllabiFacultyFromOriginator(name, row) {
         if (typeof setSyllabiFacultyMode === 'function') setSyllabiFacultyMode(uid, 'multi');
         const state = window.__syllabiFaculty[uid];
         if (!state) return;
-        if (state.selected.length >= 2) return;
         if (typeof window.addSyllabiFaculty === 'function') {
             window.addSyllabiFaculty(uid, label, false);
         } else {
@@ -9441,7 +9442,12 @@ function officeIntakeSyllabiOriginatorNames(prefill) {
         seen.add(key);
         names.push(n);
     };
-    push(prefill?.originatorName);
+    const parsedNames = prefill?.syllabi?.originator_names;
+    if (Array.isArray(parsedNames) && parsedNames.length) {
+        parsedNames.forEach(push);
+    } else {
+        push(prefill?.originatorName);
+    }
     const peers = prefill?.syllabi?.peer_originators;
     if (Array.isArray(peers)) {
         peers.forEach(push);

@@ -448,6 +448,9 @@ All course types use college + program (per-program catalog).
             });
             origWrap.appendChild(origLbl);
             origWrap.appendChild(origIn);
+            if (typeof window.ofiAttachOriginatorAutocomplete === 'function') {
+                window.ofiAttachOriginatorAutocomplete(origIn);
+            }
             fields.appendChild(origWrap);
 
             card.appendChild(fields);

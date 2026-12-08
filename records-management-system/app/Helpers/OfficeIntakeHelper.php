@@ -2194,7 +2194,7 @@ class OfficeIntakeHelper
         try {
             $hasOriginators = self::hasTableCached('dcs_originators');
 
-            // Admin / RFIU can see the full global catalog.
+            // Admin / RFIU can see the full global catalog (originators + faculties).
             if (RegisterQueryHelper::canBrowseAllOfficeIntake()) {
                 if ($hasOriginators) {
                     $q = DB::table('dcs_originators')->orderBy('originator_name');
@@ -2205,6 +2205,16 @@ class OfficeIntakeHelper
                         $push($n);
                     }
                 }
+                if (self::hasTableCached('dcs_faculties')) {
+                    $fq = DB::table('dcs_faculties')->orderBy('faculty_name');
+                    if (class_exists(SettingsRecycleHelper::class)) {
+                        SettingsRecycleHelper::applyNotDeleted($fq, 'dcs_faculties');
+                    }
+                    foreach ($fq->pluck('faculty_name') as $n) {
+                        $push($n);
+                    }
+                }
+                usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
 
                 return $names;
             }
@@ -2269,6 +2279,63 @@ class OfficeIntakeHelper
                 foreach ($aq->get(['ad.first_name', 'ad.last_name']) as $person) {
                     $full = trim(trim((string) ($person->first_name ?? '')) . ' ' . trim((string) ($person->last_name ?? '')));
                     $push($full);
+                }
+            }
+
+            // 5) Faculty registered under this office's college in dcs_faculties (office/college-scoped)
+            if (self::hasTableCached('dcs_faculties') && self::hasTableCached('dcs_colleges')) {
+                $officeTable = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+                $officeRow = self::hasTableCached($officeTable)
+                    ? DB::table($officeTable)->where('id', $officeId)->first(['office_name', 'office_code'])
+                    : null;
+                $officeName = trim((string) ($officeRow->office_name ?? ''));
+                $officeCode = trim((string) ($officeRow->office_code ?? ''));
+                if ($officeName !== '' || $officeCode !== '') {
+                    $colQ = DB::table('dcs_colleges');
+                    if (class_exists(SettingsRecycleHelper::class)) {
+                        SettingsRecycleHelper::applyNotDeleted($colQ, 'dcs_colleges');
+                    }
+                    $hasColCode = self::hasColumnCached('dcs_colleges', 'college_code');
+                    $colQ->where(function ($w) use ($officeName, $officeCode, $hasColCode) {
+                        if ($officeName !== '') {
+                            $w->whereRaw('LOWER(TRIM(college_name)) = ?', [mb_strtolower($officeName)]);
+                        }
+                        if ($hasColCode && $officeCode !== '') {
+                            $method = $officeName !== '' ? 'orWhereRaw' : 'whereRaw';
+                            $w->{$method}('LOWER(TRIM(college_code)) = ?', [mb_strtolower($officeCode)]);
+                        }
+                    });
+                    $collegeIds = $colQ->pluck('id')->map(fn ($id) => (int) $id)->filter()->values()->all();
+
+                    if ($collegeIds !== []) {
+                        $fq = DB::table('dcs_faculties as f');
+                        if (class_exists(SettingsRecycleHelper::class)) {
+                            SettingsRecycleHelper::applyNotDeleted($fq, 'dcs_faculties', 'f');
+                        }
+                        $usePivot = class_exists(FacultyCollegeHelper::class) && FacultyCollegeHelper::usesPivot();
+                        $hasLegacyCol = self::hasColumnCached('dcs_faculties', 'college_id');
+                        if ($usePivot && $hasLegacyCol) {
+                            $fq->where(function ($w) use ($collegeIds) {
+                                $w->whereIn('f.college_id', $collegeIds)
+                                    ->orWhereExists(function ($sub) use ($collegeIds) {
+                                        $sub->select(DB::raw(1))
+                                            ->from('dcs_faculty_colleges as fc')
+                                            ->whereColumn('fc.faculty_id', 'f.id')
+                                            ->whereIn('fc.college_id', $collegeIds);
+                                    });
+                            });
+                        } elseif ($usePivot) {
+                            $fq->join('dcs_faculty_colleges as fc', 'fc.faculty_id', '=', 'f.id')
+                                ->whereIn('fc.college_id', $collegeIds);
+                        } elseif ($hasLegacyCol) {
+                            $fq->whereIn('f.college_id', $collegeIds);
+                        } else {
+                            $fq->whereRaw('1 = 0');
+                        }
+                        foreach ($fq->distinct()->orderBy('f.faculty_name')->pluck('f.faculty_name') as $n) {
+                            $push($n);
+                        }
+                    }
                 }
             }
 
@@ -11820,7 +11887,7 @@ class OfficeIntakeHelper
                     $bCid = (int) ($bItem['course_id'] ?? 0);
                     $bOrig = trim((string) ($bItem['originatorName'] ?? ''));
                     if ($bCid > 0 && $bOrig !== '') {
-                        $parts = array_values(array_filter(array_map('trim', preg_split('/\s*,\s*/', $bOrig) ?: [])));
+                        $parts = RegisterPersistHelper::parseSyllabiFacultyNames($bOrig);
                         if ($parts !== []) {
                             $courseOriginators[(string) $bCid] = $parts;
                         }
@@ -11864,6 +11931,7 @@ class OfficeIntakeHelper
                     'course_id' => $syllabi['course_id'],
                     'course_ids' => $batchIds,
                     'course_originators' => $courseOriginators,
+                    'originator_names' => RegisterPersistHelper::parseSyllabiFacultyNames((string) ($drf->originator_name ?? '')),
                     'course_name' => $syllabi['course'],
                     'semester_id' => $syllabi['semester_id'],
                     'school_year_id' => $syllabi['school_year_id'],

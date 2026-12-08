@@ -184,7 +184,6 @@ All course types use college + program (per-program catalog).
         [
             { wrap: singleTitleWrap, input: titleInput },
             { wrap: singleOriginatorWrap, input: originatorInput },
-            { wrap: singleDescWrap, input: descInput },
         ].forEach(function (item) {
             if (item.wrap) {
                 item.wrap.hidden = !showSingle;
@@ -195,6 +194,16 @@ All course types use college + program (per-program catalog).
                 item.input.required = !!showSingle;
             }
         });
+        // Description / Reason for Request stays visible & required in both Single and Batch modes
+        // and is applied to every printed DRF in the batch.
+        if (singleDescWrap) {
+            singleDescWrap.hidden = false;
+            singleDescWrap.style.display = '';
+        }
+        if (descInput) {
+            descInput.disabled = false;
+            descInput.required = true;
+        }
     }
 
     function selectText(select) {
@@ -314,11 +323,11 @@ All course types use college + program (per-program catalog).
         const picked = currentCourses.filter(function (c) { return selectedBatchIds.has(String(c.id)); });
         if (batchDrfsSub) {
             batchDrfsSub.textContent = picked.length > 0
-                ? (picked.length + ' separate DRF' + (picked.length === 1 ? '' : 's') + ' will be created — fill in the title, originator, and description for each course.')
-                : 'Select courses above — each course gets its own DRF with a separate title, originator, and description.';
+                ? (picked.length + ' separate DRF' + (picked.length === 1 ? '' : 's') + ' will be created — fill in the title and originator for each course (all share the Description below).')
+                : 'Select courses above — each course gets its own DRF with a separate title and originator (all share the Description below).';
         }
         if (batchCopyDescBtn) {
-            batchCopyDescBtn.hidden = picked.length < 2;
+            batchCopyDescBtn.hidden = true;
         }
 
         batchDrfCards.innerHTML = '';
@@ -440,34 +449,6 @@ All course types use college + program (per-program catalog).
             origWrap.appendChild(origLbl);
             origWrap.appendChild(origIn);
             fields.appendChild(origWrap);
-
-            // Description
-            const descWrap = document.createElement('div');
-            descWrap.className = 'ofi-batch-drf-full';
-            const descLbl = document.createElement('label');
-            descLbl.innerHTML = 'Description / reason for request <span class="ofi-req">*</span>';
-            const descIn = document.createElement('textarea');
-            descIn.name = 'batchItems[' + idx + '][descriptionReason]';
-            descIn.rows = 2;
-            descIn.required = true;
-            descIn.maxLength = 5000;
-            descIn.placeholder = 'For document control and dissemination';
-            descIn.value = st.description || '';
-            descIn.addEventListener('input', function () {
-                st.description = this.value;
-            });
-            descIn.addEventListener('keydown', function (e) {
-                if (e.key !== 'Tab' || e.shiftKey || this.value.trim() !== '') return;
-                e.preventDefault();
-                this.value = 'For document control and dissemination';
-                st.description = this.value;
-                const end = this.value.length;
-                this.setSelectionRange(end, end);
-                this.dispatchEvent(new Event('input', { bubbles: true }));
-            });
-            descWrap.appendChild(descLbl);
-            descWrap.appendChild(descIn);
-            fields.appendChild(descWrap);
 
             card.appendChild(fields);
             batchDrfCards.appendChild(card);

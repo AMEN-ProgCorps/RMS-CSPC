@@ -3967,10 +3967,10 @@ class OfficeIntakeHelper
             'batchItems.*.course_id' => $isBatchRequest ? 'required|integer' : 'nullable|integer',
             'batchItems.*.drfTitle' => $isBatchRequest ? 'required|string|max:500' : 'nullable|string',
             'batchItems.*.originatorName' => $isBatchRequest ? 'required|string|max:500' : 'nullable|string',
-            'batchItems.*.descriptionReason' => $isBatchRequest ? 'required|string|max:5000' : 'nullable|string',
+            'batchItems.*.descriptionReason' => 'nullable|string|max:5000',
             'semesterId' => 'nullable|integer',
             'schoolYearId' => 'nullable|integer',
-            'descriptionReason' => $isBatchRequest ? 'nullable|string|max:5000' : 'required|string|max:5000',
+            'descriptionReason' => 'required|string|max:5000',
             // Empty = office-only controlled document (Source Unit). Other offices only when they need a copy.
             'distributeToOffice' => 'nullable|array',
             'distributeToOffice.*' => 'integer',
@@ -4280,7 +4280,14 @@ class OfficeIntakeHelper
                         }
                     }
                     $combinedOriginator = implode(', ', $allOriginators);
-                    $summaryDesc = trim((string) ($firstItem['descriptionReason'] ?? ''));
+                    $sharedDesc = trim((string) ($data['descriptionReason'] ?? ''));
+                    $summaryDesc = $sharedDesc !== '' ? $sharedDesc : trim((string) ($firstItem['descriptionReason'] ?? ''));
+                    $grpItems = array_map(static function (array $bItem) use ($summaryDesc): array {
+                        $itemDesc = trim((string) ($bItem['descriptionReason'] ?? ''));
+                        $bItem['descriptionReason'] = $itemDesc !== '' ? $itemDesc : $summaryDesc;
+
+                        return $bItem;
+                    }, $grpItems);
                     $grpCourseIds = array_values(array_unique(array_filter(
                         array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $grpItems),
                         fn ($v) => $v > 0
@@ -4637,11 +4644,13 @@ class OfficeIntakeHelper
         if ($isBatch && $batchItems !== []) {
             $batchItemsValues = [];
             $previews = [];
+            $sharedPreviewDesc = trim((string) $request->input('descriptionReason', ''));
             foreach ($batchItems as $bItem) {
                 if (! is_array($bItem)) {
                     continue;
                 }
                 $itemTitle = trim((string) ($bItem['drfTitle'] ?? ''));
+                $itemDesc = trim((string) ($bItem['descriptionReason'] ?? ''));
                 $itemDrf = (object) [
                     'id' => 0,
                     'doc_title' => $itemTitle,
@@ -4649,7 +4658,7 @@ class OfficeIntakeHelper
                     'previous_document_no' => trim((string) $request->input('documentNo', '')),
                     'originator_name' => RegisterPersistHelper::joinedOriginatorNames($bItem['originatorName'] ?? ''),
                     'doc_type_kind' => $request->input('docTypeKind'),
-                    'description_reason' => trim((string) ($bItem['descriptionReason'] ?? '')),
+                    'description_reason' => $itemDesc !== '' ? $itemDesc : $sharedPreviewDesc,
                     'prepared_by_name' => trim((string) $request->input('preparedByName', '')),
                     'prepared_by_designation' => trim((string) $request->input('preparedByDesignation', '')),
                     'reviewed_by_name' => trim((string) $request->input('reviewedByName', '')),
@@ -7756,6 +7765,8 @@ class OfficeIntakeHelper
             return [];
         }
         if (self::hasTableCached('dcs_office_drf_batch_items')) {
+            $fallbackDesc = trim((string) ($row->description_reason ?? ''));
+
             return DB::table('dcs_office_drf_batch_items')
                 ->where('office_intake_drf_id', $drfId)
                 ->orderBy('sort_order')
@@ -7765,7 +7776,7 @@ class OfficeIntakeHelper
                     'course_id' => (int) $r->course_id,
                     'drfTitle' => trim((string) ($r->doc_title ?? '')),
                     'originatorName' => trim((string) ($r->originator_name ?? '')),
-                    'descriptionReason' => trim((string) ($r->description_reason ?? '')),
+                    'descriptionReason' => trim((string) ($r->description_reason ?? '')) ?: $fallbackDesc,
                 ])
                 ->values()
                 ->all();

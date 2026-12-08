@@ -39,7 +39,7 @@ All course types require college + program (catalog is per program).
                 <strong id="ofiDrfSyllabiHeading">Syllabi Course Details</strong>
                 <span class="ofi-syllabi-head-sub">
                     @if($sylAllowBatch)
-                        Single creates 1 DRF; Batch creates a separate DRF per selected course (with its own title, originator, and description).
+                        Single creates 1 DRF; Batch creates a separate DRF per selected course (with its own title and originator, sharing one description).
                     @else
                         Course context for this Syllabi / TOS-Rubrics request.
                     @endif
@@ -156,11 +156,8 @@ All course types require college + program (catalog is per program).
         <div class="ofi-batch-drfs-head">
             <div>
                 <strong>Individual DRFs to create</strong>
-                <span class="ofi-batch-drfs-sub" id="ofiDrfBatchDrfsSub">Select courses above — each course gets its own DRF with a separate title, originator, and description.</span>
+                <span class="ofi-batch-drfs-sub" id="ofiDrfBatchDrfsSub">Select courses above — each course gets its own DRF with a separate title and originator (all share the Description below).</span>
             </div>
-            <button type="button" class="ofi-batch-action-btn" id="ofiDrfBatchCopyDescBtn" hidden>
-                <i class="fa-regular fa-copy"></i> Copy DRF #1 description to all
-            </button>
         </div>
         <div class="ofi-batch-drf-cards" id="ofiDrfBatchDrfCards"></div>
     </div>

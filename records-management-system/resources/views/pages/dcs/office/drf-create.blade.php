@@ -181,7 +181,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </a>
             <p class="ofi-toolbar-hint">
                 @if(($fromDcnId ?? 0) > 0)
-                    Prefilled from DCN #{{ $fromDcnId }}. Review the details and distribution offices, then save to submit to RFIU. Print unlocks once RFIU reviews and notifies you.
+                    Prefilled from your saved DCN. Review the details and distribution offices, then save to submit to RFIU. Print unlocks once RFIU reviews and notifies you.
                 @elseif($isRecurring ?? false)
                     Recurring is not a revision — it supersedes (replaces) the previous copy with a new periodic edition while keeping the same revision number. Select the existing registered document first, review the details, and save to submit to RFIU.
                 @else
@@ -200,7 +200,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @if(($fromDcnId ?? 0) > 0)
             <div class="ofi-alert ok ofi-from-dcn-banner" role="status">
                 <div class="ofi-from-dcn-banner-body">
-                    <strong>Continuing from DCN #{{ $fromDcnId }}.</strong>
+                    <strong>Continuing from your saved DCN.</strong>
                     Title and originator are prefilled. Confirm document type and distribution offices, then save this DRF so RFIU receives one combined DCN + DRF notice.
                 </div>
                 <a href="{{ route('dcs.office.dcn.show', $fromDcnId, absolute: false) }}" class="ofi-dash-link ofi-from-dcn-banner-link">Open saved DCN <i class="fa-solid fa-arrow-right"></i></a>

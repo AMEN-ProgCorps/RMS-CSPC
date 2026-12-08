@@ -70,57 +70,36 @@ All course types require college + program (catalog is per program).
     </div>
 
     <div class="reg-grid-3 ofi-syllabi-grid">
+        <div class="reg-field" style="margin:0;" id="ofiDrfCollegeWrap">
+            <label for="ofiDrfCollegeId">College <span class="ofi-req">*</span></label>
+            <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible) @required($sylVisible)>
+                <option value="" disabled selected hidden>Select college…</option>
+            </select>
+        </div>
         <div class="reg-field" style="margin:0;">
             <label for="ofiDrfCourseType">Course type <span class="ofi-req">*</span></label>
-            <select id="ofiDrfCourseType" name="courseType" @disabled(! $sylVisible) @required($sylVisible)>
+            <select id="ofiDrfCourseType" name="courseType" @disabled(! $sylVisible || $sylOldCollege === '') @required($sylVisible)>
                 <option value="" disabled selected hidden>Select course type…</option>
                 @foreach (\App\Helpers\CourseTypeRules::ALL_TYPES as $type)
                     <option value="{{ $type }}" @selected($sylOldCourseType === $type)>{{ $type }}</option>
                 @endforeach
             </select>
         </div>
-        <div class="reg-field" style="margin:0;" id="ofiDrfCollegeWrap">
-            <label for="ofiDrfCollegeId">College<span id="ofiDrfCollegePlural"></span> <span class="ofi-req">*</span></label>
-            <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible || $sylOldCourseType === '') @required($sylVisible)>
-                <option value="" disabled selected hidden>Select college…</option>
-            </select>
-            <div class="ofi-mp-picker is-ofi-hidden" id="ofiDrfMultiCollegePicker" hidden>
-                <button type="button" class="ofi-mp-trigger" id="ofiDrfMultiCollegeTrigger" disabled aria-expanded="false">
-                    <span class="ofi-mp-label" id="ofiDrfMultiCollegeLabel">Select course type first…</span>
-                    <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-                </button>
-                <div class="ofi-mp-panel" id="ofiDrfMultiCollegePanel" hidden>
-                    <div class="ofi-mp-panel-head">
-                        <span>Select one or more colleges</span>
-                        <div class="ofi-mp-panel-actions">
-                            <button type="button" id="ofiDrfMcSelectAll">All</button>
-                            <button type="button" id="ofiDrfMcClear">Clear</button>
-                        </div>
-                    </div>
-                    <div class="ofi-mp-list" id="ofiDrfMultiCollegeList"></div>
-                </div>
-                <div id="ofiDrfCollegeIdsHiddens"></div>
-            </div>
-        </div>
         <div class="reg-field" style="margin:0;" id="ofiDrfProgramWrap">
-            <label for="ofiDrfProgramId">Program<span id="ofiDrfProgramPlural">{{ $sylOldMode === 'batch' ? '(s)' : '' }}</span> <span class="ofi-req">*</span></label>
-            <select id="ofiDrfProgramId" name="programId" class="{{ $sylOldMode === 'batch' ? 'is-ofi-hidden' : '' }}" @if($sylOldMode === 'batch') hidden @endif @disabled(! $sylVisible || $sylOldCollege === '') @required($sylVisible && $sylOldMode !== 'batch')>
+            <label for="ofiDrfMultiProgramTrigger">College / Program <span class="ofi-req">*</span></label>
+            <select id="ofiDrfProgramId" name="programId" class="is-ofi-hidden" hidden aria-hidden="true" tabindex="-1" @disabled(! $sylVisible)>
                 <option value="" disabled selected hidden>Select program…</option>
             </select>
-            <div class="ofi-mp-picker{{ $sylOldMode === 'batch' ? '' : ' is-ofi-hidden' }}" id="ofiDrfMultiProgramPicker" @if($sylOldMode !== 'batch') hidden @endif>
-                <button type="button" class="ofi-mp-trigger" id="ofiDrfMultiProgramTrigger" disabled aria-expanded="false">
-                    <span class="ofi-mp-label" id="ofiDrfMultiProgramLabel">Select college first…</span>
+            <div class="ofi-mp-picker ofi-cp-picker" id="ofiDrfMultiProgramPicker">
+                <button type="button" class="ofi-mp-trigger ofi-cp-trigger" id="ofiDrfMultiProgramTrigger" disabled aria-haspopup="listbox" aria-expanded="false">
+                    <span class="ofi-mp-label" id="ofiDrfMultiProgramLabel">Select college / program</span>
                     <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
                 </button>
-                <div class="ofi-mp-panel" id="ofiDrfMultiProgramPanel" hidden>
-                    <div class="ofi-mp-panel-head">
-                        <span>Select one or more programs</span>
-                        <div class="ofi-mp-panel-actions">
-                            <button type="button" id="ofiDrfMpSelectAll">All</button>
-                            <button type="button" id="ofiDrfMpClear">Clear</button>
-                        </div>
+                <div class="ofi-cp-panel" id="ofiDrfMultiProgramPanel" hidden>
+                    <div class="ofi-cp-colleges" id="ofiDrfCpColleges" role="list"></div>
+                    <div class="ofi-cp-programs" id="ofiDrfCpPrograms" role="group" aria-label="Programs">
+                        <div class="ofi-cp-programs-empty">Hover or click a college</div>
                     </div>
-                    <div class="ofi-mp-list" id="ofiDrfMultiProgramList"></div>
                 </div>
                 <div id="ofiDrfProgramIdsHiddens"></div>
             </div>

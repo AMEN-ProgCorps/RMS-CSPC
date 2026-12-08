@@ -2433,7 +2433,7 @@ class OfficeIntakeHelper
         $docNo = trim($docNo);
         $title = trim($title);
         $originator = trim($originator);
-        if ($docNo === '' || $title === '' || $originator === '') {
+        if ($docNo === '' || $title === '') {
             return null;
         }
 
@@ -2445,7 +2445,11 @@ class OfficeIntakeHelper
             ->whereRaw('LOWER(TRIM(ml.doc_title)) = ?', [mb_strtolower($title)]);
         $originDisplay = RegisterQueryHelper::masterlistOriginatorNameSql('ml');
         $originSql = 'LOWER(TRIM(COALESCE('.$originDisplay.", '')))";
-        $query->whereRaw($originSql . ' = ?', [mb_strtolower($originator)]);
+        if ($originator !== '') {
+            $query->whereRaw($originSql . ' = ?', [mb_strtolower($originator)]);
+        } else {
+            $query->whereRaw($originSql . " = ''");
+        }
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
         RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
         RegisterQueryHelper::applyExcludeOfficeIntakeRequests($query, 'dr');
@@ -2507,18 +2511,18 @@ class OfficeIntakeHelper
         }
 
         $status = strtolower(trim((string) ($row->revision_status ?? 'latest')));
-        if ($status === '' || $status === 'latest') {
-            return true;
-        }
-        if ($purpose !== 'recur' || $status !== 'superseded') {
-            return false;
-        }
-        if (! self::isOfficeDrfSyllabiLike($subTypeId)) {
-            return false;
-        }
-        $completion = RegisterQueryHelper::recurringSyllabiNextYearCompletion((int) ($row->request_id ?? 0), $subTypeId);
+        $isLatest = ($status === '' || $status === 'latest');
+        $isSyllabiLike = self::isOfficeDrfSyllabiLike($subTypeId)
+            || RegisterQueryHelper::isSyllabiLikeName(isset($row->sub_type_name) ? (string) $row->sub_type_name : null)
+            || RegisterQueryHelper::isSyllabiLikeName(isset($row->doc_type_name) ? (string) $row->doc_type_name : null);
 
-        return ! $completion['all_completed'];
+        if ($purpose === 'recur' && $isSyllabiLike && ($isLatest || $status === 'superseded')) {
+            $completion = RegisterQueryHelper::recurringSyllabiNextYearCompletion((int) ($row->request_id ?? 0), $subTypeId);
+
+            return ! $completion['all_completed'];
+        }
+
+        return $isLatest;
     }
 
     /**
@@ -4792,7 +4796,7 @@ class OfficeIntakeHelper
         $data = $request->validate([
             'finderDocumentNo' => 'required|string|max:150',
             'finderCurrentTitle' => 'required|string',
-            'finderOriginator' => 'required|string',
+            'finderOriginator' => 'nullable|string',
             'documentNoMode' => 'nullable|in:keep,new',
             'newDocumentNo' => 'nullable|string|max:150',
             'documentNo' => 'nullable|string|max:150',
@@ -8294,19 +8298,26 @@ class OfficeIntakeHelper
         }
 
         $postedCourseType = trim((string) ($data['courseType'] ?? ''));
-        if (count($collegeIds) > 1 && ($mode !== 'batch' || strcasecmp($postedCourseType, CourseTypeRules::MAJOR) === 0)) {
-            throw ValidationException::withMessages(['collegeId' => 'Multiple colleges can only be selected in Batch mode for GE, PE, or NSTP courses.']);
-        }
+        $isMajor = strcasecmp($postedCourseType, CourseTypeRules::MAJOR) === 0;
 
         $matchedPrograms = DB::table('dcs_programs')
             ->whereIn('id', $programIds)
             ->get(['id', 'college_id'])
             ->keyBy(fn ($r) => (int) $r->id);
+        $programCollegeIds = [];
         foreach ($programIds as $pid) {
             $pRow = $matchedPrograms->get($pid);
-            if (! $pRow || ! in_array((int) ($pRow->college_id ?? 0), $collegeIds, true)) {
-                throw ValidationException::withMessages(['programId' => 'Selected program(s) do not belong to the selected college(s).']);
+            $pCid = (int) ($pRow->college_id ?? 0);
+            if (! $pRow || $pCid < 1) {
+                throw ValidationException::withMessages(['programId' => 'One or more selected programs could not be found.']);
             }
+            if ($isMajor && $pCid !== $collegeId) {
+                throw ValidationException::withMessages(['programId' => 'Selected program(s) must belong to the selected college for Major courses.']);
+            }
+            $programCollegeIds[$pCid] = true;
+        }
+        if (count($programCollegeIds) > 1) {
+            throw ValidationException::withMessages(['programId' => 'Programs can only be selected from one college.']);
         }
 
         $courseCols = ['id', 'program_id', 'semester_id', 'course_name'];

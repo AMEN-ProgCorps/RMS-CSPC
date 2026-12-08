@@ -239,7 +239,7 @@
 
         try {
             var nativeFetch = originalFetch || window.fetch;
-            nativeFetch('/api/errors/auto-capture', {
+            nativeFetch.call(window, '/api/errors/auto-capture', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {
@@ -476,7 +476,7 @@
 
             var timerId = !skipSlow ? armSlowRequest() : null;
 
-            return originalFetch.apply(this, arguments).then(function (response) {
+            return originalFetch.apply(window, arguments).then(function (response) {
                 var slowStatus = response && (response.status === 408 || response.status === 504);
                 disarmSlowRequest(timerId, slowStatus);
                 if (slowStatus && !isBackgroundPoll) showSlowInternet(false);

@@ -130,18 +130,119 @@ window.showButtonSection = showButtonSection;
 window.proccedto = proccedto;
 window.closeActionsDropdown = closeActionsDropdown;
 
+function getNavZoomFactor() {
+    const htmlZoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    const bodyZoom = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    return (htmlZoom > 0 ? htmlZoom : 1) * (bodyZoom > 0 ? bodyZoom : 1);
+}
+
+function getFloatingNavTooltip() {
+    let tip = document.getElementById('rms-nav-hover-tooltip');
+    if (!tip) {
+        tip = document.createElement('div');
+        tip.id = 'rms-nav-hover-tooltip';
+        tip.className = 'rms-nav-floating-tooltip';
+        tip.setAttribute('role', 'tooltip');
+        document.body.appendChild(tip);
+    }
+    return tip;
+}
+
+function hideFloatingNavTooltip() {
+    const tip = document.getElementById('rms-nav-hover-tooltip');
+    if (tip) {
+        tip.classList.remove('is-visible');
+    }
+}
+
 function initializeNavTooltips() {
-    document.querySelectorAll('.button-container').forEach(container => {
-        if (!container.querySelector('.nav-tooltip')) {
-            const labelSpan = container.querySelector('.button-label span');
-            if (labelSpan) {
-                const tooltip = document.createElement('span');
-                tooltip.className = 'nav-tooltip';
-                tooltip.textContent = labelSpan.textContent.trim();
-                container.appendChild(tooltip);
-            }
+    const tip = getFloatingNavTooltip();
+
+    document.querySelectorAll('.button-container, .function-button[data-nav-guide]').forEach(container => {
+        if (container.dataset.navTooltipBound === '1') {
+            return;
         }
+        container.dataset.navTooltipBound = '1';
+
+        container.addEventListener('mouseenter', () => {
+            const nav = container.closest('.navigation');
+            const isCollapsed = !!(nav && nav.classList.contains('imdown'));
+            const isSubItem = container.classList.contains('function-button');
+
+            // Never show floating tooltip behind an open flyout popover
+            if (isCollapsed && document.querySelector('.nav-flyout-popover')) {
+                hideFloatingNavTooltip();
+                return;
+            }
+
+            const labelSpan = container.querySelector('.button-label span');
+            const titleText = labelSpan ? labelSpan.textContent.trim() : container.textContent.trim();
+            const guideText = (container.getAttribute('data-nav-guide') || '').trim();
+
+            // In expanded mode (and on sub-items), only show tooltip when a description guide exists
+            if ((!isCollapsed || isSubItem) && !guideText) {
+                hideFloatingNavTooltip();
+                return;
+            }
+            if (!titleText && !guideText) {
+                hideFloatingNavTooltip();
+                return;
+            }
+
+            tip.innerHTML = '';
+            const headerEl = document.createElement('div');
+            headerEl.className = 'nav-tooltip-header';
+
+            const iconSource = isSubItem
+                ? container.closest('.button-section-container')?.querySelector('.button-icon svg')
+                : container.querySelector('.button-icon svg');
+            if (iconSource) {
+                const iconWrap = document.createElement('span');
+                iconWrap.className = 'nav-tooltip-icon';
+                iconWrap.appendChild(iconSource.cloneNode(true));
+                headerEl.appendChild(iconWrap);
+            }
+
+            if (titleText) {
+                const titleEl = document.createElement('span');
+                titleEl.className = 'nav-tooltip-title';
+                titleEl.textContent = titleText;
+                headerEl.appendChild(titleEl);
+            }
+            tip.appendChild(headerEl);
+
+            if (guideText && guideText.toLowerCase() !== titleText.toLowerCase()) {
+                headerEl.classList.add('has-desc');
+                const descEl = document.createElement('div');
+                descEl.className = 'nav-tooltip-desc';
+                descEl.textContent = guideText;
+                tip.appendChild(descEl);
+            }
+
+            const rect = container.getBoundingClientRect();
+            const navRect = nav ? nav.getBoundingClientRect() : rect;
+            const zoom = getNavZoomFactor();
+
+            const leftPos = Math.round(((isCollapsed ? rect.right : Math.max(rect.right, navRect.right)) / zoom) + 12);
+            const topPos = isCollapsed
+                ? Math.max(10, Math.round(rect.top / zoom))
+                : Math.round((rect.top + rect.height / 2) / zoom);
+
+            tip.classList.toggle('is-top-aligned', isCollapsed);
+            tip.style.left = leftPos + 'px';
+            tip.style.top = topPos + 'px';
+            tip.classList.add('is-visible');
+        });
+
+        container.addEventListener('mouseleave', hideFloatingNavTooltip);
+        container.addEventListener('click', hideFloatingNavTooltip);
     });
+
+    if (!window.__rmsNavTooltipScrollBound) {
+        window.__rmsNavTooltipScrollBound = true;
+        window.addEventListener('scroll', hideFloatingNavTooltip, true);
+        document.addEventListener('livewire:navigating', hideFloatingNavTooltip);
+    }
 }
 
 function closeNavFlyout() {
@@ -153,6 +254,8 @@ function closeNavFlyout() {
 window.closeNavFlyout = closeNavFlyout;
 
 function showNavFlyoutMenu(buttonContainer, section) {
+    hideFloatingNavTooltip();
+    clearTimeout(window.__rmsNavFlyoutCloseTimer);
     closeNavFlyout();
 
     const functionsContainer = section.querySelector('.functions-container');
@@ -160,14 +263,16 @@ function showNavFlyoutMenu(buttonContainer, section) {
     if (!subButtons || subButtons.length === 0) return;
 
     const rect = buttonContainer.getBoundingClientRect();
+    const zoom = getNavZoomFactor();
     const titleSpan = buttonContainer.querySelector('.button-label span');
     const titleText = titleSpan ? titleSpan.textContent.trim().toUpperCase() : 'SECTION';
+    const sectionGuide = (buttonContainer.getAttribute('data-nav-guide') || '').trim();
     const iconSvg = buttonContainer.querySelector('.button-icon svg');
 
     const flyout = document.createElement('div');
     flyout.className = 'nav-flyout-popover';
-    flyout.style.top = `${Math.max(10, rect.top)}px`;
-    flyout.style.left = `${rect.right + 12}px`;
+    flyout.style.top = `${Math.max(10, Math.round(rect.top / zoom))}px`;
+    flyout.style.left = `${Math.round((rect.right / zoom) + 12)}px`;
 
     const header = document.createElement('div');
     header.className = 'flyout-header';
@@ -184,6 +289,32 @@ function showNavFlyoutMenu(buttonContainer, section) {
 
     header.appendChild(iconContainer);
     header.appendChild(titleEl);
+
+    const descEl = document.createElement('div');
+    descEl.className = 'flyout-guide-desc';
+    descEl.textContent = sectionGuide;
+    if (!sectionGuide) {
+        descEl.style.display = 'none';
+    }
+
+    const bindItemGuideHover = (itemEl, subBtn) => {
+        const subGuide = (subBtn.getAttribute('data-nav-guide') || '').trim();
+        if (!subGuide && !sectionGuide) return;
+        itemEl.addEventListener('mouseenter', () => {
+            if (subGuide) {
+                descEl.textContent = subGuide;
+                descEl.style.display = '';
+            }
+        });
+        itemEl.addEventListener('mouseleave', () => {
+            if (sectionGuide) {
+                descEl.textContent = sectionGuide;
+                descEl.style.display = '';
+            } else {
+                descEl.style.display = 'none';
+            }
+        });
+    };
 
     const menuList = document.createElement('div');
     menuList.className = 'flyout-menu-list';
@@ -212,6 +343,7 @@ function showNavFlyoutMenu(buttonContainer, section) {
                     const item = document.createElement('div');
                     item.className = `flyout-item ${isActive ? 'force-active' : ''}`;
                     item.textContent = subText;
+                    bindItemGuideHover(item, sub);
 
                     item.addEventListener('click', () => {
                         closeNavFlyout();
@@ -235,6 +367,7 @@ function showNavFlyoutMenu(buttonContainer, section) {
             const item = document.createElement('div');
             item.className = `flyout-item ${isActive ? 'force-active' : ''}`;
             item.textContent = subText;
+            bindItemGuideHover(item, sub);
 
             item.addEventListener('click', () => {
                 closeNavFlyout();
@@ -250,6 +383,7 @@ function showNavFlyoutMenu(buttonContainer, section) {
     }
 
     flyout.appendChild(header);
+    flyout.appendChild(descEl);
     flyout.appendChild(menuList);
     document.body.appendChild(flyout);
 }

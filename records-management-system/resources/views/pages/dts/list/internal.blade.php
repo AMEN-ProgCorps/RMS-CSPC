@@ -22,6 +22,10 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
     public int $modalOpenNonce = 0;
     public string $resubmitTarget = 'start';
     public bool $showRevisionResubmitModal = false;
+    public bool $showCancelActionModal = false;
+    public string $cancelModalMode = 'cancel'; // 'delete' | 'return_for_cancel' | 'cancel'
+    public string $cancelReason = '';
+    public string $cancelActionError = '';
 
     // Show More Details edit properties
     public string $requestorName = '';
@@ -1723,7 +1727,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
 
         $isCurrentOffice = !empty($userOfficeCode)
             && ($effectiveCurrentOffice === $userOfficeCode)
-            && ($status !== 'completed');
+            && !in_array($status, ['completed', 'cancelled'], true);
+
+        if ($status === 'cancelled') {
+            return false;
+        }
 
         $perms = auth()->user()?->permissions;
         $isAdmin = $perms && (
@@ -1916,6 +1924,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
             return;
         }
 
+        if (strtolower((string) ($this->selectedTransaction->status ?? '')) === 'cancelled') {
+            session()->flash('error', 'Cancelled transactions are permanent and cannot be restored to active.');
+            return;
+        }
+
         $userOfficeCode = auth()->user()?->details?->office?->office_code;
 
         DB::transaction(function () use ($userOfficeCode) {
@@ -1962,6 +1975,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
     public function completeTransaction(bool $confirmedRevision = false): void
     {
         if (!$this->selectedTransactionId || !$this->selectedTransaction) {
+            return;
+        }
+
+        if (strtolower((string) ($this->selectedTransaction->status ?? '')) === 'cancelled') {
+            session()->flash('error', 'Cancelled transactions are permanent and cannot be restored to active.');
             return;
         }
 
@@ -2254,33 +2272,90 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
      * Deletes or deactivates the specified transaction.
      * @return void
      */
+    public function openCancelActionModal(string $mode): void
+    {
+        if (!$this->selectedTransactionId || !$this->selectedTransaction) {
+            return;
+        }
+        $this->cancelModalMode = in_array($mode, ['revert', 'delete', 'return_for_cancel', 'cancel'], true) ? $mode : 'revert';
+        $this->cancelReason = '';
+        $this->cancelActionError = '';
+        $this->showCancelActionModal = true;
+    }
+
+    public function closeCancelActionModal(): void
+    {
+        $this->showCancelActionModal = false;
+        $this->cancelReason = '';
+        $this->cancelActionError = '';
+    }
+
+    public function confirmCancelAction(?string $mode = null, ?string $reason = null, ?string $transactionId = null): void
+    {
+        $targetId = !empty($transactionId) ? $transactionId : $this->selectedTransactionId;
+        if (!$targetId) {
+            return;
+        }
+
+        $activeMode = !empty($mode) ? $mode : $this->cancelModalMode;
+        $activeReason = $reason !== null ? $reason : $this->cancelReason;
+        $this->cancelActionError = '';
+
+        try {
+            if ($activeMode === 'revert') {
+                $res = \App\Services\DtsCancellationService::revertForwardedTransaction(
+                    $targetId,
+                    auth()->id(),
+                    $activeReason
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeTransaction();
+                $this->dispatch('dts-transaction-updated');
+                session()->flash('success', "Transaction {$res['control_number']} has been reverted back to Received Transactions.");
+            } elseif ($activeMode === 'delete') {
+                $res = \App\Services\DtsCancellationService::deleteTransaction(
+                    $targetId,
+                    auth()->id(),
+                    $activeReason
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeTransaction();
+                $this->dispatch('dts-transaction-updated');
+                session()->flash('success', "Transaction {$res['control_number']} has been deleted.");
+            } elseif ($activeMode === 'return_for_cancel') {
+                $res = \App\Services\DtsCancellationService::returnToOriginForCancellation(
+                    $targetId,
+                    $activeReason,
+                    auth()->id()
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeTransaction();
+                $this->dispatch('dts-transaction-updated');
+                session()->flash('success', "Transaction {$res['control_number']} has been returned to {$res['returned_to']} for cancellation.");
+            } else {
+                $res = \App\Services\DtsCancellationService::cancelTransaction(
+                    $targetId,
+                    $activeReason,
+                    auth()->id()
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeTransaction();
+                $this->dispatch('dts-transaction-updated');
+                session()->flash('success', "Transaction {$res['control_number']} has been permanently cancelled.");
+            }
+        } catch (\Throwable $e) {
+            $this->cancelActionError = $e->getMessage();
+            $this->dispatch('dts-cancel-modal-error', message: $e->getMessage());
+        }
+    }
+
     public function deleteTransaction(): void
     {
-        if (!$this->selectedTransactionId) {
-            return;
-        }
-
-        $tx = DB::table('dts_transactions')
-            ->where('transaction_id', $this->selectedTransactionId)
-            ->first();
-
-        if (!$tx) {
-            return;
-        }
-
-        $isCreator = ($tx->created_by === auth()->id());
-        $canDeleteState = in_array($tx->status, ['drafted', 'completed', 'cancelled'])
-                       || !is_null($tx->append_transaction);
-
-        if (!$isCreator || !$canDeleteState) {
-            return;
-        }
-
-        DB::table('dts_transactions')
-            ->where('transaction_id', $this->selectedTransactionId)
-            ->where('created_by', auth()->id())
-            ->delete();
-        $this->closeTransaction();
+        $this->openCancelActionModal('delete');
     }
 
     /**
@@ -3186,6 +3261,24 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         <button type="button" class="dts-im-close-btn" x-on:click="open = false; $wire.closeTransaction();" title="Close modal">&times;</button>
                     </div>
 
+                    @if ($status === 'cancelled')
+                        @php $cancelSummary = \App\Services\DtsCancellationService::getCancellationSummary($selectedTransaction); @endphp
+                        @if ($cancelSummary)
+                            <div style="margin: 10px 24px 0; padding: 11px 14px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 12.5px; display: flex; align-items: flex-start; gap: 10px;">
+                                <i class="fa-solid fa-ban" style="margin-top: 2px; font-size: 14px; color: #dc2626; flex-shrink: 0;"></i>
+                                <div style="line-height: 1.45;">
+                                    <div style="font-weight: 700;">
+                                        Transaction Cancelled by {{ $cancelSummary['cancelled_by'] }}
+                                        @if ($cancelSummary['cancelled_at'])
+                                            <span style="font-weight: 500; color: #b91c1c;">· {{ $cancelSummary['cancelled_at'] }}</span>
+                                        @endif
+                                    </div>
+                                    <div style="margin-top: 2px; color: #7f1d1d;"><strong>Reason:</strong> {{ $cancelSummary['reason'] }}</div>
+                                </div>
+                            </div>
+                        @endif
+                    @endif
+
                     <div class="dts-im-header-main">
                         <div class="dts-im-control-wrap">
                             <span class="dts-im-control-label">Control Number</span>
@@ -3820,7 +3913,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                                     @endif
                                                 </td>
                                                 <td>
-                                                    @if (!empty($step->is_active_step) && is_null($step->date_out) && $selectedTransaction->status !== 'completed')
+                                                    @if (!empty($step->is_active_step) && is_null($step->date_out) && !in_array($selectedTransaction->status, ['completed', 'cancelled']))
                                                         <select wire:model.live="activeAction" style="padding: 4px 8px; border: 1.5px solid #3b82f6; border-radius: 6px; font-size: 12px; font-weight: 600; background: #eff6ff; color: #1e40af;">
                                                             @foreach($this->actionOptions as $opt)
                                                                 <option value="{{ $opt }}">{{ $opt }}</option>
@@ -3882,7 +3975,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                                     @endif
                                                 </td>
                                                 <td>
-                                                    @if (!empty($step->is_active_step) && is_null($step->date_out) && $selectedTransaction->status !== 'completed')
+                                                    @if (!empty($step->is_active_step) && is_null($step->date_out) && !in_array($selectedTransaction->status, ['completed', 'cancelled']))
                                                         <input type="text" wire:model="activeNotes" class="receive-field-input" placeholder="Type notes here..." style="font-size: 12px; height: 30px; padding: 0 8px;">
                                                     @else
                                                         <span style="font-size: 12px; color: {{ $step->note ? '#334155' : '#94a3b8' }};">
@@ -3953,7 +4046,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             $effectiveCurrentOffice = ($selectedTransaction->current_office === 'ORIGIN') ? $selectedTransaction->originated_from : $selectedTransaction->current_office;
                             $isUserOffice = ($effectiveCurrentOffice === auth()->user()?->details?->office?->office_code);
                         @endphp
-                        @if ($isUserOffice && $selectedTransaction->status !== 'completed')
+                        @if ($isUserOffice && !in_array($selectedTransaction->status, ['completed', 'cancelled']))
                             @if ($this->isLastStep() && $activeAction !== 'To be Forwarded to')
                                 @if ($allowManualComplete)
                                     <button type="button" class="dts-im-btn dts-im-btn-success" wire:click="triggerCompletionConfirm">
@@ -3961,7 +4054,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                         <span>Complete Transaction</span>
                                     </button>
                                 @endif
-                            @else
+                            @elseif ($allowManualComplete)
                                 @php
                                     $listActionLower = strtolower(trim($activeAction));
                                     $listIsApprovalFlow = in_array($listActionLower, [
@@ -4006,8 +4099,23 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             @endif
                         @endif
 
+                        <!-- Revert Unreceived Forward / Return for Cancellation -->
+                        @if (\App\Services\DtsCancellationService::canRevertForward($selectedTransaction))
+                            <button type="button" class="dts-im-btn" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'revert', transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), originOffice: @js($selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? '')) })" style="color: #b45309; border-color: #fcd34d; background: #fffbeb;" title="Revert forward action back to your Received Transactions (destination office has not received it yet)">
+                                <i class="fa-solid fa-rotate-left"></i>
+                                <span>Revert</span>
+                            </button>
+                        @endif
+
+                        @if (\App\Services\DtsCancellationService::canReturnForCancellation($selectedTransaction))
+                            <button type="button" class="dts-im-btn" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), originOffice: @js($selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? '')) })" style="color: #b45309; border-color: #fcd34d; background: #fffbeb;" title="Return this transaction to its originating office so they can cancel it from Received Transactions">
+                                <i class="fa-solid fa-arrow-rotate-left"></i>
+                                <span>Return for Cancellation</span>
+                            </button>
+                        @endif
+
                         <!-- Restore / Reopen to Active -->
-                        @if ($selectedTransaction->status === 'completed' || $selectedTransaction->current_office === 'ORIGIN')
+                        @if ($selectedTransaction->status === 'completed' || ($selectedTransaction->current_office === 'ORIGIN' && $selectedTransaction->status !== 'cancelled'))
                             <button type="button" class="dts-im-btn" wire:click="reopenTransaction" style="color: #ea580c; border-color: #fdba74;" title="Restore this record back to Active">
                                 <i class="fa-solid fa-arrow-rotate-left"></i>
                                 <span>Restore to Active</span>
@@ -4033,7 +4141,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
                             $canEditMetadata = (bool) $canListModify;
                         @endphp
-                        @if ($canEditMetadata)
+                        @if ($canEditMetadata && $selectedTransaction->status !== 'cancelled')
                             @if ($editingAll)
                                 <button type="button" class="dts-im-btn dts-im-btn-success" wire:click="saveMetadataOnly">
                                     <i class="fa-solid fa-floppy-disk"></i>
@@ -4072,6 +4180,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
         wireClose="closeRevisionResubmitModal"
         wireConfirm="confirmRevisionResubmit"
     />
+
+    <!-- Delete / Return-for-Cancellation / Cancel Transaction Modal (0ms Client-Side Alpine) -->
+    <x-dts.cancel-transaction-modal wireConfirm="confirmCancelAction" />
 
     <!-- Complete Transaction Confirmation Popout Modal -->
     @if ($showCompletionConfirmModal)
@@ -4248,7 +4359,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         @php
                             $perms = auth()->user()?->permissions;
                             $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-                            $canModifyFile = ($selectedTransaction->status !== 'completed') || $canListModify;
+                            $canModifyFile = ($selectedTransaction->status !== 'cancelled') && (($selectedTransaction->status !== 'completed') || $canListModify);
                         @endphp
 
                         @if ($canModifyFile)

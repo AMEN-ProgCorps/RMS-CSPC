@@ -77,6 +77,7 @@
                 background: #64748b;
             }
         </style>
+        <x-ui-viewport-scaler />
 
         @vite(['resources/css/dashboard.css', 'resources/js/dashboard.js'])
         @stack('styles')

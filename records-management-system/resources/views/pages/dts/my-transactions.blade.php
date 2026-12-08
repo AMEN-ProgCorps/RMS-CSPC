@@ -525,12 +525,12 @@ new #[Layout('layouts.dts')] #[Title('My Transactions - Document Tracking System
 
                                                 $isCurrentOffice = ($step->office_code === $t->current_office || ($isHub && $t->current_office === '[HUB]')) 
                                                     && $step->sequence_ranking == $t->sequence 
-                                                    && $t->status !== 'completed';
+                                                    && !in_array($t->status, ['completed', 'cancelled']);
 
                                                 $isInTransitToThisOffice = $step->sequence_ranking == $t->sequence 
                                                     && is_null($step->date_in) 
                                                     && !$isHub
-                                                    && $t->status !== 'completed';
+                                                    && !in_array($t->status, ['completed', 'cancelled']);
 
                                                 if ($isHub) {
                                                     if ($step->hub_forwarded_count > 0 && $step->hub_forwarded_count >= ($step->hub_total ?: 1)) {
@@ -648,7 +648,7 @@ new #[Layout('layouts.dts')] #[Title('My Transactions - Document Tracking System
                                                             $cIsReceived = !is_null($cStep->date_in) || $child->status === 'completed';
                                                             $cIsForwarded = !is_null($cStep->date_out) || $child->status === 'completed';
                                                             $cIsCompleted = ($cIsReceived && $cIsForwarded) || $child->status === 'completed';
-                                                            $cIsCurrent = $cStep->office_code === $child->current_office && is_null($cStep->date_out) && $child->status !== 'completed';
+                                                            $cIsCurrent = $cStep->office_code === $child->current_office && is_null($cStep->date_out) && !in_array($child->status, ['completed', 'cancelled']);
                                                             if ($cIsCompleted) {
                                                                 $cDotColor = '#10b981';
                                                                 $cTextColor = '#059669';

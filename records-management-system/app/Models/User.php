@@ -95,19 +95,28 @@ class User extends Authenticatable
     public function autoOpenChat(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)$setting->auto_open_chat : true;
+        if ($setting && $setting->auto_open_chat !== null) {
+            return (bool) $setting->auto_open_chat;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('auto_open_chat');
     }
 
     public function notificationSoundAlert(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)($setting->notification_sound_alert ?? true) : true;
+        if ($setting && $setting->notification_sound_alert !== null) {
+            return (bool) $setting->notification_sound_alert;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('notification_sound_alert');
     }
 
     public function urgentSoundAlert(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)($setting->urgent_sound_alert ?? true) : true;
+        if ($setting && $setting->urgent_sound_alert !== null) {
+            return (bool) $setting->urgent_sound_alert;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('urgent_sound_alert');
     }
 
     public function notificationSoundTone(): string
@@ -125,7 +134,10 @@ class User extends Authenticatable
     public function popoutNotifications(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)($setting->enable_popout_notifications ?? true) : true;
+        if ($setting && $setting->enable_popout_notifications !== null) {
+            return (bool) $setting->enable_popout_notifications;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('enable_popout_notifications');
     }
 
     /**
@@ -153,7 +165,15 @@ class User extends Authenticatable
     public function enableTopTabs(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)($setting->enable_top_tabs ?? true) : true;
+        if ($setting && $setting->enable_top_tabs !== null) {
+            return (bool) $setting->enable_top_tabs;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('enable_top_tabs');
+    }
+
+    public function showSiteGuides(): bool
+    {
+        return \App\Helpers\SiteGuideHelper::isEnabledForUser($this);
     }
 
     public function uiResponsiveScaling(): bool
@@ -216,7 +236,10 @@ class User extends Authenticatable
     public function followScrollEnabled(): bool
     {
         $setting = $this->personalSetting;
-        return $setting ? (bool)($setting->follow_scroll_enabled ?? false) : false;
+        if ($setting && $setting->follow_scroll_enabled !== null) {
+            return (bool) $setting->follow_scroll_enabled;
+        }
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefault('follow_scroll_enabled');
     }
 
     public function followScrollSide(): bool

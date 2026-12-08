@@ -44,6 +44,84 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
     public array $forwardHubOffices = [];
     public array $forwardHubTempSelected = [];
 
+    // Cancel / Return for Cancellation Modal State
+    public bool $showCancelActionModal = false;
+    public string $cancelModalMode = 'cancel'; // 'cancel' | 'return_for_cancel'
+    public string $cancelTargetId = '';
+    public string $cancelTargetControlNo = '';
+    public string $cancelTargetOrigin = '';
+    public string $cancelReason = '';
+    public string $cancelActionError = '';
+
+    public function openCancelActionModal(
+        string $transactionId,
+        string $mode = 'cancel',
+        string $controlNumber = '',
+        string $originOffice = ''
+    ): void {
+        $this->clearMessages();
+        $this->cancelTargetId = $transactionId;
+        $this->cancelModalMode = in_array($mode, ['cancel', 'return_for_cancel'], true) ? $mode : 'cancel';
+        $this->cancelTargetControlNo = $controlNumber;
+        $this->cancelTargetOrigin = $originOffice;
+        $this->cancelReason = '';
+        $this->cancelActionError = '';
+        $this->showCancelActionModal = true;
+    }
+
+    public function closeCancelActionModal(): void
+    {
+        $this->showCancelActionModal = false;
+        $this->cancelTargetId = '';
+        $this->cancelTargetControlNo = '';
+        $this->cancelTargetOrigin = '';
+        $this->cancelReason = '';
+        $this->cancelActionError = '';
+    }
+
+    public function confirmCancelAction(?string $mode = null, ?string $reason = null, ?string $transactionId = null): void
+    {
+        $targetId = !empty($transactionId) ? $transactionId : $this->cancelTargetId;
+        if (empty($targetId)) {
+            return;
+        }
+
+        $activeMode = !empty($mode) ? $mode : $this->cancelModalMode;
+        $activeReason = $reason !== null ? $reason : $this->cancelReason;
+        $this->cancelActionError = '';
+
+        try {
+            if ($activeMode === 'return_for_cancel') {
+                $res = \App\Services\DtsCancellationService::returnToOriginForCancellation(
+                    $targetId,
+                    $activeReason,
+                    auth()->id()
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeForwardModal();
+                $this->refreshTransactionsList();
+                $this->dispatch('dts-transaction-updated');
+                $this->successMessage = "Transaction '{$res['control_number']}' has been returned to {$res['returned_to']} for cancellation.";
+            } else {
+                $res = \App\Services\DtsCancellationService::cancelTransaction(
+                    $targetId,
+                    $activeReason,
+                    auth()->id()
+                );
+                $this->closeCancelActionModal();
+                $this->dispatch('close-dts-cancel-modal');
+                $this->closeForwardModal();
+                $this->refreshTransactionsList();
+                $this->dispatch('dts-transaction-updated');
+                $this->successMessage = "Transaction '{$res['control_number']}' has been permanently cancelled.";
+            }
+        } catch (\Throwable $e) {
+            $this->cancelActionError = $e->getMessage();
+            $this->dispatch('dts-cancel-modal-error', message: $e->getMessage());
+        }
+    }
+
     /**
      * Displays the forward hub modal.
      * @return void
@@ -227,6 +305,8 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                 'dtd.control_number',
                 'dtd.subject',
                 'dtd.originated_from',
+                'dtd.created_by',
+                'dtd.is_active',
                 'dtd.transaction_flow',
                 'originated_office.office_name as originated_office_name'
             )
@@ -645,6 +725,9 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
             'dtd.action_needed',
             'dtd.date_created',
             'dtd.originated_from',
+            'dtd.created_by',
+            'dtd.transaction_flow',
+            'dtd.is_active',
             DB::raw("COALESCE(NULLIF(flow.flow_name, ''), flow.referenced_flow) as doc_type_name"),
             'originated_office.office_name as originated_office_name'
         )
@@ -804,13 +887,22 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                                     </span>
                                 </td>
                                 <td style="padding: 14px 16px; text-align: right; white-space: nowrap;">
-                                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px;">
+                                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
                                         <button wire:click="openForwardModal('{{ $t->transaction_id }}')" class="btn-forward-action">
                                             👁 View
                                         </button>
                                         <button type="button" onclick="if(window.openScannerModal) window.openScannerModal();" class="btn-forward-action" style="background: #0284c7;">
                                             📷 Scan
                                         </button>
+                                        @if(\App\Services\DtsCancellationService::canCancel($t))
+                                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); box-shadow: none;" title="Permanently cancel this transaction">
+                                                <i class="fa-solid fa-ban"></i> Cancel Transaction?
+                                            </button>
+                                        @elseif(\App\Services\DtsCancellationService::canReturnForCancellation($t))
+                                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="background: #d97706; box-shadow: 0 2px 4px rgba(217, 119, 6, 0.25);" title="Return to originating office so they can cancel it">
+                                                <i class="fa-solid fa-arrow-rotate-left"></i> Return for Cancellation
+                                            </button>
+                                        @endif
                                     </div>
                                 </td>
                             </tr>
@@ -835,13 +927,22 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                                 <div><strong>Type:</strong> {{ $t->doc_type_name ?: ucfirst($t->trans_type) }}</div>
                             </div>
                         </div>
-                        <div style="padding-top: 12px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 8px;">
+                        <div style="padding-top: 12px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
                             <button wire:click="openForwardModal('{{ $t->transaction_id }}')" class="btn-forward-action" style="flex: 1; justify-content: center;">
                                 👁 View
                             </button>
                             <button type="button" onclick="if(window.openScannerModal) window.openScannerModal();" class="btn-forward-action" style="flex: 1; justify-content: center; background: #0284c7;">
                                 📷 Scan
                             </button>
+                            @if(\App\Services\DtsCancellationService::canCancel($t))
+                                <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="width: 100%; justify-content: center; background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); box-shadow: none;">
+                                    <i class="fa-solid fa-ban"></i> Cancel Transaction?
+                                </button>
+                            @elseif(\App\Services\DtsCancellationService::canReturnForCancellation($t))
+                                <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($t->transaction_id ?? ''), controlNumber: @js($t->control_number ?? ''), originOffice: @js($t->originated_office_name ?: ($t->originated_from ?? '')) })" class="btn-forward-action" style="width: 100%; justify-content: center; background: #d97706; box-shadow: 0 2px 4px rgba(217, 119, 6, 0.25);">
+                                    <i class="fa-solid fa-arrow-rotate-left"></i> Return for Cancellation
+                                </button>
+                            @endif
                         </div>
                     </div>
                 @endforeach
@@ -937,7 +1038,20 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                     <textarea wire:model="notes" rows="3" placeholder="Add any special instructions or remarks..." style="width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.875rem; font-family: inherit;"></textarea>
                 </div>
 
-                <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <div>
+                        @php $fwdTxObj = !empty($forwardTransData) ? (object) $forwardTransData : null; @endphp
+                        @if($fwdTxObj && \App\Services\DtsCancellationService::canCancel($fwdTxObj))
+                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($forwardTransData['transaction_id'] ?? ''), controlNumber: @js($forwardTransData['control_number'] ?? ''), originOffice: @js($forwardTransData['originated_office_name'] ?? ($forwardTransData['originated_from'] ?? '')) })" style="background: rgba(220, 38, 38, 0.25); color: #991b1b; border: 1px solid rgba(220, 38, 38, 0.35); padding: 8px 12px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                <i class="fa-solid fa-ban"></i> Cancel Transaction?
+                            </button>
+                        @elseif($fwdTxObj && \App\Services\DtsCancellationService::canReturnForCancellation($fwdTxObj))
+                            <button type="button" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'return_for_cancel', transactionId: @js($forwardTransData['transaction_id'] ?? ''), controlNumber: @js($forwardTransData['control_number'] ?? ''), originOffice: @js($forwardTransData['originated_office_name'] ?? ($forwardTransData['originated_from'] ?? '')) })" style="background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; padding: 8px 12px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                                <i class="fa-solid fa-arrow-rotate-left"></i> Return for Cancellation
+                            </button>
+                        @endif
+                    </div>
+                    <div style="display: flex; justify-content: flex-end; gap: 10px;">
                     <button wire:click="closeForwardModal" style="background: #f1f5f9; color: #475569; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer;">
                         Cancel
                     </button>
@@ -976,6 +1090,7 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
                     <button wire:click="confirmForward" class="btn-forward-action" style="background-color: {{ $rcvBtnBg }};">
                         {{ $rcvBtnLabel }}
                     </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -994,4 +1109,7 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
         wireApply="applyForwardHubModal"
         wireSearch="forwardHubSearch"
     />
+
+    <!-- Cancel This Transaction / Return for Cancellation Modal (0ms Client-Side Alpine) -->
+    <x-dts.cancel-transaction-modal wireConfirm="confirmCancelAction" />
 </div>

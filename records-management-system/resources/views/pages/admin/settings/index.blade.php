@@ -13,6 +13,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
     public bool $pagePrewarmingEnabled = true;
     public bool $uiResponsiveScalingEnabled = true;
+
+    /** Default state for Sites (Form Section Guides) for new/unset accounts */
+    public bool $siteGuidesDefaultEnabled = true;
+
+    /** System-wide defaults for all non-keybind user preference toggles */
+    public array $userPrefDefaults = [];
     public bool $dcsOfficeDrfFormsEnabled = false;
     public bool $dcsOfficeDrfLogbooksEnabled = false;
     /** Allow soft-delete of registered documents from DCS Update → Recycle Bin */
@@ -26,8 +32,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dtsAllowCustomFlowScopeSelection = false;
     public bool $dtsEnableAvailableCodes = true;
     public bool $dtsEnableTransactionExport = true;
-    public bool $dtsEnableTransactionHistory = true;
-    public bool $dtsEnableLogbook = true;
     public bool $dtsUrgentMonitoringEnabled = true;
     public int $dtsUrgentWarningMinutes = 5;
     public int $dtsUrgentActionMinutes = 10;
@@ -135,28 +139,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $trackingSsoClientId = '';
     public string $trackingSsoClientSecret = '';
     public string $trackingSsoRedirectUri = 'dynamic';
-
-    /**
-     * Prevent disabling both Transaction History and Document Logbook at the same time.
-     * If Transaction History is already off and Logbook is turned off, Transaction History turns back on automatically.
-     */
-    public function updatedDtsEnableLogbook(bool $value): void
-    {
-        if (!$value && !$this->dtsEnableTransactionHistory) {
-            $this->dtsEnableTransactionHistory = true;
-        }
-    }
-
-    /**
-     * Prevent disabling both Transaction History and Document Logbook at the same time.
-     * If Logbook is already off and Transaction History is turned off, Logbook turns back on automatically.
-     */
-    public function updatedDtsEnableTransactionHistory(bool $value): void
-    {
-        if (!$value && !$this->dtsEnableLogbook) {
-            $this->dtsEnableLogbook = true;
-        }
-    }
 
     /**
      * Toggles the drive edit form setting or state.
@@ -603,6 +585,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $uiScaleSetting = \DB::table('sys_system_settings')->where('key', \App\Helpers\UiScalingHelper::SETTING_KEY)->value('value');
         $this->uiResponsiveScalingEnabled = ($uiScaleSetting !== 'false' && $uiScaleSetting !== '0');
 
+        $this->siteGuidesDefaultEnabled = \App\Helpers\SiteGuideHelper::isDefaultEnabled();
+
+        $this->userPrefDefaults = [];
+        foreach (\App\Helpers\UserPreferenceDefaultHelper::definitions() as $prefCol => $prefDef) {
+            $this->userPrefDefaults[$prefCol] = \App\Helpers\UserPreferenceDefaultHelper::getDefault($prefCol);
+        }
+
         $ext = \DB::table('sys_system_settings')->where('key', 'dts_email_access_required_external')->value('value');
         $this->emailAccessRequiredExternal = ($ext !== 'false');
 
@@ -630,14 +619,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $exportVal = \DB::table($sysTable)->where('key', 'dts_enable_transaction_export')->value('value');
         $this->dtsEnableTransactionExport = ($exportVal !== 'false');
-
-        $histVal = \DB::table($sysTable)->where('key', 'dts_enable_transaction_history')->value('value');
-        $logbookVal = \DB::table($sysTable)->where('key', 'dts_enable_logbook')->value('value');
-        $this->dtsEnableTransactionHistory = ($histVal !== 'false');
-        $this->dtsEnableLogbook = ($logbookVal !== 'false');
-        if (!$this->dtsEnableTransactionHistory && !$this->dtsEnableLogbook) {
-            $this->dtsEnableTransactionHistory = true;
-        }
 
         $urgentEnabled = \DB::table($sysTable)->where('key', 'dts_urgent_monitoring_enabled')->value('value');
         $this->dtsUrgentMonitoringEnabled = ($urgentEnabled !== 'false');
@@ -1722,6 +1703,77 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     }
 
     /**
+     * Apply any user preference toggle to ALL accounts and update its system-wide default.
+     */
+    public function applyUserPrefToAll(string $column, bool $enabled): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        $defs = \App\Helpers\UserPreferenceDefaultHelper::definitions();
+        if (! isset($defs[$column])) {
+            $this->errorMessage = 'Unsupported preference setting.';
+            return;
+        }
+
+        try {
+            $updated = \App\Helpers\UserPreferenceDefaultHelper::applyToAllUsers($column, $enabled);
+            $this->userPrefDefaults[$column] = $enabled;
+
+            if ($column === 'ui_responsive_scaling') {
+                $this->uiResponsiveScalingEnabled = $enabled;
+                $this->dispatch('rms-viewport-scale-toggled', enabled: $enabled);
+            } elseif ($column === 'show_site_guides') {
+                $this->siteGuidesDefaultEnabled = $enabled;
+            }
+
+            $label = $defs[$column]['label'];
+            $logTable = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            if (\Illuminate\Support\Facades\Schema::hasTable($logTable)) {
+                \DB::table($logTable)->insert([
+                    'changes' => "Set {$label} to " . ($enabled ? 'ENABLED' : 'DISABLED') . " for all users ({$updated} personal setting record(s) updated) and updated system default.",
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+            }
+
+            $this->successMessage = "{$label} has been " . ($enabled ? 'enabled' : 'disabled') . ' for all accounts and set as the default.';
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to update preference for all users: ' . $e->getMessage();
+        }
+    }
+
+    /**
+     * Apply Sites (Form Section Guides) enabled/disabled state to all user accounts
+     * and update the system-wide default.
+     */
+    public function applySiteGuidesToAll(bool $enabled): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        try {
+            $updated = \App\Helpers\SiteGuideHelper::applyToAllUsers($enabled);
+            $this->siteGuidesDefaultEnabled = $enabled;
+
+            $logTable = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            if (\Illuminate\Support\Facades\Schema::hasTable($logTable)) {
+                \DB::table($logTable)->insert([
+                    'changes' => 'Set Sites (Form Section Guides) to ' . ($enabled ? 'ENABLED' : 'DISABLED') . " for all users ({$updated} personal setting record(s) updated) and updated system default.",
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+            }
+
+            $this->successMessage = 'Sites (Form Section Guides) has been ' . ($enabled ? 'enabled' : 'disabled') . ' for all accounts and set as the default.';
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to update Sites setting for all users: ' . $e->getMessage();
+        }
+    }
+
+    /**
      * Persists settings changes to the database.
      * @return void
      */
@@ -1740,14 +1792,21 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     ]
                 );
 
-                \DB::table('sys_system_settings')->updateOrInsert(
-                    ['key' => \App\Helpers\UiScalingHelper::SETTING_KEY],
-                    [
-                        'value' => $this->uiResponsiveScalingEnabled ? 'true' : 'false',
-                        'updated_at' => now(),
-                    ]
-                );
-                \App\Helpers\UiScalingHelper::clearCache();
+                // Sync all User Preference defaults (excluding keybinds)
+                $this->uiResponsiveScalingEnabled = (bool) ($this->userPrefDefaults['ui_responsive_scaling'] ?? $this->uiResponsiveScalingEnabled);
+                $this->siteGuidesDefaultEnabled = (bool) ($this->userPrefDefaults['show_site_guides'] ?? $this->siteGuidesDefaultEnabled);
+
+                foreach (\App\Helpers\UserPreferenceDefaultHelper::definitions() as $prefCol => $prefDef) {
+                    $prefVal = (bool) ($this->userPrefDefaults[$prefCol] ?? $prefDef['default']);
+                    \DB::table('sys_system_settings')->updateOrInsert(
+                        ['key' => $prefDef['setting_key']],
+                        [
+                            'value' => $prefVal ? 'true' : 'false',
+                            'updated_at' => now(),
+                        ]
+                    );
+                }
+                \App\Helpers\UserPreferenceDefaultHelper::clearCache();
 
                 \DB::table('sys_system_settings')->updateOrInsert(
                     ['key' => 'allow_manual_login'],
@@ -1838,24 +1897,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     ]
                 );
                 \App\Helpers\DtsExportHelper::clearExportCache();
-
-                if (!$this->dtsEnableTransactionHistory && !$this->dtsEnableLogbook) {
-                    $this->dtsEnableTransactionHistory = true;
-                }
-                \DB::table($sysTable)->updateOrInsert(
-                    ['key' => 'dts_enable_transaction_history'],
-                    [
-                        'value' => $this->dtsEnableTransactionHistory ? 'true' : 'false',
-                        'updated_at' => now(),
-                    ]
-                );
-                \DB::table($sysTable)->updateOrInsert(
-                    ['key' => 'dts_enable_logbook'],
-                    [
-                        'value' => $this->dtsEnableLogbook ? 'true' : 'false',
-                        'updated_at' => now(),
-                    ]
-                );
 
                 \DB::table($sysTable)->updateOrInsert(
                     ['key' => 'dts_urgent_monitoring_enabled'],
@@ -2247,6 +2288,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
             gap: 20px;
             margin-top: 20px;
+        }
+        .settings-card-landscape {
+            grid-column: 1 / -1;
+        }
+        .settings-landscape-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px 28px;
+            align-items: start;
+        }
+        .settings-landscape-span {
+            grid-column: 1 / -1;
+        }
+        @media (max-width: 900px) {
+            .settings-landscape-grid {
+                grid-template-columns: 1fr;
+            }
         }
         /* ---- Settings category tab manager (keeps the boxes below short) ---- */
         .settings-tabs {
@@ -2688,7 +2746,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         <!-- Settings Category Tab Manager -->
         @php
             $settingsTabs = [
-                'general'  => ['icon' => 'fa-solid fa-sliders', 'label' => 'General', 'count' => 2],
+                'general'  => ['icon' => 'fa-solid fa-sliders', 'label' => 'General', 'count' => 3],
                 'dts'      => ['icon' => 'fa-solid fa-qrcode', 'label' => 'Document Tracking (DTS)', 'count' => 1],
                 'rdp'      => ['icon' => 'fa-solid fa-folder-tree', 'label' => 'Records (RDP)', 'count' => 1],
                 'dcs'      => ['icon' => 'fa-solid fa-file-shield', 'label' => 'Document Control (DCS)', 'count' => 5],
@@ -2714,13 +2772,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
             @if($settingsTab === 'general')
             <!-- Card 1: System Performance & Flow Controls -->
-            <div class="settings-card">
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
                         <i class="fa-solid fa-bolt"></i>
                         <h3>System & Performance Controls</h3>
                     </div>
 
+                    <div class="settings-landscape-grid">
                     <!-- Setting: Page Prewarming -->
                     <div class="setting-item">
                         <div class="setting-details">
@@ -2729,18 +2788,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="pagePrewarmingEnabled">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-
-                    <!-- Setting: Responsive Viewport Auto-Scaling -->
-                    <div class="setting-item">
-                        <div class="setting-details">
-                            <span class="setting-title">Responsive Viewport Auto-Scaling</span>
-                            <span class="setting-desc">Master switch for automatic desktop interface and font scaling on smaller laptop/desktop screens (e.g., 1366×768, 1440×900) to match the 1920×1080 layout. When enabled, individual users can still opt out in their Profile Settings. Automatically disabled on phones, tablets, and print views.</span>
-                        </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model="uiResponsiveScalingEnabled">
                             <span class="slider"></span>
                         </label>
                     </div>
@@ -2770,7 +2817,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     </div>
 
                     <!-- Setting: Unified Working Hours Restriction (DTS & DCS) -->
-                    <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 18px 0; border-top: 1px dashed #e2e8f0; margin-top: 6px;">
+                    <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 18px 0; border-top: 1px dashed #e2e8f0; margin-top: 6px;">
                         <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
                             <div class="setting-details">
                                 <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
@@ -2827,7 +2874,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     </div>
 
                     <!-- Action: Push Synchronized Refresh to Open Tabs -->
-                    <div class="setting-item" style="border-top: 1px dashed #e2e8f0; padding-top: 14px; margin-top: 6px;">
+                    <div class="setting-item settings-landscape-span" style="border-top: 1px dashed #e2e8f0; padding-top: 14px; margin-top: 6px;">
                         <div class="setting-details">
                             <span class="setting-title" style="display: flex; align-items: center; gap: 6px;">
                                 <i class="fa-solid fa-arrows-rotate" style="color: #2563eb;"></i>
@@ -2839,6 +2886,53 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                             <i class="fa-solid fa-satellite-dish"></i>
                             Push Refresh
                         </button>
+                    </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Card: User Preferences & Interface Defaults -->
+            <div class="settings-card settings-card-landscape">
+                <div>
+                    <div class="settings-card-header">
+                        <i class="fa-solid fa-user-gear" style="color: #2563eb;"></i>
+                        <h3>User Preferences &amp; Interface Defaults</h3>
+                    </div>
+
+                    <div class="settings-landscape-grid">
+                        @foreach(\App\Helpers\UserPreferenceDefaultHelper::definitions() as $prefCol => $prefDef)
+                            <div wire:key="user-pref-default-{{ $prefCol }}" class="setting-item" style="flex-direction: column; align-items: stretch; gap: 10px;">
+                                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
+                                    <div class="setting-details">
+                                        <span class="setting-title">{{ $prefDef['label'] }}</span>
+                                        <span class="setting-desc">{{ $prefDef['description'] }}</span>
+                                    </div>
+                                    <label class="switch" style="flex-shrink: 0;">
+                                        <input type="checkbox" wire:model="userPrefDefaults.{{ $prefCol }}">
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1;">
+                                    <span style="font-size: 11.5px; color: #64748b; font-weight: 500;">
+                                        Set for <strong>all accounts</strong>:
+                                    </span>
+                                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                        <button type="button"
+                                                wire:click="applyUserPrefToAll('{{ $prefCol }}', true)"
+                                                wire:confirm="Enable {{ $prefDef['label'] }} for ALL users and set it as enabled by default?"
+                                                style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                            <i class="fa-solid fa-check-double"></i> Enable for All
+                                        </button>
+                                        <button type="button"
+                                                wire:click="applyUserPrefToAll('{{ $prefCol }}', false)"
+                                                wire:confirm="Disable {{ $prefDef['label'] }} for ALL users and set it as disabled by default?"
+                                                style="background: #dc2626; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                            <i class="fa-solid fa-ban"></i> Disable for All
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        @endforeach
                     </div>
                 </div>
             </div>
@@ -2897,29 +2991,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="dtsEnableTransactionExport">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-
-                    <!-- Setting: Transaction History & Document Logbook Modules -->
-                    <div class="setting-item" style="border-top: 1px solid #e2e8f0; padding-top: 18px; margin-top: 8px;">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable DTS Transaction History</span>
-                            <span class="setting-desc">Show the Transaction History pages (Internal, External, Application Letters, Issuances) in the DTS sidebar. Both Transaction History and Document Logbook can be active at the same time, but at least one must remain enabled &mdash; turning this off while Logbook is disabled will automatically re-enable Logbook.</span>
-                        </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model.live="dtsEnableTransactionHistory">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-
-                    <div class="setting-item">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable DTS Document Logbook (CSPC-LB-REC-02)</span>
-                            <span class="setting-desc">Show the Document Logbook pages (Internal, External, Application Letters, Issuances) with Excel export and Google Drive Sheet sync in the DTS sidebar. Turning this off while Transaction History is disabled will automatically re-enable Transaction History.</span>
-                        </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model.live="dtsEnableLogbook">
                             <span class="slider"></span>
                         </label>
                     </div>
@@ -3907,13 +3978,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
             @if($settingsTab === 'general')
             <!-- Card 3: Subsystem File Upload Requirements -->
-            <div class="settings-card">
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
                         <i class="fa-solid fa-file-arrow-up"></i>
                         <h3>File Attachment Constraints</h3>
                     </div>
 
+                    <div class="settings-landscape-grid">
                     <!-- Setting: RDP Required File Upload -->
                     <div class="setting-item">
                         <div class="setting-details">
@@ -3936,6 +4008,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                             <input type="checkbox" wire:model="dtsRequiredUploadFile">
                             <span class="slider"></span>
                         </label>
+                    </div>
                     </div>
                 </div>
             </div>

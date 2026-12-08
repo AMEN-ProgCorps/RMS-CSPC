@@ -44,6 +44,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
     public string $dcsDeleteConfirmCode = '';
     public string $dcsDeleteError = '';
 
+    /** Developer-only permanent delete modal state */
+    public bool $showPermanentDeleteModal = false;
+    public bool $permanentDeleteIsBulk = false;
+    public string $permanentDeleteType = '';
+    public ?int $permanentDeleteId = null;
+    public string $permanentDeleteKind = '';
+    public string $permanentDeleteLabel = '';
+    public bool $permanentDeleteConfirmed = false;
+
+    /**
+     * Checks whether the current account has Developer Clearance enabled.
+     */
+    private function hasDeveloperClearance(): bool
+    {
+        return (bool) (auth()->user()?->permissions?->is_developer ?? false);
+    }
+
     /**
      * Initializes component state, authorization gates, and default configurations.
      * @return void
@@ -51,7 +68,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
     public function mount(): void
     {
         $perms = auth()->user()?->permissions;
-        if (!$perms || (!$perms->is_sadm && !$perms->can_access_recycle_bin)) {
+        if (!$perms || (!$perms->is_sadm && !$perms->is_developer && !$perms->can_access_recycle_bin)) {
             $this->redirect(route('portal'));
             return;
         }
@@ -312,6 +329,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         $this->flowPurposeFilter = 'all';
         $this->dcsPage = 1;
         $this->closeDcsDelete();
+        $this->closePermanentDeleteModal();
         $this->clearMessages();
     }
 
@@ -457,6 +475,328 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         }
 
         return trim((string) env('DCS_RECYCLE_DELETE_CODE', ''));
+    }
+
+    /**
+     * Open the permanent delete confirmation modal for a single item (Developer Clearance only).
+     */
+    public function openPermanentDelete(string $type, int $id, string $label, string $kind = ''): void
+    {
+        abort_unless($this->hasDeveloperClearance(), 403, 'Developer clearance is required to permanently delete items.');
+
+        $this->clearMessages();
+        $this->permanentDeleteIsBulk = false;
+        $this->permanentDeleteType = $type;
+        $this->permanentDeleteId = $id;
+        $this->permanentDeleteKind = $kind;
+        $this->permanentDeleteLabel = trim($label) !== '' ? trim($label) : ('#' . $id);
+        $this->permanentDeleteConfirmed = false;
+        $this->showPermanentDeleteModal = true;
+    }
+
+    /**
+     * Open the permanent delete confirmation modal for selected items (Developer Clearance only).
+     */
+    public function openBulkPermanentDelete(): void
+    {
+        abort_unless($this->hasDeveloperClearance(), 403, 'Developer clearance is required to permanently delete items.');
+
+        $this->clearMessages();
+        if (empty($this->selectedIds)) {
+            $this->errorMessage = 'No items selected for permanent deletion.';
+            return;
+        }
+
+        $this->permanentDeleteIsBulk = true;
+        $this->permanentDeleteType = $this->activeTab;
+        $this->permanentDeleteId = null;
+        $this->permanentDeleteKind = '';
+        $this->permanentDeleteLabel = count($this->selectedIds) . ' selected item(s)';
+        $this->permanentDeleteConfirmed = false;
+        $this->showPermanentDeleteModal = true;
+    }
+
+    /**
+     * Close the permanent delete confirmation modal and reset state.
+     */
+    public function closePermanentDeleteModal(): void
+    {
+        $this->showPermanentDeleteModal = false;
+        $this->permanentDeleteIsBulk = false;
+        $this->permanentDeleteType = '';
+        $this->permanentDeleteId = null;
+        $this->permanentDeleteKind = '';
+        $this->permanentDeleteLabel = '';
+        $this->permanentDeleteConfirmed = false;
+    }
+
+    /**
+     * Permanently delete the confirmed item(s) and all bound records (Developer Clearance only).
+     */
+    public function executePermanentDelete(): void
+    {
+        abort_unless($this->hasDeveloperClearance(), 403, 'Developer clearance is required to permanently delete items.');
+
+        if (! $this->permanentDeleteConfirmed) {
+            $this->errorMessage = 'Please confirm that you understand this action cannot be undone.';
+            return;
+        }
+
+        $type = $this->permanentDeleteType;
+        $isBulk = $this->permanentDeleteIsBulk;
+        $targetId = $this->permanentDeleteId;
+        $kind = $this->permanentDeleteKind;
+        $label = $this->permanentDeleteLabel;
+        $ids = $isBulk ? array_values(array_unique(array_map('intval', $this->selectedIds))) : ($targetId ? [(int) $targetId] : []);
+
+        $this->closePermanentDeleteModal();
+        $this->clearMessages();
+
+        if (empty($ids)) {
+            $this->errorMessage = 'No target item specified for permanent deletion.';
+            return;
+        }
+
+        try {
+            $deletedLabels = [];
+
+            if ($type === 'dcs-documents') {
+                foreach ($ids as $id) {
+                    RegisterPersistHelper::logAdminChange('Developer permanently deleted DCS document #' . $id . ' (' . $label . ') from Recycle Bin');
+                    RegisterUpdateHelper::permanentDestroy($id, false);
+                    $deletedLabels[] = $label;
+                }
+            } elseif ($type === 'dcs-settings') {
+                foreach ($ids as $id) {
+                    SettingsRecycleHelper::permanentDestroy($kind, $id);
+                    RegisterPersistHelper::logAdminChange('Developer permanently deleted DCS settings item #' . $id . ' (' . $label . ') from Recycle Bin');
+                    $deletedLabels[] = $label;
+                }
+            } else {
+                DB::transaction(function () use ($type, $ids, &$deletedLabels) {
+                    foreach ($ids as $id) {
+                        $deletedLabels[] = $this->permanentDestroyStandardItem($type, $id);
+                    }
+
+                    $logTable = Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+                    if (Schema::hasTable($logTable)) {
+                        $summary = implode(', ', array_filter($deletedLabels));
+                        DB::table($logTable)->insert([
+                            'changes' => \Str::limit(
+                                'Developer permanently deleted ' . count($ids) . ' ' . $type . ' item(s) from Recycle Bin'
+                                . ($summary !== '' ? ': ' . $summary : ''),
+                                245
+                            ),
+                            'admin_id' => auth()->id(),
+                            'what_system' => 3,
+                            'when_changes' => now(),
+                        ]);
+                    }
+                });
+            }
+
+            if ($isBulk) {
+                $this->selectedIds = [];
+            } else {
+                $this->selectedIds = array_values(array_diff($this->selectedIds, $ids));
+            }
+
+            $count = count($ids);
+            $this->successMessage = $count === 1
+                ? "Permanently deleted {$label} and all bound records."
+                : "Permanently deleted {$count} item(s) and all bound records.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to permanently delete: ' . $e->getMessage();
+        }
+    }
+
+    /**
+     * Permanently removes a single non-DCS Recycle Bin entity and all FK-bound records.
+     */
+    private function permanentDestroyStandardItem(string $type, int $id): string
+    {
+        if ($type === 'users') {
+            if ($id === (int) auth()->id()) {
+                throw new \RuntimeException('You cannot permanently delete your own currently logged-in account.');
+            }
+
+            $accountTable = Schema::hasTable('sys_account') ? 'sys_account' : 'account';
+            $detailsTable = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+
+            $account = DB::table($accountTable)->where('id', $id)->first();
+            if (! $account) {
+                throw new \RuntimeException("User #{$id} not found.");
+            }
+            if ((bool) ($account->account_active ?? true)) {
+                throw new \RuntimeException('Only deactivated users in the Recycle Bin can be permanently deleted.');
+            }
+
+            $email = Schema::hasTable($detailsTable)
+                ? DB::table($detailsTable)->where('account_id', $id)->value('email')
+                : null;
+
+            if (Schema::hasTable('sessions')) {
+                DB::table('sessions')->whereRaw('CAST(user_id AS TEXT) = ?', [(string) $id])->delete();
+            }
+
+            $this->cascadeDeleteByForeignKeys($accountTable, 'id', $id);
+
+            if (is_string($email) && trim($email) !== '') {
+                foreach (['password_reset_tokens', 'tracking_devices_log', 'dts_tracking_devices_log'] as $emailTbl) {
+                    if (Schema::hasTable($emailTbl) && Schema::hasColumn($emailTbl, 'email')) {
+                        DB::table($emailTbl)->whereRaw('TRIM(LOWER(email)) = TRIM(LOWER(?))', [$email])->delete();
+                    }
+                }
+            }
+
+            return trim(($account->username ?? ('User #' . $id)) . ($email ? " ({$email})" : ''));
+        }
+
+        if ($type === 'offices') {
+            $table = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Office #{$id} not found.");
+            }
+            if ((bool) ($row->is_active ?? true)) {
+                throw new \RuntimeException('Only deactivated offices in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->office_name ?? ('Office #' . $id));
+        }
+
+        if ($type === 'clusters') {
+            $table = Schema::hasTable('sys_cluster') ? 'sys_cluster' : 'cluster';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Cluster #{$id} not found.");
+            }
+            if ((bool) ($row->is_active ?? true)) {
+                throw new \RuntimeException('Only deactivated clusters in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->cluster_name ?? ('Cluster #' . $id));
+        }
+
+        if ($type === 'roles') {
+            $table = Schema::hasTable('sys_condition_key') ? 'sys_condition_key' : 'condition_key';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Role #{$id} not found.");
+            }
+            if ((bool) ($row->is_active ?? true)) {
+                throw new \RuntimeException('Only deactivated roles in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->key_name ?? ('Role #' . $id));
+        }
+
+        if ($type === 'flows') {
+            $table = 'dts_transaction_flow';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Transaction flow #{$id} not found.");
+            }
+            if ((bool) ($row->is_active ?? true)) {
+                throw new \RuntimeException('Only deactivated transaction flows in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->flow_name ?? ('Flow #' . $id));
+        }
+
+        if ($type === 'series') {
+            $table = 'rdp_record_series';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Record series #{$id} not found.");
+            }
+            if ((bool) ($row->is_active ?? true)) {
+                throw new \RuntimeException('Only cleared record series in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->series_title ?? ('Record Series #' . $id));
+        }
+
+        if ($type === 'types') {
+            $table = 'rdp_record_series_type';
+            $row = DB::table($table)->where('id', $id)->first();
+            if (! $row) {
+                throw new \RuntimeException("Record series type #{$id} not found.");
+            }
+            if ($row->deleted_at === null) {
+                throw new \RuntimeException('Only removed record series types in the Recycle Bin can be permanently deleted.');
+            }
+            $this->cascadeDeleteByForeignKeys($table, 'id', $id);
+
+            return (string) ($row->type_name ?? ('Record Series Type #' . $id));
+        }
+
+        throw new \RuntimeException("Unsupported recycle bin type: {$type}");
+    }
+
+    /**
+     * Recursively deletes all rows referencing a target row via PostgreSQL foreign keys,
+     * then deletes the target row itself.
+     */
+    private function cascadeDeleteByForeignKeys(string $table, string $column, string|int $value, int $depth = 0): void
+    {
+        if ($depth > 10) {
+            return;
+        }
+
+        $driver = DB::connection()->getDriverName();
+        if ($driver === 'pgsql') {
+            $fks = DB::select("
+                SELECT
+                    cls.relname      AS child_table,
+                    a_child.attname  AS child_col,
+                    a_parent.attname AS parent_col
+                FROM pg_constraint c
+                JOIN pg_class cls ON cls.oid = c.conrelid
+                JOIN pg_namespace nsp ON nsp.oid = cls.relnamespace
+                JOIN pg_attribute a_child
+                  ON a_child.attrelid = c.conrelid AND a_child.attnum = c.conkey[1]
+                JOIN pg_attribute a_parent
+                  ON a_parent.attrelid = c.confrelid AND a_parent.attnum = c.confkey[1]
+                WHERE c.contype = 'f'
+                  AND nsp.nspname = 'public'
+                  AND c.confrelid = to_regclass(?)
+                  AND array_length(c.conkey, 1) = 1
+            ", ['public.' . $table]);
+
+            foreach ($fks as $fk) {
+                $parentCol = (string) $fk->parent_col;
+                $childTable = (string) $fk->child_table;
+                $childCol = (string) $fk->child_col;
+
+                $refValues = DB::table($table)
+                    ->whereRaw('CAST("' . $column . '" AS TEXT) = ?', [(string) $value])
+                    ->whereNotNull($parentCol)
+                    ->distinct()
+                    ->pluck($parentCol);
+
+                foreach ($refValues as $refVal) {
+                    $refStr = (string) $refVal;
+                    if ($childTable === $table && $refStr === (string) $value) {
+                        continue;
+                    }
+                    $this->cascadeDeleteByForeignKeys($childTable, $childCol, $refStr, $depth + 1);
+                }
+            }
+
+            DB::table($table)
+                ->whereRaw('CAST("' . $column . '" AS TEXT) = ?', [(string) $value])
+                ->delete();
+
+            return;
+        }
+
+        DB::table($table)->where($column, $value)->delete();
     }
 
     /**
@@ -827,6 +1167,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
             'dcsSettings' => $dcsSettings,
             'canPermanentlyDeleteDcs' => RegisterQueryHelper::canPermanentlyDeleteDcsDocuments(),
             'dcsDeleteCodeConfigured' => $this->configuredDcsDeleteCode() !== '',
+            'canPermanentDelete' => $this->hasDeveloperClearance(),
         ];
     }
 };
@@ -1105,6 +1446,53 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         .recycle-btn-restore:hover {
             background: #047857;
         }
+        .recycle-card-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .recycle-btn-delete {
+            background: #dc2626;
+            color: #ffffff;
+            border: none;
+            border-radius: 6px;
+            padding: 7px 12px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            white-space: nowrap;
+            transition: background 0.15s ease;
+        }
+        .recycle-btn-delete:hover {
+            background: #b91c1c;
+        }
+        .recycle-perm-modal-card {
+            background: #ffffff;
+            border-radius: 12px;
+            max-width: 460px;
+            width: 100%;
+            padding: 22px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+            color: #0f172a;
+        }
+        [data-theme="dark"] .recycle-perm-modal-card {
+            background: #131c2e !important;
+            border: 1px solid #334155 !important;
+            color: #f8fafc !important;
+        }
+        [data-theme="dark"] .recycle-perm-modal-sub {
+            color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .recycle-perm-modal-cancel {
+            background: #1e293b !important;
+            border-color: #334155 !important;
+            color: #e2e8f0 !important;
+        }
 
         /* Empty State */
         .recycle-empty-state {
@@ -1337,6 +1725,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1368,13 +1761,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-title">{{ $office->office_name }}</span>
                                 <span class="recycle-item-sub">Code: <strong>{{ $office->office_code }}</strong></span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreOffice({{ $office->id }})"
-                                    wire:confirm="Are you sure you want to restore this office? It will be reactivated and visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreOffice({{ $office->id }})"
+                                        wire:confirm="Are you sure you want to restore this office? It will be reactivated and visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('offices', {{ $office->id }}, @js($office->office_name . ' (' . $office->office_code . ')'))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this office and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1433,6 +1836,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1464,13 +1872,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-title">{{ $cluster->cluster_name }}</span>
                                 <span class="recycle-item-sub">Code: <strong>{{ $cluster->cluster_code }}</strong></span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreCluster({{ $cluster->id }})"
-                                    wire:confirm="Are you sure you want to restore this cluster? It will be reactivated and visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreCluster({{ $cluster->id }})"
+                                        wire:confirm="Are you sure you want to restore this cluster? It will be reactivated and visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('clusters', {{ $cluster->id }}, @js($cluster->cluster_name . ' (' . $cluster->cluster_code . ')'))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this cluster and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1529,6 +1947,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1560,13 +1983,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-title">{{ $role->key_name }}</span>
                                 <span class="recycle-item-sub">{{ $role->key_description ?: 'No description provided' }}</span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreRole({{ $role->id }})"
-                                    wire:confirm="Are you sure you want to restore this role? It will be reactivated and visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreRole({{ $role->id }})"
+                                        wire:confirm="Are you sure you want to restore this role? It will be reactivated and visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('roles', {{ $role->id }}, @js($role->key_name))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this role and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1625,6 +2058,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1669,13 +2107,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-title">{{ $flow->flow_name }}</span>
                                 <span class="recycle-item-sub">Code: <strong>{{ $flow->flow_code }}</strong></span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreFlow({{ $flow->id }})"
-                                    wire:confirm="Are you sure you want to restore this transaction flow? It will be reactivated and visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreFlow({{ $flow->id }})"
+                                        wire:confirm="Are you sure you want to restore this transaction flow? It will be reactivated and visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('flows', {{ $flow->id }}, @js($flow->flow_name . ' (' . $flow->flow_code . ')'))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this flow and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1734,6 +2182,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1770,13 +2223,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-sub">Username: <strong>{{ $usr->username }}</strong></span>
                                 <span class="recycle-item-sub" style="font-size: 11px;">{{ $officeName }}</span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreUser({{ $usr->id }})"
-                                    wire:confirm="Are you sure you want to restore this user? They will be reactivated and able to log in again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreUser({{ $usr->id }})"
+                                        wire:confirm="Are you sure you want to restore this user? They will be reactivated and able to log in again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete && $usr->id !== auth()->id())
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('users', {{ $usr->id }}, @js($fullName . ' (' . ($usr->details?->email ?: $usr->username) . ')'))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this account and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1835,6 +2298,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1874,13 +2342,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                     <span class="recycle-item-sub" style="font-size: 11px;">Bracket: <strong>{{ $series->bracket_name }}</strong></span>
                                 @endif
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreSeries({{ $series->id }})"
-                                    wire:confirm="Are you sure you want to restore this record series? It will be reactivated and visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreSeries({{ $series->id }})"
+                                        wire:confirm="Are you sure you want to restore this record series? It will be reactivated and visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('series', {{ $series->id }}, @js($series->series_title))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this record series and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -1939,6 +2417,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
                             <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
                         </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
                     </div>
                 @endif
 
@@ -1970,13 +2453,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                 <span class="recycle-item-title">{{ $type->type_name }}</span>
                                 <span class="recycle-item-sub">Short Code: <strong>{{ $type->shorted_type ?: '—' }}</strong></span>
                             </div>
-                            {{-- Restore Button --}}
-                            <button type="button"
-                                    wire:click="restoreSeriesType({{ $type->id }})"
-                                    wire:confirm="Are you sure you want to restore this record series type? Its tab will be visible again."
-                                    class="recycle-btn-restore">
-                                <i class="fa-solid fa-rotate-left"></i> Restore
-                            </button>
+                            {{-- Actions --}}
+                            <div class="recycle-card-actions">
+                                <button type="button"
+                                        wire:click="restoreSeriesType({{ $type->id }})"
+                                        wire:confirm="Are you sure you want to restore this record series type? Its tab will be visible again."
+                                        class="recycle-btn-restore">
+                                    <i class="fa-solid fa-rotate-left"></i> Restore
+                                </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('types', {{ $type->id }}, @js($type->type_name))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this record series type and all bound records">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
+                            </div>
                         </div>
                     @empty
                         <div class="recycle-empty-state">
@@ -2048,6 +2541,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                         class="recycle-btn-restore">
                                     <i class="fa-solid fa-rotate-left"></i> Restore
                                 </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('dcs-documents', {{ $doc['request_id'] }}, @js($doc['title'] . (!empty($doc['doc_no']) && $doc['doc_no'] !== 'N/A' ? ' (' . $doc['doc_no'] . ')' : '')))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this DCS document and its files">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
                             </div>
                         </div>
                     @empty
@@ -2128,6 +2629,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                                         class="recycle-btn-restore">
                                     <i class="fa-solid fa-rotate-left"></i> Restore
                                 </button>
+                                @if($canPermanentDelete)
+                                    <button type="button"
+                                            wire:click="openPermanentDelete('dcs-settings', {{ $item['id'] }}, @js($item['title']), @js($item['kind']))"
+                                            class="recycle-btn-delete"
+                                            title="Permanently delete this DCS settings item">
+                                        <i class="fa-solid fa-trash"></i> Delete
+                                    </button>
+                                @endif
                             </div>
                         </div>
                     @empty
@@ -2152,6 +2661,48 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             @disabled(($dcsSettings['current_page'] ?? 1) >= ($dcsSettings['last_page'] ?? 1))>Next</button>
                     </div>
                 @endif
+            </div>
+        </div>
+    @endif
+
+    @if($showPermanentDeleteModal && $canPermanentDelete)
+        <div class="rb-modal-overlay" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:90;display:flex;align-items:center;justify-content:center;padding:16px;">
+            <div class="recycle-perm-modal-card">
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+                    <div style="width:36px;height:36px;border-radius:8px;background:rgba(220,38,38,0.12);color:#dc2626;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                    </div>
+                    <div>
+                        <h3 style="margin:0;font-size:16px;font-weight:700;">Permanently Delete?</h3>
+                        <span class="recycle-perm-modal-sub" style="font-size:11.5px;color:#64748b;">Developer Clearance Action</span>
+                    </div>
+                </div>
+                <p class="recycle-perm-modal-sub" style="margin:0 0 14px;font-size:13px;color:#475569;line-height:1.5;">
+                    You are about to permanently remove <strong>{{ $permanentDeleteLabel }}</strong> along with
+                    <strong>all database records bound to {{ $permanentDeleteIsBulk ? 'these items' : 'this item' }}</strong>.
+                    This action <strong>cannot be undone</strong>.
+                </p>
+                <label style="display:flex;align-items:flex-start;gap:8px;margin-bottom:16px;font-size:12.5px;cursor:pointer;user-select:none;">
+                    <input type="checkbox" wire:model.live="permanentDeleteConfirmed" style="margin-top:2px;width:15px;height:15px;accent-color:#dc2626;cursor:pointer;">
+                    <span>I understand this will permanently delete {{ $permanentDeleteIsBulk ? 'these items' : 'this item' }} and all bound records.</span>
+                </label>
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="button"
+                            wire:click="closePermanentDeleteModal"
+                            class="recycle-perm-modal-cancel"
+                            style="padding:7px 14px;border-radius:6px;border:1px solid #cbd5e1;background:#ffffff;color:#334155;font-size:12px;font-weight:600;cursor:pointer;">
+                        Cancel
+                    </button>
+                    <button type="button"
+                            wire:click="executePermanentDelete"
+                            wire:loading.attr="disabled"
+                            @disabled(! $permanentDeleteConfirmed)
+                            style="padding:7px 14px;border-radius:6px;border:none;background:#dc2626;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;{{ ! $permanentDeleteConfirmed ? 'opacity:0.5;cursor:not-allowed;' : '' }}">
+                        <i class="fa-solid fa-trash"></i>
+                        <span wire:loading.remove wire:target="executePermanentDelete">Delete Forever</span>
+                        <span wire:loading wire:target="executePermanentDelete">Deleting...</span>
+                    </button>
+                </div>
             </div>
         </div>
     @endif

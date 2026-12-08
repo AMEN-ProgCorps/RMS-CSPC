@@ -1154,10 +1154,10 @@ Route::middleware(['auth'])
         Volt::route('/dts/history/application-letters', 'pages.dts.history.application-letters')->name('dts.history.application-letters');
         Volt::route('/dts/history/issuances', 'pages.dts.history.issuances')->name('dts.history.issuances');
 
-        // DTS Document Logbook (CSPC-LB-REC-02) — Per-Category Pages
+        // DTS Document Logbook (CSPC-LB-REC-02) — Per-Category Pages (Clearance-Gated)
         Route::get('/dts/logbook', function () {
-            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
-                return redirect()->route('dts.history.internal');
+            if (! \App\Services\DtsLogbookService::canUserAccessLogbook()) {
+                abort(403, 'You do not have clearance to access the DTS Document Logbook.');
             }
             return redirect()->route('dts.logbook.internal');
         })->name('dts.logbook');
@@ -1167,8 +1167,8 @@ Route::middleware(['auth'])
         Volt::route('/dts/logbook/issuances', 'pages.dts.logbook')->name('dts.logbook.issuances');
 
         Route::get('/dts/logbook/export', function (\Illuminate\Http\Request $request) {
-            if (! \App\Services\DtsLogbookService::isLogbookEnabled()) {
-                abort(403, 'DTS Document Logbook is disabled in Site Settings.');
+            if (! \App\Services\DtsLogbookService::canUserAccessLogbook()) {
+                abort(403, 'You do not have clearance to export the DTS Document Logbook.');
             }
             $year = (int) $request->query('year', now()->year);
             $requestedOffice = trim((string) $request->query('office', 'ALL'));

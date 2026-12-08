@@ -267,7 +267,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </td>
                             <td>{{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}</td>
                             <td class="ofi-status-col">
-                                @if(($row->non_origin_approval_status ?? '') === 'pending')
+                                @if(($row->date_edit_status ?? '') === 'pending')
+                                    <span class="ofi-status-pill is-pending" title="Office requested Admin approval to edit the form date">Date edit approval</span>
+                                @elseif(($row->non_origin_approval_status ?? '') === 'pending')
                                     <span class="ofi-status-pill is-pending" title="Non-originating office revision — requires Admin approval before print & sign">Needs approval</span>
                                 @elseif(!empty($row->received))
                                     <span class="ofi-status-pill is-received">Received</span>

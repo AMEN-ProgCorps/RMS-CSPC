@@ -140,6 +140,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 && ! OfficeIntakeHelper::officeDcnHasLinkedDrf($this->id),
             'canPrint' => OfficeIntakeHelper::officeMayPrintIntake($dcn),
             'printHint' => 'Print stays locked until RFIU confirms this form and notifies you to print and sign.',
+            'dateEditState' => OfficeIntakeHelper::dateEditState('dcn', $dcn),
         ];
     }
 }; ?>
@@ -159,6 +160,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <a id="ofiEditControl" href="{{ route('dcs.office.dcn.edit', $dcn->id, absolute: false) }}" class="reg-btn reg-btn-save">
                         <i class="fa-solid fa-pen"></i> Edit form
                     </a>
+                @endif
+                @if(! empty($dateEditState['canRequest']))
+                    <button type="button" class="ofi-btn-date-edit" onclick="const p=document.getElementById('ofiDateEditRequestPanel'); if(p){ p.hidden=!p.hidden; if(!p.hidden){ p.scrollIntoView({behavior:'smooth',block:'center'}); } }">
+                        <i class="fa-solid fa-calendar-day"></i> Request Date Edit
+                    </button>
                 @endif
                 @unless($isIntakeReviewer ?? false)
                     @if($canCreateDrf ?? true)
@@ -187,6 +193,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
+        @include('pages.dcs.office.partials.date-edit-workflow', [
+            'dateEditType' => 'dcn',
+            'dateEditId' => $dcn->id,
+            'dateEditState' => $dateEditState ?? [],
+        ])
 
         @if(($canEdit ?? false) && ($editReason ?? '') !== '')
             <div class="ofi-alert err ofi-correction-alert" role="status">

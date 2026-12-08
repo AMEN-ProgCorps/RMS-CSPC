@@ -52,8 +52,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'from_dcn' => 0,
         ];
         $fromDcn = (int) request()->query('from_dcn', 0);
+        $duplicateFrom = (int) request()->query('duplicate_from', 0);
         if ($fromDcn > 0) {
             $prefill = OfficeIntakeHelper::drfPrefillFromDcn($fromDcn);
+        } elseif ($duplicateFrom > 0) {
+            $dupPrefill = OfficeIntakeHelper::drfPrefillFromDuplicate($duplicateFrom);
+            if ($dupPrefill !== []) {
+                $prefill = array_merge($prefill, $dupPrefill);
+            }
         }
 
         $postedOffices = array_values(array_filter(array_map(
@@ -69,6 +75,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $isRecurring = $fromDcnId < 1 && (
             strtolower((string) request()->query('mode', '')) === 'recurring'
             || old('drfMode') === 'recurring'
+            || ! empty($prefill['from_duplicate_id'])
         );
         $docCatalog = OfficeIntakeHelper::intakeDocTypeCatalog();
         $optInRadios = OfficeIntakeHelper::enabledOfficeDrfTypeRadios();
@@ -130,6 +137,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $oldDrfDate
                 );
             }
+        }
+        if (! empty($prefill['from_duplicate_id']) && ! $sigPrefill) {
+            $sigPrefill = [
+                'prepared_by_name' => (string) ($prefill['preparedByName'] ?? ''),
+                'prepared_by_designation' => (string) ($prefill['preparedByDesignation'] ?? ''),
+                'reviewed_by_name' => (string) ($prefill['reviewedByName'] ?? ''),
+                'reviewed_by_designation' => (string) ($prefill['reviewedByDesignation'] ?? ''),
+                'approved_by_name' => (string) ($prefill['approvedByName'] ?? ''),
+                'approved_by_designation' => (string) ($prefill['approvedByDesignation'] ?? ''),
+            ];
         }
         $parentKindMap = $sigTemplateMap['parentKind'] ?? [];
         $docTypeParentsForJs = [];
@@ -205,6 +222,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
                 <a href="{{ route('dcs.office.dcn.show', $fromDcnId, absolute: false) }}" class="ofi-dash-link ofi-from-dcn-banner-link">Open saved DCN <i class="fa-solid fa-arrow-right"></i></a>
             </div>
+        @elseif(($prefill['from_duplicate_id'] ?? 0) > 0)
+            <div class="ofi-alert" role="status" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div>
+                    <strong>Duplicated for {{ ! empty($prefill['duplicate_next_sy_label']) ? ('S/Y ' . $prefill['duplicate_next_sy_label']) : 'next school year' }}.</strong>
+                    Courses, originators, description, distribution offices, and signatories are prefilled from your previous Syllabi/TOS DRF. Review any changes and the date, then save.
+                </div>
+                <a href="{{ route('dcs.office.drf.show', (int) $prefill['from_duplicate_id'], absolute: false) }}" class="ofi-dash-link">View source DRF <i class="fa-solid fa-arrow-right"></i></a>
+            </div>
         @endif
 
         <form method="POST" action="{{ route('dcs.office.drf.store', absolute: false) }}" id="ofiDrfForm">
@@ -213,7 +238,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <input type="hidden" name="from_dcn" value="{{ $fromDcnId }}">
             @endif
             @if($isRecurring ?? false)
-                @include('pages.dcs.office.partials.drf-recur-fields')
+                @php
+                    $dupRecur = is_array($prefill['recurDoc'] ?? null) ? $prefill['recurDoc'] : [];
+                @endphp
+                @include('pages.dcs.office.partials.drf-recur-fields', [
+                    'initialMasterlistId' => $dupRecur['masterlistId'] ?? '',
+                    'initialRequestId' => $dupRecur['requestId'] ?? '',
+                    'initialFinderNo' => $dupRecur['docNo'] ?? '',
+                    'initialFinderTitle' => $dupRecur['title'] ?? '',
+                    'initialFinderOriginator' => $dupRecur['originator'] ?? '',
+                    'initialReviseNo' => $dupRecur['reviseNo'] ?? '',
+                    'initialDocType' => $dupRecur['docType'] ?? '',
+                    'initialConfirmed' => ! empty($dupRecur['docNo']),
+                ])
             @endif
             <section class="reg-card" id="section-1">
                 <div class="reg-card-header">
@@ -227,7 +264,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             $docTypeKind = (string) ($oldDocTypeKind ?? '');
                             $selectedParent = (string) ($oldDocTypeId ?? '');
                             $selectedSub = (string) ($oldSubTypeId ?? '');
-                            $parentKindMap = $sigTemplateMap['parentKind'] ?? [];
+                            if (! empty($prefill['from_duplicate_id']) && ! $sigPrefill) {
+            $sigPrefill = [
+                'prepared_by_name' => (string) ($prefill['preparedByName'] ?? ''),
+                'prepared_by_designation' => (string) ($prefill['preparedByDesignation'] ?? ''),
+                'reviewed_by_name' => (string) ($prefill['reviewedByName'] ?? ''),
+                'reviewed_by_designation' => (string) ($prefill['reviewedByDesignation'] ?? ''),
+                'approved_by_name' => (string) ($prefill['approvedByName'] ?? ''),
+                'approved_by_designation' => (string) ($prefill['approvedByDesignation'] ?? ''),
+            ];
+        }
+        $parentKindMap = $sigTemplateMap['parentKind'] ?? [];
                             $optInRadios = $optInTypeRadios ?? [];
                             $parentsForKind = $docTypeKind === 'internal'
                                 ? collect($docTypeParents ?? [])->filter(function ($type) use ($parentKindMap) {
@@ -314,15 +361,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @include('pages.dcs.office.partials.drf-syllabi-context', [
                             'syllabiContextVisible' => $syllabiContextVisible,
                             'allowBatchMode' => ($fromDcnId ?? 0) < 1,
-                            'oldSyllabiMode' => old('syllabiMode', 'single'),
-                            'oldCourseType' => old('courseType', ''),
-                            'oldCollegeId' => old('collegeId', ''),
-                            'oldProgramId' => old('programId', ''),
-                            'oldSemesterId' => old('semesterId', ''),
-                            'oldCourseId' => old('courseId', ''),
-                            'oldCourseIds' => old('courseIds', []),
-                            'oldBatchItems' => old('batchItems', []),
-                            'oldSchoolYearId' => old('schoolYearId', ''),
+                            'oldSyllabiMode' => old('syllabiMode', $prefill['syllabi_mode'] ?? 'single'),
+                            'oldCourseType' => old('courseType', $prefill['syllabi_course_type'] ?? ''),
+                            'oldCollegeId' => old('collegeId', (string) ($prefill['syllabi_college_id'] ?? '')),
+                            'oldProgramId' => old('programId', (string) ($prefill['syllabi_program_id'] ?? '')),
+                            'oldProgramIds' => old('programIds', $prefill['syllabi_program_ids'] ?? []),
+                            'oldSemesterId' => old('semesterId', (string) ($prefill['syllabi_semester_id'] ?? '')),
+                            'oldCourseId' => old('courseId', (string) ($prefill['syllabi_course_id'] ?? '')),
+                            'oldCourseIds' => old('courseIds', $prefill['syllabi_course_ids'] ?? []),
+                            'oldBatchItems' => old('batchItems', $prefill['syllabi_batch_items'] ?? []),
+                            'oldSchoolYearId' => old('schoolYearId', (string) ($prefill['syllabi_school_year_id'] ?? '')),
                         ])
                     </div>
                     <div class="reg-field" id="ofiDrfSingleTitleWrap">
@@ -354,7 +402,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                     <div class="reg-field" id="ofiDrfSingleDescWrap">
                         <label>Description/reason for request (define in detail) <span class="ofi-req">*</span></label>
-                        <textarea id="descriptionReason" name="descriptionReason" rows="4" required maxlength="5000" placeholder="For document control and dissemination">{{ old('descriptionReason') }}</textarea>
+                        <textarea id="descriptionReason" name="descriptionReason" rows="4" required maxlength="5000" placeholder="For document control and dissemination">{{ old('descriptionReason', $prefill['descriptionReason'] ?? '') }}</textarea>
                     </div>
                     <div class="reg-field ofi-distribute-field">
                         <label class="ofi-distribute-label">

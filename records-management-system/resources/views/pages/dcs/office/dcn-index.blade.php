@@ -85,14 +85,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <p>Create a DCN and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.</p>
                 @endif
             </div>
-            @unless($isReviewer ?? false)
-                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
-                <div class="ofi-header-actions">
-                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
-                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
-                    </a>
-                </div>
-            @endunless
         </div>
 
 
@@ -119,19 +111,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ];
             $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
         @endphp
-        <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DCNs by status">
-            @foreach($dcnTabs as $tab)
-                <button
-                    type="button"
-                    role="tab"
-                    class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
-                    aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
-                    wire:click="setStatus('{{ $tab['key'] }}')"
-                >
-                    <span>{{ $tab['label'] }}</span>
-                    <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
-                </button>
-            @endforeach
+        <div class="ofi-status-filter-row">
+            <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DCNs by status">
+                @foreach($dcnTabs as $tab)
+                    <button
+                        type="button"
+                        role="tab"
+                        class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
+                        aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
+                        wire:click="setStatus('{{ $tab['key'] }}')"
+                    >
+                        <span>{{ $tab['label'] }}</span>
+                        <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
+                    </button>
+                @endforeach
+            </div>
+            @unless($isReviewer ?? false)
+                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
+                <div class="ofi-header-actions ofi-filter-bar-actions">
+                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
+                    </a>
+                </div>
+            @endunless
         </div>
 
         <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">

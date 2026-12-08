@@ -345,6 +345,20 @@ new class extends Component {
                 }
 
                 if (\App\Helpers\RegisterQueryHelper::canBrowseAllOfficeIntake()) {
+                    $notifQuery = (string) (parse_url((string) $notification->redirect_url, PHP_URL_QUERY) ?? '');
+                    parse_str($notifQuery, $notifQueryParams);
+                    $isDateEditNotif = ! empty($notifQueryParams['date_edit'])
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'date edit')
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'edit the drf date')
+                        || str_contains(strtolower((string) ($notification->content ?? '')), 'edit the dcn date');
+                    if ($isDateEditNotif) {
+                        $this->redirect(
+                            route('dcs.requests.show', ['type' => $intake['type'], 'id' => $intake['id']], absolute: false),
+                            navigate: false
+                        );
+
+                        return;
+                    }
                     $this->redirect(
                         \App\Helpers\OfficeIntakeHelper::rfioOpenIntakeUrl($intake['type'], $intake['id']),
                         navigate: false

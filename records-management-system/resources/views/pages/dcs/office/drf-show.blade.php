@@ -86,6 +86,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             }, $batchItems);
         }
 
+        $isSyllabiDrf = OfficeIntakeHelper::isDrfRowSyllabiLike($drf);
+        $sylCtx = $isSyllabiDrf ? OfficeIntakeHelper::officeDrfSyllabiContextFromRow($drf) : null;
+        $nextSyOption = ($isSyllabiDrf && ! empty($sylCtx['school_year_id']))
+            ? OfficeIntakeHelper::nextSchoolYearOption((int) $sylCtx['school_year_id'])
+            : null;
+        $isRegistered = OfficeIntakeHelper::isIntakeRegistered('drf', $this->id);
+
         return [
             'drf' => $drf,
             'batchItems' => $batchItems,
@@ -95,9 +102,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'isIntakeReviewer' => RegisterQueryHelper::canBrowseAllOfficeIntake(),
             'canEdit' => OfficeIntakeHelper::canOfficeEditIntake('drf', $this->id),
             'editReason' => trim((string) ($drf->edit_unlock_reason ?? '')),
-            'isRegistered' => OfficeIntakeHelper::isIntakeRegistered('drf', $this->id),
+            'isRegistered' => $isRegistered,
             'canPrint' => OfficeIntakeHelper::officeMayPrintIntake($drf),
             'printHint' => 'Print stays locked until RFIU confirms this form and notifies you to print and sign.',
+            'dateEditState' => OfficeIntakeHelper::dateEditState('drf', $drf),
+            'isSyllabiDrf' => $isSyllabiDrf,
+            'nextSyOption' => $nextSyOption,
         ];
     }
 }; ?>
@@ -150,6 +160,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <i class="fa-solid fa-pen"></i> Edit form
                     </a>
                 @endif
+                @if(! empty($dateEditState['canRequest']))
+                    <button type="button" class="ofi-btn-date-edit" onclick="const p=document.getElementById('ofiDateEditRequestPanel'); if(p){ p.hidden=!p.hidden; if(!p.hidden){ p.scrollIntoView({behavior:'smooth',block:'center'}); } }">
+                        <i class="fa-solid fa-calendar-day"></i> Request Date Edit
+                    </button>
+                @endif
+                @if(($isSyllabiDrf ?? false) && ! ($isIntakeReviewer ?? false))
+                    <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring', 'duplicate_from' => $drf->id], absolute: false) }}" class="ofi-btn-duplicate-sy" title="Duplicate this Syllabi/TOS request as a Recurring DRF for the next school year">
+                        <i class="fa-regular fa-copy"></i> Duplicate for Next S/Y{{ ! empty($nextSyOption['label']) ? ' (' . $nextSyOption['label'] . ')' : '' }}
+                    </a>
+                @endif
                 @if($canPrint ?? false)
                     <a href="{{ route('dcs.office.drf.print', $drf->id, absolute: false) }}" target="_blank" class="reg-btn reg-btn-save">
                         <i class="fa-solid fa-print"></i> Print form
@@ -166,6 +186,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
+        @include('pages.dcs.office.partials.date-edit-workflow', [
+            'dateEditType' => 'drf',
+            'dateEditId' => $drf->id,
+            'dateEditState' => $dateEditState ?? [],
+        ])
 
         @if(($canEdit ?? false) && ($editReason ?? '') !== '')
             <div class="ofi-alert err ofi-correction-alert" role="status">

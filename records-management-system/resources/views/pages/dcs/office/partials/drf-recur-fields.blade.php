@@ -11,7 +11,7 @@ document number + current title + originator. Only the latest revision can be re
     $finderNo = trim((string) old('finderDocumentNo', $initialFinderNo ?? ''));
     $finderTitle = trim((string) old('finderCurrentTitle', $initialFinderTitle ?? ''));
     $finderOriginator = trim((string) old('finderOriginator', $initialFinderOriginator ?? ''));
-    $confirmed = old('documentNoConfirmed') === '1';
+    $confirmed = old('documentNoConfirmed') === '1' || ! empty($initialConfirmed);
     $reviseNo = old('finderReviseNo', $initialReviseNo ?? '');
     $docType = old('finderDocType', $initialDocType ?? '');
     $storedNo = trim((string) old('documentNo', $confirmed ? $finderNo : ''));

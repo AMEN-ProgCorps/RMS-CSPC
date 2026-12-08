@@ -1529,6 +1529,20 @@ Route::middleware(['auth'])
                 return OfficeIntakeHelper::updateDrf($request, $id);
             })->whereNumber('id')->name('office.drf.update');
 
+            // Post-registration / controlled date-only edit request + Admin approval workflow
+            Route::post('/office/{type}/{id}/date-edit/request', function (Request $request, string $type, int $id) {
+                return OfficeIntakeHelper::requestDateEdit($request, $type, $id);
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('office.date-edit.request');
+            Route::post('/office/{type}/{id}/date-edit/approve', function (Request $request, string $type, int $id) {
+                return OfficeIntakeHelper::approveDateEdit($request, $type, $id);
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('office.date-edit.approve');
+            Route::post('/office/{type}/{id}/date-edit/reject', function (Request $request, string $type, int $id) {
+                return OfficeIntakeHelper::rejectDateEdit($request, $type, $id);
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('office.date-edit.reject');
+            Route::post('/office/{type}/{id}/date-edit/apply', function (Request $request, string $type, int $id) {
+                return OfficeIntakeHelper::applyApprovedDateEdit($request, $type, $id);
+            })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('office.date-edit.apply');
+
             Volt::route('/office/dcn', 'pages.dcs.office.dcn-index')->name('office.dcn.index');
             Volt::route('/office/dcn/create', 'pages.dcs.office.dcn-create')->name('office.dcn.create');
             Route::post('/office/dcn', fn (Request $request) => OfficeIntakeHelper::storeDcn($request))->name('office.dcn.store');

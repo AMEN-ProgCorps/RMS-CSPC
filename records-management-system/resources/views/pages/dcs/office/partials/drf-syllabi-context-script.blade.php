@@ -441,7 +441,7 @@ All course types use college + program (per-program catalog).
             origIn.type = 'text';
             origIn.name = 'batchItems[' + idx + '][originatorName]';
             origIn.required = true;
-            origIn.placeholder = 'Separate multiple originators with a comma';
+            origIn.placeholder = 'Enter or select faculty / originator';
             origIn.value = st.originator || '';
             origIn.addEventListener('input', function () {
                 st.originator = this.value;

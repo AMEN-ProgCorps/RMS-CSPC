@@ -6296,6 +6296,25 @@ body.ofi-modal-open {
 [data-theme="dark"] .ofi-deadline-sub { color: #94a3b8; }
 
 /* ─── Status Filter Pills (My DRF / My DCN) ─── */
+.ofi-status-filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    margin: 0 0 14px;
+}
+
+.ofi-status-filter-row .ofi-status-filter-bar {
+    margin: 0;
+    flex: 1 1 auto;
+}
+
+.ofi-filter-bar-actions {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
 .ofi-status-filter-bar {
     display: flex;
     align-items: center;

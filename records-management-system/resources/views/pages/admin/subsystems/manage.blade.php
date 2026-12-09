@@ -42,6 +42,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
     /** @var bool Whether the subsystem being edited is a built-in core module */
     public bool $isEditingCore = false;
 
+    /** @var bool Whether the remove confirmation modal is open */
+    public bool $showRemoveModal = false;
+
+    /** @var int|null Subsystem ID pending removal */
+    public ?int $removingId = null;
+
+    /** @var string Subsystem name pending removal */
+    public string $removingName = '';
+
+    /** @var string Subsystem URL pending removal */
+    public string $removingUrl = '';
+
     /** @var string Success message */
     public string $successMessage = '';
 
@@ -340,6 +352,122 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
         }
     }
 
+    public function confirmRemoveSubsystem(int $id): void
+    {
+        $this->clearMessages();
+
+        $subsystem = DB::table(SubsystemHelper::table())->where('subsystem_id', $id)->first();
+        if (!$subsystem) {
+            $this->errorMessage = 'Subsystem not found.';
+            return;
+        }
+
+        $isCore = SubsystemHelper::isCore($subsystem->subsystem_name);
+        $hasUrl = trim((string) ($subsystem->url ?? '')) !== '';
+        $isIframe = (bool) ($subsystem->is_iframe ?? false);
+
+        if ($isCore || !$hasUrl || !$isIframe) {
+            $this->errorMessage = 'Only Embedded Iframe subsystems can be removed.';
+            return;
+        }
+
+        $this->removingId = (int) $subsystem->subsystem_id;
+        $this->removingName = (string) $subsystem->subsystem_name;
+        $this->removingUrl = (string) $subsystem->url;
+        $this->showRemoveModal = true;
+    }
+
+    public function closeRemoveModal(): void
+    {
+        $this->showRemoveModal = false;
+        $this->removingId = null;
+        $this->removingName = '';
+        $this->removingUrl = '';
+    }
+
+    public function removeSubsystem(): void
+    {
+        $this->clearMessages();
+
+        if (!$this->removingId) {
+            $this->closeRemoveModal();
+            return;
+        }
+
+        $id = $this->removingId;
+        $subsystemsTbl = SubsystemHelper::table();
+        $versionsLogTbl = Schema::hasTable('sys_subsystem_versions_log') ? 'sys_subsystem_versions_log' : 'subsystem_versions_log';
+        $adminLogsTbl = Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+        $condTbl = Schema::hasTable('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+
+        $subsystem = DB::table($subsystemsTbl)->where('subsystem_id', $id)->first();
+        if (!$subsystem) {
+            $this->closeRemoveModal();
+            $this->errorMessage = 'Subsystem not found.';
+            return;
+        }
+
+        $isCore = SubsystemHelper::isCore($subsystem->subsystem_name);
+        $hasUrl = trim((string) ($subsystem->url ?? '')) !== '';
+        $isIframe = (bool) ($subsystem->is_iframe ?? false);
+
+        if ($isCore || !$hasUrl || !$isIframe) {
+            $this->closeRemoveModal();
+            $this->errorMessage = 'Only Embedded Iframe subsystems can be removed.';
+            return;
+        }
+
+        try {
+            DB::transaction(function () use ($subsystemsTbl, $versionsLogTbl, $adminLogsTbl, $condTbl, $subsystem, $id) {
+                if (Schema::hasTable($versionsLogTbl)) {
+                    DB::table($versionsLogTbl)->where('subsystem_key', $id)->delete();
+                }
+
+                if (Schema::hasTable($condTbl) && Schema::hasColumn($condTbl, 'external_subsystem_access')) {
+                    $pkCol = Schema::hasColumn($condTbl, 'key_id')
+                        ? 'key_id'
+                        : (Schema::hasColumn($condTbl, 'condition_id') ? 'condition_id' : 'id');
+                    $rows = DB::table($condTbl)->whereNotNull('external_subsystem_access')->get([$pkCol, 'external_subsystem_access']);
+                    foreach ($rows as $row) {
+                        $raw = $row->external_subsystem_access;
+                        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+                        if (!is_array($decoded)) {
+                            continue;
+                        }
+                        $filtered = array_values(array_filter(
+                            array_map('intval', $decoded),
+                            fn (int $subId) => $subId !== $id
+                        ));
+                        if (count($filtered) !== count($decoded)) {
+                            DB::table($condTbl)
+                                ->where($pkCol, $row->{$pkCol})
+                                ->update(['external_subsystem_access' => json_encode($filtered)]);
+                        }
+                    }
+                }
+
+                DB::table($subsystemsTbl)->where('subsystem_id', $id)->delete();
+
+                DB::table($adminLogsTbl)->insert([
+                    'changes' => "Removed embedded iframe subsystem: {$subsystem->subsystem_name} (URL: {$subsystem->url})",
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+
+                PatchNoteService::clearAllSubsystemVersionCaches();
+            });
+
+            $removedName = $subsystem->subsystem_name;
+            $this->closeRemoveModal();
+            $this->successMessage = "Embedded iframe subsystem '{$removedName}' has been removed.";
+            $this->dispatch('system-refresh-token-changed', token: SubsystemHelper::refreshToken());
+        } catch (\Exception $e) {
+            $this->closeRemoveModal();
+            $this->errorMessage = 'Failed to remove subsystem: ' . $e->getMessage();
+        }
+    }
+
     public function with(): array
     {
         $all = DB::table(SubsystemHelper::table())
@@ -609,6 +737,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                             $isCoreSub = \App\Helpers\SubsystemHelper::isCore($sub->subsystem_name);
                             $subUrl = $sub->url ?? null;
                             $subIsIframe = (bool) ($sub->is_iframe ?? false);
+                            $isEmbeddedIframe = !$isCoreSub && !empty($subUrl) && $subIsIframe;
                             $isProtected = ($sub->subsystem_name === 'Admin Console' || $sub->subsystem_name === 'Profile Manager');
                         @endphp
                         <tr wire:key="sub-manage-{{ $sub->subsystem_id }}">
@@ -683,6 +812,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                                     @else
                                         <button type="button" class="btn-action-activate" wire:click="activateSubsystem({{ $sub->subsystem_id }})">
                                             <i class="fa-solid fa-bolt"></i> Activate
+                                        </button>
+                                    @endif
+
+                                    @if($isEmbeddedIframe)
+                                        <button type="button"
+                                                class="btn-action-remove"
+                                                wire:click="confirmRemoveSubsystem({{ $sub->subsystem_id }})"
+                                                title="Remove embedded iframe subsystem">
+                                            <i class="fa-solid fa-trash-can"></i> Remove
                                         </button>
                                     @endif
                                 </div>
@@ -782,6 +920,45 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                             </button>
                         </div>
                     </form>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    <!-- Remove Embedded Iframe Confirmation Modal -->
+    @if($showRemoveModal)
+        <div class="sub-modal-backdrop" wire:click.self="closeRemoveModal">
+            <div class="sub-modal-card" style="max-width: 440px;">
+                <div class="sub-modal-header">
+                    <div>
+                        <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #dc2626;">
+                            <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i> Remove Embedded Iframe
+                        </h3>
+                        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">
+                            This action permanently deletes this embedded subsystem.
+                        </p>
+                    </div>
+                    <button type="button" wire:click="closeRemoveModal" style="background: transparent; border: none; font-size: 20px; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
+                </div>
+
+                <div class="sub-modal-body">
+                    <p style="margin: 0 0 12px 0; font-size: 13.5px; line-height: 1.5;">
+                        Are you sure you want to remove <strong>{{ $removingName }}</strong>?
+                    </p>
+                    @if($removingUrl)
+                        <div style="padding: 10px 12px; border-radius: 8px; background: rgba(220, 38, 38, 0.06); border: 1px solid rgba(220, 38, 38, 0.18); font-size: 12px; color: #64748b; word-break: break-all; margin-bottom: 16px;">
+                            <i class="fa-solid fa-window-maximize" style="color: #0284c7; margin-right: 6px;"></i>{{ $removingUrl }}
+                        </div>
+                    @endif
+                    <div class="form-actions" style="margin-top: 8px;">
+                        <button type="button" class="btn-secondary" wire:click="closeRemoveModal">Cancel</button>
+                        <button type="button"
+                                class="btn-primary"
+                                style="background: #dc2626; border-color: #dc2626;"
+                                wire:click="removeSubsystem">
+                            <i class="fa-solid fa-trash-can"></i> Remove
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

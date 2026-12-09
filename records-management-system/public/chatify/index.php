@@ -58,6 +58,10 @@ if (!Auth::check()) {
     AuthRedirect::toLogin();
 }
 
+if (!Auth::isSubsystemActive()) {
+    AuthRedirect::toSubsystemDisabled();
+}
+
 // Get the user's name from session
 // Collapse any repeated whitespace (e.g. accidental double spaces from how
 // first/last name were combined at signup/login) and trim the ends, so the

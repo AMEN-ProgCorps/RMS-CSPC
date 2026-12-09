@@ -374,6 +374,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                 ]);
             });
 
+            \Illuminate\Support\Facades\Cache::forget('dts_chat_share:chatify_active_v1');
             $this->successMessage = "Subsystem '{$subsystem->subsystem_name}' has been deactivated.";
             $this->dispatch('system-refresh-token-changed', token: SubsystemHelper::refreshToken());
         } catch (\Exception $e) {
@@ -411,6 +412,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                 ]);
             });
 
+            \Illuminate\Support\Facades\Cache::forget('dts_chat_share:chatify_active_v1');
             $this->successMessage = "Subsystem '{$subsystem->subsystem_name}' has been activated!";
             $this->dispatch('system-refresh-token-changed', token: SubsystemHelper::refreshToken());
         } catch (\Exception $e) {

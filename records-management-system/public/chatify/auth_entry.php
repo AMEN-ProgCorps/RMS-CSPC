@@ -42,6 +42,10 @@ if (!Auth::validateToken($accountId, $expires, $token)) {
     AuthRedirect::toLogin();
 }
 
+if (!Auth::isSubsystemActive()) {
+    AuthRedirect::toSubsystemDisabled();
+}
+
 // ------------------------------------------------------------------
 // Fetch user from ' . Database::t('account_details') . '
 // ------------------------------------------------------------------

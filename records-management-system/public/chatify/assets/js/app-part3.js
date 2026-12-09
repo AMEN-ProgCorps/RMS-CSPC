@@ -7952,10 +7952,16 @@
       }
 
       const isKicked = reason === 'kicked';
-      const title = isKicked ? 'Logged in on another device' : 'Session expired';
-      const body  = isKicked
-      ? 'Your account has been logged in on another device or browser. You will be automatically redirected to the login page.'
-      : 'Your session has expired. Please log in again.';
+      const isDisabled = reason === 'subsystem_disabled';
+      const redirectUrl = isDisabled ? '/portal' : 'logout.php';
+      const title = isDisabled
+        ? 'Chatify is currently disabled'
+        : (isKicked ? 'Logged in on another device' : 'Session expired');
+      const body = isDisabled
+        ? 'The Chatify messaging subsystem has been disabled by an administrator. Returning to the portal.'
+        : (isKicked
+          ? 'Your account has been logged in on another device or browser. You will be automatically redirected to the login page.'
+          : 'Your session has expired. Please log in again.');
 
       // Dismiss virtual keyboard on Android & iOS before showing overlay.
       // Blurring the active element forces the keyboard to retract immediately.
@@ -7984,7 +7990,7 @@
           <div style="font-size:38px;margin-bottom:12px;">⚠️</div>
           <div style="font-size:16px;font-weight:700;color:var(--text-primary,#050505);margin-bottom:8px;">${title}</div>
           <div style="font-size:13px;color:var(--text-secondary,#65676b);margin-bottom:22px;line-height:1.5;">${body}</div>
-          <button onclick="window.location.href='logout.php'" style="
+          <button onclick="window.location.href='${redirectUrl}'" style="
             background:#1b74e4;color:#fff;border:none;border-radius:8px;
             padding:10px 28px;font-size:14px;font-weight:600;cursor:pointer;
             font-family:'Inter',sans-serif;width:100%;
@@ -7994,7 +8000,7 @@
       document.body.appendChild(overlay);
 
       // Auto-redirect after 8 seconds — no need to wait for user to tap OK
-      setTimeout(() => { window.location.href = 'logout.php'; }, 8000);
+      setTimeout(() => { window.location.href = redirectUrl; }, 8000);
     }
 
     let _checkSessionInFlight = false;

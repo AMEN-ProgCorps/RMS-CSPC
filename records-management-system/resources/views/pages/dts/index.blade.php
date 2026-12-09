@@ -3660,7 +3660,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                         @php
                                                             $isReceived = !is_null($step->date_in) || $t->status === 'completed';
                                                             $isForwarded = !is_null($step->date_out) || $t->status === 'completed';
-                                                            $isCompleted = ($isReceived && $isForwarded) || strtolower($t->status ?? '') === 'completed';
+                                                            $isCompleted = ($isReceived && $isForwarded) || $isForwarded || ((int) ($step->sequence_ranking ?? 0) < (int) ($t->sequence ?? 1)) || strtolower($t->status ?? '') === 'completed';
                                                             $hasRevision = !empty($t->revision_requested_by_sequence) || strtolower($t->status ?? '') === 'revision';
                                                             $revReqSeq = $t->revision_requested_by_sequence ?? null;
                                                             $revType = $t->revision_resubmit_type ?? null;
@@ -3739,7 +3739,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                                     </span>
                                                                     @if ($isRevisionStep)
                                                                         <span style="background: #7f1d1d; color: #fca5a5; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">↺ Revision</span>
-                                                                    @elseif ($isReceived && $isForwarded)
+                                                                    @elseif ($isCompleted)
                                                                         <span style="background: #166534; color: #4ade80; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">✓ Forwarded</span>
                                                                     @elseif ($isReceived && !$isForwarded)
                                                                         <span style="background: #1e3a8a; color: #60a5fa; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">📍 Held</span>
@@ -4086,7 +4086,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 @php
                                                     $isReceived = !is_null($step->date_in) || $t->status === 'completed';
                                                     $isForwarded = !is_null($step->date_out) || $t->status === 'completed';
-                                                    $isCompleted = ($isReceived && $isForwarded) || strtolower($t->status ?? '') === 'completed';
+                                                    $isCompleted = ($isReceived && $isForwarded) || $isForwarded || ((int) ($step->sequence_ranking ?? 0) < (int) ($t->sequence ?? 1)) || strtolower($t->status ?? '') === 'completed';
                                                     $hasRevision = !empty($t->revision_requested_by_sequence) || strtolower($t->status ?? '') === 'revision';
                                                     $revReqSeq = $t->revision_requested_by_sequence ?? null;
                                                     $revType = $t->revision_resubmit_type ?? null;
@@ -4165,7 +4165,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                             </span>
                                                             @if ($isRevisionStep)
                                                                 <span style="background: #7f1d1d; color: #fca5a5; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">↺ Revision</span>
-                                                            @elseif ($isReceived && $isForwarded)
+                                                            @elseif ($isCompleted)
                                                                 <span style="background: #166534; color: #4ade80; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">✓ Forwarded</span>
                                                                 @elseif ($isReceived && !$isForwarded)
                                                                 <span style="background: #1e3a8a; color: #60a5fa; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">📍 Held</span>
@@ -4547,7 +4547,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     @php
                                                         $isReceived = !is_null($step->date_in) || $t->status === 'completed';
                                                         $isForwarded = !is_null($step->date_out) || $t->status === 'completed';
-                                                        $isCompleted = ($isReceived && $isForwarded) || strtolower($t->status ?? '') === 'completed';
+                                                        $isCompleted = ($isReceived && $isForwarded) || $isForwarded || ((int) ($step->sequence_ranking ?? 0) < (int) ($t->sequence ?? 1)) || strtolower($t->status ?? '') === 'completed';
                                                         $hasRevision = !empty($t->revision_requested_by_sequence) || strtolower($t->status ?? '') === 'revision';
                                                         $revReqSeq = $t->revision_requested_by_sequence ?? null;
                                                         $revType = $t->revision_resubmit_type ?? null;
@@ -4724,7 +4724,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 @php
                                                     $isReceived = !is_null($step->date_in) || $t->status === 'completed';
                                                     $isForwarded = !is_null($step->date_out) || $t->status === 'completed';
-                                                    $isCompleted = ($isReceived && $isForwarded) || strtolower($t->status ?? '') === 'completed';
+                                                    $isCompleted = ($isReceived && $isForwarded) || $isForwarded || ((int) ($step->sequence_ranking ?? 0) < (int) ($t->sequence ?? 1)) || strtolower($t->status ?? '') === 'completed';
                                                     $hasRevision = !empty($t->revision_requested_by_sequence) || strtolower($t->status ?? '') === 'revision';
                                                     $revReqSeq = $t->revision_requested_by_sequence ?? null;
                                                     $revType = $t->revision_resubmit_type ?? null;
@@ -5455,6 +5455,14 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 $labelColor = '#059669';
                                                 $boxShadow = '0 2px 6px rgba(16, 185, 129, 0.25)';
                                                 $iconHtml = '<i class="fa-solid fa-check" style="font-size: 13px; color: #fff;"></i>';
+                                            } elseif ($isCurrentOffice) {
+                                                $dotBg = '#2563eb';
+                                                $dotBorder = '#ffffff';
+                                                $dotColor = '#ffffff';
+                                                $lineColor = '#cbd5e1';
+                                                $labelColor = '#1d4ed8';
+                                                $boxShadow = '0 0 0 4px rgba(37, 99, 235, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
+                                                $iconHtml = '<i class="fa-solid fa-check" style="font-size: 13px; color: #fff;"></i>';
                                             } elseif ($isCurrentStation) {
                                                 $dotBg = '#f59e0b';
                                                 $dotBorder = '#ffffff';
@@ -5487,7 +5495,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                             <div class="dts-timeline-node-dot" style="width: 32px; height: 32px; border-radius: 50%; background: {{ $dotBg }}; border: 2px solid {{ $dotBorder }}; display: flex; align-items: center; justify-content: center; z-index: 2; box-shadow: {{ $boxShadow }}; cursor: pointer; position: relative;">
                                                 {!! $iconHtml !!}
                                                 @if ($isCurrentStation || $isOnHubArea)
-                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && $isRevisionStep) ? '#ef4444' : (($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6') }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
+                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && $isRevisionStep) ? '#ef4444' : ($isCurrentOffice ? '#3b82f6' : (($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6')) }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
                                                 @endif
                                             </div>
 
@@ -5496,7 +5504,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 <div style="font-size: 11.5px; font-weight: 700; color: {{ $labelColor }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                     {{ $step->office_code }}
                                                 </div>
-                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#dc2626' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
+                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#dc2626' : ($isCurrentOffice ? '#1d4ed8' : '#b45309')) : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
                                                     Step {{ $seqRank }}
                                                 </div>
                                             </div>

@@ -3226,7 +3226,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                                 $isReceived = !is_null($step->date_in) || $t->status === 'completed';
                                                 $isForwarded = !is_null($step->date_out) || $t->status === 'completed';
                                                 $isCompleted = ($isReceived && $isForwarded) || strtolower($t->status ?? '') === 'completed';
-                                                $hasRevision = !empty($t->revision_requested_by_sequence);
+                                                $hasRevision = !empty($t->revision_requested_by_sequence) || strtolower($t->status ?? '') === 'revision';
                                                 $revReqSeq = $t->revision_requested_by_sequence ?? null;
                                                 $revType = $t->revision_resubmit_type ?? null;
                                                 $isRevisionStep = false;
@@ -3248,9 +3248,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
 
                                                 $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
                                                 if ($isCurrentRevisionOrigin) {
-                                                    $dotColor = '#2563eb';
-                                                    $lineColor = '#fca5a5';
-                                                    $textColor = '#1d4ed8';
+                                                    $dotColor = '#dc2626';
+                                                    $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
+                                                    $textColor = '#dc2626';
                                                 } elseif ($isRevisionStep) {
                                                     $dotColor = '#ef4444';
                                                     $lineColor = '#fca5a5';
@@ -3279,7 +3279,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                             @endphp
 
                                             <div class="dts-timeline-node-wrapper" style="position: relative; display: inline-flex; flex-direction: column; align-items: center; margin: 0; flex-shrink: 0;">
-                                                <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ (($isCurrentOffice && $isReceived) || $isCurrentRevisionOrigin) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '') }}">
+                                                <div class="dts-timeline-node-dot" style="width: 26px; height: 26px; border-radius: 50%; background: {{ $dotColor }}; color: {{ ($dotColor === '#cbd5e1') ? '#475569' : '#ffffff' }}; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; z-index: 2; cursor: pointer; {{ $isCurrentRevisionOrigin ? 'box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.35); border: 2px solid #ffffff;' : (($isCurrentOffice && $isReceived) ? 'box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.3); border: 2px solid #ffffff;' : (($isCurrentOffice || $isInTransitToThisOffice) ? 'box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35); border: 2px solid #ffffff;' : '')) }}">
                                                     @if ($isRevisionStep && !$isCurrentRevisionOrigin)
                                                         <i class="fa-solid fa-rotate-left" style="font-size: 10px;"></i>
                                                     @elseif ($isHubStep)
@@ -3309,7 +3309,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                                     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 4px; margin-bottom: 4px;">
                                                         <span style="font-weight: 700; font-size: 11px; color: #38bdf8;">Step {{ $index + 1 }}: @if ($isHubStep) [HUB] @else {{ $step->office_code }} @endif</span>
                                                         @if ($isRevisionStep)
-                                                            <span style="background: #1e3a8a; color: #93c5fd; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">↺ Revision</span>
+                                                            <span style="background: #7f1d1d; color: #fca5a5; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">↺ Revision</span>
                                                         @elseif ($isCompleted)
                                                             <span style="background: #166534; color: #4ade80; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 10px;">✓ Forwarded</span>
                                                         @elseif ($isReceived)
@@ -3871,14 +3871,14 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                             $isForwarded = !is_null($step->date_out) || $selectedTransaction->status === 'completed';
                                             $isCompleted = ($isReceived && $isForwarded) || ($seqRank < $currentSeq) || strtolower($selectedTransaction->status ?? '') === 'completed';
 
-                                            $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence);
+                                            $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence) || strtolower($selectedTransaction->status ?? '') === 'revision';
                                             $revReqSeq = $selectedTransaction->revision_requested_by_sequence ?? null;
                                             $revType = $selectedTransaction->revision_resubmit_type ?? null;
                                             $isRevisionStep = false;
                                             if ($hasRevision) {
-                                                if ($seqRank == 1 || $seqRank == $revReqSeq) {
+                                                if ($seqRank == 1 || ($revReqSeq && $seqRank == $revReqSeq)) {
                                                     $isRevisionStep = true;
-                                                } elseif ($revType === 'start' && $seqRank > 1 && $seqRank < $revReqSeq) {
+                                                } elseif ($revType === 'start' && $revReqSeq && $seqRank > 1 && $seqRank < $revReqSeq) {
                                                     $isRevisionStep = true;
                                                 }
                                             }
@@ -3890,12 +3890,12 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                             $isOnHubArea = $isHubStep && ($isCurrentStation || $selectedTransaction->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
                                             if ($isRevisionStep && $isCurrentStation) {
-                                                $dotBg = '#3b82f6';
+                                                $dotBg = '#dc2626';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
-                                                $lineColor = '#fca5a5';
-                                                $labelColor = '#2563eb';
-                                                $boxShadow = '0 0 0 4px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
+                                                $lineColor = ($revReqSeq && $seqRank < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
+                                                $labelColor = '#dc2626';
+                                                $boxShadow = '0 0 0 4px rgba(239, 68, 68, 0.38), 0 2px 6px rgba(0,0,0,0.15)';
                                                 $iconHtml = '<span style="font-size: 13px; font-weight: 700; color: #ffffff;">' . $seqRank . '</span>';
                                             } elseif ($isRevisionStep) {
                                                 $dotBg = '#ef4444';
@@ -3945,7 +3945,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                             <div class="dts-timeline-node-dot" style="width: 32px; height: 32px; border-radius: 50%; background: {{ $dotBg }}; border: 2px solid {{ $dotBorder }}; display: flex; align-items: center; justify-content: center; z-index: 2; box-shadow: {{ $boxShadow }}; cursor: pointer; position: relative;">
                                                 {!! $iconHtml !!}
                                                 @if ($isCurrentStation || $isOnHubArea)
-                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
+                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && $isRevisionStep) ? '#ef4444' : (($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6') }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
                                                 @endif
                                             </div>
 
@@ -3954,7 +3954,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Issuances')] class extends Component
                                                 <div style="font-size: 11.5px; font-weight: 700; color: {{ $labelColor }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                     {{ $step->office_code }}
                                                 </div>
-                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#1d4ed8' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
+                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#dc2626' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
                                                     Step {{ $seqRank }}
                                                 </div>
                                             </div>

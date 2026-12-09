@@ -3609,14 +3609,14 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters')] class extends
                                             $isForwarded = !is_null($step->date_out) || $selectedTransaction->status === 'completed';
                                             $isCompleted = ($isReceived && $isForwarded) || ($seqRank < $currentSeq) || strtolower($selectedTransaction->status ?? '') === 'completed';
 
-                                            $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence);
+                                            $hasRevision = !empty($selectedTransaction->revision_requested_by_sequence) || strtolower($selectedTransaction->status ?? '') === 'revision';
                                             $revReqSeq = $selectedTransaction->revision_requested_by_sequence ?? null;
                                             $revType = $selectedTransaction->revision_resubmit_type ?? null;
                                             $isRevisionStep = false;
                                             if ($hasRevision) {
-                                                if ($seqRank == 1 || $seqRank == $revReqSeq) {
+                                                if ($seqRank == 1 || ($revReqSeq && $seqRank == $revReqSeq)) {
                                                     $isRevisionStep = true;
-                                                } elseif ($revType === 'start' && $seqRank > 1 && $seqRank < $revReqSeq) {
+                                                } elseif ($revType === 'start' && $revReqSeq && $seqRank > 1 && $seqRank < $revReqSeq) {
                                                     $isRevisionStep = true;
                                                 }
                                             }
@@ -3628,12 +3628,12 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters')] class extends
                                             $isOnHubArea = $isHubStep && ($isCurrentStation || $selectedTransaction->current_office === '[HUB]' || (!is_null($step->date_in) && is_null($step->date_out)));
 
                                             if ($isRevisionStep && $isCurrentStation) {
-                                                $dotBg = '#3b82f6';
+                                                $dotBg = '#dc2626';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
-                                                $lineColor = '#fca5a5';
-                                                $labelColor = '#2563eb';
-                                                $boxShadow = '0 0 0 4px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
+                                                $lineColor = ($revReqSeq && $seqRank < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
+                                                $labelColor = '#dc2626';
+                                                $boxShadow = '0 0 0 4px rgba(239, 68, 68, 0.38), 0 2px 6px rgba(0,0,0,0.15)';
                                                 $iconHtml = '<span style="font-size: 13px; font-weight: 700; color: #ffffff;">' . $seqRank . '</span>';
                                             } elseif ($isRevisionStep) {
                                                 $dotBg = '#ef4444';
@@ -3683,7 +3683,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters')] class extends
                                             <div class="dts-timeline-node-dot" style="width: 32px; height: 32px; border-radius: 50%; background: {{ $dotBg }}; border: 2px solid {{ $dotBorder }}; display: flex; align-items: center; justify-content: center; z-index: 2; box-shadow: {{ $boxShadow }}; cursor: pointer; position: relative;">
                                                 {!! $iconHtml !!}
                                                 @if ($isCurrentStation || $isOnHubArea)
-                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6' }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
+                                                    <div style="position: absolute; inset: -5px; border-radius: 50%; border: 2px solid {{ ($isCurrentStation && $isRevisionStep) ? '#ef4444' : (($isCurrentStation && !$isRevisionStep) ? '#f59e0b' : '#3b82f6') }}; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; pointer-events: none;"></div>
                                                 @endif
                                             </div>
 
@@ -3692,7 +3692,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Application Letters')] class extends
                                                 <div style="font-size: 11.5px; font-weight: 700; color: {{ $labelColor }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                     {{ $step->office_code }}
                                                 </div>
-                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#1d4ed8' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
+                                                <div style="font-size: 10px; color: {{ $isCurrentStation ? ($isRevisionStep ? '#dc2626' : '#b45309') : '#64748b' }}; font-weight: {{ $isCurrentStation ? '700' : '500' }};">
                                                     Step {{ $seqRank }}
                                                 </div>
                                             </div>

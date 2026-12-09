@@ -1138,6 +1138,62 @@ Route::middleware(['auth'])
         Volt::route('/dts/scanner', 'pages.dts.scanner')->name('dts.scanner');
         Volt::route('/dts/receive', 'pages.dts.receive')->name('dts.receive');
 
+        // Fast JSON endpoint for Revert / Delete / Return-for-Cancellation / Cancel (avoids full Livewire page re-render)
+        Route::post('/dts/api/cancel-action', function (\Illuminate\Http\Request $request) {
+            $mode = (string) $request->input('mode', 'cancel');
+            $transactionId = trim((string) $request->input('transaction_id', ''));
+            $reason = (string) $request->input('reason', '');
+
+            if ($transactionId === '') {
+                return response()->json(['ok' => false, 'message' => 'Missing transaction ID.'], 422);
+            }
+
+            try {
+                if ($mode === 'revert') {
+                    $res = \App\Services\DtsCancellationService::revertForwardedTransaction(
+                        $transactionId,
+                        auth()->id(),
+                        $reason
+                    );
+                    $message = "Transaction {$res['control_number']} has been reverted back to Received Transactions.";
+                } elseif ($mode === 'delete') {
+                    $res = \App\Services\DtsCancellationService::deleteTransaction(
+                        $transactionId,
+                        auth()->id(),
+                        $reason
+                    );
+                    $message = "Transaction {$res['control_number']} has been deleted.";
+                } elseif ($mode === 'return_for_cancel') {
+                    $res = \App\Services\DtsCancellationService::returnToOriginForCancellation(
+                        $transactionId,
+                        $reason,
+                        auth()->id()
+                    );
+                    $message = "Transaction {$res['control_number']} has been returned to {$res['returned_to']} for cancellation.";
+                } else {
+                    $res = \App\Services\DtsCancellationService::cancelTransaction(
+                        $transactionId,
+                        $reason,
+                        auth()->id()
+                    );
+                    $message = "Transaction {$res['control_number']} has been permanently cancelled.";
+                }
+
+                return response()->json([
+                    'ok' => true,
+                    'mode' => $mode,
+                    'transaction_id' => $res['transaction_id'] ?? $transactionId,
+                    'control_number' => $res['control_number'] ?? '',
+                    'message' => $message,
+                ]);
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+        })->name('dts.api.cancel-action');
+
         // Legacy sub-filter redirects
         Route::get('/dts/internal', fn () => redirect()->route('dts.incoming'))->name('dts.internal');
         Route::get('/dts/external', fn () => redirect()->route('dts.incoming'))->name('dts.external');

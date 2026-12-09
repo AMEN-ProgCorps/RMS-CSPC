@@ -66,7 +66,7 @@ DCS file: DCN finder. The office types the current document number, title, and o
             <dl class="ofi-dcn-selected-meta ofi-recur-selected-grid">
                 <div class="ofi-recur-meta-cell">
                     <dt>Document no.</dt>
-                    <dd id="dcnSelectedNo">{{ $storedNo !== '' ? $storedNo : $finderNo }}</dd>
+                    <dd id="dcnSelectedNo">{{ ($storedNo !== '' ? $storedNo : $finderNo) !== '' ? ($storedNo !== '' ? $storedNo : $finderNo) : '—' }}</dd>
                 </div>
                 <div class="ofi-recur-meta-cell">
                     <dt>Originator</dt>
@@ -86,6 +86,7 @@ DCS file: DCN finder. The office types the current document number, title, and o
         <input type="hidden" id="dcnFinderDocumentNo" name="finderDocumentNo" value="{{ $finderNo }}">
         <input type="hidden" id="dcnFinderCurrentTitle" name="finderCurrentTitle" value="{{ $finderTitle }}">
         <input type="hidden" id="dcnFinderOriginator" name="finderOriginator" value="{{ $finderOriginator }}">
+        <input type="hidden" id="dcnFinderMasterlistId" name="finderMasterlistId" value="{{ old('finderMasterlistId', $initialMasterlistId ?? '') }}">
         <input type="hidden" id="dcnDocumentNo" name="documentNo" value="{{ $storedNo }}">
         <input type="hidden" id="dcnDocNoConfirmed" name="documentNoConfirmed" value="{{ $confirmed ? '1' : '' }}">
         <input type="hidden" id="dcnFinderReviseNo" name="finderReviseNo" value="{{ $reviseNo }}">

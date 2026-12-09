@@ -2464,6 +2464,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         $this->entryMode = 'single';
         $this->prefill_source = 'DCS';
         $this->isAppraising = false;
+        $this->dcsOfficeFreeAppraisal = false;
         $this->dcsOfficeLock = false;
 
         // Do not preselect Paper — controller must choose Records Medium.
@@ -3199,7 +3200,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
     // --- Record Series Modal Handlers ---
     public function openSeriesModal(): void
     {
-        if ($this->isAppraising) {
+        if ($this->isAppraising && !$this->dcsOfficeFreeAppraisal) {
             return;
         }
 
@@ -4895,6 +4896,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         $this->volume_amount = '';
         $this->volume_unit = 'Folder';
         $this->isAppraising = false;
+        $this->dcsOfficeFreeAppraisal = false;
         $this->prefill_intake_id = null;
         $this->records_medium = $this->getDefaultMediumId();
         $this->restriction = 'Restricted';

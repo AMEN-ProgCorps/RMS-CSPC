@@ -14,6 +14,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
     const finderNo = document.getElementById('dcnFinderDocumentNo');
     const finderTitle = document.getElementById('dcnFinderCurrentTitle');
     const finderOriginator = document.getElementById('dcnFinderOriginator');
+    const finderMasterlistId = document.getElementById('dcnFinderMasterlistId');
     const findBtn = document.getElementById('dcnDocNoFind');
     const statusEl = document.getElementById('dcnDocNoFindStatus');
     const suggestEl = document.getElementById('dcnDocNoSuggestions');
@@ -105,7 +106,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         const rev = data.revise_no != null && data.revise_no !== ''
             ? String(data.revise_no)
             : (reviseInput ? reviseInput.value : '');
-        setFieldText('dcnSelectedNo', docNo);
+        setFieldText('dcnSelectedNo', docNo !== '' ? docNo : '—');
         setFieldText('dcnSelectedTitle', title);
         setFieldText('dcnSelectedOriginator', originator);
         setFieldText('dcnSelectedType', type !== '' ? type : '—');
@@ -212,6 +213,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         showDuplicate('');
         confirmed.value = '';
         storedNo.value = '';
+        finderNo.value = '';
+        finderTitle.value = '';
+        finderOriginator.value = '';
+        if (finderMasterlistId) finderMasterlistId.value = '';
         suggestTitle = '';
         suggestOriginator = '';
         suggestApprovals = [];
@@ -393,9 +398,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         storedNo.value = blockedByPolicy ? '' : canonicalNo;
         if (reviseInput) reviseInput.value = data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '';
         if (typeInput) typeInput.value = data.doc_type || '';
-        if (data.document_no) finderNo.value = data.document_no;
-        if (data.current_title) finderTitle.value = data.current_title;
-        if (data.originator) finderOriginator.value = data.originator;
+        finderNo.value = data.document_no ? String(data.document_no).trim() : '';
+        finderTitle.value = data.current_title ? String(data.current_title).trim() : '';
+        finderOriginator.value = data.originator ? String(data.originator).trim() : '';
+        if (finderMasterlistId) finderMasterlistId.value = data.masterlist_id ? String(data.masterlist_id) : '';
         clearSuggestions();
         showDuplicate(data.open_request_message ? String(data.open_request_message) : '');
         if (duplicateMessage) {
@@ -430,6 +436,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             detail: {
                 title: (data.current_title || '').trim(),
                 rev: data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '',
+                effectivity_date: (data.effectivity_date || '').trim(),
             },
         }));
         applyingMatch = false;

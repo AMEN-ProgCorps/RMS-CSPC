@@ -3,13 +3,28 @@
     $initialTo = (string) ($changeToValue ?? '');
     $initFromTitle = '';
     $initFromRev = '';
+    $initFromEffDate = '';
     $initFromOthers = [];
     $initToTitle = '';
     $initToRev = '';
+    $initToEffDate = '';
     $initToOthers = [];
     $chkTitle = false;
     $chkRev = true; // Rev is always checked on DCN
+    $chkEffDate = false;
     $chkOthers = false;
+
+    $parseEffToYmd = static function (string $raw): string {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        try {
+            return \Carbon\Carbon::parse($raw)->toDateString();
+        } catch (\Throwable) {
+            return '';
+        }
+    };
 
     if (trim($initialFrom) !== '') {
         foreach (preg_split('/\R/u', $initialFrom) ?: [] as $line) {
@@ -19,6 +34,9 @@
             } elseif (preg_match('/^\s*Rev(?:\.|ision(?:\s+No\.?)?)?\s*:\s*(.*)$/i', $line, $m)) {
                 $chkRev = true;
                 $initFromRev = trim($m[1]);
+            } elseif (preg_match('/^\s*Effectivity\s+Date\s*:\s*(.*)$/i', $line, $m)) {
+                $chkEffDate = true;
+                $initFromEffDate = $parseEffToYmd($m[1]);
             } elseif (preg_match('/^\s*Others\s*:\s*(.*)$/i', $line, $m)) {
                 $chkOthers = true;
                 if (trim($m[1]) !== '') {
@@ -38,6 +56,9 @@
             } elseif (preg_match('/^\s*Rev(?:\.|ision(?:\s+No\.?)?)?\s*:\s*(.*)$/i', $line, $m)) {
                 $chkRev = true;
                 $initToRev = trim($m[1]);
+            } elseif (preg_match('/^\s*Effectivity\s+Date\s*:\s*(.*)$/i', $line, $m)) {
+                $chkEffDate = true;
+                $initToEffDate = $parseEffToYmd($m[1]);
             } elseif (preg_match('/^\s*Others\s*:\s*(.*)$/i', $line, $m)) {
                 $chkOthers = true;
                 if (trim($m[1]) !== '') {
@@ -74,6 +95,10 @@
                     <span>Rev</span>
                 </label>
                 <label class="ofi-dcn-change-check">
+                    <input type="checkbox" id="dcnChkEffDate" data-dcn-chg-toggle="effdate" @checked($chkEffDate)>
+                    <span>Effectivity Date</span>
+                </label>
+                <label class="ofi-dcn-change-check">
                     <input type="checkbox" id="dcnChkOthers" data-dcn-chg-toggle="others" @checked($chkOthers)>
                     <span>Others</span>
                 </label>
@@ -102,6 +127,16 @@
                     maxlength="60"
                     placeholder="Current revision no. (auto-fetched, e.g. 0)"
                     required
+                >
+            </div>
+
+            <div class="reg-field" id="dcnFromEffDateWrap" @if(! $chkEffDate) hidden style="display:none;" @endif>
+                <label for="dcnFromEffDate">Effectivity Date <span class="ofi-req">*</span></label>
+                <input
+                    type="date"
+                    id="dcnFromEffDate"
+                    value="{{ $initFromEffDate }}"
+                    @if($chkEffDate) required @else disabled @endif
                 >
             </div>
 
@@ -150,6 +185,16 @@
                 >
             </div>
 
+            <div class="reg-field" id="dcnToEffDateWrap" @if(! $chkEffDate) hidden style="display:none;" @endif>
+                <label for="dcnToEffDate">Effectivity Date <span class="ofi-req">*</span></label>
+                <input
+                    type="date"
+                    id="dcnToEffDate"
+                    value="{{ $initToEffDate }}"
+                    @if($chkEffDate) required @else disabled @endif
+                >
+            </div>
+
             <div class="reg-field" id="dcnToOthersWrap" @if(! $chkOthers) hidden style="display:none;" @endif>
                 <label for="dcnToOthers">Others <span class="ofi-req">*</span></label>
                 <textarea
@@ -175,23 +220,29 @@
     const changeToEl = document.getElementById('changeTo');
     const chkTitle = document.getElementById('dcnChkTitle');
     const chkRev = document.getElementById('dcnChkRev');
+    const chkEffDate = document.getElementById('dcnChkEffDate');
     const chkOthers = document.getElementById('dcnChkOthers');
 
     const fromTitleWrap = document.getElementById('dcnFromTitleWrap');
     const fromRevWrap = document.getElementById('dcnFromRevWrap');
+    const fromEffDateWrap = document.getElementById('dcnFromEffDateWrap');
     const fromOthersWrap = document.getElementById('dcnFromOthersWrap');
     const toTitleWrap = document.getElementById('dcnToTitleWrap');
     const toRevWrap = document.getElementById('dcnToRevWrap');
+    const toEffDateWrap = document.getElementById('dcnToEffDateWrap');
     const toOthersWrap = document.getElementById('dcnToOthersWrap');
 
     const fromTitle = document.getElementById('dcnFromTitle');
     const fromRev = document.getElementById('dcnFromRev');
+    const fromEffDate = document.getElementById('dcnFromEffDate');
     const fromOthers = document.getElementById('dcnFromOthers');
     const toTitle = document.getElementById('dcnToTitle');
     const toRev = document.getElementById('dcnToRev');
+    const toEffDate = document.getElementById('dcnToEffDate');
     const toOthers = document.getElementById('dcnToOthers');
     const errBox = document.getElementById('dcnChangeDescErr');
 
+    let selectedEffDate = '';
     const getDocTitleInput = () => document.getElementById('dcnDocumentTitle');
 
     function fetchedPrevTitle() {
@@ -207,6 +258,20 @@
         const revInput = document.getElementById('dcnFinderReviseNo');
         const v = revInput ? String(revInput.value || '').trim() : '';
         return v;
+    }
+
+    function formatEffDateLabel(ymd) {
+        const raw = String(ymd || '').trim();
+        if (!raw) return '';
+        const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return raw;
+        const months = [
+            'January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'
+        ];
+        const monthName = months[parseInt(m[2], 10) - 1];
+        if (!monthName) return raw;
+        return monthName + ' ' + m[3] + ', ' + m[1];
     }
 
     function setRowState(wrapEl, inputEl, enabled) {
@@ -246,6 +311,9 @@
                 toTitle.value = '';
             }
         }
+        if (chkEffDate && chkEffDate.checked && selectedEffDate !== '' && fromEffDate && (force || fromEffDate.value.trim() === '')) {
+            fromEffDate.value = selectedEffDate;
+        }
         // Rev is always checked
         const pr = fetchedPrevRev();
         if (pr !== '' && fromRev && (force || fromRev.value.trim() === '')) {
@@ -267,6 +335,13 @@
         fromLines.push('Rev: ' + String(fromRev ? fromRev.value : '').trim());
         toLines.push('Rev: ' + String(toRev ? toRev.value : '').trim());
 
+        if (chkEffDate && chkEffDate.checked) {
+            const fe = formatEffDateLabel(fromEffDate ? fromEffDate.value : '');
+            const te = formatEffDateLabel(toEffDate ? toEffDate.value : '');
+            fromLines.push('Effectivity Date: ' + fe);
+            toLines.push('Effectivity Date: ' + te);
+        }
+
         if (chkOthers && chkOthers.checked) {
             const fo = String(fromOthers ? fromOthers.value : '').trim();
             const to = String(toOthers ? toOthers.value : '').trim();
@@ -279,6 +354,7 @@
 
     function syncVisibility() {
         const hasTitle = !!(chkTitle && chkTitle.checked);
+        const hasEffDate = !!(chkEffDate && chkEffDate.checked);
         const hasOthers = !!(chkOthers && chkOthers.checked);
 
         if (chkRev) chkRev.checked = true;
@@ -287,6 +363,8 @@
         setRowState(toTitleWrap, toTitle, hasTitle);
         setRowState(fromRevWrap, fromRev, true);
         setRowState(toRevWrap, toRev, true);
+        setRowState(fromEffDateWrap, fromEffDate, hasEffDate);
+        setRowState(toEffDateWrap, toEffDate, hasEffDate);
         setRowState(fromOthersWrap, fromOthers, hasOthers);
         setRowState(toOthersWrap, toOthers, hasOthers);
 
@@ -297,11 +375,12 @@
         syncHiddenOutputs();
     }
 
-    [chkTitle, chkOthers].forEach((cb) => {
+    [chkTitle, chkEffDate, chkOthers].forEach((cb) => {
         if (cb) cb.addEventListener('change', syncVisibility);
     });
-    [fromTitle, fromRev, fromOthers, toTitle, toRev, toOthers].forEach((el) => {
+    [fromTitle, fromRev, fromEffDate, fromOthers, toTitle, toRev, toEffDate, toOthers].forEach((el) => {
         if (el) el.addEventListener('input', syncHiddenOutputs);
+        if (el) el.addEventListener('change', syncHiddenOutputs);
     });
 
     if (toTitle) {
@@ -329,9 +408,13 @@
         const prevRev = (detail.rev !== undefined && detail.rev !== null && String(detail.rev).trim() !== '')
             ? String(detail.rev).trim()
             : '0';
+        selectedEffDate = String(detail.effectivity_date || '').trim();
 
         if (prevTitle !== '' && fromTitle) {
             fromTitle.value = prevTitle;
+        }
+        if (selectedEffDate !== '' && fromEffDate) {
+            fromEffDate.value = selectedEffDate;
         }
         if (fromRev) {
             fromRev.value = prevRev;

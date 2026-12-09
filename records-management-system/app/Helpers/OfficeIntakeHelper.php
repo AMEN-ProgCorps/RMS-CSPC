@@ -2682,7 +2682,7 @@ class OfficeIntakeHelper
         $docNo = trim($docNo);
         $title = trim($title);
         $originator = trim($originator);
-        if ($docNo === '' || $title === '') {
+        if ($title === '') {
             return null;
         }
 
@@ -2690,8 +2690,12 @@ class OfficeIntakeHelper
             ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
             ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
             ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
-            ->whereRaw('LOWER(TRIM(ml.doc_no)) = ?', [mb_strtolower($docNo)])
             ->whereRaw('LOWER(TRIM(ml.doc_title)) = ?', [mb_strtolower($title)]);
+        if ($docNo !== '') {
+            $query->whereRaw('LOWER(TRIM(ml.doc_no)) = ?', [mb_strtolower($docNo)]);
+        } else {
+            $query->whereRaw("TRIM(COALESCE(ml.doc_no, '')) = ''");
+        }
         $originDisplay = RegisterQueryHelper::masterlistOriginatorNameSql('ml');
         $originSql = 'LOWER(TRIM(COALESCE('.$originDisplay.", '')))";
         if ($originator !== '') {
@@ -3095,11 +3099,26 @@ class OfficeIntakeHelper
             ? RegisterQueryHelper::recurringSyllabiContextForRequest($requestId)
             : null;
         $sigCollegeId = ! empty($recurSylForSig['college_id']) ? (int) $recurSylForSig['college_id'] : null;
+        $effRaw = $row->effectivity_date ?? null;
+        if (($effRaw === null || $effRaw === '') && (int) ($row->ml_id ?? 0) > 0 && self::hasTableCached('dcs_masterlist_registration')) {
+            $effRaw = DB::table('dcs_masterlist_registration')
+                ->where('id', (int) $row->ml_id)
+                ->value('effectivity_date');
+        }
+        $effDate = '';
+        if (! empty($effRaw)) {
+            try {
+                $effDate = \Carbon\Carbon::parse((string) $effRaw)->toDateString();
+            } catch (\Throwable) {
+                $effDate = '';
+            }
+        }
         $payload = [
             'document_no' => trim((string) ($row->doc_no ?? '')),
             'current_title' => trim((string) ($row->doc_title ?? '')),
             'originator' => trim((string) ($row->originator_label ?? '')),
             'revise_no' => (int) ($row->revise_no ?? 0),
+            'effectivity_date' => $effDate,
             'doc_type' => $typeLabel !== '' ? $typeLabel : 'Document',
             'doc_type_kind' => $kind,
             'request_id' => $requestId,
@@ -3318,9 +3337,16 @@ class OfficeIntakeHelper
         $finderNo = trim((string) $request->input('finderDocumentNo', ''));
         $currentTitle = trim((string) $request->input('finderCurrentTitle', ''));
         $finderOriginator = trim((string) $request->input('finderOriginator', ''));
+        $pickedMlId = (int) $request->input('finderMasterlistId', 0);
         $newTitle = trim((string) $request->input('documentTitle', ''));
 
-        $matched = self::findRevisableRegistrationMatch($finderNo, $currentTitle, $finderOriginator);
+        $matched = null;
+        if ($pickedMlId > 0) {
+            $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId);
+        }
+        if (! $matched) {
+            $matched = self::findRevisableRegistrationMatch($finderNo, $currentTitle, $finderOriginator);
+        }
         if (! $matched) {
             throw ValidationException::withMessages([
                 'finderDocumentNo' => 'No registered document matched that number, title, and originator.',
@@ -3334,11 +3360,6 @@ class OfficeIntakeHelper
         }
 
         $previous = trim((string) ($matched->doc_no ?? ''));
-        if ($previous === '') {
-            throw ValidationException::withMessages([
-                'finderDocumentNo' => 'No registered document matched that number, title, and originator.',
-            ]);
-        }
 
         return [
             'document_no' => $previous,
@@ -5193,7 +5214,8 @@ class OfficeIntakeHelper
         }
 
         $data = $request->validate([
-            'finderDocumentNo' => 'required|string|max:150',
+            'finderDocumentNo' => 'nullable|string|max:150',
+            'finderMasterlistId' => 'nullable|integer|min:0',
             'finderCurrentTitle' => 'required|string',
             'finderOriginator' => 'nullable|string',
             'documentNoMode' => 'nullable|in:keep,new',

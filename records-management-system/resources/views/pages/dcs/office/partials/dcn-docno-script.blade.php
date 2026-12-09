@@ -426,6 +426,12 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             : [];
         fillApprovals(approvals, true);
         fillReviewers(reviewers, true);
+        window.dispatchEvent(new CustomEvent('dcn-doc-selected', {
+            detail: {
+                title: (data.current_title || '').trim(),
+                rev: data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '',
+            },
+        }));
         applyingMatch = false;
     }
 

@@ -2,6 +2,33 @@
 
 All notable updates, fixes, improvements, and changes across the Records Management System (RMS) are documented here.
 
+## [DCS v1.2.0] - 2026-12-09
+### Added
+- **Admin-Approved Post-Registration Date-Only Edit**: Offices can now click **Request Date Edit** on already print-approved or registered DRFs and DCNs with an audit reason; requests appear directly in **Document Registration → Requests** with a `Date edit approval` status, an inline right-sidebar approval card alongside the Print Preview, live auto-unlock on the office page without refreshing, automatic syncing of the corrected DRF/DCN date to the linked registered record, and full ISO 9001:2015 audit logging.
+- **One-Click "Duplicate for Next S/Y" for Syllabi & TOS**: Added a **Duplicate for Next S/Y** action on Syllabi/TOS DRFs that opens a Recurring DRF with the previous controlled document auto-selected, School Year advanced to the next S/Y, and courses, per-course originators/faculties, shared description, distribution offices, and signatories prefilled.
+- **Monitoring & Distribution Pending Badge + 3-Working-Day Overdue Tracking**: Added live pending-distribution office count badges on the **Monitoring** sidebar item and **Distribution & Retrieval** tab, preloaded **Distribution & Retrieval** dashboard modals for instant (0ms) opening and closing, and upgraded the 3-working-day distribution SLA calculator to exclude weekends, Philippine holidays, and DCS Calendar work suspensions—flagging both pending and late-distributed offices as **Overdue**.
+- **Office-Scoped Originator & College Faculty Autocomplete**: Added instant, privacy-scoped originator autocomplete across Office Intake DRF and DCN forms (including dynamic Syllabi Batch Mode cards), pulling from the office's own originators and matching college faculty catalog (`dcs_faculties`) while preventing duplicate faculty selection per course and handling credentials containing commas (e.g., `, MPH`, `, MAN`).
+- **Google Docs / Drive Review Access Reminder**: Added an inline access reminder with a one-click **Copy** button for `documentcontroller@cspc.edu.ph` inside the **Document link for review** card on DRF and DCN forms.
+- **Item Numbers in Requests Queue**: Added a continuous `No.` column to **Document Registration → Requests** for easier tracking across pages.
+- **DCS Recycle Bin Bulk Selection & Redesigned Action Bar**: Added per-item checkboxes, **Select All on this page**, and bulk **Restore Selected** / **Delete Selected Forever** to the Admin Recycle Bin **DCS Documents** and **DCS Settings** tabs, along with a redesigned bulk selection bar across all Recycle Bin tabs.
+
+### Changed
+- **Unified Syllabi & TOS Two-Pane College / Program Picker**: Matched the two-pane **College / Program** picker design, **All / Clear** actions, `selected/total` pill badges, and inline amber single-college lock warning with one-click **Clear selected** across both Office Intake and Admin Registration/Edit, with instant non-blocking UI updates.
+- **Single Shared Description in Syllabi Batch Mode**: Replaced per-course descriptions in Syllabi/TOS Batch Mode with one shared **Description / Reason for Request** field that automatically applies to every printed DRF in the batch.
+- **Office-Scoped DCN Revision Visibility**: Scoped **Find the Document to Revise** (DCN) so offices only see and revise controlled documents owned by their office or distributed to and received by their office, while excluding Syllabi/TOS from DCN.
+- **Cleaner Office DRF / DCN Layout & Unified Typography**: Aligned `+ New DRF`, `Recurring DRF`, and `+ New DCN` buttons with the status filter pill bar, unified DCS UI fonts to `Inter`, redesigned Admin Search Documents cards to match Office Intake, added sticky suggestion headers, and improved Incoming Documents bulk selection and Receive controls.
+- **Admin DCS Activity Logs & ISO 9001:2015 Readiness**: Upgraded Activity Logs with human-readable titles, field-level `Old → New` diffs, `Type › Sub-Type` pills, and accurate `DCS` vs `Office Intake` page attribution; enforced Admin DCS PDF size, OCR, and PDF Compare settings; and scheduled automated governance & expired-draft cleanup.
+- **Redesigned Admin System Settings (DCS Tab) & Icy-Blue Freeze Mode Banner**: Converted all 5 Document Control (DCS) settings cards in **Admin Console → System Settings** to the full-width landscape layout matching General, DTS, and RDP, and styled the **Office Intake Submissions Paused** banner and modal in a distinct icy sky-blue theme so it stands apart from the outside-working-hours notice.
+
+### Fixed
+- **Multiple Faculties Carrying Over to Admin Registration**: Fixed credential-aware splitting (`RegisterPersistHelper::parseSyllabiFacultyNames`) and removed the 2-faculty cap so 3+ unique faculties on a Syllabi DRF transfer intact into Admin Registration and Edit.
+- **Revising Documents Without a Registered Originator**: Fixed `The finder originator field is required.` error on DCN so controlled documents with a blank originator can still be revised.
+- **Completed Recurring Syllabi Visibility**: Hidden completed Syllabi/TOS editions from **Find the Document to Recur** regardless of `latest`/`superseded` status once all courses for the next school year are already requested or registered.
+- **Fresh Register Document Reload**: Cleared stale Syllabi dropdown state from `sessionStorage` when refreshing **Register Document** so new registrations always start blank unless resuming a draft.
+- **Portal Client Error (`Illegal invocation`)**: Renamed colliding Alpine `open` dropdown state to `dropdownOpen` in notification components and bound `window.fetch` receiver in `rms-error.js`.
+
+---
+
 ## [Admin v1.5.2] - 2026-12-07
 ### Added
 - **Developer-Only Permanent Delete in Recycle Bin**: Added single and bulk **Permanent Delete** actions across all Admin Recycle Bin tabs (Offices, Clusters, Roles, Flows, Users, Record Series, Series Types, DCS Documents, and DCS Settings), visible and usable only when **Developer Clearance** (`is_developer`) is enabled, with a confirmation modal and automatic foreign-key cascade cleanup.

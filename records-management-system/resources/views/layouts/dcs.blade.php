@@ -353,9 +353,9 @@
         <style>.dcs-pdf-compare-btn, #btnComparePdf, #pdfCompareBtn, [data-pdf-compare-trigger] { display: none !important; }</style>
     @endif
     @if($dcsIntakeFreezeOn)
-        <div role="status" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9991;max-width:820px;width:calc(100% - 32px);background:#fef2f2;border:1.5px solid #fecaca;border-left:5px solid #dc2626;border-radius:12px;padding:14px 20px;box-shadow:0 10px 28px rgba(15,23,42,0.16);display:flex;align-items:center;gap:13px;font-size:14px;line-height:1.45;color:#991b1b;">
-            <i class="fa-solid fa-snowflake" style="font-size:19px;color:#dc2626;flex-shrink:0;" aria-hidden="true"></i>
-            <span><strong>Office Intake Submissions Paused</strong> — {{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}</span>
+        <div role="status" style="position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9991;max-width:820px;width:calc(100% - 32px);background:linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%);border:1.5px solid #7dd3fc;border-left:5px solid #0284c7;border-radius:12px;padding:14px 20px;box-shadow:0 10px 28px rgba(2,132,199,0.16);display:flex;align-items:center;gap:13px;font-size:14px;line-height:1.45;color:#0c4a6e;">
+            <i class="fa-solid fa-snowflake" style="font-size:20px;color:#0284c7;flex-shrink:0;" aria-hidden="true"></i>
+            <span><strong style="color:#0369a1;">Office Intake Submissions Paused</strong> — {{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}</span>
         </div>
         <script>
         (function () {
@@ -369,8 +369,8 @@
                 ov.id = 'dcsFreezeNoticeModal';
                 ov.style.cssText = 'position:fixed;inset:0;z-index:100060;background:rgba(15,23,42,0.55);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;';
                 var card = document.createElement('div');
-                card.style.cssText = 'width:100%;max-width:420px;background:#fff;border:1px solid #fecaca;border-radius:14px;padding:22px 24px;box-shadow:0 24px 50px -12px rgba(15,23,42,0.32);font-family:Inter,system-ui,sans-serif;';
-                card.innerHTML = '<div style="width:40px;height:40px;border-radius:10px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;display:flex;align-items:center;justify-content:center;font-size:17px;margin-bottom:14px;"><i class="fa-solid fa-snowflake"></i></div>'
+                card.style.cssText = 'width:100%;max-width:420px;background:#fff;border:1.5px solid #7dd3fc;border-radius:14px;padding:22px 24px;box-shadow:0 24px 50px -12px rgba(2,132,199,0.28);font-family:Inter,system-ui,sans-serif;';
+                card.innerHTML = '<div style="width:40px;height:40px;border-radius:10px;background:#e0f2fe;color:#0284c7;border:1px solid #7dd3fc;display:flex;align-items:center;justify-content:center;font-size:17px;margin-bottom:14px;"><i class="fa-solid fa-snowflake"></i></div>'
                     + '<h3 style="margin:0 0 6px;font-size:1rem;font-weight:800;color:#0f172a;">Office Intake Submissions Paused</h3>'
                     + '<p style="margin:0 0 18px;font-size:0.86rem;line-height:1.5;color:#475569;"></p>'
                     + '<div style="display:flex;justify-content:flex-end;"><button type="button" id="dcsFreezeNoticeOk" style="height:36px;padding:0 16px;border-radius:8px;border:1px solid #0d2a7a;background:#0d2a7a;color:#fff;font-size:0.82rem;font-weight:700;cursor:pointer;">Understood</button></div>';

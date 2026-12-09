@@ -547,7 +547,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         $targetId = $this->permanentDeleteId;
         $kind = $this->permanentDeleteKind;
         $label = $this->permanentDeleteLabel;
-        $ids = $isBulk ? array_values(array_unique(array_map('intval', $this->selectedIds))) : ($targetId ? [(int) $targetId] : []);
+        $rawSelected = $this->selectedIds;
+        $ids = $isBulk
+            ? ($type === 'dcs-settings'
+                ? array_values(array_unique(array_filter(array_map('strval', $rawSelected))))
+                : array_values(array_unique(array_map('intval', $rawSelected))))
+            : ($targetId ? [(int) $targetId] : []);
 
         $this->closePermanentDeleteModal();
         $this->clearMessages();
@@ -563,14 +568,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
             if ($type === 'dcs-documents') {
                 foreach ($ids as $id) {
                     RegisterPersistHelper::logAdminChange('Developer permanently deleted DCS document #' . $id . ' (' . $label . ') from Recycle Bin');
-                    RegisterUpdateHelper::permanentDestroy($id, false);
+                    RegisterUpdateHelper::permanentDestroy((int) $id, false);
                     $deletedLabels[] = $label;
                 }
             } elseif ($type === 'dcs-settings') {
-                foreach ($ids as $id) {
-                    SettingsRecycleHelper::permanentDestroy($kind, $id);
-                    RegisterPersistHelper::logAdminChange('Developer permanently deleted DCS settings item #' . $id . ' (' . $label . ') from Recycle Bin');
-                    $deletedLabels[] = $label;
+                foreach ($ids as $entry) {
+                    if ($isBulk && is_string($entry) && str_contains($entry, ':')) {
+                        [$itemKind, $itemIdRaw] = explode(':', $entry, 2);
+                        $itemId = (int) $itemIdRaw;
+                    } else {
+                        $itemKind = $kind;
+                        $itemId = (int) $entry;
+                    }
+                    if ($itemKind === '' || $itemId < 1) {
+                        continue;
+                    }
+                    SettingsRecycleHelper::permanentDestroy($itemKind, $itemId);
+                    RegisterPersistHelper::logAdminChange('Developer permanently deleted DCS settings item ' . $itemKind . ' #' . $itemId . ' from Recycle Bin');
+                    $deletedLabels[] = $itemKind . ' #' . $itemId;
                 }
             } else {
                 DB::transaction(function () use ($type, $ids, &$deletedLabels) {
@@ -894,6 +909,26 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                 });
             }
             $visibleIds = $query->pluck('id')->toArray();
+        } elseif ($this->activeTab === 'dcs-documents') {
+            $dcsDocs = RegisterQueryHelper::recycleBinList(
+                trim($this->search),
+                max(1, $this->dcsPage),
+                15
+            );
+            $visibleIds = array_values(array_filter(array_map(
+                fn ($row) => (int) ($row['request_id'] ?? 0),
+                $dcsDocs['rows'] ?? []
+            )));
+        } elseif ($this->activeTab === 'dcs-settings') {
+            $dcsSettings = SettingsRecycleHelper::recycleBinList(
+                trim($this->search),
+                max(1, $this->dcsPage),
+                15
+            );
+            $visibleIds = array_values(array_filter(array_map(
+                fn ($row) => ! empty($row['kind']) && ! empty($row['id']) ? ($row['kind'] . ':' . (int) $row['id']) : '',
+                $dcsSettings['rows'] ?? []
+            )));
         }
 
         if (count($this->selectedIds) === count($visibleIds) && !array_diff($visibleIds, $this->selectedIds)) {
@@ -901,6 +936,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         } else {
             $this->selectedIds = $visibleIds;
         }
+    }
+
+    public function clearSelection(): void
+    {
+        $this->selectedIds = [];
     }
 
     /**
@@ -1017,6 +1057,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                             'what_system' => 3,
                             'when_changes' => now(),
                         ]);
+                    }
+                } elseif ($this->activeTab === 'dcs-documents') {
+                    foreach ($this->selectedIds as $reqId) {
+                        $rid = (int) $reqId;
+                        if ($rid > 0) {
+                            RegisterUpdateHelper::restore($rid);
+                        }
+                    }
+                } elseif ($this->activeTab === 'dcs-settings') {
+                    foreach ($this->selectedIds as $entry) {
+                        $str = (string) $entry;
+                        if (str_contains($str, ':')) {
+                            [$itemKind, $itemIdRaw] = explode(':', $str, 2);
+                            $itemId = (int) $itemIdRaw;
+                            if ($itemKind !== '' && $itemId > 0) {
+                                SettingsRecycleHelper::restore($itemKind, $itemId);
+                            }
+                        }
                     }
                 }
             });
@@ -1320,21 +1378,61 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
             font-family: 'Inter', sans-serif;
         }
 
-        /* Bulk Action Bar */
+        /* Bulk Action Bar (Redesigned: left count pill, right grouped actions) */
         .recycle-bulk-bar {
             display: flex;
             align-items: center;
-            justify-content: space-between;
-            padding: 8px 14px;
-            background: #ecfdf5;
-            border: 1px solid #a7f3d0;
-            border-radius: 8px;
-            margin-bottom: 12px;
+            justify-content: flex-start;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 10px 14px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-left: 4px solid #0d2a7a;
+            border-radius: 10px;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
         }
-        .recycle-bulk-bar .selected-count {
+        .recycle-bulk-bar > .selected-count {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 11px;
+            border-radius: 999px;
+            background: #e0ecff;
+            color: #0d2a7a;
+            font-size: 12.5px;
+            font-weight: 700;
+            margin-right: auto;
+        }
+        .recycle-bulk-clear {
+            background: transparent;
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+            padding: 6px 11px;
             font-size: 12px;
             font-weight: 600;
-            color: #065f46;
+            color: #475569;
+            cursor: pointer;
+            transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+        }
+        .recycle-bulk-clear:hover {
+            background: #ffffff;
+            border-color: #94a3b8;
+            color: #0f172a;
+        }
+        [data-theme="dark"] .recycle-bulk-bar {
+            background: #1e293b;
+            border-color: #334155;
+            border-left-color: #3b82f6;
+        }
+        [data-theme="dark"] .recycle-bulk-bar > .selected-count {
+            background: rgba(59, 130, 246, 0.22);
+            color: #93c5fd;
+        }
+        [data-theme="dark"] .recycle-bulk-clear {
+            border-color: #475569;
+            color: #cbd5e1;
         }
 
         /* Select All Row */
@@ -2515,9 +2613,37 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                     </div>
                 @endif
 
+                @if(count($selectedIds) > 0)
+                    <div class="recycle-bulk-bar">
+                        <span class="selected-count"><i class="fa-solid fa-circle-check"></i> {{ count($selectedIds) }} selected</span>
+                        <button type="button" wire:click="clearSelection" class="recycle-bulk-clear">Clear</button>
+                        <button type="button" x-data
+                            x-on:click="if(confirm('Are you sure you want to restore {{ count($selectedIds) }} selected DCS document(s)?')) { $el.disabled = true; $el.querySelector('.btn-idle').style.display = 'none'; $el.querySelector('.btn-loading').style.display = 'inline-flex'; $wire.bulkRestore(); }"
+                            class="recycle-btn-restore">
+                            <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
+                            <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
+                        </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
+                    </div>
+                @endif
+
+                @if(count($dcsDocuments['rows'] ?? []) > 0)
+                    <div class="recycle-select-all-row">
+                        <label class="recycle-select-all-label">
+                            <input type="checkbox" wire:click="toggleAll" style="width: 16px; height: 16px; cursor: pointer; accent-color: #3b82f6;" {{ count($selectedIds) > 0 && count($selectedIds) === count($dcsDocuments['rows']) ? 'checked' : '' }}>
+                            <span>Select All on this page</span>
+                        </label>
+                    </div>
+                @endif
+
                 <div class="offices-list">
                     @forelse($dcsDocuments['rows'] as $doc)
                         <div wire:key="recycle-dcs-doc-{{ $doc['request_id'] }}" class="recycle-item-card" style="align-items: flex-start;">
+                            <input type="checkbox" value="{{ $doc['request_id'] }}" wire:model.live="selectedIds" style="width: 16px; height: 16px; cursor: pointer; accent-color: #3b82f6; flex-shrink: 0; margin-top: 10px;">
                             <div class="recycle-item-avatar">DOC</div>
                             <div class="recycle-item-info">
                                 <span class="recycle-item-title">{{ $doc['title'] }}</span>
@@ -2609,9 +2735,37 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                     </div>
                 @endif
 
+                @if(count($selectedIds) > 0)
+                    <div class="recycle-bulk-bar">
+                        <span class="selected-count"><i class="fa-solid fa-circle-check"></i> {{ count($selectedIds) }} selected</span>
+                        <button type="button" wire:click="clearSelection" class="recycle-bulk-clear">Clear</button>
+                        <button type="button" x-data
+                            x-on:click="if(confirm('Are you sure you want to restore {{ count($selectedIds) }} selected DCS setting(s)?')) { $el.disabled = true; $el.querySelector('.btn-idle').style.display = 'none'; $el.querySelector('.btn-loading').style.display = 'inline-flex'; $wire.bulkRestore(); }"
+                            class="recycle-btn-restore">
+                            <span class="btn-idle" style="display: inline-flex; align-items: center; gap: 4px;"><i class="fa-solid fa-rotate-left"></i> Restore Selected</span>
+                            <span class="btn-loading" style="display: none; align-items: center; gap: 5px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Restoring {{ count($selectedIds) }} item(s)...</span>
+                        </button>
+                        @if($canPermanentDelete)
+                            <button type="button" wire:click="openBulkPermanentDelete" class="recycle-btn-delete">
+                                <i class="fa-solid fa-trash"></i> Delete Selected Forever
+                            </button>
+                        @endif
+                    </div>
+                @endif
+
+                @if(count($dcsSettings['rows'] ?? []) > 0)
+                    <div class="recycle-select-all-row">
+                        <label class="recycle-select-all-label">
+                            <input type="checkbox" wire:click="toggleAll" style="width: 16px; height: 16px; cursor: pointer; accent-color: #3b82f6;" {{ count($selectedIds) > 0 && count($selectedIds) === count($dcsSettings['rows']) ? 'checked' : '' }}>
+                            <span>Select All on this page</span>
+                        </label>
+                    </div>
+                @endif
+
                 <div class="offices-list">
                     @forelse($dcsSettings['rows'] as $item)
                         <div wire:key="recycle-dcs-setting-{{ $item['kind'] }}-{{ $item['id'] }}" class="recycle-item-card" style="align-items: flex-start;">
+                            <input type="checkbox" value="{{ $item['kind'] }}:{{ $item['id'] }}" wire:model.live="selectedIds" style="width: 16px; height: 16px; cursor: pointer; accent-color: #3b82f6; flex-shrink: 0; margin-top: 10px;">
                             <div class="recycle-item-avatar">SET</div>
                             <div class="recycle-item-info">
                                 <span class="recycle-item-title">{{ $item['title'] }}</span>

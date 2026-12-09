@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Services\PatchNoteService;
 use Livewire\Volt\Component;
@@ -25,6 +25,13 @@ new class extends Component {
             } else {
                 $sessionKeys = session('rms_patch_widget_session_release_keys', []);
                 $this->widgetReleaseKeys = is_array($sessionKeys) ? array_values($sessionKeys) : [];
+
+                // Ensure the newest release (e.g. a newly added DCS release) is never hidden by stale session keys
+                $latest = PatchNoteService::getLatestRelease();
+                if (!empty($latest['release_key']) && !in_array($latest['release_key'], $this->widgetReleaseKeys, true)) {
+                    array_unshift($this->widgetReleaseKeys, $latest['release_key']);
+                    session(['rms_patch_widget_session_release_keys' => $this->widgetReleaseKeys]);
+                }
             }
         }
 

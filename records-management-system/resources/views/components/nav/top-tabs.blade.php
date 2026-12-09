@@ -468,6 +468,7 @@
         // 4. Monitoring
         elseif (request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos')) {
             $sectionTitle = 'Monitoring';
+            $pendingDistCount = \App\Helpers\DistributionRetrievalMonitorHelper::pendingDistributionOfficeCount();
             $tabs = [
                 [
                     'label' => 'Monitoring Reports',
@@ -478,6 +479,7 @@
                     'label' => 'Distribution & Retrieval',
                     'url' => route('dcs.reports.distributionRetrieval'),
                     'active' => request()->routeIs('dcs.reports.distributionRetrieval'),
+                    'badge' => $pendingDistCount,
                 ],
                 [
                     'label' => 'Syllabi & TOS/Rubrics',

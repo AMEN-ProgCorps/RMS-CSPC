@@ -38,8 +38,12 @@ class DtsNotificationService
 
         try {
             $subsystemId = static::getDtsSubsystemId();
-            $notifContentTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
-            $notificationsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
+            static $notifContentTbl = null;
+            static $notificationsTbl = null;
+            if ($notifContentTbl === null) {
+                $notifContentTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : 'notif_content';
+                $notificationsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_notifications') ? 'sys_notifications' : 'notifications';
+            }
 
             $contentId = DB::table($notifContentTbl)->insertGetId([
                 'system'       => $subsystemId,

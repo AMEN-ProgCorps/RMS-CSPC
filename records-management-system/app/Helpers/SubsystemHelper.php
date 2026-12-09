@@ -74,6 +74,53 @@ class SubsystemHelper
     }
 
     /**
+     * Whether the subsystems table supports custom display_name and url_slug columns.
+     */
+    public static function hasDisplayColumns(): bool
+    {
+        try {
+            $table = self::table();
+            return Schema::hasColumn($table, 'display_name') && Schema::hasColumn($table, 'url_slug');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Resolve the user-facing display label for a subsystem.
+     */
+    public static function resolveDisplayName(?object $subsystem, ?string $fallback = null): string
+    {
+        if (! $subsystem) {
+            return $fallback ?? '';
+        }
+
+        $display = trim((string) ($subsystem->display_name ?? ''));
+        if ($display !== '') {
+            return $display;
+        }
+
+        if ($fallback !== null && $fallback !== '') {
+            return $fallback;
+        }
+
+        return (string) ($subsystem->subsystem_name ?? '');
+    }
+
+    /**
+     * Resolve the URL slug for an external/embedded subsystem (/subsystem/{slug}).
+     */
+    public static function resolveSlug(object $subsystem): string
+    {
+        $custom = strtolower(trim((string) ($subsystem->url_slug ?? ''), " \t\n\r\0\x0B/"));
+        if ($custom !== '') {
+            return $custom;
+        }
+
+        return \Illuminate\Support\Str::slug((string) ($subsystem->subsystem_name ?? ''));
+    }
+
+    /**
      * Fetch registered non-core (external / custom) subsystems.
      *
      * @return \Illuminate\Support\Collection<int, object>
@@ -106,7 +153,7 @@ class SubsystemHelper
         }
 
         foreach (self::externalSubsystems(true) as $sub) {
-            if (\Illuminate\Support\Str::slug($sub->subsystem_name) === $slug) {
+            if (self::resolveSlug($sub) === $slug) {
                 return $sub;
             }
         }
@@ -160,6 +207,10 @@ class SubsystemHelper
             if (self::hasEmbedColumns()) {
                 $cols[] = 'url';
                 $cols[] = 'is_iframe';
+            }
+            if (self::hasDisplayColumns()) {
+                $cols[] = 'display_name';
+                $cols[] = 'url_slug';
             }
 
             $rows = DB::table(self::table())

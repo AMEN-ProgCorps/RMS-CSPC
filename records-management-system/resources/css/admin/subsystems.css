@@ -151,6 +151,24 @@
     border-color: #bbf7d0;
 }
 
+.btn-action-remove {
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-action-remove:hover {
+    background: #dc2626;
+    color: #ffffff;
+    border-color: #dc2626;
+}
+
 /* Subsystems Dark Mode */
 [data-theme="dark"] .subsystem-form-card {
     background: #131c2e !important;
@@ -207,6 +225,18 @@
 [data-theme="dark"] .btn-action-activate:hover {
     background: rgba(22, 163, 74, 0.25) !important;
     border-color: rgba(22, 163, 74, 0.5) !important;
+}
+
+[data-theme="dark"] .btn-action-remove {
+    background: rgba(220, 38, 38, 0.16) !important;
+    color: #f87171 !important;
+    border-color: rgba(220, 38, 38, 0.35) !important;
+}
+
+[data-theme="dark"] .btn-action-remove:hover {
+    background: #dc2626 !important;
+    color: #ffffff !important;
+    border-color: #ef4444 !important;
 }
 
 [data-theme="dark"] .subsystem-badge {

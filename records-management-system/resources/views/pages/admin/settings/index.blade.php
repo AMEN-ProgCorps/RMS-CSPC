@@ -32,6 +32,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dtsAllowCustomFlowScopeSelection = false;
     public bool $dtsEnableAvailableCodes = true;
     public bool $dtsEnableTransactionExport = true;
+    public bool $dtsEnableRevertReason = true;
+    public bool $dtsEnableCancelReason = true;
     public bool $dtsUrgentMonitoringEnabled = true;
     public int $dtsUrgentWarningMinutes = 5;
     public int $dtsUrgentActionMinutes = 10;
@@ -619,6 +621,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $exportVal = \DB::table($sysTable)->where('key', 'dts_enable_transaction_export')->value('value');
         $this->dtsEnableTransactionExport = ($exportVal !== 'false');
+
+        $revertReasonVal = \DB::table($sysTable)->where('key', 'dts_enable_revert_reason')->value('value');
+        $this->dtsEnableRevertReason = ($revertReasonVal !== 'false');
+
+        $cancelReasonVal = \DB::table($sysTable)->where('key', 'dts_enable_cancel_reason')->value('value');
+        $this->dtsEnableCancelReason = ($cancelReasonVal !== 'false');
 
         $urgentEnabled = \DB::table($sysTable)->where('key', 'dts_urgent_monitoring_enabled')->value('value');
         $this->dtsUrgentMonitoringEnabled = ($urgentEnabled !== 'false');
@@ -1899,6 +1907,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 \App\Helpers\DtsExportHelper::clearExportCache();
 
                 \DB::table($sysTable)->updateOrInsert(
+                    ['key' => 'dts_enable_revert_reason'],
+                    [
+                        'value' => $this->dtsEnableRevertReason ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => 'dts_enable_cancel_reason'],
+                    [
+                        'value' => $this->dtsEnableCancelReason ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+                \App\Services\DtsCancellationService::clearReasonSettingsCache();
+
+                \DB::table($sysTable)->updateOrInsert(
                     ['key' => 'dts_urgent_monitoring_enabled'],
                     [
                         'value' => $this->dtsUrgentMonitoringEnabled ? 'true' : 'false',
@@ -2991,6 +3016,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="dtsEnableTransactionExport">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: Enable/Disable Reason for Revert Transaction -->
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable Reason Field for Revert Transaction</span>
+                            <span class="setting-desc">When enabled (default), the Revert Forwarded Transaction modal displays a Reason/Remarks input field. When disabled, the reason input is hidden and users can confirm a revert directly.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="dtsEnableRevertReason">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: Enable/Disable Reason for Cancel Transaction -->
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">Enable Reason Field for Cancel Transaction</span>
+                            <span class="setting-desc">When enabled (default), users must enter a reason when cancelling a transaction or returning it for cancellation. When disabled, the reason field is hidden and cancellation proceeds without requiring a reason.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="dtsEnableCancelReason">
                             <span class="slider"></span>
                         </label>
                     </div>

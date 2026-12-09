@@ -4914,6 +4914,8 @@
       }, 50);
     }
 
+    let lastSeenIndicatorTargetKey = null;
+
     // Messenger-style "Seen" indicator: shown under the newest message WE sent
     // that the other participant has actually read (dmReadUpTo).
     function updateSeenIndicator() {
@@ -4929,6 +4931,7 @@
       const existing = chatBox.querySelector('.seen-indicator');
 
       if (!effectiveReadUpTo || !activeDM || isGlobalChat) {
+        lastSeenIndicatorTargetKey = null;
         if (existing) {
           const prevST = chatBox.scrollTop;
           const prevSH = chatBox.scrollHeight;
@@ -4974,6 +4977,9 @@
       if (!target) {
         const hasPendingSend = chatBox.querySelector('.sending-bubble, [data-sending-uid]') ||
           (document.getElementById('sending-overlay-container') && document.getElementById('sending-overlay-container').querySelector('.sending-bubble, [data-sending-uid]'));
+        if (!hasPendingSend) {
+          lastSeenIndicatorTargetKey = null;
+        }
         if (!hasPendingSend && existing) {
           const prevST = chatBox.scrollTop;
           const prevSH = chatBox.scrollHeight;
@@ -5006,12 +5012,20 @@
         ? getInitialsFromFullName(partnerName)
         : (partnerName.slice(0, 2).toUpperCase() || '?');
       const partnerAvatarUrl = partnerUser ? (partnerUser.avatar_url || null) : null;
+      const partnerKey = `${partnerName}|${partnerAvatarUrl || ''}|${partnerInitials}`;
+      const targetMsgId = target.getAttribute('data-msg-id') || '';
+      const targetKey = `${activeDMAccountId || activeDM}:${targetMsgId}`;
+      const isNewTarget = lastSeenIndicatorTargetKey !== targetKey;
+      lastSeenIndicatorTargetKey = targetKey;
 
       const indicator = existing || document.createElement('div');
       indicator.className = 'seen-indicator';
-      indicator.innerHTML = `<span class="seen-indicator-avatar" title="Seen by ${escapeHtml(partnerName)}">${avatarInnerHtml(partnerAvatarUrl, partnerInitials)}</span>`;
+      if (!existing || indicator.dataset.partnerKey !== partnerKey) {
+        indicator.dataset.partnerKey = partnerKey;
+        indicator.innerHTML = `<span class="seen-indicator-avatar" title="Seen by ${escapeHtml(partnerName)}">${avatarInnerHtml(partnerAvatarUrl, partnerInitials)}</span>`;
+      }
       target.insertAdjacentElement('afterend', indicator);
-      if (!isFirstLoad) {
+      if (!isFirstLoad && isNewTarget) {
         indicator.classList.remove('is-dropping');
         void indicator.offsetWidth;
         indicator.classList.add('is-dropping');
@@ -5187,6 +5201,7 @@
       updateHeaderActiveStatus(u);
       
       const cached = (activeDMAccountId ? (dmMessageCache.get('id_' + activeDMAccountId) || dmMessageCache.get(String(activeDMAccountId))) : null) || dmMessageCache.get(activeDM) || (u.username ? dmMessageCache.get(u.username) : null);
+      lastSeenIndicatorTargetKey = null;
       chatBox.innerHTML = '';
       chatBox.scrollTop = 0;
       removePaginationBtn();

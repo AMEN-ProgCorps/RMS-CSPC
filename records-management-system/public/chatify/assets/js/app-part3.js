@@ -4162,6 +4162,7 @@
         trimWindowFromBottom(MAX_WINDOW);
         if (dmHasMore && !document.getElementById('loadOlderBtn')) insertLoadOlderBtn();
         attachImageLoadListeners();
+        updateSeenIndicator();
         return;
       }
 

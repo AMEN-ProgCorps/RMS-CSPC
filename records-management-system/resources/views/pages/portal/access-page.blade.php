@@ -269,7 +269,8 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             ];
         }
 
-        // Dynamic subsystems in DB (filtered by role clearance)
+        // Dynamic / external subsystems in DB (filtered by role clearance) — always placed last
+        $externalItems = [];
         $extraSubsystems = \App\Helpers\SubsystemHelper::externalSubsystems(true)
             ->filter(fn ($sub) => \App\Helpers\SubsystemHelper::canAccessExternal($sub, $user));
 
@@ -289,71 +290,36 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
                 $resolvedTarget = '_self';
             }
 
-            $mainItems[] = [
+            $externalItems[] = [
                 'id' => $slug,
                 'route' => $resolvedRoute,
                 'label' => $sub->subsystem_name,
                 'target' => $resolvedTarget,
                 'is_desktop_only' => false,
+                'is_external' => true,
                 'unread_count' => (int) ($this->subsystemUnreadCounts[$slug] ?? 0),
             ];
         }
 
-        $desktopCount = count($personalItems) + count($mainItems);
-
-        if ($desktopCount <= 3) {
-            $containerClass = 'cols-1';
-        } elseif ($desktopCount <= 6) {
-            $containerClass = 'cols-2';
-        } else {
-            $containerClass = 'cols-3';
+        // Pair built-in main subsystems (left) with personal/admin subsystems (right)
+        // for the default 2-column format, then append all external subsystems at the end.
+        $internalItems = [];
+        $maxPairs = max(count($mainItems), count($personalItems));
+        for ($r = 0; $r < $maxPairs; $r++) {
+            if (isset($mainItems[$r])) {
+                $internalItems[] = $mainItems[$r];
+            }
+            if (isset($personalItems[$r])) {
+                $internalItems[] = $personalItems[$r];
+            }
         }
 
-        // Interleave items for grid column pairing (Main Subsystems on Left, Personal/Admin on Right)
-        $desktopItems = [];
-        if ($containerClass === 'cols-2') {
-            $pCount = count($personalItems);
-            $mCount = count($mainItems);
-            $maxRows = max($pCount, $mCount, (int)ceil($desktopCount / 2));
-            for ($r = 0; $r < $maxRows; $r++) {
-                if (isset($mainItems[$r])) {
-                    $desktopItems[] = $mainItems[$r];
-                }
-                if (isset($personalItems[$r])) {
-                    $desktopItems[] = $personalItems[$r];
-                }
-            }
-            $remainingMain = array_slice($mainItems, $maxRows);
-            $remainingPersonal = array_slice($personalItems, $maxRows);
-            $desktopItems = array_merge($desktopItems, $remainingMain, $remainingPersonal);
-        } elseif ($containerClass === 'cols-3') {
-            $pCount = count($personalItems);
-            $mCount = count($mainItems);
-            $pIdx = 0;
-            $mIdx = 0;
-            while ($pIdx < $pCount || $mIdx < $mCount) {
-                // Col 1 (Left): Main subsystem first
-                if ($mIdx < $mCount) {
-                    $desktopItems[] = $mainItems[$mIdx++];
-                } elseif ($pIdx < $pCount) {
-                    $desktopItems[] = $personalItems[$pIdx++];
-                }
-                // Col 2 (Middle): Main subsystem next
-                if ($mIdx < $mCount) {
-                    $desktopItems[] = $mainItems[$mIdx++];
-                } elseif ($pIdx < $pCount) {
-                    $desktopItems[] = $personalItems[$pIdx++];
-                }
-                // Col 3 (Right): Personal item
-                if ($pIdx < $pCount) {
-                    $desktopItems[] = $personalItems[$pIdx++];
-                } elseif ($mIdx < $mCount) {
-                    $desktopItems[] = $mainItems[$mIdx++];
-                }
-            }
-        } else {
-            $desktopItems = array_merge($mainItems, $personalItems);
-        }
+        $desktopItems = array_merge($internalItems, $externalItems);
+        $desktopCount = count($desktopItems);
+
+        // Default max column is 2 (1 if only a single subsystem); JS dynamically adds
+        // columns if vertical overflow (scroll) would occur so all fit on one page.
+        $containerClass = $desktopCount <= 1 ? 'cols-1' : 'cols-2';
 
         return [
             'desktopItems' => $desktopItems,
@@ -550,6 +516,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
         @foreach($desktopItems as $item)
         <a href="{{ $item['route'] }}"
            @if(($item['target'] ?? '_self') === '_blank') target="_blank" rel="noopener noreferrer" @endif
+           @if(!empty($item['is_external'])) data-external-subsystem="true" @endif
            class="system-con @if($item['is_desktop_only']) desktop-only @endif"
            id="{{ $item['id'] }}">
             <div class="display-box">
@@ -577,3 +544,116 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
 </footer>
 
 </div>
+
+@push('scripts')
+<script>
+    (function () {
+        var CARD_WIDTH = 300;
+        var CARD_HEIGHT = 80;
+        var GAP = 15;
+        var DEFAULT_MAX_COLS = 2;
+        var MOBILE_BREAKPOINT = 768;
+        var rafId = null;
+
+        function computePortalColumns(instant) {
+            var container = document.querySelector('.systems-container');
+            if (!container) return;
+
+            var root = document.documentElement;
+            var viewportWidth = window.innerWidth || root.clientWidth || 1280;
+
+            if (viewportWidth <= MOBILE_BREAKPOINT) {
+                root.style.removeProperty('--portal-cols');
+                container.removeAttribute('data-cols');
+                return;
+            }
+
+            var cards = container.querySelectorAll('.system-con:not(.mobile-only)');
+            var count = cards.length;
+            if (count <= 1) {
+                root.style.setProperty('--portal-cols', '1');
+                container.setAttribute('data-cols', '1');
+                return;
+            }
+
+            var firstCard = cards[0];
+            var cardWidth = (firstCard && firstCard.offsetWidth > 0) ? firstCard.offsetWidth : CARD_WIDTH;
+            var cardHeight = (firstCard && firstCard.offsetHeight > 0) ? firstCard.offsetHeight : CARD_HEIGHT;
+
+            var computedStyle = window.getComputedStyle(container);
+            var gap = parseFloat(computedStyle.rowGap || computedStyle.gap) || GAP;
+
+            var header = document.querySelector('header');
+            var portalHeader = document.querySelector('.portal_header');
+            var footer = document.querySelector('footer');
+            var section = document.querySelector('section');
+
+            // All measurements are in zoomed CSS pixel coordinates (consistent with ui-viewport-scaler)
+            var visibleHeight = root.clientHeight;
+            var usedTop = (header ? header.offsetHeight : 0) + (portalHeader ? portalHeader.offsetHeight : 0);
+            var footerHeight = footer ? footer.offsetHeight : 24;
+            var bottomClearance = footerHeight + 24;
+            var availableHeight = Math.max(cardHeight, visibleHeight - usedTop - bottomClearance);
+
+            var maxRowsThatFit = Math.max(1, Math.floor((availableHeight + gap) / (cardHeight + gap)));
+
+            var availableWidth = ((section ? section.clientWidth : root.clientWidth) || root.clientWidth) - 40;
+            var maxHorizontalCols = Math.max(DEFAULT_MAX_COLS, Math.floor((availableWidth + gap) / (cardWidth + gap)));
+
+            // Default max column is 2 with unlimited rows while fitting on one page;
+            // if 2 columns would trigger vertical scroll, add columns to fit all in one page.
+            var cols = DEFAULT_MAX_COLS;
+            var rowsAtDefault = Math.ceil(count / DEFAULT_MAX_COLS);
+            if (rowsAtDefault > maxRowsThatFit) {
+                var neededCols = Math.ceil(count / maxRowsThatFit);
+                cols = Math.min(count, maxHorizontalCols, Math.max(DEFAULT_MAX_COLS, neededCols));
+            }
+
+            if (instant) {
+                var prevTransition = container.style.transition;
+                container.style.transition = 'none';
+                root.style.setProperty('--portal-cols', String(cols));
+                container.setAttribute('data-cols', String(cols));
+                void container.offsetWidth;
+                container.style.transition = prevTransition;
+            } else {
+                root.style.setProperty('--portal-cols', String(cols));
+                container.setAttribute('data-cols', String(cols));
+            }
+        }
+
+        function scheduleRecalc(instant) {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+            }
+            rafId = requestAnimationFrame(function () {
+                rafId = null;
+                computePortalColumns(!!instant);
+            });
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+                computePortalColumns(true);
+            }, { once: true });
+        } else {
+            computePortalColumns(true);
+        }
+
+        if (!window.__rmsPortalLayoutBound) {
+            window.__rmsPortalLayoutBound = true;
+            window.addEventListener('load', function () { scheduleRecalc(true); });
+            window.addEventListener('resize', function () { scheduleRecalc(false); }, { passive: true });
+            window.addEventListener('rms-viewport-scale-toggled', function () { scheduleRecalc(false); });
+            document.addEventListener('livewire:navigated', function () { scheduleRecalc(true); });
+            document.addEventListener('livewire:init', function () {
+                if (window.Livewire && typeof window.Livewire.hook === 'function') {
+                    window.Livewire.hook('morph.updated', function () {
+                        scheduleRecalc(false);
+                    });
+                }
+            });
+        }
+    })();
+</script>
+@endpush

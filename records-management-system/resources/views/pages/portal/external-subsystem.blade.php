@@ -182,7 +182,24 @@ new #[Layout('layouts.external-subsystem')] class extends Component
             }
         }
 
-        // 4. If SSL was untrusted even though headers didn't block
+        // 4. Inspect HTTP 403 Forbidden responses
+        if ($response->status() === 403) {
+            $serverHeader = trim((string) ($response->header('Server') ?? ''));
+            $detail = 'HTTP 403 Forbidden from ' . $this->targetUrl;
+            if ($serverHeader !== '') {
+                $detail .= " (Server: {$serverHeader})";
+            }
+
+            $this->embedBlocked = true;
+            $this->embedErrorTitle = 'Access Denied by Target Server (403 Forbidden)';
+            $this->embedErrorReason = "{$targetHost} returned HTTP 403 Forbidden. This typically happens when the target server or WAF blocks embedded/cross-site requests, requires first-party session cookies (SameSite), or restricts access by origin/IP.";
+            $this->embedErrorDetail = $detail;
+            $this->embedErrorFix = "On {$targetHost}, check its Nginx/Apache/WAF rules and allow cross-site session cookies (SameSite=None; Secure over HTTPS), or serve it behind a same-origin reverse proxy on {$portalOrigin}. You can also click \"Try Loading Anyway\" or \"Open in New Tab\".";
+            $this->checkDone = true;
+            return;
+        }
+
+        // 5. If SSL was untrusted even though headers didn't block
         if ($sslUntrusted) {
             $this->embedBlocked = true;
             $this->embedErrorTitle = 'Untrusted / Self-Signed SSL Certificate';
@@ -617,7 +634,7 @@ new #[Layout('layouts.external-subsystem')] class extends Component
             class="ext-sub-iframe"
             src="{{ $targetUrl }}"
             title="{{ $subsystemName }}"
-            referrerpolicy="strict-origin-when-cross-origin"
+            referrerpolicy="no-referrer"
             allow="clipboard-read; clipboard-write; fullscreen; camera; microphone"
             allowfullscreen
             onload="var l = document.getElementById('ext-sub-loader'); if (l) l.classList.add('hidden');"

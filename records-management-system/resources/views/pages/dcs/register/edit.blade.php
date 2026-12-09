@@ -1105,6 +1105,9 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                     <button type="button" id="btnSaveDraft" class="reg-btn reg-btn-draft" onclick="confirmSaveDraft()">
                         <i class="fa-regular fa-floppy-disk"></i> Save Draft
                     </button>
+                    <button type="button" id="btnSaveDocument" class="reg-btn reg-btn-save" onclick="{{ $dcsHoursLocked ? 'window.showDcsWorkingHoursBlockedModal(true)' : 'window.__openAppraisalAfterSave=false; confirmSave()' }}" title="{{ $dcsHoursLocked ? \App\Services\DcsWorkingHoursService::restrictionMessage() : 'Save and register without opening Appraisal — distributed offices will appraise this document.' }}">
+                        <i class="fa-solid fa-floppy-disk"></i> Save
+                    </button>
                     <button type="button" id="btnSaveAndAppraise" class="reg-btn reg-btn-appraise" onclick="{{ $dcsHoursLocked ? 'window.showDcsWorkingHoursBlockedModal(true)' : 'window.__openAppraisalAfterSave=true; confirmSave()' }}" title="{{ $dcsHoursLocked ? \App\Services\DcsWorkingHoursService::restrictionMessage() : 'Save, then open Appraisal. Every document needs appraisal.' }}">
                         <i class="fa-solid fa-clipboard-check"></i> Save and Appraise
                     </button>

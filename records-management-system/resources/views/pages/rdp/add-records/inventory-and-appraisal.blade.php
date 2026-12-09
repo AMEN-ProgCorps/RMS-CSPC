@@ -545,6 +545,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
     public bool $isAppraising = false;
     public bool $dcsAdminForward = false;
     public bool $dcsOfficeLock = false;
+    public bool $dcsOfficeFreeAppraisal = false;
     public bool $dcsOfficeBlocked = false;
     public bool $dcsOfficeAlreadyDone = false;
     public bool $dcsAdminAlreadySent = false;
@@ -2268,6 +2269,22 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             $this->volume = '';
                             $this->volume_amount = '';
                             $this->volume_unit = 'Folder';
+                            if (($intake->source_subsystem ?? '') === 'DCS'
+                                && \Illuminate\Support\Facades\Schema::hasTable('dcs_masterlist_registration')
+                                && \Illuminate\Support\Facades\Schema::hasColumn('dcs_masterlist_registration', 'no_pages')) {
+                                $dcsReqForPages = (int) ($meta['dcs_request_id'] ?? $intake->document_id_handler ?? 0);
+                                if ($dcsReqForPages > 0) {
+                                    $mlPages = (int) (DB::table('dcs_masterlist_registration')
+                                        ->where('request_id', $dcsReqForPages)
+                                        ->value('no_pages') ?? 0);
+                                    if ($mlPages > 0) {
+                                        $pageUnit = $mlPages === 1 ? 'page' : 'pages';
+                                        $this->volume_amount = (string) $mlPages;
+                                        $this->volume_unit = $pageUnit;
+                                        $this->volume = $mlPages . ' ' . $pageUnit;
+                                    }
+                                }
+                            }
                         }
 
                         $forwarded = !empty($meta['dcs_forwarded']);
@@ -2345,15 +2362,41 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     }
                 }
 
-                // Defaults for locked appraisal fields
-                if (empty($this->restriction)) {
-                    $this->restriction = 'Restricted';
-                }
-                if (empty($this->frequence_use)) {
-                    $this->frequence_use = 'Annually';
-                }
-                if (empty($this->records_medium)) {
-                    $this->records_medium = $this->getDefaultMediumId();
+                $isSaveOnlyDcsOffice = ($intake->source_subsystem ?? '') === 'DCS' && !$this->dcsOfficeLock;
+                if ($isSaveOnlyDcsOffice) {
+                    // Save-only DCS registration: office performs the full appraisal.
+                    // Keep only fetched DCS fields (description, date_covered, volume/pages, duplicates);
+                    // leave Record Series, Medium, Restriction, Frequency, and Utility unselected & editable.
+                    $this->dcsOfficeFreeAppraisal = true;
+                    $this->parentSeriesTitle = '';
+                    $this->selectedSeriesTitle = '';
+                    $this->record_series_id = null;
+                    $this->selectedSeriesHierarchy = [];
+                    $this->records_medium = null;
+                    $this->restriction = '';
+                    $this->frequence_use = '';
+                    $this->utility_values = [];
+                    if (!empty($this->dcsRequestId) && empty($this->date_covered)) {
+                        $eff = DB::table('dcs_masterlist_registration')
+                            ->where('request_id', $this->dcsRequestId)
+                            ->value('effectivity_date');
+                        if (!empty($eff)) {
+                            try {
+                                $this->date_covered = Carbon::parse($eff)->format('Y-m-d');
+                            } catch (\Throwable) {}
+                        }
+                    }
+                } else {
+                    // Defaults for locked appraisal fields (DTS / Admin-forwarded DCS)
+                    if (empty($this->restriction)) {
+                        $this->restriction = 'Restricted';
+                    }
+                    if (empty($this->frequence_use)) {
+                        $this->frequence_use = 'Annually';
+                    }
+                    if (empty($this->records_medium)) {
+                        $this->records_medium = $this->getDefaultMediumId();
+                    }
                 }
                 if ($this->dcsOfficeLock) {
                     // Offices set their own Records Location only; Period Covered stays from admin/effectivity.
@@ -2462,6 +2505,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             } catch (\Throwable $e) {
                 $this->date_covered = '';
             }
+        }
+
+        $mlPages = (int) ($masterlist->no_pages ?? 0);
+        if ($mlPages > 0) {
+            $pageUnit = $mlPages === 1 ? 'page' : 'pages';
+            $this->volume_amount = (string) $mlPages;
+            $this->volume_unit = $pageUnit;
+            $this->volume = $mlPages . ' ' . $pageUnit;
         }
 
         $officeTable = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
@@ -5215,7 +5266,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 <div class="ia-form-row" wire:key="ia-row-series">
                     <span class="ia-label ia-label-required">Record Series Title</span>
                     <div style="flex: 1; display: flex; align-items: center;">
-                        @if($isAppraising && $selectedSeriesTitle)
+                        @if($isAppraising && !$dcsOfficeFreeAppraisal && $selectedSeriesTitle)
                             <div class="ia-badge ia-badge-green" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; padding: 10px 16px;">
                                 <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
                                     @if(!empty($selectedSeriesHierarchy))
@@ -5719,14 +5770,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     <div class="ia-form-row" wire:key="ia-row-medium">
                         <div class="ia-label-stack">
                             <span class="ia-label-required">Records Medium</span>
-                            @if($isAppraising)
+                            @if($isAppraising && !$dcsOfficeFreeAppraisal)
                                 <span class="ia-locked-badge">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                                     LOCKED (Default)
                                 </span>
                             @endif
                         </div>
-                        @if($isAppraising)
+                        @if($isAppraising && !$dcsOfficeFreeAppraisal)
                             <select class="ia-input ia-input-disabled" disabled style="cursor: not-allowed; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; font-weight: 600;">
                                 @foreach($mediaList as $med)
                                     <option value="{{ $med->id }}" {{ (string)$records_medium === (string)$med->id ? 'selected' : '' }}>
@@ -5750,14 +5801,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     <div class="ia-form-row" wire:key="ia-row-restriction">
                         <div class="ia-label-stack">
                             <span class="ia-label-required">Restriction / Access</span>
-                            @if($isAppraising)
+                            @if($isAppraising && !$dcsOfficeFreeAppraisal)
                                 <span class="ia-locked-badge">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                                     LOCKED (Default)
                                 </span>
                             @endif
                         </div>
-                        @if($isAppraising)
+                        @if($isAppraising && !$dcsOfficeFreeAppraisal)
                             <select class="ia-input ia-input-disabled" disabled style="cursor: not-allowed; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; font-weight: 600;">
                                 @foreach($restrictionsList as $rest)
                                     <option value="{{ $rest->restriction_value }}" {{ $restriction === $rest->restriction_value ? 'selected' : '' }}>
@@ -5865,14 +5916,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     <div class="ia-form-row" wire:key="ia-row-frequency">
                         <div class="ia-label-stack">
                             <span class="ia-label-required">Frequency of Use</span>
-                            @if($isAppraising)
+                            @if($isAppraising && !$dcsOfficeFreeAppraisal)
                                 <span class="ia-locked-badge">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
                                     LOCKED (Annually)
                                 </span>
                             @endif
                         </div>
-                        @if($isAppraising)
+                        @if($isAppraising && !$dcsOfficeFreeAppraisal)
                             <select class="ia-input ia-input-disabled" disabled style="cursor: not-allowed; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; font-weight: 600;">
                                 @foreach($frequenciesList as $freq)
                                     <option value="{{ $freq->freq_type }}" {{ ($frequence_use ?: 'Annually') === $freq->freq_type ? 'selected' : '' }}>

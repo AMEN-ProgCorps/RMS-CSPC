@@ -203,6 +203,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @endif
 
         @php
+            $drfPrintRemarks = trim((string) ($drf->rfio_print_remarks ?? ''));
+        @endphp
+        @if(($canPrint ?? false) && ! ($isRegistered ?? false) && $drfPrintRemarks !== '')
+            <div class="ofi-alert ofi-print-remarks-alert" role="status" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;">
+                <i class="fa-solid fa-note-sticky" aria-hidden="true" style="color:#1d4ed8;"></i>
+                <div class="ofi-alert-body">
+                    <strong>RFIU remarks (Ready to print &amp; sign)</strong>
+                    <span>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($drfPrintRemarks) !!}</span>
+                </div>
+            </div>
+        @endif
+
+        @php
             $queuedUntil = ! empty($drf->visible_to_rfiu_at)
                 ? \Carbon\Carbon::parse($drf->visible_to_rfiu_at)->timezone('Asia/Manila')
                 : null;

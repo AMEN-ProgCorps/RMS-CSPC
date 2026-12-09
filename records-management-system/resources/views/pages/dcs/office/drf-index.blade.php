@@ -222,13 +222,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             @if(!empty($row->is_registered))
                                                 <span class="ofi-status-pill is-registered">Registered</span>
                                             @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
-                                                <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
+                                                <span class="ofi-status-pill is-correction" data-status-pill data-status-watch data-intake-type="drf" data-intake-id="{{ $row->id }}">Needs correction</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-print-ready" data-status-pill>Ready to print</span>
+                                                <span class="ofi-status-pill is-print-ready" data-status-pill data-status-watch data-intake-type="drf" data-intake-id="{{ $row->id }}">Ready to print</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && ! empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-printed" data-status-pill>Printed</span>
+                                                <span class="ofi-status-pill is-printed" data-status-pill data-status-watch data-intake-type="drf" data-intake-id="{{ $row->id }}">Printed</span>
                                             @else
-                                                <span class="ofi-status-pill is-pending" data-status-pill>Awaiting RFIU</span>
+                                                <span class="ofi-status-pill is-pending" data-status-pill data-status-watch data-intake-type="drf" data-intake-id="{{ $row->id }}">Awaiting RFIU</span>
                                             @endif
                                             @if($isQueuedRow)
                                                 <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">

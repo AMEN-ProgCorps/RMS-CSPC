@@ -411,7 +411,7 @@ class BackupService
                 'dcs_document_requests', 'dcs_approval_records', 'dcs_document_change_notice', 'dcs_doc_revision',
                 'dcs_dcn_reviewers', 'dcs_dcn_approvals',
                 'dcs_document_request_form', 'dcs_office_intake_drf', 'dcs_office_intake_dcn',
-                'dcs_office_drf_batch_items',
+                'dcs_office_drf_batch_items', 'dcs_office_intake_trails',
                 'dcs_office_drf_offices', 'dcs_office_drf_distribute_offices', 'dcs_office_drf_originators',
                 'dcs_office_dcn_offices', 'dcs_office_dcn_reviewers', 'dcs_office_dcn_approvals', 'dcs_office_dcn_originators',
                 'dcs_document_distribution', 'dcs_document_retrieval',

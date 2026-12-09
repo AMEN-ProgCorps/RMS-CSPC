@@ -1705,8 +1705,8 @@ Route::middleware(['auth'])
                 return response()->json(OfficeIntakeHelper::unlockForEdit($type, $id, $reason));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.unlock-edit');
 
-            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
+            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id, Request $request) {
+                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id, (string) $request->input('remarks', '')));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.notify-print-ready');
 
             Route::post('/api/office-intake/dcn/{id}/approve-non-origin', function (int $id) {

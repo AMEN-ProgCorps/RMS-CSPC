@@ -210,6 +210,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         @endif
 
         @php
+            $dcnPrintRemarks = trim((string) ($dcn->rfio_print_remarks ?? ''));
+        @endphp
+        @if(($canPrint ?? false) && ! ($isRegistered ?? false) && $dcnPrintRemarks !== '')
+            <div class="ofi-alert ofi-print-remarks-alert" role="status" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;">
+                <i class="fa-solid fa-note-sticky" aria-hidden="true" style="color:#1d4ed8;"></i>
+                <div class="ofi-alert-body">
+                    <strong>RFIU remarks (Ready to print &amp; sign)</strong>
+                    <span>{!! \App\Helpers\OfficeIntakeHelper::linkifyHtml($dcnPrintRemarks) !!}</span>
+                </div>
+            </div>
+        @endif
+
+        @php
             $dcnNonOriginState = \App\Helpers\OfficeIntakeHelper::nonOriginApprovalState($dcn);
         @endphp
         @if(! empty($dcnNonOriginState['nonOriginRejected']))

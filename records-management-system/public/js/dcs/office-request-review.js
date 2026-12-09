@@ -476,6 +476,8 @@
         }
         busy = true;
         if (notifyBtn) notifyBtn.disabled = true;
+        const notifyRemarksEl = root.querySelector('[data-ofi-notify-remarks]');
+        const remarks = (notifyRemarksEl ? notifyRemarksEl.value : '').trim();
         try {
             const headers = {
                 Accept: 'application/json',
@@ -489,7 +491,7 @@
                     method: 'POST',
                     headers,
                     credentials: 'same-origin',
-                    body: JSON.stringify({}),
+                    body: JSON.stringify({ remarks }),
                 }
             );
             if (!response.ok) {
@@ -508,7 +510,7 @@
                         method: 'POST',
                         headers,
                         credentials: 'same-origin',
-                        body: JSON.stringify({}),
+                        body: JSON.stringify({ remarks }),
                     }
                 );
                 if (!pairRes.ok) {

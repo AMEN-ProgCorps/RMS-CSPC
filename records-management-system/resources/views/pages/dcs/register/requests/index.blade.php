@@ -38,7 +38,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if (! in_array($this->filter, ['all', 'drf', 'dcn'], true)) {
             $this->filter = 'all';
         }
-        if (! in_array($this->status, ['all', 'pending', 'received'], true)) {
+        if (! in_array($this->status, ['all', 'pending', 'received', 'completed'], true)) {
             $this->status = 'all';
         }
     }
@@ -81,9 +81,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function with(): array
     {
         $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all');
+        $completedRows = OfficeIntakeHelper::listCompletedOfficeRequests('all');
+        $sourceRows = $this->status === 'completed' ? $completedRows : $allRows;
         $filtered = $this->filter === 'all'
-            ? $allRows
-            : $allRows->filter(fn ($row) => in_array($this->filter, (array) ($row->types ?? [$row->type]), true))->values();
+            ? $sourceRows
+            : $sourceRows->filter(fn ($row) => in_array($this->filter, (array) ($row->types ?? [$row->type]), true))->values();
         if ($this->status === 'received') {
             $filtered = $filtered->where('received', true)->values();
         } elseif ($this->status === 'pending') {
@@ -127,6 +129,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'dcnCount' => $allRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
             'pendingCount' => $allRows->where('received', false)->count(),
             'receivedCount' => $allRows->where('received', true)->count(),
+            'completedCount' => $completedRows->count(),
+            'completedDrfCount' => $completedRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
+            'completedDcnCount' => $completedRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
         ];
     }
 }; ?>
@@ -178,18 +183,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <strong>{{ $pendingCount }}</strong>
             </span>
         </button>
+        <button type="button" wire:click="$set('status', '{{ $status === 'completed' ? 'all' : 'completed' }}')" class="ofi-request-stat is-completed {{ $status === 'completed' ? 'is-selected' : '' }}">
+            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-solid fa-check-double"></i></span>
+            <span class="ofi-request-stat-copy">
+                <span class="ofi-request-stat-label">Completed</span>
+                <strong>{{ $completedCount }}</strong>
+            </span>
+        </button>
     </div>
 
     <div class="upd-search-bar ofi-request-toolbar">
         <div class="ofi-request-filters">
             <button type="button" wire:click="$set('filter', 'all')" class="ofi-request-filter {{ $filter === 'all' ? 'is-active' : '' }}">
-                All <span>{{ $totalCount }}</span>
+                All <span>{{ $status === 'completed' ? $completedCount : $totalCount }}</span>
             </button>
             <button type="button" wire:click="$set('filter', 'drf')" class="ofi-request-filter {{ $filter === 'drf' ? 'is-active' : '' }}">
-                DRF <span>{{ $drfCount }}</span>
+                DRF <span>{{ $status === 'completed' ? $completedDrfCount : $drfCount }}</span>
             </button>
             <button type="button" wire:click="$set('filter', 'dcn')" class="ofi-request-filter {{ $filter === 'dcn' ? 'is-active' : '' }}">
-                DCN <span>{{ $dcnCount }}</span>
+                DCN <span>{{ $status === 'completed' ? $completedDcnCount : $dcnCount }}</span>
             </button>
             @if($status !== 'all')
                 <button type="button" wire:click="$set('status', 'all')" class="ofi-request-filter is-status-pill" title="Clear status filter">
@@ -269,14 +281,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </td>
                             <td>{{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}</td>
                             <td class="ofi-status-col">
-                                @if(($row->date_edit_status ?? '') === 'pending')
+                                @if(!empty($row->completed))
+                                    <span class="ofi-status-pill is-registered" title="Proceeded to registration">
+                                        {{ !empty($row->registered) ? 'Registered' : 'Proceeded to Registration' }}
+                                    </span>
+                                @elseif(($row->date_edit_status ?? '') === 'pending')
                                     <span class="ofi-status-pill is-pending" title="Office requested Admin approval to edit the form date">Date edit approval</span>
                                 @elseif(($row->non_origin_approval_status ?? '') === 'pending')
                                     <span class="ofi-status-pill is-pending" title="Non-originating office revision — requires Admin approval before print & sign">Needs approval</span>
+                                @elseif(!empty($row->edit_unlocked))
+                                    <span class="ofi-status-pill is-correction" title="Returned to office for correction — waiting for resubmit">Returned for correction</span>
                                 @elseif(!empty($row->received))
                                     <span class="ofi-status-pill is-received">Received</span>
                                 @else
                                     <span class="ofi-status-pill is-pending">Pending</span>
+                                @endif
+                                @if(!empty($row->has_correction_applied) && empty($row->completed))
+                                    <span class="ofi-correction-applied-pill" title="Office applied corrections and resubmitted this request">
+                                        <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                                        Correction applied{{ !empty($row->correction_changes_count) ? ' (' . $row->correction_changes_count . ')' : '' }}
+                                    </span>
                                 @endif
                                 @if(!empty($row->is_after_hours))
                                     <span title="Submitted outside DCS working hours — RFIU notification queued for next working day" style="display:inline-flex;align-items:center;gap:4px;margin-left:4px;padding:2px 8px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:0.7rem;font-weight:700;vertical-align:middle;white-space:nowrap;">
@@ -287,8 +311,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <td>{{ $row->created_at ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate(\Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')) . ' ' . \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('g:i A') : '—' }}</td>
                             <td>
                                 <div class="upd-actions">
-                                    <a class="ofi-request-review-btn" href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}" title="Review">
-                                        <i class="fa-solid fa-eye"></i> Review
+                                    <a class="ofi-request-review-btn" href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}" title="{{ !empty($row->completed) ? 'View completed request' : 'Review' }}">
+                                        <i class="fa-solid fa-eye"></i> {{ !empty($row->completed) ? 'View' : 'Review' }}
                                     </a>
                                 </div>
                             </td>
@@ -301,7 +325,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     @if(trim((string) ($search ?? '')) !== '')
                                         <p>No requests match “{{ $search }}”{{ $filter !== 'all' ? ' in ' . strtoupper($filter) : '' }}.</p>
                                     @else
-                                        <p>No pending office requests{{ $filter !== 'all' ? ' for ' . strtoupper($filter) : '' }}.</p>
+                                        <p>No {{ $status === 'completed' ? 'completed' : 'pending' }} office requests{{ $filter !== 'all' ? ' for ' . strtoupper($filter) : '' }}.</p>
                                     @endif
                                 </div>
                             </td>

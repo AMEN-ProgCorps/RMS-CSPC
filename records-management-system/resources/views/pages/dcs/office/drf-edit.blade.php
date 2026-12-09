@@ -400,9 +400,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </button>
                 <button type="submit" id="ofiDrfSaveBtn" class="reg-btn reg-btn-save" disabled>
                     @if(!empty($canEditLinkedDcn))
-                        <i class="fa-solid fa-arrow-right"></i> Save DRF &amp; edit linked DCN
+                        <i class="fa-solid fa-arrow-right"></i> Correction applied &amp; edit linked DCN
                     @else
-                        <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                        <i class="fa-solid fa-circle-check"></i> Correction applied &amp; resubmit
                     @endif
                 </button>
             </div>

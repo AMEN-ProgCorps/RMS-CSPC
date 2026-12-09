@@ -368,7 +368,11 @@ class RegisterUpdateHelper
             ];
             // Client rule: every registered document needs appraisal.
             if (! $saveAsDraft && Schema::hasColumn('dcs_document_requests', 'appraisal_opt_in')) {
-                $requestUpdate['appraisal_opt_in'] = true;
+                if ((string) $request->input('open_appraisal') === '1') {
+                    $requestUpdate['appraisal_opt_in'] = true;
+                } elseif (! empty($docRequest->is_draft)) {
+                    $requestUpdate['appraisal_opt_in'] = false;
+                }
             }
             DB::table('dcs_document_requests')->where('id', $id)->update(array_filter(
                 $requestUpdate,

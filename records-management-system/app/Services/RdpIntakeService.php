@@ -449,6 +449,17 @@ class RdpIntakeService
             if (trim($m[2]) !== '') {
                 $volumeUnit = ucfirst(strtolower(trim($m[2])));
             }
+        } elseif ($volume === ''
+            && DB::getSchemaBuilder()->hasTable('dcs_masterlist_registration')
+            && DB::getSchemaBuilder()->hasColumn('dcs_masterlist_registration', 'no_pages')) {
+            $mlPages = (int) (DB::table('dcs_masterlist_registration')
+                ->where('request_id', $requestId)
+                ->value('no_pages') ?? 0);
+            if ($mlPages > 0) {
+                $volumeAmount = (string) $mlPages;
+                $volumeUnit = $mlPages === 1 ? 'page' : 'pages';
+                $volume = $mlPages . ' ' . $volumeUnit;
+            }
         }
 
         $isPermanent = strtoupper(trim((string) ($record->time_value ?? ''))) === 'P';
@@ -726,6 +737,18 @@ class RdpIntakeService
     {
         if ($requestId < 1) {
             return false;
+        }
+
+        // Documents saved with "Save" only (appraisal_opt_in = false) are appraised by
+        // receiving offices in Distribution, never by Admin "Update and Appraise".
+        if (DB::getSchemaBuilder()->hasTable('dcs_document_requests')
+            && DB::getSchemaBuilder()->hasColumn('dcs_document_requests', 'appraisal_opt_in')) {
+            $optIn = DB::table('dcs_document_requests')
+                ->where('id', $requestId)
+                ->value('appraisal_opt_in');
+            if ($optIn === false || $optIn === 0 || $optIn === '0') {
+                return false;
+            }
         }
 
         if (self::requestAlreadyForwarded($requestId) || self::requestHasAppraisedIntake($requestId)) {

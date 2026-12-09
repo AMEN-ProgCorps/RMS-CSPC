@@ -410,13 +410,17 @@ class DcsNotificationService
         string $targetOfficeCode,
         string $type,
         int $intakeId,
-        string $title = ''
+        string $title = '',
+        string $remarks = ''
     ): bool {
         $type = strtolower($type);
         $formLabel = $type === 'dcn' ? 'Document Change Notice' : 'Document Request Form';
         $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $remarksText = trim($remarks);
+        $remarksSuffix = $remarksText !== '' ? ' Remarks: ' . $remarksText : '';
         $message = "Your {$formLabel}{$label} has been reviewed and is correct. "
-            . 'You can now print and sign the request, then bring the signed hard copy to the Records Office for further processing.';
+            . 'You can now print and sign the request, then bring the signed hard copy to the Records Office for further processing.'
+            . $remarksSuffix;
         $url = '/dcs/office/' . ($type === 'dcn' ? 'dcn' : 'drf') . '/' . $intakeId;
 
         return static::createNotification($targetOfficeCode, $message, $url);
@@ -454,11 +458,15 @@ class DcsNotificationService
         string $targetOfficeCode,
         int $dcnId,
         int $drfId,
-        string $title = ''
+        string $title = '',
+        string $remarks = ''
     ): bool {
         $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $remarksText = trim($remarks);
+        $remarksSuffix = $remarksText !== '' ? ' Remarks: ' . $remarksText : '';
         $message = "Your Document Change Notice and Document Request Form{$label} have been reviewed and are correct. "
-            . 'You can now print and sign both, then bring the signed hard copies to the Records Office for further processing.';
+            . 'You can now print and sign both, then bring the signed hard copies to the Records Office for further processing.'
+            . $remarksSuffix;
         $url = $dcnId > 0
             ? '/dcs/office/dcn/' . $dcnId
             : '/dcs/office/drf/' . $drfId;

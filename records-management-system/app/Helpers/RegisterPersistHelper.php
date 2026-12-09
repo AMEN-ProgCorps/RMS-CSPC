@@ -2279,7 +2279,7 @@ class RegisterPersistHelper
             ];
             // Client rule: every registered document needs appraisal.
             if (Schema::hasColumn('dcs_document_requests', 'appraisal_opt_in')) {
-                $requestRow['appraisal_opt_in'] = ! $saveAsDraft;
+                $requestRow['appraisal_opt_in'] = ! $saveAsDraft && (string) $request->input('open_appraisal') === '1';
             }
             $requestId = DB::table('dcs_document_requests')->insertGetId(array_filter($requestRow, fn ($v) => $v !== null));
 
@@ -2801,6 +2801,7 @@ class RegisterPersistHelper
 
             if (! $saveAsDraft) {
                 OfficeIntakeHelper::reconcileClaimedIntakesWithRegistrations();
+                OfficeIntakeHelper::bumpOfficeInventoryCache();
             }
 
             if (! $saveAsDraft && $docNo !== '' && ! $holdForAppraisal) {

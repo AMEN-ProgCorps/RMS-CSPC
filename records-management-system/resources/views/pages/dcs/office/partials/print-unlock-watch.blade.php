@@ -15,7 +15,7 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
 <script>
 (function () {
     var timer = null;
-    var activeMs = 10000 + Math.floor(Math.random() * 2000);
+    var activeMs = 4500 + Math.floor(Math.random() * 1000);
     var hiddenMs = 30000;
 
     function printControl() {
@@ -42,7 +42,7 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
         clearTimer();
         timer = setInterval(tick, ms);
     }
-    function unlockPrint(node) {
+    function unlockPrint(node, remarksInfo) {
         var printUrl = node.getAttribute('data-print-url');
         if (!printUrl) return;
         var link = document.createElement('a');
@@ -53,6 +53,22 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
         node.replaceWith(link);
         var hint = document.getElementById('ofiPrintHint');
         if (hint) hint.remove();
+        if (remarksInfo && remarksInfo.html && !document.querySelector('.ofi-print-remarks-alert')) {
+            var alertEl = document.createElement('div');
+            alertEl.className = 'ofi-alert ofi-print-remarks-alert';
+            alertEl.setAttribute('role', 'status');
+            alertEl.style.cssText = 'background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;';
+            alertEl.innerHTML = ''
+                + '<i class="fa-solid fa-note-sticky" aria-hidden="true" style="color:#1d4ed8;"></i>'
+                + '<div class="ofi-alert-body">'
+                + '<strong>RFIU remarks (Ready to print &amp; sign)</strong>'
+                + '<span>' + remarksInfo.html + '</span>'
+                + '</div>';
+            var banner = document.getElementById('ofiLockBanner');
+            if (banner && banner.parentNode) {
+                banner.parentNode.insertBefore(alertEl, banner);
+            }
+        }
     }
     function unlockEdit(box, reasonInfo) {
         box.setAttribute('data-edit-locked', '0');
@@ -116,12 +132,32 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
             var ready = data && Array.isArray(data.ready) ? data.ready.map(String) : [];
             var editReady = data && Array.isArray(data.edit_ready) ? data.edit_ready.map(String) : [];
             var editReasons = (data && data.edit_reasons && typeof data.edit_reasons === 'object') ? data.edit_reasons : {};
+            var printRemarks = (data && data.print_remarks && typeof data.print_remarks === 'object') ? data.print_remarks : {};
+            var statuses = (data && data.statuses && typeof data.statuses === 'object') ? data.statuses : {};
+            var curStatus = statuses[intakeId] || null;
 
             if (needPrint && pNode && ready.indexOf(intakeId) !== -1) {
-                unlockPrint(pNode);
+                unlockPrint(pNode, printRemarks[intakeId] || null);
             }
             if (needEdit && aBox && editReady.indexOf(intakeId) !== -1) {
                 unlockEdit(aBox, editReasons[intakeId] || null);
+            }
+            if (curStatus && curStatus.key === 'registered') {
+                var banner = document.getElementById('ofiLockBanner');
+                if (banner && !banner.classList.contains('is-registered')) {
+                    banner.classList.remove('is-edit');
+                    banner.classList.add('is-registered');
+                    banner.innerHTML = ''
+                        + '<i class="fa-solid fa-circle-check" aria-hidden="true"></i>'
+                        + '<div class="ofi-lock-banner-body">'
+                        + '<strong>Registered</strong>'
+                        + '<span>This form has been registered by RFIU.</span>'
+                        + '</div>';
+                }
+                var editBtn = document.getElementById('ofiEditControl');
+                if (editBtn) editBtn.remove();
+                clearTimer();
+                return;
             }
             if (!isPrintLocked() && !isEditLocked()) {
                 clearTimer();

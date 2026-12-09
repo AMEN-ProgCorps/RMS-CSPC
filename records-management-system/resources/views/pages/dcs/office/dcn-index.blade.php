@@ -223,15 +223,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             @elseif($nonOriginSt === 'rejected')
                                                 <span class="ofi-status-pill is-rejected" title="{{ $row->non_origin_rejection_reason ?? 'Rejected by Admin' }}">Rejected</span>
                                             @elseif($nonOriginSt === 'pending')
-                                                <span class="ofi-status-pill is-approval" title="Waiting for Admin approval for non-originating office revision">Awaiting approval</span>
+                                                <span class="ofi-status-pill is-approval" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}" title="Waiting for Admin approval for non-originating office revision">Awaiting approval</span>
                                             @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
-                                                <span class="ofi-status-pill is-correction" data-status-pill>Needs correction</span>
+                                                <span class="ofi-status-pill is-correction" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Needs correction</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-print-ready" data-status-pill>Ready to print</span>
+                                                <span class="ofi-status-pill is-print-ready" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Ready to print</span>
                                             @elseif(! empty($row->rfio_print_notified_at) && ! empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-printed" data-status-pill>Printed</span>
+                                                <span class="ofi-status-pill is-printed" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Printed</span>
                                             @else
-                                                <span class="ofi-status-pill is-pending" data-status-pill>Awaiting RFIU</span>
+                                                <span class="ofi-status-pill is-pending" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Awaiting RFIU</span>
                                             @endif
                                             @if($isQueuedRow)
                                                 <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">

@@ -2303,6 +2303,13 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
             border-color: #334155 !important;
         }
 
+        .ml-unverified-text {
+            color: #dc2626 !important;
+        }
+        [data-theme="dark"] .ml-unverified-text {
+            color: #f87171 !important;
+        }
+
         /* Badges */
         .ml-badge {
             display: inline-flex;
@@ -2590,6 +2597,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
                     @forelse($hierarchyTree as $root)
                         @php
                             $hasExpandable = ($root->aggregate_records_count > 0) || !empty($root->children) || !empty($root->direct_records);
+                            $isRootUnverified = !(bool)($root->is_verified ?? false);
                         @endphp
                         <!-- ROOT SERIES ROW -->
                         <tr class="root-series-row" @if($hasExpandable) style="cursor: pointer;" @click="toggleRoot('root-{{ $root->id }}')" @endif>
@@ -2605,14 +2613,14 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
                                     @else
                                         <span style="width: 20px; display: inline-block;"></span>
                                     @endif
-                                    <span style="font-size: 12.5px; font-weight: 800; color: #1e293b; white-space: nowrap;">
+                                    <span class="{{ $isRootUnverified ? 'ml-unverified-text' : '' }}" style="font-size: 12.5px; font-weight: 800; color: {{ $isRootUnverified ? '#dc2626' : '#1e293b' }}; white-space: nowrap;">
                                         {{ $root->item_number ? ($root->series_type_identifier ? $root->item_number . ' - ' . $root->series_type_identifier : $root->item_number) : ($root->series_type_identifier ?: '—') }}
                                     </span>
                                 </div>
                             </td>
                             <td class="col-sticky-2">
                                 <div style="display: flex; align-items: center; gap: 8px;">
-                                    <span style="font-weight: 800; color: #0f172a; font-size: 13px;">{{ strtoupper($root->series_title) }}</span>
+                                    <span class="{{ $isRootUnverified ? 'ml-unverified-text' : '' }}" style="font-weight: 800; color: {{ $isRootUnverified ? '#dc2626' : '#0f172a' }}; font-size: 13px;">{{ strtoupper($root->series_title) }}</span>
                                     @if(($root->aggregate_records_count ?? 0) > 0)
                                         <span style="font-size: 10.5px; background: #e2e8f0; color: #334155; padding: 2px 7px; border-radius: 12px; font-weight: 700;">
                                             {{ $root->aggregate_records_count }} {{ $root->aggregate_records_count === 1 ? 'item' : 'items' }}
@@ -2939,6 +2947,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
                             @foreach($root->children as $sub)
                                 @php
                                     $subHasExpandable = !empty($sub->records) && count($sub->records) > 0;
+                                    $isSubUnverified = !(bool)($sub->is_verified ?? false);
                                 @endphp
                                 <tr class="sub-series-row" 
                                     x-show="!isRootCollapsed('root-{{ $root->id }}')" 
@@ -2956,7 +2965,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
                                                 <span style="width: 20px; display: inline-block;"></span>
                                             @endif
                                             @if(!empty($sub->item_number))
-                                                <span style="font-size: 11.5px; font-weight: 700; color: #475569; white-space: nowrap;">
+                                                <span class="{{ $isSubUnverified ? 'ml-unverified-text' : '' }}" style="font-size: 11.5px; font-weight: 700; color: {{ $isSubUnverified ? '#dc2626' : '#475569' }}; white-space: nowrap;">
                                                     {{ $sub->item_number }}{{ !empty($sub->series_type_identifier) ? ' - ' . $sub->series_type_identifier : '' }}
                                                 </span>
                                             @endif
@@ -2964,8 +2973,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Generalized 
                                     </td>
                                     <td class="col-sticky-2" style="padding-left: 20px;">
                                         <div style="display: flex; align-items: center; gap: 6px;">
-                                            <span style="color: #64748b; font-weight: 700; font-size: 12px;">└</span>
-                                            <span style="font-weight: 700; color: #1e293b;">{{ $sub->series_title }}</span>
+                                            <span class="{{ $isSubUnverified ? 'ml-unverified-text' : '' }}" style="color: {{ $isSubUnverified ? '#dc2626' : '#64748b' }}; font-weight: 700; font-size: 12px;">└</span>
+                                            <span class="{{ $isSubUnverified ? 'ml-unverified-text' : '' }}" style="font-weight: 700; color: {{ $isSubUnverified ? '#dc2626' : '#1e293b' }};">{{ $sub->series_title }}</span>
                                             @if(($sub->total_records_count ?? 0) > 0)
                                                 <span style="font-size: 10px; background: #f1f5f9; color: #475569; padding: 1px 6px; border-radius: 10px;">
                                                     {{ $sub->total_records_count }}

@@ -10,6 +10,7 @@ All notable updates, fixes, improvements, and changes across the Records Managem
 - **Office-Scoped Originator & College Faculty Autocomplete**: Added instant, privacy-scoped originator autocomplete across Office Intake DRF and DCN forms (including dynamic Syllabi Batch Mode cards), pulling from the office's own originators and matching college faculty catalog (`dcs_faculties`) while preventing duplicate faculty selection per course and handling credentials containing commas (e.g., `, MPH`, `, MAN`).
 - **Google Docs / Drive Review Access Reminder**: Added an inline access reminder with a one-click **Copy** button for `documentcontroller@cspc.edu.ph` inside the **Document link for review** card on DRF and DCN forms.
 - **Item Numbers in Requests Queue**: Added a continuous `No.` column to **Document Registration → Requests** for easier tracking across pages.
+- **DCS Recycle Bin Bulk Selection & Redesigned Action Bar**: Added per-item checkboxes, **Select All on this page**, and bulk **Restore Selected** / **Delete Selected Forever** to the Admin Recycle Bin **DCS Documents** and **DCS Settings** tabs, along with a redesigned bulk selection bar across all Recycle Bin tabs.
 
 ### Changed
 - **Unified Syllabi & TOS Two-Pane College / Program Picker**: Matched the two-pane **College / Program** picker design, **All / Clear** actions, `selected/total` pill badges, and inline amber single-college lock warning with one-click **Clear selected** across both Office Intake and Admin Registration/Edit, with instant non-blocking UI updates.

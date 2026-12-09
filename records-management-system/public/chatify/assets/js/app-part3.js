@@ -7748,12 +7748,15 @@
       // ── Fallback-only sidebar polling (silent when WebSocket is connected) ──
       let sidebarPollInterval = null;
       function startSidebarPoll() {
-        if (sidebarPollInterval) {
-          clearInterval(sidebarPollInterval);
-          sidebarPollInterval = null;
-        }
         const wsAlive = ws && ws.readyState === WebSocket.OPEN;
-        if (wsAlive) return; // WebSocket pushes all sidebar updates in real time
+        if (wsAlive) {
+          if (sidebarPollInterval) {
+            clearInterval(sidebarPollInterval);
+            sidebarPollInterval = null;
+          }
+          return; // WebSocket pushes all sidebar updates in real time
+        }
+        if (sidebarPollInterval) return; // Already polling
 
         sidebarPollInterval = setInterval(function() {
           if (document.hidden) return;
@@ -7766,7 +7769,7 @@
           if (isAdminAllChatsView && adminSpyType === 'conversations' && adminSpyTargetUser) {
             fetchAdminConvs('', 0, false, adminSpyTargetUser.account_id);
           }
-        }, 5000);
+        }, 15000);
       }
       // Expose so connectWebSocket / ws.onclose / visibilitychange can re-trigger the interval
       window._startSidebarPoll = startSidebarPoll;
@@ -7994,13 +7997,21 @@
       setTimeout(() => { window.location.href = 'logout.php'; }, 8000);
     }
 
+    let _checkSessionInFlight = false;
+    let _lastCheckSessionAt = 0;
     function checkSession() {
       if (sessionKicked) return;
       if (document.hidden) return; // don't poll while tab is in background
+      if (_checkSessionInFlight) return;
+      if (Date.now() - _lastCheckSessionAt < 8000) return;
+      _checkSessionInFlight = true;
+      _lastCheckSessionAt = Date.now();
       const xhr = new XMLHttpRequest();
       xhr.open('GET', 'check_session.php', true);
       xhr.onload = function() {
+        _checkSessionInFlight = false;
         if (this.status === 200) {
+          _lastCheckSessionAt = Date.now();
           try {
             const response = JSON.parse(this.responseText);
             if (!response.valid) {
@@ -8011,6 +8022,9 @@
           }
         }
       };
+      xhr.onerror = xhr.onabort = function() {
+        _checkSessionInFlight = false;
+      };
       xhr.send();
     }
 
@@ -8020,7 +8034,7 @@
     setInterval(function() {
       const wsAlive = ws && ws.readyState === WebSocket.OPEN;
       if (!wsAlive) checkSession();
-    }, 15000);
+    }, 30000);
 
     // ── Live-refresh the logged-in user's own name (no page reload needed) ───
     // Primary path: the server pushes a 'name_updated' WS event the instant
@@ -8040,15 +8054,23 @@
       }
     }
 
+    let _refreshOwnNameInFlight = false;
+    let _lastRefreshOwnNameAt = 0;
     function refreshOwnName() {
       if (document.hidden) return; // don't poll while tab is in background
+      if (_refreshOwnNameInFlight) return;
+      if (Date.now() - _lastRefreshOwnNameAt < 8000) return;
+      _refreshOwnNameInFlight = true;
+      _lastRefreshOwnNameAt = Date.now();
       fetch('get_current_name.php', { credentials: 'same-origin' })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
+          _refreshOwnNameInFlight = false;
           if (!data || !data.name) return;
+          _lastRefreshOwnNameAt = Date.now();
           applyOwnNameUpdate(data.name);
         })
-        .catch(function () { /* silent — keep last known name */ });
+        .catch(function () { _refreshOwnNameInFlight = false; /* silent — keep last known name */ });
     }
 
     // Fallback-only poll: same reasoning as checkSession above — the WS push
@@ -8056,7 +8078,7 @@
     setInterval(function() {
       const wsAlive = ws && ws.readyState === WebSocket.OPEN;
       if (!wsAlive) refreshOwnName();
-    }, 15000);
+    }, 30000);
 
     // =========================================================================
     // Custom Group Chat (GC) Modals & Interactions

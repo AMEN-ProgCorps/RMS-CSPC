@@ -8,6 +8,8 @@
     $dcsActive = in_array('Document Control System', $activeSubsystems);
     $adminActive = in_array('Admin Console', $activeSubsystems);
     $chatifyActive = in_array('Chatify', $activeSubsystems) || in_array('Messify', $activeSubsystems);
+    $externalSubsystems = \App\Helpers\SubsystemHelper::externalSubsystems(true)
+        ->filter(fn ($sub) => trim((string) ($sub->url ?? '')) !== '' && \App\Helpers\SubsystemHelper::canAccessExternal($sub));
 @endphp
 <div class="actions-container">
     <button class="action_button" onclick="toggleDropdown()">
@@ -46,6 +48,28 @@
             <span>Document Control</span>
         </button>
         @endif
+        @foreach($externalSubsystems as $extSub)
+            @php
+                $extSlug = \Illuminate\Support\Str::slug($extSub->subsystem_name);
+                $extUrl = trim((string) ($extSub->url ?? ''));
+                $extIsIframe = (bool) ($extSub->is_iframe ?? false);
+                $extHref = $extIsIframe ? route('portal.subsystem', ['slug' => $extSlug]) : $extUrl;
+                $isCurrentExt = $extIsIframe && request()->is('subsystem/' . $extSlug);
+            @endphp
+            @unless($isCurrentExt)
+                @if($extIsIframe || !preg_match('/^https?:\/\//i', $extUrl))
+                <button class="subSystem" onclick="window.location.href='{{ $extHref }}'">
+                    <i class="fa-solid fa-window-maximize" style="width: 21px; text-align: center; font-size: 15px; color: #003699;"></i>
+                    <span>{{ $extSub->subsystem_name }}</span>
+                </button>
+                @else
+                <button class="subSystem" onclick="window.open('{{ $extHref }}', '_blank', 'noopener,noreferrer')">
+                    <i class="fa-solid fa-arrow-up-right-from-square" style="width: 21px; text-align: center; font-size: 15px; color: #003699;"></i>
+                    <span>{{ $extSub->subsystem_name }}</span>
+                </button>
+                @endif
+            @endunless
+        @endforeach
         <hr>
         <button class="subSystem" onclick="window.location.href='/profile'">
             <img src="{{ asset('icons/profile.svg') }}" alt="Profile Icon">

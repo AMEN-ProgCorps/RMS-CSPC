@@ -501,7 +501,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
             ]);
         }
 
-        $list = $query->select(
+        $selectCols = [
             'dt.transaction_id',
             'dt.status',
             'dt.sequence',
@@ -524,8 +524,15 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
             DB::raw("COALESCE(NULLIF(flow.flow_name, ''), flow.referenced_flow) as doc_type_name"),
             'originated_office.office_name as originated_office_name',
             'current_office.office_name as current_office_name',
-            'doc.document_name'
-        )
+            'doc.document_name',
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_requested_by_sequence')) {
+            $selectCols[] = 'dt.revision_requested_by_sequence';
+            $selectCols[] = 'dt.revision_requested_by_office';
+            $selectCols[] = 'dt.revision_resubmit_type';
+        }
+
+        $list = $query->select($selectCols)
         ->orderBy('dtd.date_created', 'desc')
         ->paginate($this->perPage);
 
@@ -776,6 +783,27 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
             $officeTable = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
             $clusterTable = \Illuminate\Support\Facades\Schema::hasTable('sys_cluster') ? 'sys_cluster' : 'cluster';
 
+            $childSelectCols = [
+                'dt.transaction_id',
+                'dt.status',
+                'dt.sequence',
+                'dt.qr_code',
+                'dt.current_office',
+                'dt.trans_type',
+                'dtd.control_number',
+                'dtd.subject',
+                'dtd.date_created',
+                'originated_office.office_name as originated_office_name',
+                'current_office.office_name as current_office_name',
+                'current_office.cluster as current_office_cluster',
+                'clust.cluster_name as current_cluster_name',
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('dts_transactions', 'revision_requested_by_sequence')) {
+                $childSelectCols[] = 'dt.revision_requested_by_sequence';
+                $childSelectCols[] = 'dt.revision_requested_by_office';
+                $childSelectCols[] = 'dt.revision_resubmit_type';
+            }
+
             $childBranches = DB::table('dts_transactions as dt')
                 ->join('dts_transaction_details as dtd', 'dtd.id', '=', 'dt.transaction_id')
                 ->leftJoin($officeTable . ' as current_office', 'current_office.office_code', '=', 'dt.current_office')
@@ -784,21 +812,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                 ->where('dtd.control_number', 'like', $t->control_number . '-%')
                 ->where('dtd.is_active', 1)
                 ->whereNotIn('dt.status', ['cancelled'])
-                ->select(
-                    'dt.transaction_id',
-                    'dt.status',
-                    'dt.sequence',
-                    'dt.qr_code',
-                    'dt.current_office',
-                    'dt.trans_type',
-                    'dtd.control_number',
-                    'dtd.subject',
-                    'dtd.date_created',
-                    'originated_office.office_name as originated_office_name',
-                    'current_office.office_name as current_office_name',
-                    'current_office.cluster as current_office_cluster',
-                    'clust.cluster_name as current_cluster_name'
-                )
+                ->select($childSelectCols)
                 ->orderByRaw("COALESCE(current_office.cluster, 'ZZZZ') ASC")
                 ->orderBy('current_office.office_name', 'asc')
                 ->orderBy('dtd.control_number', 'asc')
@@ -3670,11 +3684,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                             $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
                                                             if ($isCurrentRevisionOrigin) {
                                                                 $dotColor = '#2563eb';
-                                                                $lineColor = '#fca5a5';
+                                                                $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                                 $textColor = '#1d4ed8';
                                                             } elseif ($isRevisionStep) {
                                                                 $dotColor = '#ef4444';
-                                                                $lineColor = '#fca5a5';
+                                                                $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                                 $textColor = '#dc2626';
                                                             } elseif ($isCompleted) {
                                                                 $dotColor = '#10b981';
@@ -4096,11 +4110,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
                                                     if ($isCurrentRevisionOrigin) {
                                                         $dotColor = '#2563eb';
-                                                        $lineColor = '#fca5a5';
+                                                        $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                         $textColor = '#1d4ed8';
                                                     } elseif ($isRevisionStep) {
                                                         $dotColor = '#ef4444';
-                                                        $lineColor = '#fca5a5';
+                                                        $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                         $textColor = '#dc2626';
                                                     } elseif ($isCompleted) {
                                                         $dotColor = '#10b981';
@@ -4557,11 +4571,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                         $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
                                                         if ($isCurrentRevisionOrigin) {
                                                             $dotColor = '#2563eb';
-                                                            $lineColor = '#fca5a5';
+                                                            $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                             $textColor = '#1d4ed8';
                                                         } elseif ($isRevisionStep) {
                                                             $dotColor = '#ef4444';
-                                                            $lineColor = '#fca5a5';
+                                                            $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                             $textColor = '#dc2626';
                                                         } elseif ($isCompleted) {
                                                             $dotColor = '#10b981';
@@ -4734,11 +4748,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                     $isCurrentRevisionOrigin = $isRevisionStep && ($step->sequence_ranking == $t->sequence) && strtolower($t->status ?? '') !== 'completed';
                                                     if ($isCurrentRevisionOrigin) {
                                                         $dotColor = '#2563eb';
-                                                        $lineColor = '#fca5a5';
+                                                        $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                         $textColor = '#1d4ed8';
                                                     } elseif ($isRevisionStep) {
                                                         $dotColor = '#ef4444';
-                                                        $lineColor = '#fca5a5';
+                                                        $lineColor = ($revReqSeq && $step->sequence_ranking < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                         $textColor = '#dc2626';
                                                     } elseif ($isCompleted) {
                                                         $dotColor = '#10b981';
@@ -5421,7 +5435,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 $dotBg = '#3b82f6';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
-                                                $lineColor = '#fca5a5';
+                                                $lineColor = ($revReqSeq && $seqRank < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                 $labelColor = '#2563eb';
                                                 $boxShadow = '0 0 0 4px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
                                                 $iconHtml = '<span style="font-size: 13px; font-weight: 700; color: #ffffff;">' . $seqRank . '</span>';
@@ -5429,7 +5443,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                                                 $dotBg = '#ef4444';
                                                 $dotBorder = '#ffffff';
                                                 $dotColor = '#ffffff';
-                                                $lineColor = '#fca5a5';
+                                                $lineColor = ($revReqSeq && $seqRank < $revReqSeq) ? '#fca5a5' : '#e2e8f0';
                                                 $labelColor = '#dc2626';
                                                 $boxShadow = '0 0 0 4px rgba(239, 68, 68, 0.35), 0 2px 6px rgba(0,0,0,0.15)';
                                                 $iconHtml = '<i class="fa-solid fa-rotate-left" style="font-size: 12px; color: #fff;"></i>';
@@ -5799,11 +5813,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System')] class extends 
                             @endif
                         @endif
 
-                        <!-- Revert Unreceived Forward / Return for Cancellation / Cancel (Received Transactions only) -->
-                        @php
-                            $isReceivedPageModal = ($activeTab === 'received' || request()->routeIs('dts.received') || ($this->currentRouteName ?? '') === 'dts.received');
-                        @endphp
-                        @if ($isReceivedPageModal && \App\Services\DtsCancellationService::canCancel($selectedTransaction))
+                        <!-- Revert Unreceived Forward / Return for Cancellation / Cancel -->
+                        @if (\App\Services\DtsCancellationService::canCancel($selectedTransaction))
                             <button type="button" class="dts-im-btn" x-on:click="$dispatch('open-dts-cancel-modal', { mode: 'cancel', transactionId: @js($selectedTransaction->transaction_id ?? ''), controlNumber: @js($selectedTransaction->control_number ?? ''), originOffice: @js($selectedTransaction->originated_office_name ?? ($selectedTransaction->originated_from ?? '')) })" style="background: rgba(220, 38, 38, 0.25) !important; color: #991b1b !important; border-color: rgba(220, 38, 38, 0.35) !important;" title="Permanently cancel this transaction">
                                 <i class="fa-solid fa-ban"></i>
                                 <span>Cancel Transaction?</span>

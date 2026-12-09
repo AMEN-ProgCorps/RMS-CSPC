@@ -144,9 +144,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Deactivated Subsystems')
                                 </div>
                             </td>
                             <td>
-                                <span class="subsystem-badge">
-                                    <i class="fa-solid fa-code-branch" style="margin-right: 4px;"></i> v{{ $sub->subsystem_version }}
-                                </span>
+                                @if(!empty($sub->subsystem_version))
+                                    <span class="subsystem-badge">
+                                        <i class="fa-solid fa-code-branch" style="margin-right: 4px;"></i> v{{ $sub->subsystem_version }}
+                                    </span>
+                                @else
+                                    <span style="font-size: 12px; color: #94a3b8;">—</span>
+                                @endif
                             </td>
                             <td>
                                 <div class="log-timestamp">

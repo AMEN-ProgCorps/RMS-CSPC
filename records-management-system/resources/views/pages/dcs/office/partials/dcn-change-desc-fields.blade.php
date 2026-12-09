@@ -241,9 +241,9 @@
             if (pt !== '' && fromTitle && (force || fromTitle.value.trim() === '')) {
                 fromTitle.value = pt;
             }
-            const docTitleInput = getDocTitleInput();
-            if (toTitle && toTitle.value.trim() === '' && docTitleInput && docTitleInput.value.trim() !== '') {
-                toTitle.value = docTitleInput.value.trim();
+            // "To" Document Title is the NEW title — never prefill it with the old title.
+            if (toTitle && pt !== '' && toTitle.value.trim().toLowerCase() === pt.toLowerCase()) {
+                toTitle.value = '';
             }
         }
         // Rev is always checked

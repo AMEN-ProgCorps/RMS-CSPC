@@ -1074,7 +1074,9 @@
       const moonIcon = document.getElementById('darkModeMoonIcon');
       const sunIcon = document.getElementById('darkModeSunIcon');
       const headerBtn = document.getElementById('darkModeHeaderBtn');
+      const isThemeLocked = !!window.MESSIFY_FORCED_THEME;
       if (headerBtn) {
+        headerBtn.style.display = isThemeLocked ? 'none' : '';
         headerBtn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
         headerBtn.setAttribute('aria-label', isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode');
       }
@@ -1086,15 +1088,31 @@
       const chk = document.getElementById('darkModeToggle');
       if (chk) {
         chk.checked = isDark;
+        chk.disabled = isThemeLocked;
         const slider = chk.closest('label')?.querySelector('.slider-bg');
         const knob = chk.closest('label')?.querySelector('.slider-knob');
-        if (slider) slider.style.background = isDark ? '#1b74e4' : 'var(--border-color)';
+        if (slider) {
+          slider.style.background = isDark ? '#1b74e4' : 'var(--border-color)';
+          slider.style.opacity = isThemeLocked ? '0.5' : '1';
+        }
         if (knob) knob.style.left = isDark ? '21px' : '3px';
       }
     }
     window.syncDarkModeUI = syncDarkModeUI;
 
     function toggleDarkMode(forceVal) {
+      if (window.MESSIFY_FORCED_THEME) {
+        const forcedDark = window.MESSIFY_FORCED_THEME === 'dark';
+        if (forcedDark) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          document.body.setAttribute('data-theme', 'dark');
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+          document.body.removeAttribute('data-theme');
+        }
+        syncDarkModeUI();
+        return;
+      }
       const root = document.documentElement;
       const currentDark = root.getAttribute('data-theme') === 'dark';
       const enableDark = (typeof forceVal === 'boolean') ? forceVal : !currentDark;

@@ -40,6 +40,15 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
     /** @var bool Whether responsive viewport auto-scaling is enabled system-wide by admin */
     public bool $systemUiScalingEnabled = true;
 
+    /** @var array<string, bool> Map of preference features administratively disabled system-wide */
+    public array $disabledFeatures = [];
+
+    /** @var bool Whether Dark Mode is administratively disabled system-wide */
+    public bool $darkModeDisabled = false;
+
+    /** @var bool Whether Light Mode is administratively disabled system-wide */
+    public bool $lightModeDisabled = false;
+
     /** @var bool Personal preference for Sites (Form Section Guides) */
     public bool $showSiteGuides = true;
 
@@ -102,7 +111,10 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
             $this->enablePopoutNotifications = $user->popoutNotifications();
             $this->enableTopTabs = $user->enableTopTabs();
             $this->uiResponsiveScaling = $user->uiResponsiveScaling();
-            $this->systemUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled();
+            $this->disabledFeatures = \App\Helpers\UserPreferenceDefaultHelper::disabledFeatureMap();
+            $this->darkModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled();
+            $this->lightModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled();
+            $this->systemUiScalingEnabled = \App\Helpers\UiScalingHelper::isEnabled() && !($this->disabledFeatures['ui_responsive_scaling'] ?? false);
             $this->showSiteGuides = $user->showSiteGuides();
             $this->theme = $user->theme();
             $this->modalCloseKey = $user->modalCloseKey();
@@ -122,6 +134,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleAutoOpenChat(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('auto_open_chat')) {
+            $this->disabledFeatures['auto_open_chat'] = true;
+            $this->autoOpenChat = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -142,6 +160,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleNotificationSoundAlert(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('notification_sound_alert')) {
+            $this->disabledFeatures['notification_sound_alert'] = true;
+            $this->notificationSoundAlert = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -163,6 +187,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleUrgentSoundAlert(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('urgent_sound_alert')) {
+            $this->disabledFeatures['urgent_sound_alert'] = true;
+            $this->urgentSoundAlert = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -234,6 +264,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleEnablePopoutNotifications(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('enable_popout_notifications')) {
+            $this->disabledFeatures['enable_popout_notifications'] = true;
+            $this->enablePopoutNotifications = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -255,6 +291,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleEnableTopTabs(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('enable_top_tabs')) {
+            $this->disabledFeatures['enable_top_tabs'] = true;
+            $this->enableTopTabs = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -275,6 +317,13 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleUiResponsiveScaling(): void
     {
+        if (!\App\Helpers\UiScalingHelper::isEnabled() || \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('ui_responsive_scaling')) {
+            $this->disabledFeatures['ui_responsive_scaling'] = true;
+            $this->systemUiScalingEnabled = false;
+            $this->uiResponsiveScaling = false;
+            $this->feedbackMessage = 'Responsive Viewport Auto-Scaling is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -297,6 +346,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleSiteGuides(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('show_site_guides')) {
+            $this->disabledFeatures['show_site_guides'] = true;
+            $this->showSiteGuides = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -324,6 +379,22 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
     public function setTheme(string $theme): void
     {
         $theme = in_array($theme, ['light', 'dark']) ? $theme : 'light';
+        $this->darkModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled();
+        $this->lightModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled();
+
+        if ($theme === 'dark' && $this->darkModeDisabled) {
+            $this->theme = 'light';
+            $this->feedbackMessage = 'Dark Mode is currently disabled system-wide by the administrator.';
+            $this->js("document.documentElement.setAttribute('data-theme', 'light');");
+            return;
+        }
+        if ($theme === 'light' && $this->lightModeDisabled) {
+            $this->theme = 'dark';
+            $this->feedbackMessage = 'Light Mode is currently disabled system-wide by the administrator.';
+            $this->js("document.documentElement.setAttribute('data-theme', 'dark');");
+            return;
+        }
+
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -345,6 +416,12 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
      */
     public function toggleFollowScroll(): void
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled')) {
+            $this->disabledFeatures['follow_scroll_enabled'] = true;
+            $this->followScrollEnabled = false;
+            $this->feedbackMessage = 'This feature is currently disabled system-wide by the administrator.';
+            return;
+        }
         $user = Auth::user();
         if ($user) {
             $setting = PersonalSetting::firstOrCreate(
@@ -1109,11 +1186,20 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
     <!-- Settings Layout Grid (Vertical Stacking) -->
     <div class="grid-layout">
         <!-- Communication & Widget Settings -->
+        @php
+            $lockAutoOpenChat = (bool) ($disabledFeatures['auto_open_chat'] ?? false);
+            $lockNotifSound = (bool) ($disabledFeatures['notification_sound_alert'] ?? false);
+            $lockUrgentSound = (bool) ($disabledFeatures['urgent_sound_alert'] ?? false);
+            $lockPopout = (bool) ($disabledFeatures['enable_popout_notifications'] ?? false);
+            $hasVisibleCommSettings = !$lockAutoOpenChat || !$lockNotifSound || !$lockUrgentSound || !$lockPopout;
+        @endphp
+        @if($hasVisibleCommSettings)
         <div class="profile-card">
             <h2 class="card-title">
                 <i class="fa-solid fa-comments"></i> Communication & Messaging
             </h2>
 
+            @if(!$lockAutoOpenChat)
             <!-- Auto-open Messify / Chatify -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1130,7 +1216,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     Automatically pop up the floating Chatify messaging widget whenever you sign into your RMS account.
                 </span>
             </div>
+            @endif
 
+            @if(!$lockNotifSound)
             <!-- Notification Sound Alerts -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1167,7 +1255,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                 </div>
                 @endif
             </div>
+            @endif
 
+            @if(!$lockUrgentSound)
             <!-- Notice / Urgent Sound Alerts -->
             <div class="settings-block-row" style="border-top: 1px solid var(--border-color, #e2e8f0); padding-top: 18px; margin-top: 14px;">
                 <div class="settings-row-header">
@@ -1204,7 +1294,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                 </div>
                 @endif
             </div>
+            @endif
 
+            @if(!$lockPopout)
             <!-- Popout Notification Alerts -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1221,14 +1313,24 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     Display an interactive popout overlay card at the bottom of the screen when new notifications or transaction updates arrive.
                 </span>
             </div>
+            @endif
         </div>
+        @endif
 
         <!-- Personal Customizations Card -->
+        @php
+            $lockTopTabs = (bool) ($disabledFeatures['enable_top_tabs'] ?? false);
+            $lockUiScaling = (bool) ($disabledFeatures['ui_responsive_scaling'] ?? false);
+            $lockSiteGuides = (bool) ($disabledFeatures['show_site_guides'] ?? false);
+            $lockTheme = $darkModeDisabled || $lightModeDisabled;
+            $lockFollowScroll = (bool) ($disabledFeatures['follow_scroll_enabled'] ?? false);
+        @endphp
         <div class="profile-card">
             <h2 class="card-title">
                 <i class="fa-solid fa-wand-magic-sparkles"></i> Personal Customizations
             </h2>
 
+            @if(!$lockTopTabs)
             <!-- Enable Top Navigation Tabs -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1249,7 +1351,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     <span><strong>Clarification:</strong> Top Navigation Tabs are currently supported across <strong>Admin Console</strong>, <strong>Document Tracking System (DTS)</strong>, <strong>Records Disposition Program (RDP)</strong>, and <strong>Document Control System (DCS)</strong>.</span>
                 </div>
             </div>
+            @endif
 
+            @if(!$lockUiScaling)
             <!-- Responsive Viewport Auto-Scaling -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1274,7 +1378,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     </div>
                 @endif
             </div>
+            @endif
 
+            @if(!$lockSiteGuides)
             <!-- Sites (Form Section Guides) -->
             <div class="settings-block-row">
                 <div class="settings-row-header">
@@ -1282,8 +1388,7 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                         <i class="fa-solid fa-layer-group" style="color: #2563eb; margin-right: 8px; font-size: 14px;"></i>
                         Sites (Form Section Guides)
                     </span>
-                    <button type="button" wire:click="toggleSiteGuides" role="switch"
-                        aria-checked="{{ $showSiteGuides ? 'true' : 'false' }}"
+                    <button type="button" wire:click="toggleSiteGuides" role="switch" aria-checked="{{ $showSiteGuides ? 'true' : 'false' }}"
                         style="position: relative; display: inline-flex; width: 48px; height: 26px; border: none; cursor: pointer; background-color: {{ $showSiteGuides ? '#2563eb' : '#cbd5e1' }}; transition: background-color 0.25s ease; border-radius: 26px; padding: 0; outline: none; flex-shrink: 0;">
                         <span style="position: absolute; top: 3px; left: {{ $showSiteGuides ? '25px' : '3px' }}; width: 20px; height: 20px; background-color: #ffffff; border-radius: 50%; transition: left 0.25s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.2);"></span>
                     </button>
@@ -1292,7 +1397,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     Show numbered section header cards and helper descriptions (e.g., Control Number, Requestor Information, Document Details) on transaction creation forms. Turn off for a more compact layout.
                 </span>
             </div>
+            @endif
 
+            @if(!$lockTheme)
             <!-- Theme Appearance (Light / Dark) -->
             <div class="settings-block-row">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
@@ -1323,16 +1430,16 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                                  }
                              }"
                              style="display: inline-flex; align-items: center; padding: 4px; border-radius: 12px; gap: 4px; box-sizing: border-box;">
-                            <button type="button" 
-                                @click="activeTheme = 'light'; $wire.setTheme('light')" 
+                            <button type="button"
+                                @click="activeTheme = 'light'; $wire.setTheme('light')"
                                 class="theme-option-btn"
                                 :class="{ 'theme-option-btn--active-light': activeTheme === 'light' }"
                                 style="display: inline-flex; align-items: center; gap: 7px; padding: 7px 18px; font-size: 13px; font-weight: 600; border-radius: 9px; cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); outline: none; border: 1px solid transparent; font-family: 'Inter', sans-serif;">
                                 <i class="fa-solid fa-sun" style="color: #f59e0b; font-size: 14px;"></i>
                                 <span>Light</span>
                             </button>
-                            <button type="button" 
-                                @click="activeTheme = 'dark'; $wire.setTheme('dark')" 
+                            <button type="button"
+                                @click="activeTheme = 'dark'; $wire.setTheme('dark')"
                                 class="theme-option-btn"
                                 :class="{ 'theme-option-btn--active-dark': activeTheme === 'dark' }"
                                 style="display: inline-flex; align-items: center; gap: 7px; padding: 7px 18px; font-size: 13px; font-weight: 600; border-radius: 9px; cursor: pointer; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); outline: none; border: 1px solid transparent; font-family: 'Inter', sans-serif;">
@@ -1349,7 +1456,9 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     <span><strong>Clarification:</strong> Dark Mode is currently supported across <strong>Admin Console</strong>, <strong>Profile Manager</strong>, <strong>Document Tracking System (DTS)</strong>, <strong>Records Disposition Program (RDP)</strong>, and <strong>Document Control System (DCS)</strong>.</span>
                 </div>
             </div>
+            @endif
 
+            @if(!$lockFollowScroll)
             <!-- Follow Scroll (Universal Edge Auto-Scroll) -->
             <div class="settings-block-row" style="border-top: 1px solid var(--border-color, #f1f5f9); padding-top: 18px; margin-top: 14px;">
                 <div class="settings-row-header">
@@ -1414,6 +1523,7 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Preferences & Settin
                     <span><strong>Clarification:</strong> Follow Scroll is <strong>disabled by default</strong>. When active, scrolling speed scales smoothly with edge proximity (closer to the edge or corner = faster scroll). Upward auto-scroll is disabled while hovering over the top header bar to protect navigation and controls. Supported across Admin Console, DTS, RDP, and Document Control System (DCS).</span>
                 </div>
             </div>
+            @endif
         </div>
 
         <!-- Key Binds Card -->

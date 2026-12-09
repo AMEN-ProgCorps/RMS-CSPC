@@ -14,12 +14,16 @@
         (function() {
             // Public portal pages (login / track) stay light. Authenticated portal
             // respects the user's RMS theme so widgets like DTS Scanner dark-mode.
+            var forcedTheme = @json(\App\Helpers\UserPreferenceDefaultHelper::forcedTheme());
+            window.RMS_FORCED_THEME = forcedTheme;
             var isAuthedPortal = !!document.querySelector('meta[name="rms-portal-auth"]');
             if (!isAuthedPortal) {
                 document.documentElement.setAttribute('data-theme', 'light');
             } else {
-                var theme = 'light';
-                try { theme = localStorage.getItem('rms-theme') || '{{ auth()->user()?->theme() ?? "light" }}'; } catch (e) {}
+                var theme = forcedTheme || 'light';
+                if (!forcedTheme) {
+                    try { theme = localStorage.getItem('rms-theme') || '{{ auth()->user()?->theme() ?? \App\Helpers\UserPreferenceDefaultHelper::getDefaultTheme() }}'; } catch (e) {}
+                }
                 document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
             }
             var modalCloseKey = localStorage.getItem('rms-modal-close-key') || '{{ auth()->user()?->modalCloseKey() ?? "Escape" }}';
@@ -32,9 +36,7 @@
             window.RMS_NOTIF_TOGGLE_KEY = notifToggleKey;
             var messifyToggleKey = localStorage.getItem('rms-messify-toggle-key') || '{{ auth()->user()?->messifyToggleKey() ?? "" }}';
             window.RMS_MESSIFY_TOGGLE_KEY = messifyToggleKey;
-            var followScrollEnabled = localStorage.getItem('rms-follow-scroll-enabled') !== null
-                ? localStorage.getItem('rms-follow-scroll-enabled') === 'true'
-                : {{ auth()->user()?->followScrollEnabled() ? 'true' : 'false' }};
+            var followScrollEnabled = {{ \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled') ? 'false' : "(localStorage.getItem('rms-follow-scroll-enabled') !== null ? localStorage.getItem('rms-follow-scroll-enabled') === 'true' : " . (auth()->user()?->followScrollEnabled() ? 'true' : 'false') . ')' }};
             window.RMS_FOLLOW_SCROLL_ENABLED = followScrollEnabled;
             var followScrollSide = localStorage.getItem('rms-follow-scroll-side') !== null
                 ? localStorage.getItem('rms-follow-scroll-side') === 'true'

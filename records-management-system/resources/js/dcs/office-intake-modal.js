@@ -540,6 +540,10 @@
     function applyStoredTheme() {
         if (document.querySelector('meta[name="rms-portal"]')) return;
         try {
+            if (window.RMS_FORCED_THEME) {
+                document.documentElement.setAttribute('data-theme', window.RMS_FORCED_THEME);
+                return;
+            }
             const theme = localStorage.getItem('rms-theme');
             if (theme) document.documentElement.setAttribute('data-theme', theme);
         } catch (error) { /* ignore */ }

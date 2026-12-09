@@ -1782,6 +1782,7 @@ class DcsPrintTemplateHelper
                         'table_cell_binds' => [
                             '1' => ['1' => 'prepared_by_name', '2' => 'reviewed_by_name', '3' => 'approved_by_name'],
                             '2' => ['1' => 'prepared_by_designation', '2' => 'reviewed_by_designation', '3' => 'approved_by_designation'],
+                            '3' => ['1' => 'drf_date'],
                         ],
                     ]
                 ),

@@ -3208,7 +3208,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     </div>
 
                     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 14px;">
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 16px;">
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 16px; align-items: end;">
                             <div>
                                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
                                     <i class="fa-solid fa-hourglass-half" style="color: #0284c7; margin-right: 4px;"></i> Draft Auto-Expiry (Days, 0 = Never)

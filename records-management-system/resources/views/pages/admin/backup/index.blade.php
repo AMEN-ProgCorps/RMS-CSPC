@@ -41,6 +41,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
         'flows',
         'dts',
         'rdp',
+        'dcs_settings',
         'dcs',
         'chat',
         'logs'
@@ -384,11 +385,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 'color' => '#475569',
                 'tables' => ['rdp_record', 'rdp_record_series', 'rdp_record_series_brackets', 'rdp_record_series_type', 'rdp_recorded_value', 'rdp_frequence_use', 'rdp_restriction_type', 'rdp_utility_medium', 'rdp_time_value', 'rdp_volume_value', 'rdp_volume_conversion', 'rdp_document_record', 'rdp_duplication_section', 'rdp_grouped_record', 'rdp_grouped_record_series', 'rdp_pending_record', 'rdp_pending_record_series', 'rdp_pending_status', 'rdp_period_covered', 'rdp_retention_period', 'rdp_utility_manager', 'sys_folder_data', 'rdp_main_pending_id', 'rdp_remark_key_triggers', 'rdp_remarks_logic', 'rdp_location_suggestion'],
             ],
-            'dcs' => [
-                'name' => 'Document Control System (DCS)',
-                'description' => 'Catalogs, signatories, templates, registered documents, stamps, syllabi, random checks, reports, calendar & office junctions',
-                'icon' => 'fa-solid fa-file-circle-check',
-                'color' => '#1d4ed8',
+            'dcs_settings' => [
+                'name' => 'DCS Settings & Catalogs (No Documents)',
+                'description' => 'Document types, version types, originators, colleges, programs, semesters, school years, year levels, faculties, courses, checklists, approval bodies, distribution groups, signatories, stamps, templates & calendar',
+                'icon' => 'fa-solid fa-gears',
+                'color' => '#4f46e5',
                 'tables' => [
                     'dcs_doc_types', 'dcs_version_type', 'dcs_originators', 'dcs_colleges', 'dcs_programs',
                     'dcs_semesters', 'dcs_school_years', 'dcs_year_levels', 'dcs_custom_stamps',
@@ -399,6 +400,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     'dcs_signatory_templates', 'dcs_signatory_template_fields',
                     'dcs_print_form_templates', 'dcs_print_form_template_revisions',
                     'dcs_report_templates',
+                    'dcs_calendar_categories', 'dcs_calendar_events',
+                ],
+            ],
+            'dcs' => [
+                'name' => 'DCS Documents & Operations',
+                'description' => 'Registered documents, masterlist, DRF/DCN requests, office intake, distribution, retrieval, syllabi, stamps, OPCR, random checks, reports, edit history & activity logs',
+                'icon' => 'fa-solid fa-file-circle-check',
+                'color' => '#1d4ed8',
+                'tables' => [
                     'dcs_document_requests', 'dcs_approval_records', 'dcs_document_change_notice', 'dcs_doc_revision',
                     'dcs_dcn_reviewers', 'dcs_dcn_approvals',
                     'dcs_document_request_form', 'dcs_office_intake_drf', 'dcs_office_intake_dcn',
@@ -410,7 +420,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     'dcs_syllabi', 'dcs_syllabi_drf', 'dcs_syllabi_monitoring_status',
                     'dcs_document_stamps',
                     'dcs_opcr_ratings', 'dcs_monitoring_remarks',
-                    'dcs_calendar_categories', 'dcs_calendar_events',
                     'dcs_generated_reports', 'dcs_generated_report_filters',
                     'dcs_drf_offices', 'dcs_distribution_offices', 'dcs_retrieval_offices', 'dcs_dcn_offices',
                     'dcs_masterlist_source_offices', 'dcs_masterlist_related_docs',
@@ -465,6 +474,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     public function deselectAllCategories(): void
     {
         $this->selectedBackupCategories = [];
+    }
+
+    /**
+     * Selects only the DCS Settings & Catalogs category (excludes all DCS documents).
+     * @return void
+     */
+    public function selectDcsSettingsOnly(): void
+    {
+        $this->backupMode = 'selective';
+        $this->selectedBackupCategories = ['dcs_settings'];
     }
 
     /**
@@ -728,6 +747,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
 
             $categoriesDef = $this->getBackupCategoryDefinitions();
             $tablesToBackup = [];
+            $clearTablesOnRestore = [];
             $categoriesIncluded = [];
 
             if ($this->backupMode === 'selective') {
@@ -750,6 +770,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     }
                 }
                 $tablesToBackup = array_unique(array_values($tablesToBackup));
+
+                // When backing up DCS Settings without DCS Documents, mark DCS document tables
+                // to be cleared on restore so reverting yields a clean DCS with settings only.
+                if (in_array('dcs_settings', $this->selectedBackupCategories, true)
+                    && !in_array('dcs', $this->selectedBackupCategories, true)
+                    && isset($categoriesDef['dcs']['tables'])) {
+                    foreach ($categoriesDef['dcs']['tables'] as $docTbl) {
+                        $resolvedDocTbl = \App\Services\BackupService::resolveTargetTableName($docTbl);
+                        if ($resolvedDocTbl && in_array($resolvedDocTbl, $allDbTables, true)) {
+                            $clearTablesOnRestore[] = $resolvedDocTbl;
+                        }
+                    }
+                    $clearTablesOnRestore = array_values(array_unique($clearTablesOnRestore));
+                }
             } else {
                 $tablesToBackup = $this->getAllDatabaseTables();
                 $categoriesIncluded = array_map(fn($c) => $c['name'], array_values($categoriesDef));
@@ -771,6 +805,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 'custom_label' => !empty($cleanLabel) ? $cleanLabel : null,
                 'backup_mode' => $this->backupMode,
                 'categories_included' => $categoriesIncluded,
+                'clear_tables' => $clearTablesOnRestore,
                 'created_at' => now()->toIso8601String(),
                 'created_by' => auth()->user()?->email ?: 'Admin',
                 'tables_count' => count($tablesToBackup),
@@ -2340,9 +2375,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 <!-- Category Checkboxes (Only when Selective mode is active) -->
                 @if ($backupMode === 'selective')
                     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 16px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
                             <span style="font-size: 13px; font-weight: 700; color: #334155;">Select Categories to Include:</span>
-                            <div style="display: flex; gap: 8px;">
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <button type="button" wire:click="selectDcsSettingsOnly" style="background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                    <i class="fa-solid fa-gears"></i>
+                                    DCS Settings Only
+                                </button>
                                 <button type="button" wire:click="selectAllCategories" style="background: #e2e8f0; color: #334155; border: none; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">
                                     Select All
                                 </button>

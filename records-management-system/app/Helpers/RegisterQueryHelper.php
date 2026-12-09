@@ -1869,12 +1869,13 @@ class RegisterQueryHelper
                 ->values();
         } elseif (self::canBrowseAllOfficeIntake()) {
             // RFIU / Document Controllers share the RFIU office with limited intake staff.
-            // Hide client-office submitter success notices from controllers only.
+            // Hide client-office submitter success & office-incoming notices from controllers only.
             $rows = $rows
                 ->filter(fn ($row) => ! self::isOfficeIntakeSubmitterSuccessNotice(
                     $row->redirect_url ?? null,
                     $row->content ?? null
                 ))
+                ->filter(fn ($row) => ! OfficeIntakeHelper::isIncomingNoticeUrl($row->redirect_url ?? null))
                 ->values();
         }
 

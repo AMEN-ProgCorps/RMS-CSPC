@@ -947,23 +947,16 @@ class RegisterUpdateHelper
                 $notifyDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
                 $notifyTitle = trim((string) $savedTitle);
                 $revNo = isset($ml->revise_no) ? (int) $ml->revise_no : null;
-                $actorOffice = RegisterQueryHelper::currentOfficeCode();
+                $actorAccountId = (int) (auth()->id() ?? 0);
                 $notifyTitleOrNull = $notifyTitle !== '' ? $notifyTitle : null;
-                $skipCodes = OfficeIntakeHelper::submitterOfficeCodesForRequest((int) $requestId, $request);
-                if ($actorOffice) {
-                    $skipCodes[] = strtoupper(trim((string) $actorOffice));
-                    $skipCodes = array_values(array_unique(array_filter($skipCodes)));
-                }
-                app()->terminating(function () use ($addedDistOfficeIds, $skipCodes, $notifyDocNo, $notifyTitleOrNull, $revNo) {
+                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo) {
                     foreach (DcsNotificationService::officeCodesFromIds($addedDistOfficeIds) as $officeCode) {
-                        if (in_array(strtoupper($officeCode), $skipCodes, true)) {
-                            continue;
-                        }
                         DcsNotificationService::notifyDocumentDistributed(
                             $officeCode,
                             $notifyDocNo,
                             $notifyTitleOrNull,
-                            $revNo
+                            $revNo,
+                            $actorAccountId > 0 ? $actorAccountId : null
                         );
                     }
                 });

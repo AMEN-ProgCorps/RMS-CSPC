@@ -194,7 +194,8 @@ class DcsNotificationService
         string $officeCode,
         string $docNo,
         ?string $docTitle = null,
-        ?int $revNo = null
+        ?int $revNo = null,
+        ?int $excludeAccountId = null
     ): void {
         $docNo = trim($docNo);
         $title = trim((string) $docTitle);
@@ -221,7 +222,7 @@ class DcsNotificationService
             $url .= '?doc=' . rawurlencode($docNo);
         }
 
-        static::createNotification($officeCode, $message, $url);
+        static::createNotification($officeCode, $message, $url, $excludeAccountId);
     }
 
     /**
@@ -329,7 +330,7 @@ class DcsNotificationService
         $name = static::displayName($submitterName);
         $number = trim($drfNo) !== '' ? ' ' . trim($drfNo) : '';
         $label = trim($title) !== '' ? ": {$title}" : '';
-        $message = "New Document Request Form{$number}{$label} was submitted by {$name} and is ready for RFIU processing.";
+        $message = "New Document Request Form{$number}{$label} was submitted by {$name} and is ready for RFIU checking.";
         $url = '/dcs/register/requests/drf/' . $drfId;
 
         static::createNotification($targetOfficeCode, $message, $url);
@@ -350,7 +351,7 @@ class DcsNotificationService
         $name = static::displayName($submitterName);
         $number = trim($dcnNo) !== '' ? ' ' . trim($dcnNo) : '';
         $docLabel = trim($docNo) !== '' ? " for document {$docNo}" : '';
-        $message = "New Document Change Notice{$number}{$docLabel} was submitted by {$name} and is ready for RFIU processing.";
+        $message = "New Document Change Notice{$number}{$docLabel} was submitted by {$name} and is ready for RFIU checking.";
         $url = '/dcs/register/requests/dcn/' . $dcnId;
 
         static::createNotification($targetOfficeCode, $message, $url);
@@ -372,7 +373,7 @@ class DcsNotificationService
         $name = static::displayName($submitterName);
         $docLabel = trim($docNo) !== '' ? ' for document ' . trim($docNo) : '';
         $titleLabel = trim($title) !== '' ? ': ' . trim($title) : '';
-        $message = "New Document Change Notice and Document Request Form{$docLabel}{$titleLabel} was submitted by {$name} and is ready for RFIU processing.";
+        $message = "New Document Change Notice and Document Request Form{$docLabel}{$titleLabel} was submitted by {$name} and is ready for RFIU checking.";
         $url = '/dcs/register/requests/dcn/' . $dcnId;
 
         static::createNotification($targetOfficeCode, $message, $url);
@@ -510,7 +511,8 @@ class DcsNotificationService
 
                 $content = (string) ($row->content ?? '');
                 if (
-                    str_contains($content, 'ready for RFIU processing')
+                    str_contains($content, 'ready for RFIU checking')
+                    || str_contains($content, 'ready for RFIU processing')
                     || str_contains($content, 'ready for RFIO processing')
                     && (
                         str_contains($url, '/dcs/office/' . $type . '/' . $id)

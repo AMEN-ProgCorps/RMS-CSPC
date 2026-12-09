@@ -4142,8 +4142,7 @@ class OfficeIntakeHelper
             'semesterId' => 'nullable|integer',
             'schoolYearId' => 'nullable|integer',
             'descriptionReason' => 'required|string|max:5000',
-            // Empty = office-only controlled document (Source Unit). Other offices only when they need a copy.
-            'distributeToOffice' => 'nullable|array',
+            'distributeToOffice' => 'required|array|min:1',
             'distributeToOffice.*' => 'integer',
             'preparedByName' => 'required|string|max:255',
             'preparedByDesignation' => 'required|string|max:255',
@@ -4154,6 +4153,9 @@ class OfficeIntakeHelper
             'from_dcn' => 'nullable|integer',
             'drfMode' => 'nullable|in:recurring',
             'confirmDataCorrect' => 'accepted',
+        ], [
+            'distributeToOffice.required' => 'Please select at least one office in Distribute Document To.',
+            'distributeToOffice.min' => 'Please select at least one office in Distribute Document To.',
         ]);
 
         if ($isBatchRequest && ! empty($data['batchItems']) && is_array($data['batchItems'])) {
@@ -4591,7 +4593,7 @@ class OfficeIntakeHelper
             $drfId = (int) ($createdGroups[0]['id'] ?? 0);
 
             return redirect()
-                ->route('dcs.office.drf.show', $drfId)
+                ->route('dcs.office.drf.index')
                 ->with('success', $totalBatchCount > 1
                     ? "Document Request Form saved as 1 batch request ({$totalBatchCount} individual DRFs)."
                     : 'Document Request Form saved. This document cannot be edited.')
@@ -4742,7 +4744,7 @@ class OfficeIntakeHelper
         }
 
         return redirect()
-            ->route('dcs.office.drf.show', $id)
+            ->route('dcs.office.drf.index')
             ->with('success', 'Document Request Form saved. This document cannot be edited.')
             ->with('locked', true);
     }
@@ -5198,7 +5200,7 @@ class OfficeIntakeHelper
         }
 
         return redirect()
-            ->route('dcs.office.dcn.show', $id)
+            ->route('dcs.office.dcn.index')
             ->with('success', 'Document Change Notice saved. This document cannot be edited.')
             ->with('locked', true);
     }
@@ -5252,8 +5254,7 @@ class OfficeIntakeHelper
             'semesterId' => 'nullable|integer',
             'schoolYearId' => 'nullable|integer',
             'descriptionReason' => 'required|string|max:5000',
-            // Empty = office-only controlled document (Source Unit). Other offices only when they need a copy.
-            'distributeToOffice' => 'nullable|array',
+            'distributeToOffice' => 'required|array|min:1',
             'distributeToOffice.*' => 'integer',
             'preparedByName' => 'required|string|max:255',
             'preparedByDesignation' => 'required|string|max:255',
@@ -5262,6 +5263,9 @@ class OfficeIntakeHelper
             'approvedByName' => 'required|string|max:255',
             'approvedByDesignation' => 'required|string|max:255',
             'confirmDataCorrect' => 'accepted',
+        ], [
+            'distributeToOffice.required' => 'Please select at least one office in Distribute Document To.',
+            'distributeToOffice.min' => 'Please select at least one office in Distribute Document To.',
         ]);
 
         $postedKind = strtolower(trim((string) ($data['docTypeKind'] ?? '')));
@@ -5415,7 +5419,7 @@ class OfficeIntakeHelper
         }
 
         return redirect()
-            ->route('dcs.office.drf.show', $id)
+            ->route('dcs.office.drf.index')
             ->with('success', 'Document Request Form updated and resubmitted to RFIU. This document is locked again.')
             ->with('locked', true);
     }
@@ -5618,7 +5622,7 @@ class OfficeIntakeHelper
         }
 
         return redirect()
-            ->route('dcs.office.dcn.show', $id)
+            ->route('dcs.office.dcn.index')
             ->with('success', 'Document Change Notice updated and resubmitted to RFIU. This document is locked again.')
             ->with('locked', true);
     }
@@ -14598,6 +14602,96 @@ class OfficeIntakeHelper
             'syllabi_course_ids' => $mappedCourseIds,
             'syllabi_batch_items' => $mappedBatchItems,
             'recurDoc' => $recurDoc,
+        ];
+    }
+
+    /**
+     * Returns recent unique Prepared By (name + designation) pairs and designations
+     * previously submitted by the given (or current) office on DRF intake forms.
+     *
+     * @return array{entries: list<array{name: string, designation: string}>, designations: list<string>}
+     */
+    public static function preparedBySuggestionsForOffice(?int $officeId = null): array
+    {
+        $empty = ['entries' => [], 'designations' => []];
+        if (! self::hasTableCached(self::DRF_TABLE) || ! self::hasColumnCached(self::DRF_TABLE, 'prepared_by_name')) {
+            return $empty;
+        }
+
+        $resolvedOfficeId = ($officeId !== null && $officeId > 0)
+            ? $officeId
+            : (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        $userId = (int) auth()->id();
+
+        if ($resolvedOfficeId < 1 && $userId < 1) {
+            return $empty;
+        }
+
+        $hasDesigCol = self::hasColumnCached(self::DRF_TABLE, 'prepared_by_designation');
+        $q = DB::table(self::DRF_TABLE.' as drf')
+            ->whereNotNull('drf.prepared_by_name')
+            ->whereRaw("TRIM(drf.prepared_by_name) <> ''");
+
+        if (self::hasColumnCached(self::DRF_TABLE, 'deleted_at')) {
+            $q->whereNull('drf.deleted_at');
+        }
+
+        if ($resolvedOfficeId > 0 && self::hasTableCached(self::DRF_OFFICES_TABLE)) {
+            $q->where(function ($scope) use ($resolvedOfficeId, $userId) {
+                $scope->whereExists(function ($officeQ) use ($resolvedOfficeId) {
+                    $officeQ->select(DB::raw(1))
+                        ->from(self::DRF_OFFICES_TABLE.' as ofi_lnk')
+                        ->whereColumn('ofi_lnk.office_intake_drf_id', 'drf.id')
+                        ->where('ofi_lnk.office_id', $resolvedOfficeId);
+                });
+                if ($userId > 0) {
+                    $scope->orWhere('drf.created_by', $userId);
+                }
+            });
+        } elseif ($userId > 0) {
+            $q->where('drf.created_by', $userId);
+        }
+
+        $cols = $hasDesigCol
+            ? ['drf.prepared_by_name', 'drf.prepared_by_designation']
+            : ['drf.prepared_by_name'];
+
+        $rows = $q->orderByDesc('drf.id')->limit(300)->get($cols);
+
+        $entries = [];
+        $seenEntries = [];
+        $designations = [];
+        $seenDesigs = [];
+
+        foreach ($rows as $row) {
+            $name = preg_replace('/\s+/', ' ', trim((string) ($row->prepared_by_name ?? ''))) ?? '';
+            $desig = $hasDesigCol
+                ? (preg_replace('/\s+/', ' ', trim((string) ($row->prepared_by_designation ?? ''))) ?? '')
+                : '';
+
+            if ($name !== '') {
+                $entryKey = mb_strtolower($name).'|'.mb_strtolower($desig);
+                if (! isset($seenEntries[$entryKey]) && count($entries) < 40) {
+                    $seenEntries[$entryKey] = true;
+                    $entries[] = [
+                        'name' => $name,
+                        'designation' => $desig,
+                    ];
+                }
+            }
+
+            if ($desig !== '') {
+                $desigKey = mb_strtolower($desig);
+                if (! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
+                    $seenDesigs[$desigKey] = true;
+                    $designations[] = $desig;
+                }
+            }
+        }
+
+        return [
+            'entries' => $entries,
+            'designations' => $designations,
         ];
     }
 }

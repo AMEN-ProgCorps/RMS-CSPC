@@ -905,6 +905,7 @@ DCS file: CSPC-F-DCC-06 print. Title prefers one line (shrinks down to 8pt); if 
     $drfDate = $drf->drf_date
         ? \Carbon\Carbon::parse($drf->drf_date)->format('F d, Y')
         : '';
+    $preparedDatePt = $sigFitPt($drfDate, 1.87, 11, false);
 @endphp
 @php
     $isReviewer = \App\Helpers\RegisterQueryHelper::canBrowseAllOfficeIntake();
@@ -1114,7 +1115,7 @@ window.print = function () {};
                 </tr>
                 <tr>
                     <td class="row-label">Date</td>
-                    <td class="col-c"></td>
+                    <td class="sig-fit-cell"><span class="sig-fit col-c" data-sig-fit data-fit-width="1.87" data-fit-base="11" data-fit-pt="{{ $preparedDatePt }}" style="font-size: {{ $preparedDatePt }}pt !important;">{{ $drfDate }}</span></td>
                     <td class="col-c"></td>
                     <td class="col-c"></td>
                 </tr>

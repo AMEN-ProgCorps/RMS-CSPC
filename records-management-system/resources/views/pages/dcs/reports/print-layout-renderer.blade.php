@@ -937,11 +937,16 @@ document.addEventListener('keydown', function (e) {
                                         @else
                                             @php
                                                 $bindKey = (string) ($cellBinds[(string) $r][(string) $c] ?? $cellBinds[$r][$c] ?? '');
-                                                $cellVal = $bindKey !== '' ? DcsPrintTemplateHelper::resolveBind($values, $bindKey) : '';
                                                 $rowLblLower = mb_strtolower(trim((string) ($rowLabels[$r] ?? '')));
+                                                $colHdrLower = mb_strtolower(trim((string) ($headers[$c] ?? '')));
+                                                if ($isDrfTheme && $bindKey === '' && $rowLblLower === 'date' && str_starts_with($colHdrLower, 'prepared by')) {
+                                                    $bindKey = 'drf_date';
+                                                }
+                                                $cellVal = $bindKey !== '' ? DcsPrintTemplateHelper::resolveBind($values, $bindKey) : '';
                                                 $isNameRow = $rowLblLower === 'name';
                                                 $isDesigRow = $rowLblLower === 'designation';
-                                                $shouldFitSigCell = $isDrfTheme && $cellVal !== '' && ($isNameRow || $isDesigRow || str_ends_with($bindKey, '_name') || str_ends_with($bindKey, '_designation'));
+                                                $isDateRow = $rowLblLower === 'date';
+                                                $shouldFitSigCell = $isDrfTheme && $cellVal !== '' && ($isNameRow || $isDesigRow || $isDateRow || str_ends_with($bindKey, '_name') || str_ends_with($bindKey, '_designation'));
                                             @endphp
                                             <td class="{{ $isNameRow && $cellVal !== '' ? 'name-bold' : '' }}" style="text-align:center; {{ $showBorders ? '' : 'border:none;' }}">@if($shouldFitSigCell)<span data-fit-one-line="1" data-fit-align="center" data-base-pt="{{ $fontSize }}">{{ $cellVal }}</span>@else{{ $cellVal !== '' ? $cellVal : "\u{00A0}" }}@endif</td>
                                         @endif

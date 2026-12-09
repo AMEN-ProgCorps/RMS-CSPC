@@ -165,6 +165,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ];
         }
 
+        $reqOfficeId = (int) ($office['id'] ?? 0);
+        if ($reqOfficeId > 0) {
+            $seedOffices = array_values(array_unique(array_merge([$reqOfficeId], $seedOffices)));
+        }
+
         return [
             'offices' => RegisterQueryHelper::jsCatalog()['offices'] ?? [],
             'clusters' => RegisterQueryHelper::jsCatalog()['clusters'] ?? [],
@@ -181,6 +186,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'oldSubTypeId' => $oldSubTypeId,
             'sigPrefill' => $sigPrefill,
             'sigTemplateMap' => $sigTemplateMap,
+            'preparedBySuggestions' => OfficeIntakeHelper::preparedBySuggestionsForOffice($reqOfficeId > 0 ? $reqOfficeId : null),
             'syllabiCatalog' => OfficeIntakeHelper::officeDrfSyllabiCatalog(),
             'userOfficeId' => $office['id'],
             'userOfficeCode' => $office['code'],
@@ -406,7 +412,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                     <div class="reg-field ofi-distribute-field">
                         <label class="ofi-distribute-label">
-                            <span>Distribute document to (department/position)</span>
+                            <span>Distribute document to (department/position) <span class="ofi-req">*</span></span>
                             <span class="ofi-total-offices" aria-live="polite">
                                 total offices: <strong data-ofi-selected-count="distribute">0</strong>
                             </span>
@@ -417,13 +423,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @elseif($isRecurring ?? false)
                             <p class="ofi-hint">After you find the document, distribution starts with that document’s offices. You can add more offices.</p>
                         @endif
-                        <p class="ofi-hint">
-                            Leave empty if this controlled document is for your office only — your office is already Source Unit.
-                            Add other offices only when they need a distributed copy (Incoming). Selecting your own office does not put the document on your Incoming list.
-                            Search by office name or code — selected offices show their <strong>full name</strong> here.
-                            If more than 24 offices are selected, the print form shows “Please see attached list of offices” and lists them on following pages.
-                            Click the <i class="fa-solid fa-chevron-down ofi-hint-icon"></i> arrow to view or remove selected offices.
-                        </p>
                         <div class="reg-reldocs" id="drfDistributeWidget">
                             <div class="reg-reldocs-inputwrap">
                                 <input type="text" id="drfDistributeSearch" class="reg-reldocs-input"
@@ -453,14 +452,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <input type="text" id="preparedByName" name="preparedByName"
                                         value="{{ old('preparedByName') }}"
                                         required maxlength="255"
+                                        autocomplete="off"
                                         placeholder="Prepared by name">
+                                    <div id="preparedByNameSuggest" class="ofi-suggest" hidden></div>
                                 </div>
                                 <div class="reg-field">
                                     <label for="preparedByDesignation">Designation <span class="ofi-req">*</span></label>
                                     <input type="text" id="preparedByDesignation" name="preparedByDesignation"
                                         value="{{ old('preparedByDesignation') }}"
                                         required maxlength="255"
+                                        autocomplete="off"
                                         placeholder="Prepared by designation">
+                                    <div id="preparedByDesignationSuggest" class="ofi-suggest" hidden></div>
                                 </div>
                             </div>
                         </div>
@@ -542,13 +545,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     </div>
 </div>
 
+@php
+    $ofiDefaultOffice = [
+        'office_id' => (int) ($userOfficeId ?? 0),
+        'office_name' => (string) ($userOfficeName ?? ''),
+        'office_code' => (string) ($userOfficeCode ?? ''),
+    ];
+@endphp
 <script>
 window.__ofiOffices = @json($offices);
 window.__ofiClusters = @json($clusters);
 window.__ofiOldDistribute = @json($oldDistributeOfficeIds);
+window.__ofiDefaultOffice = @json($ofiDefaultOffice);
 window.__ofiDocTypeChildren = @json($docTypeChildrenByParent ?? []);
 window.__ofiDocTypeParents = @json($docTypeParentsForJs ?? []);
 window.__ofiSigTemplateMap = @json($sigTemplateMap);
+window.__ofiPreparedBySuggestions = @json($preparedBySuggestions);
 window.__ofiSyllabiCatalog = @json($syllabiCatalog ?? []);
 window.__ofiSourceConfigs = [
     {
@@ -560,7 +572,7 @@ window.__ofiSourceConfigs = [
         chipsId: 'drfDistributeInlineChips',
         officeFieldName: 'distributeToOffice[]',
         oldIds: window.__ofiOldDistribute,
-        seedDefaultOffice: false,
+        seedDefaultOffice: true,
         labelFormat: 'name',
     },
 ];
@@ -1066,6 +1078,7 @@ window.__ofiSourceConfigs = [
 </script>
 @include('pages.dcs.office.partials.drf-syllabi-context-script')
 @include('pages.dcs.office.partials.originator-autocomplete-script')
+@include('pages.dcs.office.partials.drf-prepared-by-suggest-script')
 @if($isRecurring ?? false)
     @include('pages.dcs.office.partials.drf-recur-script')
 @endif

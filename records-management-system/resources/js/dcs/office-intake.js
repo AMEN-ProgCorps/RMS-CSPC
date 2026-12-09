@@ -309,16 +309,27 @@
             return dropdown;
         }
 
+        /** Return the active root CSS zoom scale (ui-viewport-scaler sets documentElement.style.zoom < 1 on laptop/zoomed viewports). */
+        function getRootZoomScale() {
+            const inlineZoom = parseFloat(document.documentElement.style.zoom);
+            if (Number.isFinite(inlineZoom) && inlineZoom > 0) {
+                return inlineZoom;
+            }
+            const computedZoom = parseFloat(window.getComputedStyle(document.documentElement).zoom);
+            return Number.isFinite(computedZoom) && computedZoom > 0 ? computedZoom : 1;
+        }
+
         /** Position the floating search dropdown directly beneath the input element. */
         function positionResultsDropdown(input, dropdown) {
             if (!opts.inlineChips || !input || !dropdown) {
                 return;
             }
             const rect = input.getBoundingClientRect();
+            const zoom = getRootZoomScale();
             dropdown.style.position = 'fixed';
-            dropdown.style.left = rect.left + 'px';
-            dropdown.style.top = rect.bottom + 4 + 'px';
-            dropdown.style.width = Math.max(rect.width, 280) + 'px';
+            dropdown.style.left = rect.left / zoom + 'px';
+            dropdown.style.top = rect.bottom / zoom + 4 + 'px';
+            dropdown.style.width = Math.max(rect.width / zoom, 280) + 'px';
             dropdown.style.right = 'auto';
             dropdown.style.zIndex = '9999';
         }
@@ -484,10 +495,11 @@
         /** Anchor the floating selected-offices panel directly below the widget container. */
         function positionPanel(panelEl, anchorEl) {
             const rect = anchorEl.getBoundingClientRect();
+            const zoom = getRootZoomScale();
             panelEl.style.position = 'fixed';
-            panelEl.style.top = rect.bottom + 6 + 'px';
-            panelEl.style.left = rect.left + 'px';
-            panelEl.style.width = rect.width + 'px';
+            panelEl.style.top = rect.bottom / zoom + 6 + 'px';
+            panelEl.style.left = rect.left / zoom + 'px';
+            panelEl.style.width = rect.width / zoom + 'px';
             panelEl.style.zIndex = 9500;
         }
 

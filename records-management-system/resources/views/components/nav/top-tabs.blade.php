@@ -213,6 +213,11 @@
                     'active' => request()->routeIs('rdp.received-documents.dts') || request()->routeIs('rdp.received-documents.index'),
                 ],
                 [
+                    'label' => 'Document Control System',
+                    'url' => route('rdp.received-documents.dcs'),
+                    'active' => request()->routeIs('rdp.received-documents.dcs'),
+                ],
+                [
                     'label' => 'Record Requests',
                     'url' => route('rdp.received-documents.record-requests'),
                     'active' => request()->routeIs('rdp.received-documents.record-requests'),

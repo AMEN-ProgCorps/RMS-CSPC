@@ -51,7 +51,7 @@ new #[Layout('layouts.external-subsystem')] class extends Component
             return redirect()->away($subsystem->url);
         }
 
-        $this->subsystemName = (string) $subsystem->subsystem_name;
+        $this->subsystemName = SubsystemHelper::resolveDisplayName($subsystem);
         $this->subsystemVersion = trim((string) ($subsystem->subsystem_version ?? ''));
         $this->targetUrl = (string) $subsystem->url;
 

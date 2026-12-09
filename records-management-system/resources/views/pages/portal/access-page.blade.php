@@ -191,10 +191,12 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
      */
     public function with(): array
     {
-        $activeSubsystems = \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems')
+        $activeSubsystemRows = \DB::table(\App\Helpers\SubsystemHelper::table())
             ->where('is_active', true)
-            ->pluck('subsystem_name')
-            ->toArray();
+            ->get()
+            ->keyBy('subsystem_name');
+
+        $activeSubsystems = $activeSubsystemRows->keys()->toArray();
 
         $user = Auth::user();
         $perms = $user?->permissions;
@@ -210,16 +212,17 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
         $personalItems[] = [
             'id' => 'profile',
             'route' => route('profile'),
-            'label' => 'Profile',
+            'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($activeSubsystemRows->get('Profile Manager'), 'Profile'),
             'target' => '_self',
             'is_desktop_only' => true,
             'unread_count' => 0, // Exception: Profile does not show badge on portal
         ];
         if ($chatifyActive) {
+            $chatRow = $activeSubsystemRows->get('Chatify') ?? $activeSubsystemRows->get('Messify');
             $personalItems[] = [
                 'id' => 'chatify',
                 'route' => '/chatify',
-                'label' => 'Chatify',
+                'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($chatRow, 'Chatify'),
                 'target' => '_blank',
                 'is_desktop_only' => false,
                 'unread_count' => 0, // Exception: Chatify has its own floating widget
@@ -229,7 +232,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $personalItems[] = [
                 'id' => 'admin',
                 'route' => '/admin/console/',
-                'label' => 'Admin Console',
+                'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($activeSubsystemRows->get('Admin Console'), 'Admin Console'),
                 'target' => '_self',
                 'is_desktop_only' => true,
                 'unread_count' => 0, // Exception: Admin Console has no user-action required
@@ -242,7 +245,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $mainItems[] = [
                 'id' => 'dts',
                 'route' => route('dts'),
-                'label' => 'Document Tracking System',
+                'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($activeSubsystemRows->get('Document Tracking System'), 'Document Tracking System'),
                 'target' => '_self',
                 'is_desktop_only' => true,
                 'unread_count' => (int) ($this->subsystemUnreadCounts['dts'] ?? 0),
@@ -252,7 +255,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $mainItems[] = [
                 'id' => 'rdp',
                 'route' => route('rdp'),
-                'label' => 'Records Disposition Program',
+                'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($activeSubsystemRows->get('Records Disposition Program'), 'Records Disposition Program'),
                 'target' => '_self',
                 'is_desktop_only' => true,
                 'unread_count' => (int) ($this->subsystemUnreadCounts['rdp'] ?? 0),
@@ -262,7 +265,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $mainItems[] = [
                 'id' => 'dcs',
                 'route' => route('dcs'),
-                'label' => 'Document Control System',
+                'label' => \App\Helpers\SubsystemHelper::resolveDisplayName($activeSubsystemRows->get('Document Control System'), 'Document Control System'),
                 'target' => '_self',
                 'is_desktop_only' => true,
                 'unread_count' => (int) ($this->subsystemUnreadCounts['dcs'] ?? 0),
@@ -275,7 +278,8 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             ->filter(fn ($sub) => \App\Helpers\SubsystemHelper::canAccessExternal($sub, $user));
 
         foreach ($extraSubsystems as $sub) {
-            $slug = \Illuminate\Support\Str::slug($sub->subsystem_name);
+            $slug = \App\Helpers\SubsystemHelper::resolveSlug($sub);
+            $displayLabel = \App\Helpers\SubsystemHelper::resolveDisplayName($sub);
             $rawUrl = trim((string) ($sub->url ?? ''));
             $isIframe = (bool) ($sub->is_iframe ?? false);
 
@@ -293,7 +297,7 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $externalItems[] = [
                 'id' => $slug,
                 'route' => $resolvedRoute,
-                'label' => $sub->subsystem_name,
+                'label' => $displayLabel,
                 'target' => $resolvedTarget,
                 'is_desktop_only' => false,
                 'is_external' => true,

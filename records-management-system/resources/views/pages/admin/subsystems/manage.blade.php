@@ -30,6 +30,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
     /** @var string Subsystem name */
     public string $subsystemName = '';
 
+    /** @var string Changeable display name shown on /portal and iframe header */
+    public string $displayName = '';
+
+    /** @var string Custom /subsystem/{slug} URL label for external/embedded subsystems */
+    public string $urlSlug = '';
+
     /** @var string Optional semantic version number */
     public string $subsystemVersion = '';
 
@@ -98,6 +104,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
         $this->resetValidation();
         $this->editingId = 'new';
         $this->subsystemName = '';
+        $this->displayName = '';
+        $this->urlSlug = '';
         $this->subsystemVersion = '';
         $this->subsystemUrl = '';
         $this->isIframe = true;
@@ -118,8 +126,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
 
         $this->editingId = (string) $sub->subsystem_id;
         $this->subsystemName = (string) $sub->subsystem_name;
-        $this->subsystemVersion = (string) ($sub->subsystem_version ?? '');
+        $this->displayName = (string) ($sub->display_name ?? '');
         $this->isEditingCore = SubsystemHelper::isCore($sub->subsystem_name);
+        $this->urlSlug = $this->isEditingCore ? '' : (string) ($sub->url_slug ?? SubsystemHelper::resolveSlug($sub));
+        $this->subsystemVersion = (string) ($sub->subsystem_version ?? '');
         $this->subsystemUrl = (string) ($sub->url ?? '');
         $this->isIframe = (bool) ($sub->is_iframe ?? true);
         $this->showModal = true;
@@ -139,36 +149,65 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
         $versionsLogTbl = Schema::hasTable('sys_subsystem_versions_log') ? 'sys_subsystem_versions_log' : 'subsystem_versions_log';
         $adminLogsTbl = Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
         $hasEmbedCols = SubsystemHelper::hasEmbedColumns();
+        $hasDisplayCols = SubsystemHelper::hasDisplayColumns();
 
         $this->subsystemName = trim($this->subsystemName);
+        $this->displayName = trim($this->displayName);
+        $this->urlSlug = strtolower(trim($this->urlSlug, " \t\n\r\0\x0B/"));
         $this->subsystemVersion = trim($this->subsystemVersion);
         $this->subsystemUrl = trim($this->subsystemUrl);
 
         if ($this->editingId === 'new') {
             $this->validate([
                 'subsystemName' => "required|string|max:255|unique:{$subsystemsTbl},subsystem_name",
+                'displayName' => ['nullable', 'string', 'max:255'],
+                'urlSlug' => ['nullable', 'string', 'max:120', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
                 'subsystemVersion' => ['nullable', 'string', 'max:50', 'regex:/^\d+\.\d+\.\d+$/'],
                 'subsystemUrl' => ['nullable', 'string', 'max:2048', 'url:http,https'],
             ], [
                 'subsystemName.unique' => 'This subsystem is already registered.',
+                'urlSlug.regex' => 'URL label may only contain lowercase letters, numbers, and hyphens (e.g. old-rms).',
                 'subsystemVersion.regex' => 'Version must follow semantic versioning (e.g. 1.0.0) or be left blank.',
                 'subsystemUrl.url' => 'Target URL must be a valid http:// or https:// address (e.g. https://103.203.200.20).',
             ]);
         } else {
             $rules = [
+                'displayName' => ['nullable', 'string', 'max:255'],
                 'subsystemVersion' => [$this->isEditingCore ? 'required' : 'nullable', 'string', 'max:50', 'regex:/^\d+\.\d+\.\d+$/'],
             ];
             if (!$this->isEditingCore) {
+                $rules['urlSlug'] = ['nullable', 'string', 'max:120', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'];
                 $rules['subsystemUrl'] = ['nullable', 'string', 'max:2048', 'url:http,https'];
             }
             $this->validate($rules, [
+                'urlSlug.regex' => 'URL label may only contain lowercase letters, numbers, and hyphens (e.g. old-rms).',
                 'subsystemVersion.regex' => 'Version must follow semantic versioning (e.g. 1.0.0) or be left blank.',
                 'subsystemUrl.url' => 'Target URL must be a valid http:// or https:// address (e.g. https://103.203.200.20).',
             ]);
         }
 
+        // Prevent duplicate /subsystem/{slug} routes across external subsystems
+        if ($this->editingId === 'new' || !$this->isEditingCore) {
+            $candidateSlug = $this->urlSlug !== ''
+                ? $this->urlSlug
+                : \Illuminate\Support\Str::slug($this->subsystemName);
+
+            if ($candidateSlug !== '') {
+                $existingOthers = DB::table($subsystemsTbl)
+                    ->when($this->editingId !== 'new', fn ($q) => $q->where('subsystem_id', '!=', (int) $this->editingId))
+                    ->get();
+
+                foreach ($existingOthers as $other) {
+                    if (!SubsystemHelper::isCore($other->subsystem_name) && SubsystemHelper::resolveSlug($other) === $candidateSlug) {
+                        $this->addError('urlSlug', "The URL label '/subsystem/{$candidateSlug}' is already used by '{$other->subsystem_name}'.");
+                        return;
+                    }
+                }
+            }
+        }
+
         try {
-            DB::transaction(function () use ($subsystemsTbl, $versionsLogTbl, $adminLogsTbl, $hasEmbedCols) {
+            DB::transaction(function () use ($subsystemsTbl, $versionsLogTbl, $adminLogsTbl, $hasEmbedCols, $hasDisplayCols) {
                 if ($this->editingId === 'new') {
                     $insertData = [
                         'subsystem_name' => $this->subsystemName,
@@ -177,6 +216,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                         'created_at' => now(),
                         'update_at' => now(),
                     ];
+
+                    if ($hasDisplayCols) {
+                        $insertData['display_name'] = $this->displayName !== '' ? $this->displayName : null;
+                        $insertData['url_slug'] = $this->urlSlug !== ''
+                            ? $this->urlSlug
+                            : (\Illuminate\Support\Str::slug($this->subsystemName) ?: null);
+                    }
 
                     if ($hasEmbedCols) {
                         $insertData['url'] = $this->subsystemUrl !== '' ? $this->subsystemUrl : null;
@@ -194,12 +240,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                     }
 
                     $verNote = $this->subsystemVersion !== '' ? 'Version: ' . $this->subsystemVersion : 'No version';
+                    $displayNote = $this->displayName !== '' ? ", Display Name: {$this->displayName}" : '';
+                    $slugNote = ($hasDisplayCols && !empty($insertData['url_slug'])) ? ", Path: /subsystem/{$insertData['url_slug']}" : '';
                     $urlNote = $this->subsystemUrl !== ''
                         ? ', URL: ' . $this->subsystemUrl . ($this->isIframe ? ' [Embedded Frame]' : ' [Direct Link]')
                         : '';
 
                     DB::table($adminLogsTbl)->insert([
-                        'changes' => "Registered new subsystem: {$this->subsystemName} ({$verNote}{$urlNote})",
+                        'changes' => "Registered new subsystem: {$this->subsystemName} ({$verNote}{$displayNote}{$slugNote}{$urlNote})",
                         'admin_id' => auth()->id(),
                         'what_system' => 3,
                         'when_changes' => now(),
@@ -218,6 +266,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
 
                     $updatePayload = [];
                     $auditParts = [];
+
+                    if ($hasDisplayCols) {
+                        $oldDisplay = trim((string) ($subsystem->display_name ?? ''));
+                        $newDisplay = $this->displayName;
+                        if ($oldDisplay !== $newDisplay) {
+                            $updatePayload['display_name'] = $newDisplay !== '' ? $newDisplay : null;
+                            $auditParts[] = 'display name ' . ($oldDisplay !== '' ? "'{$oldDisplay}'" : 'default') . ' -> ' . ($newDisplay !== '' ? "'{$newDisplay}'" : 'default');
+                        }
+
+                        if (!$isCore) {
+                            $oldSlug = (string) ($subsystem->url_slug ?? '');
+                            $newSlug = $this->urlSlug !== '' ? $this->urlSlug : \Illuminate\Support\Str::slug($subsystem->subsystem_name);
+                            if ($oldSlug !== $newSlug) {
+                                $updatePayload['url_slug'] = $newSlug !== '' ? $newSlug : null;
+                                $auditParts[] = "URL path set to '/subsystem/{$newSlug}'";
+                            }
+                        }
+                    }
 
                     if ($oldVersion !== $newVersion) {
                         $updatePayload['subsystem_version'] = $newVersion;
@@ -487,7 +553,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
             }
             $q = strtolower(trim($this->search));
             if ($q !== '') {
-                $haystack = strtolower($sub->subsystem_name . ' ' . ($sub->url ?? '') . ' ' . ($sub->subsystem_version ?? ''));
+                $haystack = strtolower(
+                    $sub->subsystem_name . ' ' .
+                    ($sub->display_name ?? '') . ' ' .
+                    ($sub->url_slug ?? '') . ' ' .
+                    ($sub->url ?? '') . ' ' .
+                    ($sub->subsystem_version ?? '')
+                );
                 if (!str_contains($haystack, $q)) {
                     return false;
                 }
@@ -670,17 +742,117 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
             background: #0f172a;
             border-color: #334155;
         }
+        .sub-slug-input-group {
+            display: flex;
+            align-items: stretch;
+            width: 100%;
+            border-radius: 8px;
+            border: 1.5px solid #e2e8f0;
+            background: #f8fafc;
+            overflow: hidden;
+            transition: all 0.2s ease;
+        }
+        .sub-slug-input-group:focus-within {
+            border-color: #003699;
+            background: #ffffff;
+            box-shadow: 0 0 0 3px rgba(0, 54, 153, 0.08);
+        }
+        .sub-slug-prefix {
+            display: inline-flex;
+            align-items: center;
+            padding: 0 12px;
+            background: #e2e8f0;
+            color: #475569;
+            font-size: 13px;
+            font-weight: 600;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+            border-right: 1px solid #cbd5e1;
+            white-space: nowrap;
+            user-select: none;
+        }
+        .sub-slug-input-group input {
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+            background: transparent !important;
+            flex: 1;
+            min-width: 0;
+        }
+        [data-theme="dark"] .sub-slug-input-group {
+            background: #0f172a;
+            border-color: #334155;
+        }
+        [data-theme="dark"] .sub-slug-prefix {
+            background: #1e293b;
+            color: #94a3b8;
+            border-right-color: #334155;
+        }
+        [x-cloak] {
+            display: none !important;
+        }
     </style>
 @endpush
 
-<div class="activity-logs-container">
+<div class="activity-logs-container"
+     x-data="{
+        showModal: $wire.entangle('showModal'),
+        showRemoveModal: $wire.entangle('showRemoveModal'),
+        editingId: $wire.entangle('editingId'),
+        isEditingCore: $wire.entangle('isEditingCore'),
+        removingName: $wire.entangle('removingName'),
+        removingUrl: $wire.entangle('removingUrl'),
+        freshOpen: false,
+        openCreate() {
+            this.freshOpen = true;
+            this.editingId = 'new';
+            this.isEditingCore = false;
+            $wire.editingId = 'new';
+            $wire.subsystemName = '';
+            $wire.displayName = '';
+            $wire.urlSlug = '';
+            $wire.subsystemVersion = '';
+            $wire.subsystemUrl = '';
+            $wire.isIframe = true;
+            $wire.isEditingCore = false;
+            this.showModal = true;
+        },
+        openEdit(sub) {
+            this.freshOpen = true;
+            this.editingId = String(sub.id);
+            this.isEditingCore = !!sub.is_core;
+            $wire.editingId = String(sub.id);
+            $wire.subsystemName = sub.name || '';
+            $wire.displayName = sub.display_name || '';
+            $wire.urlSlug = sub.is_core ? '' : (sub.url_slug || '');
+            $wire.subsystemVersion = sub.version || '';
+            $wire.subsystemUrl = sub.url || '';
+            $wire.isIframe = !!sub.is_iframe;
+            $wire.isEditingCore = !!sub.is_core;
+            this.showModal = true;
+        },
+        closeModal() {
+            this.showModal = false;
+        },
+        openRemove(sub) {
+            $wire.removingId = Number(sub.id);
+            this.removingName = sub.name || '';
+            this.removingUrl = sub.url || '';
+            $wire.removingName = sub.name || '';
+            $wire.removingUrl = sub.url || '';
+            this.showRemoveModal = true;
+        },
+        closeRemoveModal() {
+            this.showRemoveModal = false;
+        }
+     }"
+     @keydown.escape.window="closeModal(); closeRemoveModal()">
     <!-- Header -->
     <div class="page-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
         <div>
             <h1>Manage Subsystems</h1>
             <p>Register new subsystems, configure external embedded sites, update versions, and activate or deactivate modules.</p>
         </div>
-        <button type="button" class="btn-primary" wire:click="openCreateModal" style="display: inline-flex; align-items: center; gap: 8px;">
+        <button type="button" class="btn-primary" @click="openCreate()" style="display: inline-flex; align-items: center; gap: 8px;">
             <i class="fa-solid fa-plus"></i> Register Subsystem
         </button>
     </div>
@@ -735,6 +907,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                     @forelse($subsystems as $sub)
                         @php
                             $isCoreSub = \App\Helpers\SubsystemHelper::isCore($sub->subsystem_name);
+                            $subDisplayName = trim((string) ($sub->display_name ?? ''));
+                            $subSlug = !$isCoreSub ? \App\Helpers\SubsystemHelper::resolveSlug($sub) : '';
                             $subUrl = $sub->url ?? null;
                             $subIsIframe = (bool) ($sub->is_iframe ?? false);
                             $isEmbeddedIframe = !$isCoreSub && !empty($subUrl) && $subIsIframe;
@@ -742,8 +916,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                         @endphp
                         <tr wire:key="sub-manage-{{ $sub->subsystem_id }}">
                             <td>
-                                <div class="admin-name-cell">
+                                <div class="admin-name-cell" style="display: flex; flex-direction: column; gap: 2px;">
                                     <span class="name">{{ $sub->subsystem_name }}</span>
+                                    @if($subDisplayName !== '' && $subDisplayName !== $sub->subsystem_name)
+                                        <span style="font-size: 11.5px; color: #64748b;">
+                                            <i class="fa-solid fa-tag" style="font-size: 10px; margin-right: 4px;"></i>Display: {{ $subDisplayName }}
+                                        </span>
+                                    @endif
                                 </div>
                             </td>
                             <td>
@@ -778,6 +957,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                                             {{ $subIsIframe ? 'Embedded Iframe' : 'Direct External Link' }}
                                         </span>
                                         <span style="font-size: 11.5px; color: #64748b; word-break: break-all;">{{ $subUrl }}</span>
+                                        @if($subIsIframe && $subSlug !== '')
+                                            <span style="font-size: 11px; color: #0284c7; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;">/subsystem/{{ $subSlug }}</span>
+                                        @endif
                                     </div>
                                 @else
                                     <span style="font-size: 12px; color: #94a3b8; font-style: italic;">No URL configured</span>
@@ -790,11 +972,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                                 </div>
                             </td>
                             <td style="text-align: center;">
+                                @php
+                                    $rowModalPayload = [
+                                        'id' => (int) $sub->subsystem_id,
+                                        'name' => (string) $sub->subsystem_name,
+                                        'display_name' => $subDisplayName,
+                                        'url_slug' => $isCoreSub ? '' : (string) ($sub->url_slug ?? $subSlug),
+                                        'version' => (string) ($sub->subsystem_version ?? ''),
+                                        'url' => (string) ($subUrl ?? ''),
+                                        'is_iframe' => (bool) ($sub->is_iframe ?? true),
+                                        'is_core' => $isCoreSub,
+                                    ];
+                                @endphp
                                 <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;">
                                     <button type="button"
                                             class="btn-action-activate"
                                             style="background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe;"
-                                            wire:click="openEditModal({{ $sub->subsystem_id }})"
+                                            @click="openEdit({{ \Illuminate\Support\Js::from($rowModalPayload) }})"
                                             title="Configure subsystem">
                                         <i class="fa-solid fa-sliders"></i> Configure
                                     </button>
@@ -818,7 +1012,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
                                     @if($isEmbeddedIframe)
                                         <button type="button"
                                                 class="btn-action-remove"
-                                                wire:click="confirmRemoveSubsystem({{ $sub->subsystem_id }})"
+                                                @click="openRemove({{ \Illuminate\Support\Js::from(['id' => (int) $sub->subsystem_id, 'name' => (string) $sub->subsystem_name, 'url' => (string) $subUrl]) }})"
                                                 title="Remove embedded iframe subsystem">
                                             <i class="fa-solid fa-trash-can"></i> Remove
                                         </button>
@@ -842,125 +1036,157 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Manage Subsystems')] cla
         </div>
     </div>
 
-    <!-- Register / Configure Modal -->
-    @if($showModal)
-        <div class="sub-modal-backdrop" wire:click.self="closeModal">
-            <div class="sub-modal-card">
-                <div class="sub-modal-header">
-                    <div>
-                        <h3 style="margin: 0; font-size: 16px; font-weight: 700;">
-                            {{ $editingId === 'new' ? 'Register New Subsystem' : 'Configure Subsystem' }}
-                        </h3>
-                        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">
-                            {{ $editingId === 'new' ? 'Add a new portal module or embedded external site.' : 'Update version or external URL settings.' }}
-                        </p>
-                    </div>
-                    <button type="button" wire:click="closeModal" style="background: transparent; border: none; font-size: 20px; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
+    <!-- Register / Configure Modal (instant client-side open/close) -->
+    <div class="sub-modal-backdrop" x-show="showModal" x-cloak @click.self="closeModal()">
+        <div class="sub-modal-card">
+            <div class="sub-modal-header">
+                <div>
+                    <h3 style="margin: 0; font-size: 16px; font-weight: 700;"
+                        x-text="editingId === 'new' ? 'Register New Subsystem' : 'Configure Subsystem'"></h3>
+                    <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;"
+                       x-text="editingId === 'new' ? 'Add a new portal module or embedded external site.' : 'Update version or external URL settings.'"></p>
                 </div>
-
-                <div class="sub-modal-body">
-                    <form wire:submit.prevent="saveSubsystem">
-                        <div class="form-group">
-                            <label for="modalSubName">Subsystem Name</label>
-                            <input type="text"
-                                   id="modalSubName"
-                                   placeholder="e.g. Old RMS Portal"
-                                   wire:model="subsystemName"
-                                   @if($editingId !== 'new') disabled @endif>
-                            @error('subsystemName') <span class="error-message">{{ $message }}</span> @enderror
-                        </div>
-
-                        <div class="form-group">
-                            <label for="modalSubVersion">
-                                Version Number
-                                @if($editingId === 'new' || !$isEditingCore)
-                                    <span style="font-weight: 400; color: #64748b;">(Optional)</span>
-                                @endif
-                            </label>
-                            <input type="text"
-                                   id="modalSubVersion"
-                                   placeholder="e.g. 1.0.0 (optional)"
-                                   wire:model="subsystemVersion">
-                            @error('subsystemVersion') <span class="error-message">{{ $message }}</span> @enderror
-                        </div>
-
-                        @if($editingId === 'new' || !$isEditingCore)
-                            <div class="form-group">
-                                <label for="modalSubUrl">Target URL <span style="font-weight: 400; color: #64748b;">(External / Locally Deployed Site)</span></label>
-                                <input type="url"
-                                       id="modalSubUrl"
-                                       placeholder="e.g. http://130.0.60.3"
-                                       wire:model="subsystemUrl">
-                                <small style="color: #64748b; font-size: 12px; line-height: 1.4;">
-                                    Enter the full <code>http://</code> or <code>https://</code> address. After adding, grant role access in <strong>Management &rarr; Roles &rarr; External Subsystems</strong>.
-                                </small>
-                                @error('subsystemUrl') <span class="error-message">{{ $message }}</span> @enderror
-                            </div>
-
-                            <div class="form-group" style="margin-top: -6px;">
-                                <label class="sub-embed-toggle-box">
-                                    <input type="checkbox"
-                                           id="modalSubIsIframe"
-                                           wire:model="isIframe"
-                                           style="width: 18px; height: 18px; margin-top: 2px; cursor: pointer; flex-shrink: 0;">
-                                    <span style="display: flex; flex-direction: column; gap: 3px;">
-                                        <span style="font-weight: 600; font-size: 13.5px;">Open inside RMS Portal Frame (Embedded Iframe)</span>
-                                        <span style="font-weight: 400; font-size: 12px; color: #64748b; line-height: 1.4;">
-                                            Keeps the RMS header, action bar, notifications, and floating widgets visible around the embedded site. Uncheck to open in a new tab.
-                                        </span>
-                                    </span>
-                                </label>
-                            </div>
-                        @endif
-
-                        <div class="form-actions" style="margin-top: 12px;">
-                            <button type="button" class="btn-secondary" wire:click="closeModal">Cancel</button>
-                            <button type="submit" class="btn-primary">
-                                <i class="fa-solid fa-floppy-disk"></i> Save Configuration
-                            </button>
-                        </div>
-                    </form>
-                </div>
+                <button type="button" @click="closeModal()" style="background: transparent; border: none; font-size: 20px; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
             </div>
-        </div>
-    @endif
 
-    <!-- Remove Embedded Iframe Confirmation Modal -->
-    @if($showRemoveModal)
-        <div class="sub-modal-backdrop" wire:click.self="closeRemoveModal">
-            <div class="sub-modal-card" style="max-width: 440px;">
-                <div class="sub-modal-header">
-                    <div>
-                        <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #dc2626;">
-                            <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i> Remove Embedded Iframe
-                        </h3>
-                        <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">
-                            This action permanently deletes this embedded subsystem.
-                        </p>
+            <div class="sub-modal-body">
+                <form wire:submit.prevent="saveSubsystem" @submit="freshOpen = false">
+                    <div class="form-group">
+                        <label for="modalSubName">Subsystem Name</label>
+                        <input type="text"
+                               id="modalSubName"
+                               placeholder="e.g. Old RMS Portal"
+                               wire:model="subsystemName"
+                               :disabled="editingId !== 'new'">
+                        @error('subsystemName') <span class="error-message" x-show="!freshOpen">{{ $message }}</span> @enderror
                     </div>
-                    <button type="button" wire:click="closeRemoveModal" style="background: transparent; border: none; font-size: 20px; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
-                </div>
 
-                <div class="sub-modal-body">
-                    <p style="margin: 0 0 12px 0; font-size: 13.5px; line-height: 1.5;">
-                        Are you sure you want to remove <strong>{{ $removingName }}</strong>?
-                    </p>
-                    @if($removingUrl)
-                        <div style="padding: 10px 12px; border-radius: 8px; background: rgba(220, 38, 38, 0.06); border: 1px solid rgba(220, 38, 38, 0.18); font-size: 12px; color: #64748b; word-break: break-all; margin-bottom: 16px;">
-                            <i class="fa-solid fa-window-maximize" style="color: #0284c7; margin-right: 6px;"></i>{{ $removingUrl }}
+                    <div class="form-group">
+                        <label for="modalSubDisplayName">
+                            Display Name
+                            <span style="font-weight: 400; color: #64748b;">(Changeable — shown on /portal)</span>
+                        </label>
+                        <input type="text"
+                               id="modalSubDisplayName"
+                               placeholder="Leave blank to use Subsystem Name"
+                               wire:model="displayName">
+                        @error('displayName') <span class="error-message" x-show="!freshOpen">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div class="form-group" x-show="editingId === 'new' || !isEditingCore">
+                        <label for="modalSubSlug">
+                            URL Label
+                            <span style="font-weight: 400; color: #64748b;">(Portal route path)</span>
+                        </label>
+                        <div class="sub-slug-input-group">
+                            <span class="sub-slug-prefix">/subsystem/</span>
+                            <input type="text"
+                                   id="modalSubSlug"
+                                   placeholder="e.g. old-rms"
+                                   wire:model="urlSlug">
                         </div>
-                    @endif
-                    <div class="form-actions" style="margin-top: 8px;">
-                        <button type="button" class="btn-secondary" wire:click="closeRemoveModal">Cancel</button>
-                        <button type="button"
-                                class="btn-primary"
-                                style="background: #dc2626; border-color: #dc2626;"
-                                wire:click="removeSubsystem">
-                            <i class="fa-solid fa-trash-can"></i> Remove
+                        <small style="color: #64748b; font-size: 12px; line-height: 1.4;">
+                            Lowercase letters, numbers, and hyphens only. Leave blank to auto-generate from Subsystem Name.
+                        </small>
+                        @error('urlSlug') <span class="error-message" x-show="!freshOpen">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div class="form-group">
+                        <label for="modalSubVersion">
+                            Version Number
+                            <span x-show="editingId === 'new' || !isEditingCore" style="font-weight: 400; color: #64748b;">(Optional)</span>
+                        </label>
+                        <input type="text"
+                               id="modalSubVersion"
+                               placeholder="e.g. 1.0.0 (optional)"
+                               wire:model="subsystemVersion">
+                        @error('subsystemVersion') <span class="error-message" x-show="!freshOpen">{{ $message }}</span> @enderror
+                    </div>
+
+                    <div x-show="editingId === 'new' || !isEditingCore">
+                        <div class="form-group">
+                            <label for="modalSubUrl">Target URL <span style="font-weight: 400; color: #64748b;">(External / Locally Deployed Site)</span></label>
+                            <input type="url"
+                                   id="modalSubUrl"
+                                   placeholder="e.g. http://130.0.60.3"
+                                   wire:model="subsystemUrl">
+                            <small style="color: #64748b; font-size: 12px; line-height: 1.4;">
+                                Enter the full <code>http://</code> or <code>https://</code> address. After adding, grant role access in <strong>Management &rarr; Roles &rarr; External Subsystems</strong>.
+                            </small>
+                            @error('subsystemUrl') <span class="error-message" x-show="!freshOpen">{{ $message }}</span> @enderror
+                        </div>
+
+                        <div class="form-group" style="margin-top: -6px;">
+                            <label class="sub-embed-toggle-box">
+                                <input type="checkbox"
+                                       id="modalSubIsIframe"
+                                       wire:model="isIframe"
+                                       style="width: 18px; height: 18px; margin-top: 2px; cursor: pointer; flex-shrink: 0;">
+                                <span style="display: flex; flex-direction: column; gap: 3px;">
+                                    <span style="font-weight: 600; font-size: 13.5px;">Open inside RMS Portal Frame (Embedded Iframe)</span>
+                                    <span style="font-weight: 400; font-size: 12px; color: #64748b; line-height: 1.4;">
+                                        Keeps the RMS header, action bar, notifications, and floating widgets visible around the embedded site. Uncheck to open in a new tab.
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="form-actions" style="margin-top: 12px;">
+                        <button type="button" class="btn-secondary" @click="closeModal()">Cancel</button>
+                        <button type="submit" class="btn-primary" wire:loading.attr="disabled" wire:target="saveSubsystem">
+                            <span wire:loading.remove wire:target="saveSubsystem">
+                                <i class="fa-solid fa-floppy-disk"></i> Save Configuration
+                            </span>
+                            <span wire:loading wire:target="saveSubsystem">
+                                <i class="fa-solid fa-spinner fa-spin"></i> Saving...
+                            </span>
                         </button>
                     </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Remove Embedded Iframe Confirmation Modal (instant client-side open/close) -->
+    <div class="sub-modal-backdrop" x-show="showRemoveModal" x-cloak @click.self="closeRemoveModal()">
+        <div class="sub-modal-card" style="max-width: 440px;">
+            <div class="sub-modal-header">
+                <div>
+                    <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #dc2626;">
+                        <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i> Remove Embedded Iframe
+                    </h3>
+                    <p style="margin: 2px 0 0 0; font-size: 12px; color: #64748b;">
+                        This action permanently deletes this embedded subsystem.
+                    </p>
+                </div>
+                <button type="button" @click="closeRemoveModal()" style="background: transparent; border: none; font-size: 20px; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
+            </div>
+
+            <div class="sub-modal-body">
+                <p style="margin: 0 0 12px 0; font-size: 13.5px; line-height: 1.5;">
+                    Are you sure you want to remove <strong x-text="removingName"></strong>?
+                </p>
+                <div x-show="removingUrl" style="padding: 10px 12px; border-radius: 8px; background: rgba(220, 38, 38, 0.06); border: 1px solid rgba(220, 38, 38, 0.18); font-size: 12px; color: #64748b; word-break: break-all; margin-bottom: 16px;">
+                    <i class="fa-solid fa-window-maximize" style="color: #0284c7; margin-right: 6px;"></i><span x-text="removingUrl"></span>
+                </div>
+                <div class="form-actions" style="margin-top: 8px;">
+                    <button type="button" class="btn-secondary" @click="closeRemoveModal()">Cancel</button>
+                    <button type="button"
+                            class="btn-primary"
+                            style="background: #dc2626; border-color: #dc2626;"
+                            wire:click="removeSubsystem"
+                            wire:loading.attr="disabled"
+                            wire:target="removeSubsystem">
+                        <span wire:loading.remove wire:target="removeSubsystem">
+                            <i class="fa-solid fa-trash-can"></i> Remove
+                        </span>
+                        <span wire:loading wire:target="removeSubsystem">
+                            <i class="fa-solid fa-spinner fa-spin"></i> Removing...
+                        </span>
+                    </button>
                 </div>
             </div>
         </div>
-    @endif
+    </div>
 </div>

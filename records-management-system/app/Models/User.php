@@ -94,6 +94,9 @@ class User extends Authenticatable
 
     public function autoOpenChat(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('auto_open_chat')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->auto_open_chat !== null) {
             return (bool) $setting->auto_open_chat;
@@ -103,6 +106,9 @@ class User extends Authenticatable
 
     public function notificationSoundAlert(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('notification_sound_alert')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->notification_sound_alert !== null) {
             return (bool) $setting->notification_sound_alert;
@@ -112,6 +118,9 @@ class User extends Authenticatable
 
     public function urgentSoundAlert(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('urgent_sound_alert')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->urgent_sound_alert !== null) {
             return (bool) $setting->urgent_sound_alert;
@@ -133,6 +142,9 @@ class User extends Authenticatable
 
     public function popoutNotifications(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('enable_popout_notifications')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->enable_popout_notifications !== null) {
             return (bool) $setting->enable_popout_notifications;
@@ -164,6 +176,9 @@ class User extends Authenticatable
 
     public function enableTopTabs(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('enable_top_tabs')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->enable_top_tabs !== null) {
             return (bool) $setting->enable_top_tabs;
@@ -173,25 +188,36 @@ class User extends Authenticatable
 
     public function showSiteGuides(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('show_site_guides')) {
+            return false;
+        }
         return \App\Helpers\SiteGuideHelper::isEnabledForUser($this);
     }
 
     public function uiResponsiveScaling(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('ui_responsive_scaling')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         return $setting ? (bool)($setting->ui_responsive_scaling ?? true) : true;
     }
 
     public function theme(): string
     {
+        $forced = \App\Helpers\UserPreferenceDefaultHelper::forcedTheme();
+        if ($forced !== null) {
+            return $forced;
+        }
+
         $setting = $this->personalSetting;
         if ($setting && !empty($setting->theme)) {
-            return $setting->theme;
+            return \App\Helpers\UserPreferenceDefaultHelper::resolveTheme($setting->theme);
         }
         if (request()->cookie('dark_mode') === 'enabled' || request()->cookie('rms_theme') === 'dark') {
-            return 'dark';
+            return \App\Helpers\UserPreferenceDefaultHelper::resolveTheme('dark');
         }
-        return 'light';
+        return \App\Helpers\UserPreferenceDefaultHelper::getDefaultTheme();
     }
 
     public function modalCloseKey(): ?string
@@ -235,6 +261,9 @@ class User extends Authenticatable
 
     public function followScrollEnabled(): bool
     {
+        if (\App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled')) {
+            return false;
+        }
         $setting = $this->personalSetting;
         if ($setting && $setting->follow_scroll_enabled !== null) {
             return (bool) $setting->follow_scroll_enabled;

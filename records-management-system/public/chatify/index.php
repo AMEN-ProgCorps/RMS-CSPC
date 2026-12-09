@@ -150,8 +150,26 @@ try {
 }
 
 
-// Check for dark mode preference in cookie
+// Check for dark mode preference in cookie + system-wide theme lock policy
 $dark_mode = isset($_COOKIE['dark_mode']) && $_COOKIE['dark_mode'] === 'enabled';
+$messifyForcedTheme = null;
+try {
+    $pdoTheme = Database::getConnection();
+    $stmtTheme = $pdoTheme->prepare(
+        "SELECT `key`, `value` FROM sys_system_settings WHERE `key` IN ('pref_disabled_dark_mode', 'pref_disabled_light_mode')"
+    );
+    $stmtTheme->execute();
+    $themeLockRows = $stmtTheme->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
+    if (($themeLockRows['pref_disabled_dark_mode'] ?? 'false') === 'true' || ($themeLockRows['pref_disabled_dark_mode'] ?? '0') === '1') {
+        $messifyForcedTheme = 'light';
+        $dark_mode = false;
+    } elseif (($themeLockRows['pref_disabled_light_mode'] ?? 'false') === 'true' || ($themeLockRows['pref_disabled_light_mode'] ?? '0') === '1') {
+        $messifyForcedTheme = 'dark';
+        $dark_mode = true;
+    }
+} catch (Throwable $e) {
+    $messifyForcedTheme = null;
+}
 
 // ── Legal authorization gate ──────────────────────────────────────────────────
 // Check once server-side to avoid a round-trip for users who've already agreed.
@@ -205,22 +223,29 @@ try {
       is_gc_admin: <?php echo json_encode($is_admin); ?>,
       display_title: <?php echo json_encode($current_office_id > 0 ? ($current_office_code !== '' ? $current_office_code : $current_office_name) : null); ?>
     };
+    window.MESSIFY_FORCED_THEME = <?php echo json_encode($messifyForcedTheme); ?>;
     try { localStorage.removeItem('activeDM'); } catch(e) {}
   </script>
   <!-- Apply dark mode & widget class BEFORE page renders to prevent flash -->
   <script>
     (function() {
-      var saved = localStorage.getItem('darkMode');
-      if (saved === 'enabled') {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      } else if (saved === 'disabled') {
+      if (window.MESSIFY_FORCED_THEME === 'light') {
         document.documentElement.removeAttribute('data-theme');
+      } else if (window.MESSIFY_FORCED_THEME === 'dark') {
+        document.documentElement.setAttribute('data-theme', 'dark');
       } else {
-        // No localStorage value yet — check cookie as fallback
-        var cookieMatch = document.cookie.match(/(?:^|;\s*)dark_mode=([^;]*)/);
-        if (cookieMatch && cookieMatch[1] === 'enabled') {
+        var saved = localStorage.getItem('darkMode');
+        if (saved === 'enabled') {
           document.documentElement.setAttribute('data-theme', 'dark');
-          localStorage.setItem('darkMode', 'enabled');
+        } else if (saved === 'disabled') {
+          document.documentElement.removeAttribute('data-theme');
+        } else {
+          // No localStorage value yet — check cookie as fallback
+          var cookieMatch = document.cookie.match(/(?:^|;\s*)dark_mode=([^;]*)/);
+          if (cookieMatch && cookieMatch[1] === 'enabled') {
+            document.documentElement.setAttribute('data-theme', 'dark');
+            localStorage.setItem('darkMode', 'enabled');
+          }
         }
       }
       function syncRmsDesktopWidgetClass() {

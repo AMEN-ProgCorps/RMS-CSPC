@@ -654,6 +654,10 @@ function applyStoredRmsTheme() {
         return;
     }
     try {
+        if (window.RMS_FORCED_THEME) {
+            document.documentElement.setAttribute('data-theme', window.RMS_FORCED_THEME);
+            return;
+        }
         const theme = localStorage.getItem('rms-theme');
         if (theme) {
             document.documentElement.setAttribute('data-theme', theme);
@@ -1116,7 +1120,7 @@ window.setupIconModeInteractions = setupIconModeInteractions;
     window.addEventListener('storage', (e) => {
         if (e.key === 'rms-theme' && e.newValue) {
             if (!document.querySelector('meta[name="rms-portal"]') || document.querySelector('meta[name="rms-portal-auth"]')) {
-                document.documentElement.setAttribute('data-theme', e.newValue);
+                document.documentElement.setAttribute('data-theme', window.RMS_FORCED_THEME || e.newValue);
             }
         }
         if (e.key === 'rms-modal-close-key' && e.newValue) {
@@ -1193,7 +1197,7 @@ window.setupIconModeInteractions = setupIconModeInteractions;
 
         if (data.type === 'theme_change') {
             if (!document.querySelector('meta[name="rms-portal"]') || document.querySelector('meta[name="rms-portal-auth"]')) {
-                const currentTheme = localStorage.getItem('rms-theme') || 'light';
+                const currentTheme = window.RMS_FORCED_THEME || localStorage.getItem('rms-theme') || 'light';
                 document.documentElement.setAttribute('data-theme', currentTheme);
             }
         }

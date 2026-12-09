@@ -59,7 +59,11 @@
                 <button
                     type="button"
                     class="dash-drt-item"
-                    wire:click="showRevision({{ (int) ($item['request_id'] ?? 0) }})"
+                    @if(! empty($instantModal))
+                        @click="openInstant({{ (int) ($item['request_id'] ?? 0) }})"
+                    @else
+                        wire:click="showRevision({{ (int) ($item['request_id'] ?? 0) }})"
+                    @endif
                 >
                     <div class="dash-drt-item-top">
                         <span class="dash-drt-code">{{ $item['doc_no'] }}</span>

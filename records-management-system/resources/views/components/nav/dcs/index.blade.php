@@ -235,6 +235,7 @@
                 @php
                     $onMonitoring = request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos');
                     $onGenerateReport = request()->routeIs('dcs.reports.masterlist', 'dcs.reports.opcr', 'dcs.reports.others');
+                    $pendingDistCount = \App\Helpers\DistributionRetrievalMonitorHelper::pendingDistributionOfficeCount();
                 @endphp
                 @if($enableTopTabs)
                     <li class="nav-item {{ $onGenerateReport ? 'active' : '' }}"
@@ -250,7 +251,10 @@
                         <a href="{{ route('dcs.reports.monitoring', absolute: false) }}">
                             <i class="fa-solid fa-chart-line"></i>
                             <span>Monitoring</span>
-                            <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}</span>
+                            @if($pendingDistCount > 0)
+                                <span class="ofi-nav-badge" title="{{ $pendingDistCount }} {{ $pendingDistCount === 1 ? 'office' : 'offices' }} awaiting distribution">{{ $pendingDistCount }}</span>
+                            @endif
+                            <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}{{ $pendingDistCount > 0 ? ' · ' . $pendingDistCount . ' pending distribution' : '' }}</span>
                         </a>
                     </li>
                 @else
@@ -276,12 +280,22 @@
                             <summary class="dropdown-trigger">
                                 <i class="fa-solid fa-chart-line"></i>
                                 <span>Monitoring</span>
+                                @if($pendingDistCount > 0)
+                                    <span class="ofi-nav-badge ofi-nav-badge-parent" title="{{ $pendingDistCount }} {{ $pendingDistCount === 1 ? 'office' : 'offices' }} awaiting distribution">{{ $pendingDistCount }}</span>
+                                @endif
                                 <i class="fas fa-caret-down arrow"></i>
                                 <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}</span>
                             </summary>
                             <ul class="sub-dropdown">
                                 <li><a href="{{ route('dcs.reports.monitoring', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.monitoring') ? 'active-sub' : '' }}">Monitoring Reports</a></li>
-                                <li><a href="{{ route('dcs.reports.distributionRetrieval', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.distributionRetrieval') ? 'active-sub' : '' }}">Distribution &amp; Retrieval</a></li>
+                                <li>
+                                    <a href="{{ route('dcs.reports.distributionRetrieval', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.distributionRetrieval') ? 'active-sub' : '' }}">
+                                        Distribution &amp; Retrieval
+                                        @if($pendingDistCount > 0)
+                                            <span class="ofi-nav-badge ofi-nav-badge-inline">{{ $pendingDistCount }}</span>
+                                        @endif
+                                    </a>
+                                </li>
                                 <li><a href="{{ route('dcs.reports.syllabiTos', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.syllabiTos') ? 'active-sub' : '' }}">Syllabi &amp; TOS/Rubrics</a></li>
                             </ul>
                         </details>

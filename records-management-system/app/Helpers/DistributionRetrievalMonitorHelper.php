@@ -87,8 +87,51 @@ class DistributionRetrievalMonitorHelper
     // SECTION: WORKING DAY UTILITIES
     // =====================================================================
 
+    /** @var array<string, array<string, true>> */
+    private static array $nonWorkingMemo = [];
+
     /**
-     * Counts working days (Mon–Fri) strictly after $from up to and including $to.
+     * Returns a Y-m-d => true lookup of Philippine holidays and calendar Suspension dates.
+     *
+     * @return array<string, true>
+     */
+    private static function nonWorkingDateLookup(int $fromYear, int $toYear): array
+    {
+        if ($fromYear > $toYear) {
+            [$fromYear, $toYear] = [$toYear, $fromYear];
+        }
+        $key = $fromYear . '-' . $toYear;
+        if (isset(self::$nonWorkingMemo[$key])) {
+            return self::$nonWorkingMemo[$key];
+        }
+
+        $dates = class_exists(CalendarHelper::class)
+            ? CalendarHelper::nonWorkingDatesForTimeSpent($fromYear, $toYear)
+            : [];
+
+        return self::$nonWorkingMemo[$key] = array_fill_keys($dates, true);
+    }
+
+    /**
+     * Active working weekdays (1=Mon..7=Sun), defaulting to Mon–Fri.
+     *
+     * @return list<int>
+     */
+    private static function activeWeekdays(): array
+    {
+        try {
+            $cfg = \App\Services\DcsWorkingHoursService::config();
+            $days = $cfg['active_days'] ?? [1, 2, 3, 4, 5];
+
+            return is_array($days) && $days !== [] ? $days : [1, 2, 3, 4, 5];
+        } catch (\Throwable) {
+            return [1, 2, 3, 4, 5];
+        }
+    }
+
+    /**
+     * Counts working days strictly after $from up to and including $to.
+     * Excludes weekends/non-active weekdays, Philippine holidays, and calendar Suspension dates.
      * Same calendar day = 0 (Day 1 of window). Next working day = 1 (Day 2).
      */
     public static function workingDaysBetween(Carbon $from, Carbon $to): int
@@ -99,11 +142,13 @@ class DistributionRetrievalMonitorHelper
             return 0;
         }
 
+        $excluded = self::nonWorkingDateLookup((int) $start->year, (int) $end->year);
+        $activeDays = self::activeWeekdays();
         $days = 0;
         $cursor = $start->copy();
         while ($cursor->lessThan($end)) {
             $cursor->addDay();
-            if (! $cursor->isWeekend()) {
+            if (in_array((int) $cursor->dayOfWeekIso, $activeDays, true) && ! isset($excluded[$cursor->toDateString()])) {
                 $days++;
             }
         }
@@ -112,20 +157,58 @@ class DistributionRetrievalMonitorHelper
     }
 
     /**
-     * Adds $workingDays weekdays (Mon–Fri) to $from.
+     * Adds $workingDays working days to $from, skipping weekends, holidays, and calendar Suspension dates.
      */
     public static function addWorkingDays(Carbon $from, int $workingDays): Carbon
     {
         $cursor = $from->copy()->startOfDay();
+        if ($workingDays <= 0) {
+            return $cursor;
+        }
+
+        $excluded = self::nonWorkingDateLookup((int) $cursor->year, (int) $cursor->year + 1);
+        $activeDays = self::activeWeekdays();
         $added = 0;
-        while ($added < $workingDays) {
+        $guard = 0;
+        while ($added < $workingDays && $guard < 366) {
+            $guard++;
             $cursor->addDay();
-            if (! $cursor->isWeekend()) {
+            if (in_array((int) $cursor->dayOfWeekIso, $activeDays, true) && ! isset($excluded[$cursor->toDateString()])) {
                 $added++;
             }
         }
 
         return $cursor;
+    }
+
+    /**
+     * Cached total count of offices awaiting distribution across active latest documents
+     * (used for the Monitoring / Distribution & Retrieval navigation badges).
+     */
+    public static function pendingDistributionOfficeCount(): int
+    {
+        try {
+            return (int) \Illuminate\Support\Facades\Cache::remember(
+                'dcs_pending_distribution_office_count_v1',
+                30,
+                static function (): int {
+                    $data = self::monitor('', 'all', false);
+
+                    return (int) ($data['summary']['pending_distribution'] ?? 0);
+                }
+            );
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    public static function clearPendingDistributionBadgeCache(): void
+    {
+        try {
+            \Illuminate\Support\Facades\Cache::forget('dcs_pending_distribution_office_count_v1');
+        } catch (\Throwable) {
+            // Non-fatal.
+        }
     }
 
     /**
@@ -748,7 +831,7 @@ class DistributionRetrievalMonitorHelper
                 $isLeadRev = $revIdx === 0;
                 $totalOffices = count($revision['offices']);
 
-                // Day 1 starts on the earliest office distribution_date in this revision.
+                // Day 1 starts from the revision's registration/effectivity date (or earliest distribution date if earlier).
                 $firstDistIso = '';
                 foreach ($revision['offices'] as $office) {
                     if (! empty($office['distributed']) && $office['distributed_date_iso'] !== '') {
@@ -758,6 +841,21 @@ class DistributionRetrievalMonitorHelper
                     }
                 }
                 $firstDistCarbon = $firstDistIso !== '' ? Carbon::parse($firstDistIso, 'Asia/Manila')->startOfDay() : null;
+
+                $regAnchorIso = '';
+                $regSortRaw = trim((string) ($revision['registered_sort'] ?? ''));
+                if (preg_match('/^\d{4}-\d{2}-\d{2}/', $regSortRaw, $m)) {
+                    $regAnchorIso = $m[0];
+                } elseif (! empty($revision['effectivity_sort'])) {
+                    $regAnchorIso = (string) $revision['effectivity_sort'];
+                }
+                $regAnchorCarbon = $regAnchorIso !== '' ? Carbon::parse($regAnchorIso, 'Asia/Manila')->startOfDay() : null;
+
+                if ($regAnchorCarbon && $firstDistCarbon) {
+                    $distAnchorCarbon = $regAnchorCarbon->lt($firstDistCarbon) ? $regAnchorCarbon : $firstDistCarbon;
+                } else {
+                    $distAnchorCarbon = $regAnchorCarbon ?? $firstDistCarbon;
+                }
 
                 $distCount = 0;
                 $recvCount = 0;
@@ -792,15 +890,21 @@ class DistributionRetrievalMonitorHelper
                     $office['old_copy_request_ids'] = $olderPendingRequestIds;
                     $office['old_copy_retrieved_on'] = $olderRetrievedOn;
 
-                    // Multi-day distribution day number (Day 1, Day 2, Day 3, Day 4+)
+                    // Multi-day distribution day number (Day 1, Day 2, Day 3, Day 4+ = Overdue, excluding holidays & suspensions)
                     $distDay = null;
+                    $distOverdue = false;
+                    $distOverdueDays = 0;
                     if (! empty($office['distributed'])) {
                         $distCount++;
-                        if ($firstDistCarbon && $office['distributed_date_iso'] !== '') {
+                        if ($distAnchorCarbon && $office['distributed_date_iso'] !== '') {
                             $dCarbon = Carbon::parse($office['distributed_date_iso'], 'Asia/Manila')->startOfDay();
-                            $distDay = self::workingDaysBetween($firstDistCarbon, $dCarbon) + 1;
+                            $distDay = self::workingDaysBetween($distAnchorCarbon, $dCarbon) + 1;
                         } else {
                             $distDay = 1;
+                        }
+                        if ($distDay > self::WORKING_DAY_WINDOW) {
+                            $distOverdue = true;
+                            $distOverdueDays = $distDay - self::WORKING_DAY_WINDOW;
                         }
                         if ($distDay === 1) {
                             $dayCounts['day1']++;
@@ -813,8 +917,17 @@ class DistributionRetrievalMonitorHelper
                         }
                     } else {
                         $dayCounts['pending']++;
+                        if ($distAnchorCarbon !== null) {
+                            $pendingElapsed = self::workingDaysBetween($distAnchorCarbon, $today);
+                            if ($pendingElapsed >= self::WORKING_DAY_WINDOW) {
+                                $distOverdue = true;
+                                $distOverdueDays = $pendingElapsed - (self::WORKING_DAY_WINDOW - 1);
+                            }
+                        }
                     }
                     $office['dist_day'] = $distDay;
+                    $office['dist_overdue'] = $distOverdue;
+                    $office['dist_overdue_days'] = $distOverdueDays;
 
                     $office['receipt_deadline'] = self::receiptDeadlineMeta(null, true);
                     $office['receipt_overdue'] = false;
@@ -869,12 +982,19 @@ class DistributionRetrievalMonitorHelper
                 $windowDueDate = '';
 
                 if ($totalOffices > 0 && $distCount >= $totalOffices) {
-                    $windowStatus = 'complete';
-                    $windowLabel = 'All distributed';
-                    $windowTone = 'ok';
-                } elseif ($firstDistCarbon !== null) {
-                    $elapsed = self::workingDaysBetween($firstDistCarbon, $today);
-                    $dueCarbon = self::addWorkingDays($firstDistCarbon, self::WORKING_DAY_WINDOW - 1);
+                    if ($dayCounts['day4plus'] > 0) {
+                        $windowStatus = 'overdue';
+                        $windowLabel = 'Distributed · Overdue (' . $dayCounts['day4plus'] . ' late)';
+                        $windowTone = 'danger';
+                        $windowOverdue = true;
+                    } else {
+                        $windowStatus = 'complete';
+                        $windowLabel = 'All distributed';
+                        $windowTone = 'ok';
+                    }
+                } elseif ($distAnchorCarbon !== null) {
+                    $elapsed = self::workingDaysBetween($distAnchorCarbon, $today);
+                    $dueCarbon = self::addWorkingDays($distAnchorCarbon, self::WORKING_DAY_WINDOW - 1);
                     $windowDueDate = $dueCarbon->format('M d, Y');
                     if ($elapsed >= self::WORKING_DAY_WINDOW) {
                         $over = $elapsed - (self::WORKING_DAY_WINDOW - 1);
@@ -1188,6 +1308,7 @@ class DistributionRetrievalMonitorHelper
         }
 
         OfficeIntakeHelper::bumpOfficeInventoryCache();
+        self::clearPendingDistributionBadgeCache();
 
         $label = $updated === 1 ? '1 office' : "{$updated} offices";
 

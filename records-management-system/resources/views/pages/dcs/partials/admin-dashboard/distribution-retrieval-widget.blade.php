@@ -74,57 +74,65 @@ new class extends Component {
 
     public function with(): array
     {
-        // Single monitor pass for both the 6-card dashboard grid and the open modal.
+        // Single monitor pass for both the 6-card dashboard grid and preloaded instant modals.
         $mon = DistributionRetrievalMonitorHelper::monitor('', 'all', false);
         $dashDistRet = DistributionRetrievalMonitorHelper::dashboardSnapshot(6, $mon);
 
-        $openDrtCard = null;
-        if ($this->openId) {
-            $findCard = static function (array $families, int $targetId): ?array {
-                foreach ($families as $fam) {
-                    if (empty($fam['revisions'])) {
-                        continue;
-                    }
-                    $lead = $fam['revisions'][0];
-                    if ((int) ($lead['request_id'] ?? 0) === $targetId) {
-                        return [
-                            'lead' => $lead,
-                            'revisions' => $fam['revisions'],
-                            'is_completed' => ! empty($fam['is_completed']),
-                            'old_copy_total' => (int) ($fam['old_copy_total'] ?? 0),
-                            'old_copy_retrieved' => (int) ($fam['old_copy_retrieved'] ?? 0),
-                            'old_copy_pending' => (int) ($fam['old_copy_pending'] ?? 0),
-                        ];
-                    }
-                }
-
-                return null;
-            };
-
-            $openDrtCard = $findCard($mon['families'] ?? [], (int) $this->openId);
-            // Only query completed docs if the open doc just became 100% completed
-            if ($openDrtCard === null) {
-                $monAll = DistributionRetrievalMonitorHelper::monitor('', 'all', true);
-                $openDrtCard = $findCard($monAll['families'] ?? [], (int) $this->openId);
+        $familiesByLeadId = [];
+        foreach ($mon['families'] ?? [] as $fam) {
+            if (empty($fam['revisions'])) {
+                continue;
             }
-            if ($openDrtCard === null) {
-                $this->openId = null;
+            $lead = $fam['revisions'][0];
+            $leadId = (int) ($lead['request_id'] ?? 0);
+            if ($leadId > 0) {
+                $familiesByLeadId[$leadId] = [
+                    'lead' => $lead,
+                    'revisions' => $fam['revisions'],
+                    'is_completed' => ! empty($fam['is_completed']),
+                    'old_copy_total' => (int) ($fam['old_copy_total'] ?? 0),
+                    'old_copy_retrieved' => (int) ($fam['old_copy_retrieved'] ?? 0),
+                    'old_copy_pending' => (int) ($fam['old_copy_pending'] ?? 0),
+                ];
             }
+        }
+
+        $preloadedCards = [];
+        foreach ($dashDistRet['items'] ?? [] as $item) {
+            $rid = (int) ($item['request_id'] ?? 0);
+            if ($rid > 0 && isset($familiesByLeadId[$rid])) {
+                $preloadedCards[$rid] = $familiesByLeadId[$rid];
+            }
+        }
+
+        if ($this->actionDate === '') {
+            $this->actionDate = now('Asia/Manila')->format('Y-m-d');
         }
 
         return [
             'dashDistRet' => $dashDistRet,
-            'openDrtCard' => $openDrtCard,
+            'preloadedCards' => $preloadedCards,
         ];
     }
 }; ?>
 
-<div @if(empty($openDrtCard)) wire:poll.4s.visible @endif>
+<div
+    x-data="{
+        openInstant(id) { window.dispatchEvent(new CustomEvent('dcs-drt-instant-open', { detail: Number(id) || null })); },
+        closeInstant() { window.dispatchEvent(new CustomEvent('dcs-drt-instant-open', { detail: null })); }
+    }"
+    x-on:keydown.escape.window="closeInstant()"
+    wire:poll.6s.visible
+>
     @include('pages.dcs.partials.admin-dashboard.distribution-retrieval', [
         'dashDistRet' => $dashDistRet,
+        'instantModal' => true,
     ])
-    @include('pages.dcs.monitoring._drt-modal', [
-        'openCard' => $openDrtCard,
-        'actionDate' => $actionDate,
-    ])
+    @foreach($preloadedCards as $preloadedId => $preloadedCard)
+        @include('pages.dcs.monitoring._drt-modal', [
+            'openCard' => $preloadedCard,
+            'actionDate' => $actionDate,
+            'instantMode' => true,
+        ])
+    @endforeach
 </div>

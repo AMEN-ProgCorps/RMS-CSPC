@@ -3,8 +3,14 @@
   FILE: resources/views/pages/dcs/monitoring/_drt-modal.blade.php
   Used by both Monitoring -> Distribution & Retrieval and DCS Admin Dashboard.
 --}}
+@php
+    $drtInstantMode = ! empty($instantMode);
+    $drtPortalKey = $drtInstantMode && ! empty($openCard['lead']['request_id'])
+        ? 'drt-modal-portal-' . (int) $openCard['lead']['request_id']
+        : 'drt-modal-portal';
+@endphp
 @teleport('body')
-<div wire:key="drt-modal-portal">
+<div wire:key="{{ $drtPortalKey }}">
     @if(! empty($openCard))
         @php
             $open = $openCard['lead'];
@@ -40,11 +46,18 @@
         <div
             class="drt-modal"
             wire:key="drt-modal-{{ $leadRequestId }}"
-            wire:keydown.escape.window="closeRevision"
+            @if($drtInstantMode)
+                x-show="isInstantVisible"
+                x-cloak
+                @dcs-drt-instant-open.window="isInstantVisible = ($event.detail === {{ $leadRequestId }})"
+            @else
+                wire:keydown.escape.window="closeRevision"
+            @endif
             role="dialog"
             aria-modal="true"
             aria-labelledby="drtModalTitle"
             x-data="{
+                isInstantVisible: false,
                 filter: 'all',
                 selected: [],
                 version: 0,
@@ -240,7 +253,7 @@
             }"
             x-effect="requestId = @js($leadRequestId); oldRequestIds = @js($oldRequestIds); syncAfterMorph(@js($leadRequestId . ':' . $openDist . ':' . $openRecv . ':' . $oldRet));"
         >
-            <div class="drt-modal-backdrop" @click="clearPersistedState()" wire:click="closeRevision" aria-hidden="true"></div>
+            <div class="drt-modal-backdrop" @if($drtInstantMode) @click="clearPersistedState(); isInstantVisible = false" @else @click="clearPersistedState()" wire:click="closeRevision" @endif aria-hidden="true"></div>
             <div class="drt-modal-dialog drt-modal-wide drt-modal-fixed">
                 <header class="drt-modal-hdr">
                     <div class="drt-modal-hdr-left">
@@ -254,7 +267,7 @@
                         </div>
                         <p>{{ $open['doc_title'] !== '' ? $open['doc_title'] : 'Untitled' }}</p>
                     </div>
-                    <button type="button" class="drt-modal-close-btn" @click="clearPersistedState()" wire:click="closeRevision" aria-label="Close modal">
+                    <button type="button" class="drt-modal-close-btn" @if($drtInstantMode) @click="clearPersistedState(); isInstantVisible = false" @else @click="clearPersistedState()" wire:click="closeRevision" @endif aria-label="Close modal">
                         <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                     </button>
                 </header>
@@ -445,10 +458,18 @@
                                     <td>{{ (int) ($office['copies'] ?? 1) }}</td>
 
                                     <td @click.stop>
+                                        @php
+                                            $isDistOverdue = ! empty($office['dist_overdue']) || ($isDist && $distDay > 3);
+                                            $distOverdueDays = (int) ($office['dist_overdue_days'] ?? ($distDay > 3 ? ($distDay - 3) : 0));
+                                        @endphp
                                         @if($isDist)
                                             <div class="drt-cell-stack">
-                                                <span class="drt-pill is-{{ $distDay > 3 ? 'danger' : 'blue' }}">
-                                                    Day {{ max(1, $distDay) }} · {{ $office['distributed_date'] ?: 'Distributed' }}
+                                                <span class="drt-pill is-{{ $isDistOverdue ? 'danger' : 'blue' }}">
+                                                    @if($isDistOverdue)
+                                                        Overdue · Day {{ max(4, $distDay) }} · {{ $office['distributed_date'] ?: 'Distributed' }}
+                                                    @else
+                                                        Day {{ max(1, $distDay) }} · {{ $office['distributed_date'] ?: 'Distributed' }}
+                                                    @endif
                                                 </span>
                                                 @if(($office['distributed_by'] ?? '') !== '')
                                                     <span class="drt-meta-sub">by {{ $office['distributed_by'] }}</span>
@@ -456,7 +477,13 @@
                                             </div>
                                         @else
                                             <div class="drt-cell-stack">
-                                                <span class="drt-pill is-muted">Pending</span>
+                                                @if($isDistOverdue)
+                                                    <span class="drt-pill is-danger" title="Past 3-working-day distribution window (excluding weekends, holidays, and suspensions)">
+                                                        Overdue · {{ $distOverdueDays }} working {{ $distOverdueDays === 1 ? 'day' : 'days' }}
+                                                    </span>
+                                                @else
+                                                    <span class="drt-pill is-muted">Pending</span>
+                                                @endif
                                                 <button
                                                     type="button"
                                                     class="drt-btn-inline"

@@ -30,6 +30,31 @@ class Auth
             echo json_encode(['error' => 'Unauthorized', 'reason' => 'no_session']);
             exit;
         }
+
+        if (!self::isSubsystemActive()) {
+            http_response_code(403);
+            header('Content-Type: application/json');
+            echo json_encode(['error' => 'Chatify subsystem is currently disabled', 'reason' => 'subsystem_disabled']);
+            exit;
+        }
+    }
+
+    /**
+     * Whether the Chatify subsystem is currently active in sys_subsystems.
+     */
+    public static function isSubsystemActive(): bool
+    {
+        try {
+            $pdo = Database::getConnection(false);
+            if (!$pdo) {
+                return true;
+            }
+            $table = Database::t('subsystems');
+            $stmt = $pdo->query("SELECT EXISTS(SELECT 1 FROM {$table} WHERE subsystem_name = 'Chatify' AND is_active = TRUE)");
+            return (bool) $stmt->fetchColumn();
+        } catch (Throwable $e) {
+            return true;
+        }
     }
 
     /**
@@ -345,6 +370,10 @@ class Auth
         if (!isset($_SESSION['chat_expires']) || time() > $_SESSION['chat_expires']) {
             self::destroy();
             return ['valid' => false, 'reason' => 'expired'];
+        }
+
+        if (!self::isSubsystemActive()) {
+            return ['valid' => false, 'reason' => 'subsystem_disabled'];
         }
 
         return ['valid' => true];

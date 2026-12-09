@@ -1798,7 +1798,6 @@
         if (document.hidden) window._wsDroppedWhileHidden = true;
         showTypingIndicator('', false);
         ws = null;
-        if (typeof window._startSidebarPoll === 'function') window._startSidebarPoll();
 
         if (window.sessionKicked || (typeof sessionKicked !== 'undefined' && sessionKicked) || (event && (event.code === 4002 || event.code === 4003))) {
           window.sessionKicked = true;
@@ -1807,6 +1806,7 @@
             wsReconnectTimer = null;
           }
           stopPollingFallback();
+          if (typeof window._startSidebarPoll === 'function') window._startSidebarPoll();
           if (typeof showSessionKickedOverlay === 'function') {
             showSessionKickedOverlay('logged_out');
           }
@@ -2213,7 +2213,7 @@
         } else if (activeAdminConv) {
           loadAdminConv(activeAdminConv, true);
         }
-      }, 5000);
+      }, 10000);
     }
     window.startPollingFallback = startPollingFallback;
 
@@ -2468,9 +2468,22 @@
 
     let _fetchUsersXhr = null;
 
+    let _fetchUsersQuery = null;
+    let _lastFetchUsersAt = 0;
     function fetchUsers(query = '') {
       const currentInput = searchInput ? searchInput.value.trim() : '';
       const q = query !== '' ? query : currentInput;
+
+      // If an unfiltered sidebar fetch is already in flight (or just completed),
+      // avoid aborting/re-firing redundant requests.
+      if (q === '') {
+        if (_fetchUsersXhr && _fetchUsersQuery === '') {
+          return;
+        }
+        if (Date.now() - _lastFetchUsersAt < 2500) {
+          return;
+        }
+      }
 
       // Abort any previous in-flight sidebar fetch so stale responses cannot
       // overwrite newer results or pile up concurrent PHP-FPM workers.
@@ -2485,11 +2498,17 @@
       // reaching the PHP server, which can fail silently.
       const xhr = new XMLHttpRequest();
       _fetchUsersXhr = xhr;
+      _fetchUsersQuery = q;
+      if (q === '') _lastFetchUsersAt = Date.now();
       const url = q !== '' ? 'fetch_users_dm.php?q=' + encodeURIComponent(q) : 'fetch_users_dm.php';
       xhr.open('GET', url, true);
       xhr.onload = function() {
-        if (_fetchUsersXhr === xhr) _fetchUsersXhr = null;
+        if (_fetchUsersXhr === xhr) {
+          _fetchUsersXhr = null;
+          _fetchUsersQuery = null;
+        }
         if (this.status === 200) {
+          if (q === '') _lastFetchUsersAt = Date.now();
           try {
             const data = JSON.parse(this.responseText);
             processUsersDmPayload(data);
@@ -2497,7 +2516,10 @@
         }
       };
       xhr.onerror = xhr.onabort = function() {
-        if (_fetchUsersXhr === xhr) _fetchUsersXhr = null;
+        if (_fetchUsersXhr === xhr) {
+          _fetchUsersXhr = null;
+          _fetchUsersQuery = null;
+        }
       };
       xhr.send();
     }
@@ -3491,14 +3513,25 @@
       renderBellList();
     }
 
+    let _fetchNotificationsInFlight = false;
+    let _lastFetchNotificationsAt = 0;
     function fetchNotificationsHttpFallback(bellOnly = false) {
+      if (_fetchNotificationsInFlight) return;
+      if (Date.now() - _lastFetchNotificationsAt < 8000) return;
+      _fetchNotificationsInFlight = true;
+      _lastFetchNotificationsAt = Date.now();
       const xhr = new XMLHttpRequest();
       xhr.open('GET', 'fetch_notifications.php', true);
       xhr.onload = function() {
+        _fetchNotificationsInFlight = false;
         if (this.status !== 200) return;
+        _lastFetchNotificationsAt = Date.now();
         try {
           applyNotificationsPayload(JSON.parse(this.responseText), bellOnly);
         } catch (e) { /* ignore malformed response */ }
+      };
+      xhr.onerror = xhr.onabort = function() {
+        _fetchNotificationsInFlight = false;
       };
       xhr.send();
     }
@@ -3548,7 +3581,7 @@
         if (!wsAlive) {
           catchUpMissedNotifications();
         }
-      }, 15000);
+      }, 30000);
     }
     window.startNotificationPoll = startNotificationPoll;
 
@@ -4914,6 +4947,8 @@
       }, 50);
     }
 
+    let lastSeenIndicatorTargetKey = null;
+
     // Messenger-style "Seen" indicator: shown under the newest message WE sent
     // that the other participant has actually read (dmReadUpTo).
     function updateSeenIndicator() {
@@ -4929,6 +4964,7 @@
       const existing = chatBox.querySelector('.seen-indicator');
 
       if (!effectiveReadUpTo || !activeDM || isGlobalChat) {
+        lastSeenIndicatorTargetKey = null;
         if (existing) {
           const prevST = chatBox.scrollTop;
           const prevSH = chatBox.scrollHeight;
@@ -4974,6 +5010,9 @@
       if (!target) {
         const hasPendingSend = chatBox.querySelector('.sending-bubble, [data-sending-uid]') ||
           (document.getElementById('sending-overlay-container') && document.getElementById('sending-overlay-container').querySelector('.sending-bubble, [data-sending-uid]'));
+        if (!hasPendingSend) {
+          lastSeenIndicatorTargetKey = null;
+        }
         if (!hasPendingSend && existing) {
           const prevST = chatBox.scrollTop;
           const prevSH = chatBox.scrollHeight;
@@ -5006,12 +5045,20 @@
         ? getInitialsFromFullName(partnerName)
         : (partnerName.slice(0, 2).toUpperCase() || '?');
       const partnerAvatarUrl = partnerUser ? (partnerUser.avatar_url || null) : null;
+      const partnerKey = `${partnerName}|${partnerAvatarUrl || ''}|${partnerInitials}`;
+      const targetMsgId = target.getAttribute('data-msg-id') || '';
+      const targetKey = `${activeDMAccountId || activeDM}:${targetMsgId}`;
+      const isNewTarget = lastSeenIndicatorTargetKey !== targetKey;
+      lastSeenIndicatorTargetKey = targetKey;
 
       const indicator = existing || document.createElement('div');
       indicator.className = 'seen-indicator';
-      indicator.innerHTML = `<span class="seen-indicator-avatar" title="Seen by ${escapeHtml(partnerName)}">${avatarInnerHtml(partnerAvatarUrl, partnerInitials)}</span>`;
+      if (!existing || indicator.dataset.partnerKey !== partnerKey) {
+        indicator.dataset.partnerKey = partnerKey;
+        indicator.innerHTML = `<span class="seen-indicator-avatar" title="Seen by ${escapeHtml(partnerName)}">${avatarInnerHtml(partnerAvatarUrl, partnerInitials)}</span>`;
+      }
       target.insertAdjacentElement('afterend', indicator);
-      if (!isFirstLoad) {
+      if (!isFirstLoad && isNewTarget) {
         indicator.classList.remove('is-dropping');
         void indicator.offsetWidth;
         indicator.classList.add('is-dropping');
@@ -5187,6 +5234,7 @@
       updateHeaderActiveStatus(u);
       
       const cached = (activeDMAccountId ? (dmMessageCache.get('id_' + activeDMAccountId) || dmMessageCache.get(String(activeDMAccountId))) : null) || dmMessageCache.get(activeDM) || (u.username ? dmMessageCache.get(u.username) : null);
+      lastSeenIndicatorTargetKey = null;
       chatBox.innerHTML = '';
       chatBox.scrollTop = 0;
       removePaginationBtn();

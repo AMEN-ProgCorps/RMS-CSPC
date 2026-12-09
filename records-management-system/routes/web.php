@@ -708,6 +708,11 @@ Route::middleware(['auth'])
     Volt::route('/portal', 'pages.portal.access-page')
         ->name('portal');
 
+    // Embedded External Subsystems (iframe wrapper with RMS header, notifications & widgets)
+    Volt::route('/subsystem/{slug}', 'pages.portal.external-subsystem')
+        ->where('slug', '[a-z0-9\-]+')
+        ->name('portal.subsystem');
+
     // Profile Manager
     Volt::route('/profile', 'pages.profile.index')->name('profile');
     Volt::route('/profile/settings', 'pages.profile.settings')->name('profile.settings');
@@ -826,9 +831,12 @@ Route::middleware(['auth'])
             ]);
         })->where('key', '^(?!live-preview$).+')->name('admin.dcs.form-templates.preview');
 
-        Volt::route('/admin/subsystems/add', 'pages.admin.subsystems.add')->name('admin.subsystems.add');
-        Volt::route('/admin/subsystems/activate', 'pages.admin.subsystems.activate')->name('admin.subsystems.activate');
-        Volt::route('/admin/subsystems/deactivate', 'pages.admin.subsystems.deactivate')->name('admin.subsystems.deactivate');
+        Volt::route('/admin/subsystems/manage', 'pages.admin.subsystems.manage')->name('admin.subsystems.manage');
+        Route::get('/admin/subsystems/add', fn (\Illuminate\Http\Request $request) => redirect()->route('admin.subsystems.manage', array_filter([
+            'edit' => $request->query('edit'),
+        ])))->name('admin.subsystems.add');
+        Route::get('/admin/subsystems/activate', fn () => redirect()->route('admin.subsystems.manage', ['tab' => 'active']))->name('admin.subsystems.activate');
+        Route::get('/admin/subsystems/deactivate', fn () => redirect()->route('admin.subsystems.manage', ['tab' => 'deactivated']))->name('admin.subsystems.deactivate');
         Volt::route('/admin/subsystems/changes-logs', 'pages.admin.subsystems.changes-logs')->name('admin.subsystems.changes-logs');
         Volt::route('/admin/subsystems/patch-notes', 'pages.admin.subsystems.patch-notes')->name('admin.subsystems.patch-notes');
         Volt::route('/admin/subsystems/manuals', 'pages.admin.manuals.index')->name('admin.subsystems.manuals');
@@ -1129,6 +1137,62 @@ Route::middleware(['auth'])
         // Scanner Page
         Volt::route('/dts/scanner', 'pages.dts.scanner')->name('dts.scanner');
         Volt::route('/dts/receive', 'pages.dts.receive')->name('dts.receive');
+
+        // Fast JSON endpoint for Revert / Delete / Return-for-Cancellation / Cancel (avoids full Livewire page re-render)
+        Route::post('/dts/api/cancel-action', function (\Illuminate\Http\Request $request) {
+            $mode = (string) $request->input('mode', 'cancel');
+            $transactionId = trim((string) $request->input('transaction_id', ''));
+            $reason = (string) $request->input('reason', '');
+
+            if ($transactionId === '') {
+                return response()->json(['ok' => false, 'message' => 'Missing transaction ID.'], 422);
+            }
+
+            try {
+                if ($mode === 'revert') {
+                    $res = \App\Services\DtsCancellationService::revertForwardedTransaction(
+                        $transactionId,
+                        auth()->id(),
+                        $reason
+                    );
+                    $message = "Transaction {$res['control_number']} has been reverted back to Received Transactions.";
+                } elseif ($mode === 'delete') {
+                    $res = \App\Services\DtsCancellationService::deleteTransaction(
+                        $transactionId,
+                        auth()->id(),
+                        $reason
+                    );
+                    $message = "Transaction {$res['control_number']} has been deleted.";
+                } elseif ($mode === 'return_for_cancel') {
+                    $res = \App\Services\DtsCancellationService::returnToOriginForCancellation(
+                        $transactionId,
+                        $reason,
+                        auth()->id()
+                    );
+                    $message = "Transaction {$res['control_number']} has been returned to {$res['returned_to']} for cancellation.";
+                } else {
+                    $res = \App\Services\DtsCancellationService::cancelTransaction(
+                        $transactionId,
+                        $reason,
+                        auth()->id()
+                    );
+                    $message = "Transaction {$res['control_number']} has been permanently cancelled.";
+                }
+
+                return response()->json([
+                    'ok' => true,
+                    'mode' => $mode,
+                    'transaction_id' => $res['transaction_id'] ?? $transactionId,
+                    'control_number' => $res['control_number'] ?? '',
+                    'message' => $message,
+                ]);
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+        })->name('dts.api.cancel-action');
 
         // Legacy sub-filter redirects
         Route::get('/dts/internal', fn () => redirect()->route('dts.incoming'))->name('dts.internal');

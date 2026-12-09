@@ -133,6 +133,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $canRdpModifySeries = true;
     public bool $canRdpGenerateReports = true;
 
+    /** @var array<int, string> Allowed external subsystem IDs for this role */
+    public array $externalSubsystemAccess = [];
+
     // Toast notifications
     public string $successMessage = '';
     public string $errorMessage = '';
@@ -276,6 +279,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->verifyUsername = '';
         $this->verifyPassword = '';
         $this->verificationError = '';
+        $this->externalSubsystemAccess = [];
         
         $this->clearMessages();
     }
@@ -394,6 +398,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canRdpAccessForApproval = (bool) ($perms->can_rdp_access_for_approval ?? false);
                 $this->canRdpModifySeries = (bool) ($perms->can_rdp_modify_series ?? true);
                 $this->canRdpGenerateReports = (bool) ($perms->can_rdp_generate_reports ?? true);
+
+                // External Subsystems Clearances
+                $rawExt = $perms->external_subsystem_access ?? [];
+                if (is_string($rawExt)) {
+                    $rawExt = json_decode($rawExt, true) ?: [];
+                }
+                $this->externalSubsystemAccess = array_values(array_map('strval', is_array($rawExt) ? $rawExt : []));
             }
         }
     }
@@ -484,16 +495,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             + ($this->canAccessSettings ? 1 : 0)
             + ($this->canAccessRecycleBin ? 1 : 0);
 
-        $totalActive = $coreActive + $dtsActive + $rdpActive + $dcsActive + $adminActive;
+        // External Subsystems (dynamic)
+        $extSubs = \App\Helpers\SubsystemHelper::externalSubsystems(false);
+        $extTotal = $extSubs->count();
+        $selectedExtIds = array_map('intval', $this->externalSubsystemAccess);
+        $extActive = $extSubs->filter(fn ($s) => in_array((int) $s->subsystem_id, $selectedExtIds, true))->count();
+
+        $totalActive = $coreActive + $dtsActive + $rdpActive + $dcsActive + $adminActive + $extActive;
 
         return [
-            'core'  => ['active' => $coreActive, 'total' => 5],
-            'dts'   => ['active' => $dtsActive, 'total' => 17],
-            'rdp'   => ['active' => $rdpActive, 'total' => 14],
-            'dcs'   => ['active' => $dcsActive, 'total' => 4],
-            'admin' => ['active' => $adminActive, 'total' => 10],
+            'core'     => ['active' => $coreActive, 'total' => 5],
+            'dts'      => ['active' => $dtsActive, 'total' => 17],
+            'rdp'      => ['active' => $rdpActive, 'total' => 14],
+            'dcs'      => ['active' => $dcsActive, 'total' => 4],
+            'admin'    => ['active' => $adminActive, 'total' => 10],
+            'external' => ['active' => $extActive, 'total' => $extTotal],
             'totalActive' => $totalActive,
-            'totalClearances' => 5 + 17 + 14 + 4 + 10,
+            'totalClearances' => 5 + 17 + 14 + 4 + 10 + $extTotal,
         ];
     }
 
@@ -585,6 +603,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canAccessSettings = true;
                 $this->canAccessRecycleBin = true;
             }
+        } elseif ($module === 'external') {
+            $this->externalSubsystemAccess = \App\Helpers\SubsystemHelper::externalSubsystems(false)
+                ->pluck('subsystem_id')
+                ->map(fn ($id) => (string) $id)
+                ->values()
+                ->toArray();
         }
     }
 
@@ -660,6 +684,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canAccessDcsAdmin = false;
             $this->canAccessSettings = false;
             $this->canAccessRecycleBin = false;
+        } elseif ($module === 'external') {
+            $this->externalSubsystemAccess = [];
         }
     }
 
@@ -827,6 +853,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $perms->can_access_dts = $this->canAccessDts;
         $perms->can_access_rdp = $this->canAccessArchv;
         $perms->can_access_dcs = $this->canAccessDcs;
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'external_subsystem_access')) {
+            $perms->external_subsystem_access = array_values(array_unique(array_map('intval', $this->externalSubsystemAccess)));
+        }
         $this->applyDcsClearanceExclusivity();
         \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
         $adminPages = $this->canAccessDcs && $this->dcsCanAdmin;
@@ -1290,6 +1319,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             'userCounts' => $userCounts,
             'assignedUsers' => $assignedUsers,
             'moduleCounts' => $this->getModuleCounts(),
+            'externalSubsystems' => \App\Helpers\SubsystemHelper::externalSubsystems(false),
         ];
     }
 };
@@ -2911,7 +2941,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         <div class="miller-column">
             <div class="m-col-header">
                 <span><i class="fa-solid fa-cubes" style="color: #64748b;"></i> 2. Clearance Modules</span>
-                <span class="m-item-badge">5</span>
+                <span class="m-item-badge">6</span>
             </div>
 
             @if($selectedRoleId)
@@ -2990,6 +3020,21 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <i class="fa-solid fa-chevron-right m-item-arrow"></i>
                         </div>
                     </div>
+
+                    {{-- 6. External / Added Subsystems --}}
+                    <div class="m-item {{ $selectedModule === 'external' ? 'active' : '' }}" wire:click="selectModule('external')">
+                        <div class="m-item-left">
+                            <i class="fa-solid fa-window-maximize m-item-icon" style="font-size: 13px; color: #64748b; width: 18px; text-align: center;"></i>
+                            <div class="m-item-text">
+                                <span class="m-item-title">External Subsystems</span>
+                                <span class="m-item-sub">Added & Embedded Portal Sites</span>
+                            </div>
+                        </div>
+                        <div class="m-item-right">
+                            <span class="m-item-badge">{{ $moduleCounts['external']['active'] }}/{{ $moduleCounts['external']['total'] }}</span>
+                            <i class="fa-solid fa-chevron-right m-item-arrow"></i>
+                        </div>
+                    </div>
                 </div>
             @else
                 <div class="m-empty-state">
@@ -3014,6 +3059,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                         <i class="fa-solid fa-stamp" style="color: #64748b;"></i> 3. DCS Clearances
                     @elseif($selectedModule === 'admin')
                         <i class="fa-solid fa-sliders" style="color: #64748b;"></i> 3. Admin Console Clearances
+                    @elseif($selectedModule === 'external')
+                        <i class="fa-solid fa-window-maximize" style="color: #64748b;"></i> 3. External Subsystems Clearances
                     @endif
                 </span>
 
@@ -3857,6 +3904,44 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                 </label>
                             </div>
                         @endif
+                    @endif
+
+                    @if($selectedModule === 'external')
+                        @forelse($externalSubsystems as $extSub)
+                            @php
+                                $extTitle = 'Access ' . $extSub->subsystem_name;
+                                $extUrl = trim((string) ($extSub->url ?? ''));
+                                $extMode = !empty($extSub->is_iframe) ? 'Embedded Frame' : 'Direct Link';
+                                $extDesc = $extUrl !== ''
+                                    ? "Grants portal & ACTIONS bar access to {$extSub->subsystem_name} ({$extMode}: {$extUrl})."
+                                    : "Grants portal access to {$extSub->subsystem_name}.";
+                            @endphp
+                            @if(empty($permSearch) || str_contains(strtolower($extTitle . ' ' . $extUrl), strtolower($permSearch)))
+                                <div class="m-permission-card" wire:key="ext-sub-perm-{{ $extSub->subsystem_id }}">
+                                    <div class="m-permission-info">
+                                        <span class="m-permission-title">
+                                            {{ $extTitle }}
+                                            @if(!$extSub->is_active)
+                                                <span style="font-size: 10px; font-weight: 700; color: #b91c1c; background: #fee2e2; padding: 1px 6px; border-radius: 999px; margin-left: 6px;">Inactive</span>
+                                            @endif
+                                        </span>
+                                        <span class="m-permission-desc">{{ $extDesc }}</span>
+                                    </div>
+                                    <label class="switch">
+                                        <input type="checkbox" value="{{ $extSub->subsystem_id }}" wire:model.live="externalSubsystemAccess">
+                                        <span class="slider"></span>
+                                    </label>
+                                </div>
+                            @endif
+                        @empty
+                            <div class="m-empty-state" style="padding: 36px 20px;">
+                                <i class="fa-solid fa-window-maximize m-empty-icon"></i>
+                                <span style="font-size: 12.5px; font-weight: 600;">No External Subsystems Registered</span>
+                                <span style="font-size: 11.5px; margin-top: 4px; text-align: center; color: #64748b;">
+                                    Add an external site in <strong>Subsystems &rarr; Register &amp; Update Subsystems</strong> to configure role clearances here.
+                                </span>
+                            </div>
+                        @endforelse
                     @endif
                 </div>
             @else

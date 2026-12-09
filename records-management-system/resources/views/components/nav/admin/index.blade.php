@@ -6,7 +6,7 @@
 
     $defaultAccountsRoute = route('admin.accounts.users');
     $defaultActivityRoute = route('admin.activity.logins');
-    $defaultSubsystemsRoute = route('admin.subsystems.add');
+    $defaultSubsystemsRoute = route('admin.subsystems.manage');
     $defaultDtsRoute = route('admin.dts.transaction-flows');
     $defaultRdpRoute = route('admin.rdp.conversions');
     $defaultDcsRoute = \Illuminate\Support\Facades\Route::has('admin.dcs.form-templates')
@@ -190,9 +190,7 @@
         @endif
     </div>
     <div class="functions-container">
-        <div class="function-button {{ request()->routeIs('admin.subsystems.add') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.add') }}')">Add</div>
-        <div class="function-button {{ request()->routeIs('admin.subsystems.activate') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.activate') }}')">Activate</div>
-        <div class="function-button {{ request()->routeIs('admin.subsystems.deactivate') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.deactivate') }}')">Deactivate</div>
+        <div class="function-button {{ request()->routeIs('admin.subsystems.manage', 'admin.subsystems.add', 'admin.subsystems.activate', 'admin.subsystems.deactivate') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.manage') }}')">Manage</div>
         <div class="function-button {{ request()->routeIs('admin.subsystems.changes-logs') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.changes-logs') }}')">Changes Logs</div>
         <div class="function-button {{ request()->routeIs('admin.subsystems.patch-notes') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.subsystems.patch-notes') }}')">Patch Notes</div>
     </div>

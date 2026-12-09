@@ -134,15 +134,21 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Active Subsystems')] cla
             <table class="logs-table">
                 <thead>
                     <tr>
-                        <th style="width: 30%">Subsystem Name</th>
-                        <th style="width: 15%">Version</th>
-                        <th style="width: 25%">Registered On</th>
-                        <th style="width: 20%">Last Updated</th>
+                        <th style="width: 26%">Subsystem Name</th>
+                        <th style="width: 12%">Version</th>
+                        <th style="width: 24%">Target / Mode</th>
+                        <th style="width: 16%">Registered On</th>
+                        <th style="width: 12%">Last Updated</th>
                         <th style="width: 10%; text-align: center;">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($activeSubsystems as $sub)
+                        @php
+                            $isCoreSub = \App\Helpers\SubsystemHelper::isCore($sub->subsystem_name);
+                            $subUrl = $sub->url ?? null;
+                            $subIsIframe = (bool) ($sub->is_iframe ?? false);
+                        @endphp
                         <tr wire:key="sub-active-{{ $sub->subsystem_id }}">
                             <td>
                                 <div class="admin-name-cell">
@@ -150,9 +156,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Active Subsystems')] cla
                                 </div>
                             </td>
                             <td>
-                                <span class="subsystem-badge">
-                                    <i class="fa-solid fa-code-branch" style="margin-right: 4px;"></i> v{{ $sub->subsystem_version }}
-                                </span>
+                                @if(!empty($sub->subsystem_version))
+                                    <span class="subsystem-badge">
+                                        <i class="fa-solid fa-code-branch" style="margin-right: 4px;"></i> v{{ $sub->subsystem_version }}
+                                    </span>
+                                @else
+                                    <span style="font-size: 12px; color: #94a3b8;">—</span>
+                                @endif
+                            </td>
+                            <td>
+                                @if($isCoreSub)
+                                    <span style="font-size: 12px; color: #64748b; font-weight: 500;">
+                                        <i class="fa-solid fa-cubes" style="margin-right: 4px;"></i> Built-in Core Module
+                                    </span>
+                                @elseif(!empty($subUrl))
+                                    <div style="display: flex; flex-direction: column; gap: 3px;">
+                                        <span style="font-size: 11.5px; font-weight: 600; color: {{ $subIsIframe ? '#0284c7' : '#7c3aed' }};">
+                                            <i class="fa-solid {{ $subIsIframe ? 'fa-window-maximize' : 'fa-arrow-up-right-from-square' }}" style="margin-right: 4px;"></i>
+                                            {{ $subIsIframe ? 'Embedded Iframe' : 'Direct External Link' }}
+                                        </span>
+                                        <span style="font-size: 11.5px; color: #64748b; word-break: break-all;">{{ $subUrl }}</span>
+                                    </div>
+                                @else
+                                    <span style="font-size: 12px; color: #94a3b8; font-style: italic;">No URL configured</span>
+                                @endif
                             </td>
                             <td>
                                 <div class="log-timestamp">
@@ -167,20 +194,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Active Subsystems')] cla
                                 </div>
                             </td>
                             <td style="text-align: center;">
-                                @if($sub->subsystem_name === 'Admin Console' || $sub->subsystem_name === 'Profile Manager')
-                                    <button type="button" class="btn-action-deactivate" style="opacity: 0.5; cursor: not-allowed;" title="Critical system modules cannot be deactivated" disabled>
-                                        <i class="fa-solid fa-lock"></i> Protected
-                                    </button>
-                                @else
-                                    <button type="button" class="btn-action-deactivate" wire:click="deactivateSubsystem({{ $sub->subsystem_id }})">
-                                        <i class="fa-solid fa-power-off"></i> Deactivate
-                                    </button>
-                                @endif
+                                <div style="display: inline-flex; align-items: center; gap: 6px;">
+                                    @if(!$isCoreSub)
+                                        <a href="{{ route('admin.subsystems.add', ['edit' => $sub->subsystem_id]) }}"
+                                           class="btn-action-activate"
+                                           style="text-decoration: none; display: inline-flex; align-items: center; gap: 4px;"
+                                           title="Configure URL & Embed Mode">
+                                            <i class="fa-solid fa-sliders"></i> Configure
+                                        </a>
+                                    @endif
+                                    @if($sub->subsystem_name === 'Admin Console' || $sub->subsystem_name === 'Profile Manager')
+                                        <button type="button" class="btn-action-deactivate" style="opacity: 0.5; cursor: not-allowed;" title="Critical system modules cannot be deactivated" disabled>
+                                            <i class="fa-solid fa-lock"></i> Protected
+                                        </button>
+                                    @else
+                                        <button type="button" class="btn-action-deactivate" wire:click="deactivateSubsystem({{ $sub->subsystem_id }})">
+                                            <i class="fa-solid fa-power-off"></i> Deactivate
+                                        </button>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5">
+                            <td colspan="6">
                                 <div class="empty-state">
                                     <i class="fa-solid fa-server"></i>
                                     <h3>No Active Subsystems Found</h3>

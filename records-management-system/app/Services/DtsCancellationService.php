@@ -8,19 +8,72 @@ use Illuminate\Support\Facades\Schema;
 
 class DtsCancellationService
 {
+    /** @var array<string, bool> In-request cache for Schema::hasTable checks */
+    protected static array $tableExistsCache = [];
+
+    /** @var array<string, bool> In-request cache for Schema::hasColumn checks */
+    protected static array $columnExistsCache = [];
+
+    protected static function hasTableCached(string $table): bool
+    {
+        if (!array_key_exists($table, self::$tableExistsCache)) {
+            self::$tableExistsCache[$table] = Schema::hasTable($table);
+        }
+        return self::$tableExistsCache[$table];
+    }
+
+    protected static function hasColumnCached(string $table, string $column): bool
+    {
+        $key = $table . '.' . $column;
+        if (!array_key_exists($key, self::$columnExistsCache)) {
+            self::$columnExistsCache[$key] = Schema::hasColumn($table, $column);
+        }
+        return self::$columnExistsCache[$key];
+    }
+
     public static function logsTable(): string
     {
-        return Schema::hasTable('dts_transaction_logs')
+        return self::hasTableCached('dts_transaction_logs')
             ? 'dts_transaction_logs'
             : 'sub_document_tracking_system_logs';
     }
 
+    public static function isRevertReasonEnabled(): bool
+    {
+        return \Illuminate\Support\Facades\Cache::remember('dts_enable_revert_reason', 300, function () {
+            $sysTable = self::hasTableCached('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+            if (!self::hasTableCached($sysTable)) {
+                return true;
+            }
+            $val = DB::table($sysTable)->where('key', 'dts_enable_revert_reason')->value('value');
+            return $val !== 'false';
+        });
+    }
+
+    public static function isCancelReasonEnabled(): bool
+    {
+        return \Illuminate\Support\Facades\Cache::remember('dts_enable_cancel_reason', 300, function () {
+            $sysTable = self::hasTableCached('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+            if (!self::hasTableCached($sysTable)) {
+                return true;
+            }
+            $val = DB::table($sysTable)->where('key', 'dts_enable_cancel_reason')->value('value');
+            return $val !== 'false';
+        });
+    }
+
+    public static function clearReasonSettingsCache(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('dts_enable_revert_reason');
+        \Illuminate\Support\Facades\Cache::forget('dts_enable_cancel_reason');
+    }
+
     public static function logTypesTable(): ?string
     {
-        if (Schema::hasTable('dts_transaction_log_types')) {
+        if (self::hasTableCached('dts_transaction_log_types')) {
             return 'dts_transaction_log_types';
         }
-        if (Schema::hasTable('sub_document_tracking_system_logs_types')) {
+        if (self::hasTableCached('sub_document_tracking_system_logs_types')) {
             return 'sub_document_tracking_system_logs_types';
         }
         return null;
@@ -248,8 +301,8 @@ class DtsCancellationService
                     if ($code === 'ORIGIN') {
                         $code = $originatedFrom;
                     } elseif ($code === '[H]') {
-                        $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
-                        $clusterTbl = Schema::hasTable('sys_cluster') ? 'sys_cluster' : 'cluster';
+                        $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+                        $clusterTbl = self::hasTableCached('sys_cluster') ? 'sys_cluster' : 'cluster';
                         $clusterCode = DB::table($officeTbl)->where('office_code', $originatedFrom)->value('cluster');
                         if ($clusterCode) {
                             $code = DB::table($clusterTbl)->where('cluster_code', $clusterCode)->value('cluster_head') ?: $originatedFrom;
@@ -540,10 +593,10 @@ class DtsCancellationService
             }
 
             $detailUpdate = ['is_active' => false];
-            if (Schema::hasColumn('dts_transaction_details', 'deleted_by')) {
+            if (self::hasColumnCached('dts_transaction_details', 'deleted_by')) {
                 $detailUpdate['deleted_by'] = $userId;
             }
-            if (Schema::hasColumn('dts_transaction_details', 'deleted_at')) {
+            if (self::hasColumnCached('dts_transaction_details', 'deleted_at')) {
                 $detailUpdate['deleted_at'] = now();
             }
 
@@ -594,7 +647,7 @@ class DtsCancellationService
         ?int $userId = null
     ): array {
         $reason = trim($reason);
-        if ($reason === '') {
+        if (self::isCancelReasonEnabled() && $reason === '') {
             throw new \Exception('Please provide a reason for returning this transaction for cancellation.');
         }
 
@@ -697,7 +750,7 @@ class DtsCancellationService
                 'sequence' => 1,
                 'status' => 'revision',
             ];
-            if (Schema::hasColumn('dts_transactions', 'revision_requested_by_sequence')) {
+            if (self::hasColumnCached('dts_transactions', 'revision_requested_by_sequence')) {
                 $updateTrans['revision_requested_by_sequence'] = $trans->sequence;
                 $updateTrans['revision_requested_by_office'] = $holdingOffice;
             }
@@ -723,7 +776,7 @@ class DtsCancellationService
                 ->whereNull('date_out')
                 ->update([
                     'date_out' => $now,
-                    'notes' => 'Returned to ' . $originatedFrom . ' for cancellation: ' . $reason,
+                    'notes' => 'Returned to ' . $originatedFrom . ' for cancellation' . ($reason !== '' ? ': ' . $reason : '.'),
                     'performed_by' => $userId,
                 ]);
 
@@ -740,7 +793,7 @@ class DtsCancellationService
                 'type' => 'returned',
                 'date_in' => $now,
                 'date_out' => null,
-                'notes' => 'Returned for cancellation from ' . $holdingOffice . ': ' . $reason,
+                'notes' => 'Returned for cancellation from ' . $holdingOffice . ($reason !== '' ? ': ' . $reason : '.'),
                 'performed_by' => $userId,
             ]);
 
@@ -772,7 +825,7 @@ class DtsCancellationService
         ?int $userId = null
     ): array {
         $reason = trim($reason);
-        if ($reason === '') {
+        if (self::isCancelReasonEnabled() && $reason === '') {
             throw new \Exception('Please provide a reason for cancelling this transaction.');
         }
 
@@ -832,14 +885,14 @@ class DtsCancellationService
                 'current_office_hold' => $trans->originated_from,
                 'action_needed' => 'Cancelled',
             ];
-            if (Schema::hasColumn('dts_transaction_details', 'cancelled_by')) {
+            if (self::hasColumnCached('dts_transaction_details', 'cancelled_by')) {
                 $detailUpdate['cancelled_by'] = $userId;
             }
-            if (Schema::hasColumn('dts_transaction_details', 'cancelled_at')) {
+            if (self::hasColumnCached('dts_transaction_details', 'cancelled_at')) {
                 $detailUpdate['cancelled_at'] = $now;
             }
-            if (Schema::hasColumn('dts_transaction_details', 'cancellation_reason')) {
-                $detailUpdate['cancellation_reason'] = $reason;
+            if (self::hasColumnCached('dts_transaction_details', 'cancellation_reason')) {
+                $detailUpdate['cancellation_reason'] = $reason !== '' ? $reason : null;
             }
 
             DB::table('dts_transaction_details')
@@ -866,7 +919,7 @@ class DtsCancellationService
                 'type' => 'cancelled',
                 'date_in' => $now,
                 'date_out' => $now,
-                'notes' => $reason,
+                'notes' => $reason !== '' ? $reason : 'Cancelled by originating office.',
                 'performed_by' => $userId,
             ]);
 
@@ -914,9 +967,9 @@ class DtsCancellationService
 
         if ($txId !== '' && ($cancelledBy === null || $cancelledAt === null || $reason === null)) {
             $cols = ['id'];
-            if (Schema::hasColumn('dts_transaction_details', 'cancelled_by')) $cols[] = 'cancelled_by';
-            if (Schema::hasColumn('dts_transaction_details', 'cancelled_at')) $cols[] = 'cancelled_at';
-            if (Schema::hasColumn('dts_transaction_details', 'cancellation_reason')) $cols[] = 'cancellation_reason';
+            if (self::hasColumnCached('dts_transaction_details', 'cancelled_by')) $cols[] = 'cancelled_by';
+            if (self::hasColumnCached('dts_transaction_details', 'cancelled_at')) $cols[] = 'cancelled_at';
+            if (self::hasColumnCached('dts_transaction_details', 'cancellation_reason')) $cols[] = 'cancellation_reason';
 
             if (count($cols) > 1) {
                 $row = DB::table('dts_transaction_details')->where('id', $txId)->select($cols)->first();
@@ -930,8 +983,8 @@ class DtsCancellationService
 
         $cancelledByName = 'Originating Office';
         if ($cancelledBy) {
-            $accDetailsTbl = Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
-            $accTbl = Schema::hasTable('sys_account') ? 'sys_account' : 'account';
+            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $accTbl = self::hasTableCached('sys_account') ? 'sys_account' : 'account';
             $detail = DB::table($accDetailsTbl)->where('account_id', $cancelledBy)->first();
             if ($detail && (!empty($detail->first_name) || !empty($detail->last_name))) {
                 $cancelledByName = trim(($detail->first_name ?? '') . ' ' . ($detail->last_name ?? ''));

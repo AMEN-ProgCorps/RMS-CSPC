@@ -128,7 +128,7 @@ new class extends Component {
         'dashDistRet' => $dashDistRet,
         'instantModal' => true,
     ])
-    @foreach($preloadedCards as $preloadedId => $preloadedCard)
+    @foreach(($preloadedCards ?? []) as $preloadedId => $preloadedCard)
         @include('pages.dcs.monitoring._drt-modal', [
             'openCard' => $preloadedCard,
             'actionDate' => $actionDate,

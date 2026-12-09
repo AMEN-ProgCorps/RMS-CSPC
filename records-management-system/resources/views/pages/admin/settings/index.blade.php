@@ -3085,233 +3085,262 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             @endif
 
             @if($settingsTab === 'dcs')
-            {{-- DCS Governance: Intake Freeze & Non-Originating Revision Policy --}}
-            <div class="settings-card">
+            {{-- Card 1: Office Intake Cutoff & Non-Originating Revision Policy --}}
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
-                        <i class="fa-solid fa-snowflake" style="color: #0d2a7a;"></i>
+                        <i class="fa-solid fa-snowflake"></i>
                         <h3>Office Intake Cutoff &amp; Non-Originating Revision Policy</h3>
                     </div>
 
-                    <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 6px 0 12px; border-bottom: 1px solid #f1f5f9;">
-                        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                    <div class="settings-landscape-grid">
+                        <!-- Setting: Freeze Mode -->
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 14px; padding: 8px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Pause Office Intake Submissions (Freeze Mode)</span>
+                                        @if($dcsIntakeFreezeEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #fef2f2; color: #b91c1c; padding: 2px 7px; border-radius: 5px; border: 1px solid #fecaca; text-transform: uppercase;">Frozen</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Open</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">Temporarily blocks new Office Intake DRF/DCN submissions (e.g. during ISO audit week or year-end inventory) while keeping Admin DCS open.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsIntakeFreezeEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            @if($dcsIntakeFreezeEnabled)
+                                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px;">
+                                    <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                        <i class="fa-solid fa-bullhorn" style="color: #0284c7; margin-right: 4px;"></i> Notice Shown to Submitting Offices
+                                    </label>
+                                    <input type="text" maxlength="300" wire:model="dcsIntakeFreezeMessage" placeholder="Reason for intake pause..." style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 12px; font-size: 13px; font-weight: 500; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                                </div>
+                            @endif
+                        </div>
+
+                        <!-- Setting: Allow Non-Originating Office DCN Revisions -->
+                        <div class="setting-item">
                             <div class="setting-details">
-                                <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
-                                    <span>Pause Office Intake Submissions (Freeze Mode)</span>
-                                    @if($dcsIntakeFreezeEnabled)
-                                        <span style="font-size: 11px; font-weight: 700; background: #fef2f2; color: #b91c1c; padding: 2px 7px; border-radius: 5px; border: 1px solid #fecaca; text-transform: uppercase;">Frozen</span>
-                                    @else
-                                        <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Open</span>
-                                    @endif
-                                </span>
-                                <span class="setting-desc">Temporarily blocks new Office Intake DRF/DCN submissions (e.g. during ISO audit week or year-end inventory) while keeping Admin DCS open.</span>
+                                <span class="setting-title">Allow Non-Originating Office DCN Revisions</span>
+                                <span class="setting-desc">When disabled, only the original owning office may submit a DCN to revise a controlled document.</span>
                             </div>
                             <label class="switch" style="flex-shrink: 0;">
-                                <input type="checkbox" wire:model.live="dcsIntakeFreezeEnabled">
+                                <input type="checkbox" wire:model.live="dcsNonOriginDcnAllowed">
                                 <span class="slider"></span>
                             </label>
                         </div>
-                        @if($dcsIntakeFreezeEnabled)
-                            <div>
-                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">Notice Shown to Submitting Offices</label>
-                                <input type="text" maxlength="300" wire:model="dcsIntakeFreezeMessage" placeholder="Reason for intake pause..." style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 12px; font-size: 13px; color: #0f172a; background: #ffffff;">
+
+                        <!-- Setting: Require RFIU Approval for Non-Originating Revisions -->
+                        <div class="setting-item" style="{{ !$dcsNonOriginDcnAllowed ? 'opacity: 0.5;' : '' }}">
+                            <div class="setting-details">
+                                <span class="setting-title">Require RFIU Approval for Non-Originating Revisions</span>
+                                <span class="setting-desc">When enabled, cross-office DCNs stay pending until an authorized Document Controller approves them before print/registration.</span>
                             </div>
-                        @endif
-                    </div>
-
-                    <div class="setting-item" style="padding: 12px 0; border-bottom: 1px solid #f1f5f9;">
-                        <div class="setting-details">
-                            <span class="setting-title">Allow Non-Originating Office DCN Revisions</span>
-                            <span class="setting-desc">When disabled, only the original owning office may submit a DCN to revise a controlled document.</span>
+                            <label class="switch" style="flex-shrink: 0;">
+                                <input type="checkbox" wire:model="dcsNonOriginApprovalRequired" {{ !$dcsNonOriginDcnAllowed ? 'disabled' : '' }}>
+                                <span class="slider"></span>
+                            </label>
                         </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model.live="dcsNonOriginDcnAllowed">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-
-                    <div class="setting-item" style="padding: 12px 0 4px; {{ !$dcsNonOriginDcnAllowed ? 'opacity: 0.5;' : '' }}">
-                        <div class="setting-details">
-                            <span class="setting-title">Require RFIU Approval for Non-Originating Revisions</span>
-                            <span class="setting-desc">When enabled, cross-office DCNs stay pending until an authorized Document Controller approves them before print/registration.</span>
-                        </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model="dcsNonOriginApprovalRequired" {{ !$dcsNonOriginDcnAllowed ? 'disabled' : '' }}>
-                            <span class="slider"></span>
-                        </label>
                     </div>
                 </div>
             </div>
 
-            {{-- DCS Governance: Retention, PDF/OCR, Numbering, Reminders --}}
-            <div class="settings-card">
+            {{-- Card 2: DCS Retention, PDF/OCR & Reminder Thresholds --}}
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
-                        <i class="fa-solid fa-sliders" style="color: #0d2a7a;"></i>
+                        <i class="fa-solid fa-sliders"></i>
                         <h3>DCS Retention, PDF/OCR &amp; Reminder Thresholds</h3>
                     </div>
 
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 8px 0 14px; border-bottom: 1px solid #f1f5f9;">
-                        <div>
-                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Draft Auto-Expiry (Days, 0 = Never)</label>
-                            <input type="number" min="0" max="365" wire:model="dcsDraftExpiryDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
-                        </div>
-                        <div>
-                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Max Scanned PDF Size (MB)</label>
-                            <input type="number" min="1" max="100" wire:model="dcsPdfMaxMb" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 14px;">
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 16px;">
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-hourglass-half" style="color: #0284c7; margin-right: 4px;"></i> Draft Auto-Expiry (Days, 0 = Never)
+                                </label>
+                                <input type="number" min="0" max="365" wire:model="dcsDraftExpiryDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-file-pdf" style="color: #0284c7; margin-right: 4px;"></i> Max Scanned PDF Size (MB)
+                                </label>
+                                <input type="number" min="1" max="100" wire:model="dcsPdfMaxMb" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-print" style="color: #0284c7; margin-right: 4px;"></i> Unprinted Form Reminder (Days)
+                                </label>
+                                <input type="number" min="1" max="60" wire:model="dcsRemindUnprintedDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-user-clock" style="color: #0284c7; margin-right: 4px;"></i> Pending Non-Origin Escalation (Days)
+                                </label>
+                                <input type="number" min="1" max="60" wire:model="dcsRemindPendingApprovalDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-clock" style="color: #0284c7; margin-right: 4px;"></i> Overdue Review Escalation (Days)
+                                </label>
+                                <input type="number" min="1" max="90" wire:model="dcsRemindOverdueReviewDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+                            </div>
                         </div>
                     </div>
 
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; padding: 14px 0; border-bottom: 1px solid #f1f5f9;">
-                        <div>
-                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Unprinted Form Reminder (Days)</label>
-                            <input type="number" min="1" max="60" wire:model="dcsRemindUnprintedDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
+                    <div class="settings-landscape-grid">
+                        <div class="setting-item">
+                            <div class="setting-details">
+                                <span class="setting-title">Enable Scanned PDF OCR Extraction</span>
+                                <span class="setting-desc">Allow automatic OCR text extraction on scanned PDF attachments during registration and review.</span>
+                            </div>
+                            <label class="switch" style="flex-shrink: 0;">
+                                <input type="checkbox" wire:model="dcsOcrEnabled">
+                                <span class="slider"></span>
+                            </label>
                         </div>
-                        <div>
-                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Pending Non-Origin Approval Escalation (Days)</label>
-                            <input type="number" min="1" max="60" wire:model="dcsRemindPendingApprovalDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
-                        </div>
-                        <div>
-                            <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 5px;">Overdue Document Review Escalation (Days)</label>
-                            <input type="number" min="1" max="90" wire:model="dcsRemindOverdueReviewDays" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600;">
-                        </div>
-                    </div>
 
-                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable Scanned PDF OCR Extraction</span>
-                            <span class="setting-desc">Allow automatic OCR text extraction on scanned PDF attachments during registration and review.</span>
+                        <div class="setting-item">
+                            <div class="setting-details">
+                                <span class="setting-title">Enable Side-by-Side PDF Comparison</span>
+                                <span class="setting-desc">Allow controllers to run visual/text diff comparison between old and revised PDF versions.</span>
+                            </div>
+                            <label class="switch" style="flex-shrink: 0;">
+                                <input type="checkbox" wire:model="dcsPdfCompareEnabled">
+                                <span class="slider"></span>
+                            </label>
                         </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model="dcsOcrEnabled">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable Side-by-Side PDF Comparison</span>
-                            <span class="setting-desc">Allow controllers to run visual/text diff comparison between old and revised PDF versions.</span>
+
+                        <div class="setting-item" style="border-top: 1px dashed #e2e8f0; padding-top: 14px;">
+                            <div class="setting-details">
+                                <span class="setting-title">Document Number Uniqueness &amp; Shared-Code Guard</span>
+                                <span class="setting-desc">Enforced under ISO 9001:2015 Clause 7.5.2 — prevents accidental duplicate document numbers on new registrations, while automatically allowing shared template codes for Syllabi/TOS (checked by College, Course Type, Semester &amp; S/Y) and explicitly confirmed shared-number documents.</span>
+                            </div>
+                            <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
+                                <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
+                            </span>
                         </div>
-                        <label class="switch" style="flex-shrink: 0;">
-                            <input type="checkbox" wire:model="dcsPdfCompareEnabled">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-                    <div class="setting-item" style="padding: 10px 0; border-bottom: 1px solid #f1f5f9;">
-                        <div class="setting-details">
-                            <span class="setting-title">Document Number Uniqueness &amp; Shared-Code Guard</span>
-                            <span class="setting-desc">Enforced under ISO 9001:2015 Clause 7.5.2 — prevents accidental duplicate document numbers on new registrations, while automatically allowing shared template codes for Syllabi/TOS (checked by College, Course Type, Semester &amp; S/Y) and explicitly confirmed shared-number documents.</span>
+
+                        <div class="setting-item" style="border-top: 1px dashed #e2e8f0; padding-top: 14px;">
+                            <div class="setting-details">
+                                <span class="setting-title">Auto-Increment Revision Numbers</span>
+                                <span class="setting-desc">Permanently enforced under ISO 9001:2015 Clause 7.5.3.2(c) — automatically computes the next sequential revision number when revising a controlled document.</span>
+                            </div>
+                            <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
+                                <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
+                            </span>
                         </div>
-                        <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
-                            <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
-                        </span>
-                    </div>
-                    <div class="setting-item" style="padding: 10px 0 4px;">
-                        <div class="setting-details">
-                            <span class="setting-title">Auto-Increment Revision Numbers</span>
-                            <span class="setting-desc">Permanently enforced under ISO 9001:2015 Clause 7.5.3.2(c) — automatically computes the next sequential revision number when revising a controlled document.</span>
-                        </div>
-                        <span style="flex-shrink: 0; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 4px 10px; border-radius: 999px; border: 1px solid #a7f3d0; white-space: nowrap;">
-                            <i class="fa-solid fa-lock" style="font-size: 10px; margin-right: 4px;"></i> Always Enforced
-                        </span>
                     </div>
                 </div>
             </div>
 
-            <div class="settings-card">
+            {{-- Card 3: Office DRF — Forms & Logbooks --}}
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
                         <i class="fa-solid fa-file-shield"></i>
                         <h3>Office DRF — Forms &amp; Logbooks</h3>
                     </div>
-                    <p style="margin: 0 0 12px; font-size: 12px; color: #64748b; line-height: 1.4;">
+                    <p style="margin: 0 0 12px; font-size: 12.5px; color: #64748b; line-height: 1.5;">
                         When enabled, offices see <strong>Forms</strong> / <strong>Logbooks</strong> as Type of document options on office DRF
                         (alongside Internal and External). RFIU registration can then use the Forms/Logbooks checklist.
                         Assign prepared/reviewed/approved names under DCS Settings → Signatories after enabling.
                     </p>
 
-                    <div class="setting-item">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable Forms for office DRF</span>
-                            <span class="setting-desc">Adds Forms as a Type of document choice on office Document Request Forms.</span>
+                    <div class="settings-landscape-grid">
+                        <div class="setting-item">
+                            <div class="setting-details">
+                                <span class="setting-title">Enable Forms for office DRF</span>
+                                <span class="setting-desc">Adds Forms as a Type of document choice on office Document Request Forms.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" wire:model="dcsOfficeDrfFormsEnabled">
+                                <span class="slider"></span>
+                            </label>
                         </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model="dcsOfficeDrfFormsEnabled">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
 
-                    <div class="setting-item">
-                        <div class="setting-details">
-                            <span class="setting-title">Enable Logbooks for office DRF</span>
-                            <span class="setting-desc">Adds Logbooks as a Type of document choice on office Document Request Forms.</span>
+                        <div class="setting-item">
+                            <div class="setting-details">
+                                <span class="setting-title">Enable Logbooks for office DRF</span>
+                                <span class="setting-desc">Adds Logbooks as a Type of document choice on office Document Request Forms.</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" wire:model="dcsOfficeDrfLogbooksEnabled">
+                                <span class="slider"></span>
+                            </label>
                         </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model="dcsOfficeDrfLogbooksEnabled">
-                            <span class="slider"></span>
-                        </label>
                     </div>
                 </div>
             </div>
 
-            <div class="settings-card">
+            {{-- Card 4: DCS Soft-Delete & Recycle Bin --}}
+            <div class="settings-card settings-card-landscape">
                 <div>
                     <div class="settings-card-header">
                         <i class="fa-solid fa-trash-can"></i>
-                        <h3>DCS soft-delete</h3>
+                        <h3>DCS Soft-Delete &amp; Recycle Bin</h3>
                     </div>
-                    <p style="margin: 0 0 12px; font-size: 12px; color: #64748b; line-height: 1.4;">
-                        Controls whether DCS users can soft-delete items into the Admin Recycle Bin from:
-                        <strong>Document Registration → Update</strong> (registered documents) and
-                        <strong>DCS → Settings</strong> (document types, originators, colleges, programs, courses, etc.).
-                        When off, delete buttons are hidden and delete requests are blocked.
-                    </p>
+
                     <div class="setting-item">
                         <div class="setting-details">
                             <span class="setting-title">Allow soft-delete (documents &amp; settings catalogs)</span>
-                            <span class="setting-desc">Default is off. Turn on only when staff should be able to move items to the Recycle Bin.</span>
+                            <span class="setting-desc">Controls whether DCS users can soft-delete items into the Admin Recycle Bin from <strong>Document Registration → Update</strong> (registered documents) and <strong>DCS → Settings</strong> (document types, originators, colleges, programs, courses, etc.). Default is off; when off, delete buttons are hidden and delete requests are blocked.</span>
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model.live="dcsDocumentDeleteEnabled">
                             <span class="slider"></span>
                         </label>
                     </div>
-                    <p style="margin: 8px 0 0; font-size: 11.5px; color: #64748b;">
+
+                    <div style="margin-top: 10px; font-size: 12px; color: #0369a1; background: #e0f2fe; padding: 10px 14px; border-radius: 8px; border-left: 4px solid #0284c7;">
+                        <i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>
                         Saves immediately when toggled. Refresh <strong>DCS → Update</strong> or <strong>DCS → Settings</strong> if delete icons do not appear yet.
-                    </p>
+                    </div>
                 </div>
             </div>
 
-            <div class="settings-card">
+            {{-- Card 5: DCS Database Columns --}}
+            <div class="settings-card settings-card-landscape">
                 <div>
-                    <div class="settings-card-header">
-                        <i class="fa-solid fa-table"></i>
-                        <h3>DCS Database columns</h3>
+                    <div class="settings-card-header" style="justify-content: space-between; flex-wrap: wrap;">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <i class="fa-solid fa-table"></i>
+                            <h3>DCS Database Columns</h3>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            <button type="button" class="theme-option-btn" wire:click="showAllDcsDbGroups" style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">Show all</button>
+                            <button type="button" class="theme-option-btn" wire:click="hideAllDcsDbGroups" style="padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">Hide all groups</button>
+                        </div>
                     </div>
-                    <p style="margin: 0 0 12px; font-size: 12px; color: #64748b; line-height: 1.4;">
+                    <p style="margin: 0 0 12px; font-size: 12.5px; color: #64748b; line-height: 1.5;">
                         Hide or show Inventory column groups <strong>system-wide</strong> for RFIU / full DCS users.
                         Limited office users never see these groups. Changes apply on next Inventory load.
                     </p>
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-                        <button type="button" class="theme-option-btn" wire:click="showAllDcsDbGroups" style="padding:6px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;">Show all</button>
-                        <button type="button" class="theme-option-btn" wire:click="hideAllDcsDbGroups" style="padding:6px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;">Hide all groups</button>
-                    </div>
-                    @foreach(\App\Helpers\DcsDatabaseColumns::GROUP_KEYS as $gKey)
-                        <div class="setting-item">
-                            <div class="setting-details">
-                                <span class="setting-title">{{ \App\Helpers\DcsDatabaseColumns::GROUP_LABELS[$gKey] }}</span>
+
+                    <div class="settings-landscape-grid">
+                        @foreach(\App\Helpers\DcsDatabaseColumns::GROUP_KEYS as $gKey)
+                            <div class="setting-item">
+                                <div class="setting-details">
+                                    <span class="setting-title">{{ \App\Helpers\DcsDatabaseColumns::GROUP_LABELS[$gKey] }}</span>
+                                </div>
+                                <button type="button" wire:click="toggleDcsDbGroup('{{ $gKey }}')" role="switch"
+                                    aria-checked="{{ !empty($dcsDbVisibleGroups[$gKey]) ? 'true' : 'false' }}"
+                                    aria-label="Toggle {{ \App\Helpers\DcsDatabaseColumns::GROUP_LABELS[$gKey] }}"
+                                    style="position:relative;display:inline-flex;width:44px;height:24px;border:none;cursor:pointer;background-color:{{ !empty($dcsDbVisibleGroups[$gKey]) ? '#2563eb' : '#cbd5e1' }};transition:background-color 0.25s ease;border-radius:34px;padding:0;outline:none;flex-shrink:0;">
+                                    <span style="position:absolute;top:4px;left:{{ !empty($dcsDbVisibleGroups[$gKey]) ? '24px' : '4px' }};width:16px;height:16px;background-color:#ffffff;border-radius:50%;transition:left 0.25s ease;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+                                </button>
                             </div>
-                            <button type="button" wire:click="toggleDcsDbGroup('{{ $gKey }}')" role="switch"
-                                aria-checked="{{ !empty($dcsDbVisibleGroups[$gKey]) ? 'true' : 'false' }}"
-                                aria-label="Toggle {{ \App\Helpers\DcsDatabaseColumns::GROUP_LABELS[$gKey] }}"
-                                style="position:relative;display:inline-flex;width:48px;height:26px;border:none;cursor:pointer;background-color:{{ !empty($dcsDbVisibleGroups[$gKey]) ? '#2563eb' : '#cbd5e1' }};transition:background-color 0.25s ease;border-radius:26px;padding:0;outline:none;flex-shrink:0;">
-                                <span style="position:absolute;top:3px;left:{{ !empty($dcsDbVisibleGroups[$gKey]) ? '25px' : '3px' }};width:20px;height:20px;background-color:#ffffff;border-radius:50%;transition:left 0.25s ease;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
-                            </button>
-                        </div>
-                    @endforeach
-                    <div style="margin-top:10px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:11.5px;color:#1e40af;display:flex;align-items:flex-start;gap:8px;">
-                        <i class="fa-solid fa-circle-info" style="margin-top:2px;"></i>
-                        <span>This replaces the old Profile → DCS Database columns preference. Visibility is no longer per-account.</span>
+                        @endforeach
+                    </div>
+
+                    <div style="margin-top: 12px; font-size: 12px; color: #0369a1; background: #e0f2fe; padding: 10px 14px; border-radius: 8px; border-left: 4px solid #0284c7;">
+                        <i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>
+                        This replaces the old Profile → DCS Database columns preference. Visibility is no longer per-account.
                     </div>
                 </div>
             </div>

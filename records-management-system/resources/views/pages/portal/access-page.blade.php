@@ -122,7 +122,8 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             $perms->is_sadm, $perms->can_access_dts, $perms->can_access_rdp, $perms->can_access_dcs,
             $perms->can_dts_modify_docflow, $perms->can_sadm_modify_accountlist, $perms->can_sadm_modify_pass,
             $perms->can_sadm_modify_account, $perms->can_dts_view_all_list, $perms->can_dts_view_all_archive,
-            $perms->can_dts_view_all_current_trans, $perms->can_dts_create_own_flow
+            $perms->can_dts_view_all_current_trans, $perms->can_dts_create_own_flow,
+            $perms->external_subsystem_access ?? []
         ] : [];
 
         if ($this->currentRoleId === null) {
@@ -268,21 +269,32 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
             ];
         }
 
-        // Dynamic subsystems in DB
-        $knownNames = ['Document Tracking System', 'Records Disposition Program', 'Document Control System', 'Admin Console', 'Chatify', 'Messify', 'Profile Manager'];
-        $extraSubsystems = \DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : 'subsystems')
-            ->where('is_active', true)
-            ->whereNotIn('subsystem_name', $knownNames)
-            ->get();
+        // Dynamic subsystems in DB (filtered by role clearance)
+        $extraSubsystems = \App\Helpers\SubsystemHelper::externalSubsystems(true)
+            ->filter(fn ($sub) => \App\Helpers\SubsystemHelper::canAccessExternal($sub, $user));
 
         foreach ($extraSubsystems as $sub) {
             $slug = \Illuminate\Support\Str::slug($sub->subsystem_name);
+            $rawUrl = trim((string) ($sub->url ?? ''));
+            $isIframe = (bool) ($sub->is_iframe ?? false);
+
+            if ($rawUrl !== '' && $isIframe) {
+                $resolvedRoute = route('portal.subsystem', ['slug' => $slug]);
+                $resolvedTarget = '_self';
+            } elseif ($rawUrl !== '') {
+                $resolvedRoute = $rawUrl;
+                $resolvedTarget = preg_match('/^https?:\/\//i', $rawUrl) ? '_blank' : '_self';
+            } else {
+                $resolvedRoute = '#';
+                $resolvedTarget = '_self';
+            }
+
             $mainItems[] = [
                 'id' => $slug,
-                'route' => $sub->url ?? '#',
+                'route' => $resolvedRoute,
                 'label' => $sub->subsystem_name,
-                'target' => '_self',
-                'is_desktop_only' => true,
+                'target' => $resolvedTarget,
+                'is_desktop_only' => false,
                 'unread_count' => (int) ($this->subsystemUnreadCounts[$slug] ?? 0),
             ];
         }

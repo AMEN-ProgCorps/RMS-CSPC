@@ -35,6 +35,117 @@ class SubsystemHelper
     }
 
     /**
+     * Core built-in subsystems that have hardcoded routes/modules in RMS.
+     *
+     * @return array<int, string>
+     */
+    public static function coreNames(): array
+    {
+        return [
+            'Document Tracking System',
+            'Records Disposition Program',
+            'Document Control System',
+            'Admin Console',
+            'Chatify',
+            'Messify',
+            'Profile Manager',
+        ];
+    }
+
+    /**
+     * Whether a subsystem name belongs to the built-in core modules.
+     */
+    public static function isCore(string $name): bool
+    {
+        return in_array($name, self::coreNames(), true);
+    }
+
+    /**
+     * Whether the subsystems table supports external URL / iframe columns.
+     */
+    public static function hasEmbedColumns(): bool
+    {
+        try {
+            $table = self::table();
+            return Schema::hasColumn($table, 'url') && Schema::hasColumn($table, 'is_iframe');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Fetch registered non-core (external / custom) subsystems.
+     *
+     * @return \Illuminate\Support\Collection<int, object>
+     */
+    public static function externalSubsystems(bool $activeOnly = true): \Illuminate\Support\Collection
+    {
+        try {
+            $query = DB::table(self::table())
+                ->whereNotIn('subsystem_name', self::coreNames())
+                ->orderBy('subsystem_name');
+
+            if ($activeOnly) {
+                $query->where('is_active', true);
+            }
+
+            return $query->get();
+        } catch (\Throwable) {
+            return collect();
+        }
+    }
+
+    /**
+     * Resolve an active external subsystem by its URL slug.
+     */
+    public static function findActiveExternalBySlug(string $slug): ?object
+    {
+        $slug = strtolower(trim($slug));
+        if ($slug === '') {
+            return null;
+        }
+
+        foreach (self::externalSubsystems(true) as $sub) {
+            if (\Illuminate\Support\Str::slug($sub->subsystem_name) === $slug) {
+                return $sub;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the given (or authenticated) user has clearance to access an external subsystem.
+     * Super Admins always have access; other roles require the subsystem_id in external_subsystem_access.
+     */
+    public static function canAccessExternal(object|int $subsystem, ?\App\Models\User $user = null): bool
+    {
+        $user = $user ?? auth()->user();
+        $perms = $user?->permissions;
+        if (! $perms) {
+            return false;
+        }
+
+        if ($perms->is_sadm) {
+            return true;
+        }
+
+        $subId = is_int($subsystem) ? $subsystem : (int) ($subsystem->subsystem_id ?? 0);
+        if ($subId <= 0) {
+            return false;
+        }
+
+        $raw = $perms->external_subsystem_access ?? [];
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+
+        $allowedIds = array_map('intval', is_array($raw) ? $raw : []);
+        return in_array($subId, $allowedIds, true);
+    }
+
+    /**
      * Token derived from every subsystem's activation state.
      *
      * It changes whenever any subsystem is activated or deactivated. The
@@ -45,9 +156,15 @@ class SubsystemHelper
     public static function refreshToken(): string
     {
         try {
+            $cols = ['subsystem_id', 'subsystem_name', 'is_active'];
+            if (self::hasEmbedColumns()) {
+                $cols[] = 'url';
+                $cols[] = 'is_iframe';
+            }
+
             $rows = DB::table(self::table())
                 ->orderBy('subsystem_id')
-                ->get(['subsystem_id', 'subsystem_name', 'is_active']);
+                ->get($cols);
 
             return md5($rows->toJson());
         } catch (\Throwable) {

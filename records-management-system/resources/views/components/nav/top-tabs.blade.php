@@ -715,19 +715,9 @@
             $sectionTitle = 'Subsystems';
             $tabs = [
                 [
-                    'label' => 'Add Subsystem',
-                    'url' => route('admin.subsystems.add'),
-                    'active' => request()->routeIs('admin.subsystems.add'),
-                ],
-                [
-                    'label' => 'Activate Subsystem',
-                    'url' => route('admin.subsystems.activate'),
-                    'active' => request()->routeIs('admin.subsystems.activate'),
-                ],
-                [
-                    'label' => 'Deactivate Subsystem',
-                    'url' => route('admin.subsystems.deactivate'),
-                    'active' => request()->routeIs('admin.subsystems.deactivate'),
+                    'label' => 'Manage Subsystems',
+                    'url' => route('admin.subsystems.manage'),
+                    'active' => request()->routeIs('admin.subsystems.manage', 'admin.subsystems.add', 'admin.subsystems.activate', 'admin.subsystems.deactivate'),
                 ],
                 [
                     'label' => 'Changes Logs',

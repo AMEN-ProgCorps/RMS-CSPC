@@ -708,6 +708,11 @@ Route::middleware(['auth'])
     Volt::route('/portal', 'pages.portal.access-page')
         ->name('portal');
 
+    // Embedded External Subsystems (iframe wrapper with RMS header, notifications & widgets)
+    Volt::route('/subsystem/{slug}', 'pages.portal.external-subsystem')
+        ->where('slug', '[a-z0-9\-]+')
+        ->name('portal.subsystem');
+
     // Profile Manager
     Volt::route('/profile', 'pages.profile.index')->name('profile');
     Volt::route('/profile/settings', 'pages.profile.settings')->name('profile.settings');
@@ -826,9 +831,12 @@ Route::middleware(['auth'])
             ]);
         })->where('key', '^(?!live-preview$).+')->name('admin.dcs.form-templates.preview');
 
-        Volt::route('/admin/subsystems/add', 'pages.admin.subsystems.add')->name('admin.subsystems.add');
-        Volt::route('/admin/subsystems/activate', 'pages.admin.subsystems.activate')->name('admin.subsystems.activate');
-        Volt::route('/admin/subsystems/deactivate', 'pages.admin.subsystems.deactivate')->name('admin.subsystems.deactivate');
+        Volt::route('/admin/subsystems/manage', 'pages.admin.subsystems.manage')->name('admin.subsystems.manage');
+        Route::get('/admin/subsystems/add', fn (\Illuminate\Http\Request $request) => redirect()->route('admin.subsystems.manage', array_filter([
+            'edit' => $request->query('edit'),
+        ])))->name('admin.subsystems.add');
+        Route::get('/admin/subsystems/activate', fn () => redirect()->route('admin.subsystems.manage', ['tab' => 'active']))->name('admin.subsystems.activate');
+        Route::get('/admin/subsystems/deactivate', fn () => redirect()->route('admin.subsystems.manage', ['tab' => 'deactivated']))->name('admin.subsystems.deactivate');
         Volt::route('/admin/subsystems/changes-logs', 'pages.admin.subsystems.changes-logs')->name('admin.subsystems.changes-logs');
         Volt::route('/admin/subsystems/patch-notes', 'pages.admin.subsystems.patch-notes')->name('admin.subsystems.patch-notes');
         Volt::route('/admin/subsystems/manuals', 'pages.admin.manuals.index')->name('admin.subsystems.manuals');

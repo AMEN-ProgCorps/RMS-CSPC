@@ -2279,7 +2279,7 @@ class RegisterPersistHelper
             ];
             // Client rule: every registered document needs appraisal.
             if (Schema::hasColumn('dcs_document_requests', 'appraisal_opt_in')) {
-                $requestRow['appraisal_opt_in'] = ! $saveAsDraft;
+                $requestRow['appraisal_opt_in'] = ! $saveAsDraft && (string) $request->input('open_appraisal') === '1';
             }
             $requestId = DB::table('dcs_document_requests')->insertGetId(array_filter($requestRow, fn ($v) => $v !== null));
 
@@ -2801,20 +2801,23 @@ class RegisterPersistHelper
 
             if (! $saveAsDraft) {
                 OfficeIntakeHelper::reconcileClaimedIntakesWithRegistrations();
+                OfficeIntakeHelper::bumpOfficeInventoryCache();
             }
 
             if (! $saveAsDraft && $docNo !== '' && ! $holdForAppraisal) {
                 $registrarName = RegisterQueryHelper::currentUserDisplayName();
                 $revNo = isset($savedMl->revise_no) ? (int) $savedMl->revise_no : null;
                 $actorOffice = RegisterQueryHelper::currentOfficeCode();
-                $skipCodes = collect($submitterOfficeCodes)
+                $actorAccountId = (int) (auth()->id() ?? 0);
+                $submitterSkipCodes = collect($submitterOfficeCodes)
                     ->map(fn ($c) => strtoupper(trim((string) $c)))
                     ->filter()
                     ->unique()
                     ->all();
+                $masterlistSkipCodes = $submitterSkipCodes;
                 if ($actorOffice) {
-                    $skipCodes[] = strtoupper(trim((string) $actorOffice));
-                    $skipCodes = array_values(array_unique($skipCodes));
+                    $masterlistSkipCodes[] = strtoupper(trim((string) $actorOffice));
+                    $masterlistSkipCodes = array_values(array_unique($masterlistSkipCodes));
                 }
 
                 $distIds = array_values(array_unique(array_filter(array_map(
@@ -2830,21 +2833,19 @@ class RegisterPersistHelper
                 $notifyDocNo = $docNo;
                 $notifyTitle = $docTitle !== '' ? $docTitle : null;
                 $notifyRequestId = (int) $requestId;
-                app()->terminating(function () use ($distIds, $masterlistOnlyIds, $skipCodes, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
+                app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
                     foreach (DcsNotificationService::officeCodesFromIds($distIds) as $officeCode) {
-                        if (in_array(strtoupper($officeCode), $skipCodes, true)) {
-                            continue;
-                        }
                         DcsNotificationService::notifyDocumentDistributed(
                             $officeCode,
                             $notifyDocNo,
                             $notifyTitle,
-                            $revNo
+                            $revNo,
+                            $actorAccountId > 0 ? $actorAccountId : null
                         );
                     }
 
                     foreach (DcsNotificationService::officeCodesFromIds($masterlistOnlyIds) as $officeCode) {
-                        if (in_array(strtoupper($officeCode), $skipCodes, true)) {
+                        if (in_array(strtoupper($officeCode), $masterlistSkipCodes, true)) {
                             continue;
                         }
                         DcsNotificationService::notifyDocumentRegistered(

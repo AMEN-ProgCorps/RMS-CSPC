@@ -18,7 +18,7 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
 
     var timer = null;
     var busy = false;
-    var activeMs = 10000 + Math.floor(Math.random() * 2000);
+    var activeMs = 4500 + Math.floor(Math.random() * 1000);
     var hiddenMs = 30000;
 
     function pendingPrint() {
@@ -27,8 +27,11 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
     function pendingEdit() {
         return Array.prototype.slice.call(document.querySelectorAll('[data-edit-watch]'));
     }
+    function pendingStatus() {
+        return Array.prototype.slice.call(document.querySelectorAll('[data-status-watch]'));
+    }
     function hasPending() {
-        return pendingPrint().length > 0 || pendingEdit().length > 0;
+        return pendingPrint().length > 0 || pendingEdit().length > 0 || pendingStatus().length > 0;
     }
     function clearTimer() {
         if (timer) {
@@ -45,7 +48,8 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
         if (typeof document !== 'undefined' && document.hidden) return;
         var printNodes = pendingPrint();
         var editNodes = pendingEdit();
-        if (!printNodes.length && !editNodes.length) {
+        var statusNodes = pendingStatus();
+        if (!printNodes.length && !editNodes.length && !statusNodes.length) {
             clearTimer();
             return;
         }
@@ -53,7 +57,7 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
         // Group locked/watched nodes by intake type (drf / dcn)
         var byType = {};
         function ensureBucket(type) {
-            if (!byType[type]) byType[type] = { print: [], edit: [], ids: {} };
+            if (!byType[type]) byType[type] = { print: [], edit: [], status: [], ids: {} };
             return byType[type];
         }
         printNodes.forEach(function (node) {
@@ -70,6 +74,14 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
             if (!type || !id) return;
             var b = ensureBucket(type);
             b.edit.push(node);
+            b.ids[id] = true;
+        });
+        statusNodes.forEach(function (node) {
+            var type = node.getAttribute('data-intake-type');
+            var id = node.getAttribute('data-intake-id');
+            if (!type || !id) return;
+            var b = ensureBucket(type);
+            b.status.push(node);
             b.ids[id] = true;
         });
 
@@ -94,11 +106,14 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
                 var data = await res.json();
                 var ready = data && Array.isArray(data.ready) ? data.ready.map(String) : [];
                 var editReady = data && Array.isArray(data.edit_ready) ? data.edit_ready.map(String) : [];
+                var statuses = (data && data.statuses && typeof data.statuses === 'object') ? data.statuses : {};
 
                 if (ready.length) {
                     bucket.print.forEach(function (node) {
                         if (!node.isConnected) return;
-                        if (ready.indexOf(String(node.getAttribute('data-intake-id'))) === -1) return;
+                        var id = String(node.getAttribute('data-intake-id') || '');
+                        if (ready.indexOf(id) === -1) return;
+                        var row = node.closest('tr');
                         var link = document.createElement('a');
                         link.className = 'ofi-icon-action';
                         link.href = node.getAttribute('data-print-url') || '#';
@@ -106,6 +121,36 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
                         link.title = 'Print';
                         link.innerHTML = '<i class="fa-solid fa-print"></i><span>Print</span>';
                         node.replaceWith(link);
+                        if (row && !statuses[id]) {
+                            var pill = row.querySelector('[data-status-pill]');
+                            if (pill) {
+                                pill.className = 'ofi-status-pill is-print-ready';
+                                pill.textContent = 'Ready to print';
+                            }
+                        }
+                    });
+                }
+
+                if (bucket.status.length) {
+                    bucket.status.forEach(function (pill) {
+                        if (!pill.isConnected) return;
+                        var id = String(pill.getAttribute('data-intake-id') || '');
+                        var st = statuses[id];
+                        if (!st || !st.cls || !st.label) return;
+                        pill.className = 'ofi-status-pill ' + st.cls;
+                        pill.textContent = st.label;
+                        if (st.key === 'registered' || st.key === 'rejected') {
+                            pill.removeAttribute('data-status-watch');
+                            var row = pill.closest('tr');
+                            if (row) {
+                                var editLink = row.querySelector('[data-edit-link]');
+                                if (editLink) editLink.remove();
+                                var editCell = row.querySelector('[data-edit-watch]');
+                                if (editCell) editCell.removeAttribute('data-edit-watch');
+                                var queuedPill = row.querySelector('.ofi-status-pill.is-queued');
+                                if (queuedPill) queuedPill.remove();
+                            }
+                        }
                     });
                 }
 

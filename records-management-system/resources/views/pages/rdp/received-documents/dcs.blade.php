@@ -456,13 +456,13 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
         .header-icon {
             width: 46px;
             height: 46px;
-            background: #fdf2f8;
-            color: #db2777;
+            background: #eef2ff;
+            color: #4f46e5;
             border-radius: 12px;
             display: flex;
             align-items: center;
             justify-content: center;
-            border: 1px solid #fce7f3;
+            border: 1px solid #e0e7ff;
         }
 
         .header-title-box h1 {
@@ -480,8 +480,8 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             font-weight: 700;
             text-transform: uppercase;
             padding: 2px 8px;
-            background: #fce7f3;
-            color: #be185d;
+            background: #e0e7ff;
+            color: #4338ca;
             border-radius: 6px;
             letter-spacing: 0.5px;
         }
@@ -525,7 +525,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
 
         .filter-tab-btn.active {
             background: #ffffff;
-            color: #db2777;
+            color: #4f46e5;
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
         }
 
@@ -538,8 +538,8 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
         }
 
         .filter-tab-btn.active .badge-counter {
-            background: #fce7f3;
-            color: #be185d;
+            background: #e0e7ff;
+            color: #4338ca;
         }
 
         .search-box {
@@ -557,8 +557,8 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
         }
 
         .search-box input:focus {
-            border-color: #db2777;
-            box-shadow: 0 0 0 2px rgba(219, 39, 119, 0.15);
+            border-color: #4f46e5;
+            box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.15);
         }
 
         .search-icon {
@@ -591,7 +591,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
 
         .btn-import-dcs {
             padding: 8px 14px;
-            background: #db2777;
+            background: #4f46e5;
             color: #ffffff;
             border: none;
             border-radius: 8px;
@@ -605,7 +605,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
         }
 
         .btn-import-dcs:hover {
-            background: #be185d;
+            background: #4338ca;
         }
 
         /* Flash Messages */
@@ -676,11 +676,11 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             font-weight: 700;
             font-size: 12px;
-            color: #9d174d;
-            background: #fdf2f8;
+            color: #3730a3;
+            background: #eef2ff;
             padding: 3px 8px;
             border-radius: 6px;
-            border: 1px solid #fce7f3;
+            border: 1px solid #e0e7ff;
             display: inline-block;
         }
 
@@ -717,7 +717,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             align-items: center;
             gap: 4px;
             font-size: 12px;
-            color: #db2777;
+            color: #4f46e5;
         }
 
         .status-badge {
@@ -1003,13 +1003,13 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             color: #e2e8f0 !important;
         }
         [data-theme="dark"] .doc-file-link {
-            color: #f9a8d4 !important;
+            color: #a5b4fc !important;
         }
         [data-theme="dark"] .data-table .code-pill-dcs,
         [data-theme="dark"] .doc-card .code-pill-dcs {
-            background: rgba(219, 39, 119, 0.22) !important;
-            color: #fbcfe8 !important;
-            border-color: #9d174d !important;
+            background: rgba(79, 70, 229, 0.22) !important;
+            color: #c7d2fe !important;
+            border-color: #3730a3 !important;
         }
         [data-theme="dark"] .btn-view-doc {
             background: #1e293b !important;
@@ -1055,9 +1055,9 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             color: #e2e8f0 !important;
         }
         [data-theme="dark"] .custom-modal-box .code-pill-dcs {
-            background: rgba(219, 39, 119, 0.28) !important;
-            color: #fce7f3 !important;
-            border-color: #9d174d !important;
+            background: rgba(79, 70, 229, 0.28) !important;
+            color: #e0e7ff !important;
+            border-color: #3730a3 !important;
         }
         [data-theme="dark"] .custom-modal-box .status-pending {
             background: #422006 !important;
@@ -1154,9 +1154,9 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
             color: #f8fafc !important;
         }
         [data-theme="dark"] .custom-modal-box .rd-import-row .code-pill-dcs {
-            background: rgba(219, 39, 119, 0.35) !important;
+            background: rgba(79, 70, 229, 0.35) !important;
             color: #ffffff !important;
-            border-color: #be185d !important;
+            border-color: #4338ca !important;
         }
         [data-theme="dark"] .search-box input {
             background: #0f172a !important;
@@ -1285,16 +1285,6 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
                     Table
                 @endif
             </button>
-
-            <!-- Import / Pull from DCS Button -->
-            <button type="button" wire:click="openImportModal" class="btn-import-dcs">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                </svg>
-                Import from DCS
-            </button>
         </div>
     </div>
 
@@ -1324,10 +1314,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
                 <polyline points="10 9 9 9 8 9"></polyline>
             </svg>
             <h3 style="font-size:16px;font-weight:600;color:#334155;margin:0 0 6px 0;">No controlled documents found</h3>
-            <p style="font-size:13px;margin:0 0 16px 0;">No incoming DCS documents match the current filter or search criteria.</p>
-            <button type="button" wire:click="openImportModal" class="btn-import-dcs" style="margin:0 auto;display:inline-flex;">
-                Pull from Document Control System
-            </button>
+            <p style="font-size:13px;margin:0;">No incoming DCS documents match the current filter or search criteria.</p>
         </div>
     @elseif($layoutMode === 'table')
         <div class="table-card">
@@ -1450,7 +1437,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
                             <div><strong>Originator:</strong> {{ $doc->origin_office ?: 'Unspecified' }}</div>
                             <div><strong>Registered:</strong> {{ $doc->date_received ? \App\Helpers\RegisterQueryHelper::formatSmartDate($doc->date_received) : '—' }}</div>
                             @if(!empty($doc->file_name))
-                                <div style="color: #db2777;"><strong>File:</strong> {{ Str::limit($doc->file_name, 25) }}</div>
+                                <div style="color: #4f46e5;"><strong>File:</strong> {{ Str::limit($doc->file_name, 25) }}</div>
                             @endif
                         </div>
                     </div>
@@ -1526,7 +1513,7 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
                     @if($selectedDoc->file_name)
                         <div class="detail-row">
                             <div class="detail-label">Attachment:</div>
-                            <div class="detail-value" style="color: #db2777;">
+                            <div class="detail-value" style="color: #4f46e5;">
                                 {{ $selectedDoc->file_name }}
                             </div>
                         </div>
@@ -1548,62 +1535,6 @@ new #[Layout('layouts.rdp')] #[Title('Received Documents - Document Control Syst
                     @endif
                     <button type="button" wire:click="closeDetailModal" class="btn-view-doc" style="padding: 8px 16px;">
                         Close
-                    </button>
-                </div>
-            </div>
-        </div>
-    @endif
-
-    <!-- Import from DCS Modal -->
-    @if($showImportModal)
-        <div class="custom-modal-backdrop" wire:click.self="closeImportModal">
-            <div class="custom-modal-box" style="max-width: 680px;">
-                <div class="modal-header">
-                    <div>
-                        <h3 style="margin:0;">Import Document from DCS Masterlist</h3>
-                        <p class="rd-import-sub">Select or search registered controlled documents to receive into RDP.</p>
-                    </div>
-                    <button type="button" wire:click="closeImportModal" class="btn-close-modal">&times;</button>
-                </div>
-                <div class="modal-body">
-                    <div style="margin-bottom: 16px;">
-                        <input type="text"
-                               class="rd-import-search"
-                               wire:model.live.debounce.300ms="importSearch"
-                               placeholder="Search document no or title in DCS...">
-                    </div>
-
-                    @if($availableDcs->isEmpty())
-                        <div class="rd-import-empty">
-                            No matching DCS masterlist documents found to import.
-                        </div>
-                    @else
-                        <div class="rd-import-list">
-                            @foreach($availableDcs as $dcsItem)
-                                @php $importDocNo = trim((string) ($dcsItem->doc_no ?? '')); @endphp
-                                @continue($importDocNo === '')
-                                <div class="rd-import-row">
-                                    <div style="min-width:0;flex:1;">
-                                        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-                                            <span class="code-pill-dcs" title="{{ $importDocNo }}">{{ $importDocNo }}</span>
-                                            <span class="rd-import-meta">Rev: {{ $dcsItem->revise_no ?? '0' }} | <x-dcs.originator-lines :name="$dcsItem->originator_name ?: ''" empty="No originator" /></span>
-                                        </div>
-                                        <div class="rd-import-title">{{ $dcsItem->doc_title ?: 'No title' }}</div>
-                                    </div>
-                                    <button type="button"
-                                            wire:click="importDcsDocument({{ \Illuminate\Support\Js::from($importDocNo) }})"
-                                            class="btn-import-dcs"
-                                            style="padding: 6px 12px; cursor: pointer; flex-shrink: 0;">
-                                        Receive
-                                    </button>
-                                </div>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
-                <div class="modal-footer">
-                    <button type="button" wire:click="closeImportModal" class="btn-view-doc" style="padding: 8px 16px;">
-                        Done
                     </button>
                 </div>
             </div>

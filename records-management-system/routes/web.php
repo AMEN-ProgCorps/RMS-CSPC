@@ -915,7 +915,7 @@ Route::middleware(['auth'])
 
         Volt::route('/rdp/received-documents', 'pages.rdp.received-documents.dts')->name('rdp.received-documents.index');
         Volt::route('/rdp/received-documents/dts', 'pages.rdp.received-documents.dts')->name('rdp.received-documents.dts');
-        Route::redirect('/rdp/received-documents/dcs', '/rdp/received-documents/dts');
+        Volt::route('/rdp/received-documents/dcs', 'pages.rdp.received-documents.dcs')->name('rdp.received-documents.dcs');
         Volt::route('/rdp/received-documents/record-requests', 'pages.rdp.received-documents.record-requests')->name('rdp.received-documents.record-requests');
 
         Volt::route('/rdp/add-records/inventory-and-appraisal', 'pages.rdp.add-records.inventory-and-appraisal')->name('rdp.add-records.inventory-and-appraisal');
@@ -1705,8 +1705,8 @@ Route::middleware(['auth'])
                 return response()->json(OfficeIntakeHelper::unlockForEdit($type, $id, $reason));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.unlock-edit');
 
-            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id) {
-                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id));
+            Route::post('/api/office-intake/{type}/{id}/notify-print-ready', function (string $type, int $id, Request $request) {
+                return response()->json(OfficeIntakeHelper::notifyReadyForPrintSign($type, $id, (string) $request->input('remarks', '')));
             })->whereIn('type', ['drf', 'dcn'])->whereNumber('id')->name('api.office-intake.notify-print-ready');
 
             Route::post('/api/office-intake/dcn/{id}/approve-non-origin', function (int $id) {

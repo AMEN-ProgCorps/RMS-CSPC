@@ -35,16 +35,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         abort_unless(in_array($this->type, ['drf', 'dcn'], true), 404);
         $this->id = (int) $id;
 
-        $payload = OfficeIntakeHelper::requestReviewPayload($this->type, $this->id);
+        $payload = OfficeIntakeHelper::requestReviewPayload($this->type, $this->id, true);
         if (! $payload) {
-            // Proceed already claimed this intake — resume Register instead of "not found".
-            if (OfficeIntakeHelper::isIntakeClaimedPending($this->type, $this->id)) {
-                return new RedirectResponse(
-                    OfficeIntakeHelper::registerContinueUrl($this->type, $this->id)
-                );
-            }
-
-            session()->flash('info', 'This submission is already registered or was not found.');
+            session()->flash('info', 'This submission was not found.');
 
             return new RedirectResponse(route('dcs.requests.index', absolute: false));
         }
@@ -58,7 +51,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function with(): array
     {
-        $payload = OfficeIntakeHelper::requestReviewPayload($this->type, $this->id);
+        $payload = OfficeIntakeHelper::requestReviewPayload($this->type, $this->id, true);
         abort_unless($payload, 404);
 
         $dcnPrintUrl = null;
@@ -273,6 +266,38 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         'dateEditState' => $dateEditState ?? [],
                         'dateEditInSidebar' => true,
                     ])
+                    @include('pages.dcs.office.partials.request-trail-card', [
+                        'trail' => $payload['trail'] ?? [],
+                        'highlightLatestCorrection' => false,
+                    ])
+                </aside>
+            @elseif(! empty($payload['isCompleted']))
+                <aside class="ofi-request-actions">
+                    <div class="ofi-request-actions-head">
+                        <h2>Request completed</h2>
+                        <p>This {{ strtoupper($type) }} has already proceeded to document registration.</p>
+                    </div>
+                    <div class="ofi-completed-summary-card" role="status">
+                        <div class="ofi-completed-summary-head">
+                            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                            <strong>{{ ! empty($payload['isRegistered']) ? 'Registered in Masterlist' : 'Proceeded to Registration' }}</strong>
+                        </div>
+                        @if(! empty($payload['completedAt']))
+                            <p class="ofi-completed-summary-meta">
+                                {{ ! empty($payload['isRegistered']) ? 'Registered' : 'Proceeded' }} on
+                                {{ \Carbon\Carbon::parse($payload['completedAt'])->timezone('Asia/Manila')->format('M d, Y g:i A') }}
+                            </p>
+                        @endif
+                        @if(empty($payload['isRegistered']) && \App\Helpers\OfficeIntakeHelper::isIntakeClaimedPending($type, $id))
+                            <a href="{{ \App\Helpers\OfficeIntakeHelper::registerContinueUrl($type, $id) }}" class="ofi-receive-proceed" style="text-decoration:none;margin-top:8px;">
+                                Resume Registration <i class="fa-solid fa-arrow-right"></i>
+                            </a>
+                        @endif
+                    </div>
+                    @include('pages.dcs.office.partials.request-trail-card', [
+                        'trail' => $payload['trail'] ?? [],
+                        'highlightLatestCorrection' => false,
+                    ])
                 </aside>
             @else
             @foreach($actionPanels as $panel)
@@ -318,6 +343,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <h2>{{ $panelDisplayLabel }} actions</h2>
                         <p>Notify the office when {{ $panelIsPaired ? 'these forms are' : 'this ' . $panelDisplayLabel . ' is' }} correct, confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed to registration.</p>
                     </div>
+                    @php
+                        $panelTrail = \App\Helpers\OfficeIntakeHelper::getIntakeTrail($panelType, (int) ($ap['id'] ?? $id));
+                    @endphp
+                    @include('pages.dcs.office.partials.request-trail-card', [
+                        'trail' => $panelTrail,
+                        'highlightLatestCorrection' => ! $panelEditUnlocked,
+                    ])
                     @if(! empty($dateEditState['status']))
                         @include('pages.dcs.office.partials.date-edit-workflow', [
                             'dateEditType' => $type,
@@ -334,21 +366,52 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         ])));
                     @endphp
                     @foreach($panelReviewLinks as $panelReviewLink)
-                        <div style="border:1.5px solid #dbe6f7;border-radius:10px;background:#f8fbff;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
-                            <div style="display:flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:700;color:#0d2a7a;text-transform:uppercase;letter-spacing:0.03em;">
-                                <i class="fa-solid fa-link"></i>
-                                <span>Document link for review</span>
+                        @php
+                            $reviewHost = strtolower((string) (parse_url($panelReviewLink, PHP_URL_HOST) ?? ''));
+                            $reviewSource = match (true) {
+                                str_contains($reviewHost, 'docs.google.com') => 'Google Docs',
+                                str_contains($reviewHost, 'drive.google.com') => 'Google Drive',
+                                str_contains($reviewHost, 'onedrive') || str_contains($reviewHost, 'sharepoint') => 'OneDrive',
+                                $reviewHost !== '' => preg_replace('/^www\./', '', $reviewHost),
+                                default => 'External link',
+                            };
+                        @endphp
+                        <div class="ofi-review-link-card">
+                            <div class="ofi-review-link-head">
+                                <span class="ofi-review-link-title">
+                                    <i class="fa-solid fa-link" aria-hidden="true"></i>
+                                    <span>Document link for review</span>
+                                </span>
+                                <span class="ofi-review-link-host">{{ $reviewSource }}</span>
                             </div>
-                            <a href="{{ $panelReviewLink }}" target="_blank" rel="noopener noreferrer" style="font-size:0.82rem;color:#0d2a7a;font-weight:600;text-decoration:underline;word-break:break-all;">
-                                <i class="fa-solid fa-arrow-up-right-from-square" style="margin-right:4px;font-size:0.78em;"></i>{{ $panelReviewLink }}
-                            </a>
-                            <button
-                                type="button"
-                                style="align-self:flex-start;padding:5px 10px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;font-size:0.75rem;font-weight:600;cursor:pointer;"
-                                onclick="(function(btn, url){ var aside = btn.closest('[data-ofi-actions]'); var ta = aside && aside.querySelector('[data-ofi-unlock-reason]'); if (!ta || ta.disabled) return; var cur = ta.value.trim(); ta.value = cur ? (cur + ' ' + url) : ('Please see attached comments: ' + url); ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true })); })(this, @js($panelReviewLink))"
+                            <a
+                                href="{{ $panelReviewLink }}"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="ofi-review-link-url"
+                                title="{{ $panelReviewLink }}"
                             >
-                                <i class="fa-solid fa-reply" style="margin-right:4px;"></i>Insert link in Return for correction
-                            </button>
+                                {{ $panelReviewLink }}
+                            </a>
+                            <div class="ofi-review-link-actions">
+                                <a
+                                    href="{{ $panelReviewLink }}"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="ofi-review-link-btn is-open"
+                                >
+                                    <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                                    <span>Open document</span>
+                                </a>
+                                <button
+                                    type="button"
+                                    class="ofi-review-link-btn is-insert"
+                                    onclick="(function(btn, url){ var aside = btn.closest('[data-ofi-actions]'); var ta = aside && aside.querySelector('[data-ofi-unlock-reason]'); if (!ta || ta.disabled) return; var cur = ta.value.trim(); ta.value = cur ? (cur + ' ' + url) : ('Please see attached comments: ' + url); ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true })); })(this, @js($panelReviewLink))"
+                                >
+                                    <i class="fa-solid fa-reply" aria-hidden="true"></i>
+                                    <span>Insert in return</span>
+                                </button>
+                            </div>
                         </div>
                     @endforeach
 
@@ -420,6 +483,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <p class="ofi-request-step-hint">
                                 Tell the submitting office {{ $panelIsPaired ? 'both DCN & DRF look' : 'this ' . $panelDisplayLabel . ' looks' }} correct so they can print, sign, and bring the hard {{ $panelIsPaired ? 'copies' : 'copy' }} to the Records Office.
                             </p>
+                            <textarea
+                                data-ofi-notify-remarks
+                                class="ofi-unlock-reason"
+                                rows="2"
+                                maxlength="1000"
+                                placeholder="Optional remarks for the office (leave blank to omit)…"
+                                @disabled($panelEditUnlocked || $panelNonOriginBlocked)
+                            >{{ $ap['printNotifyRemarks'] ?? '' }}</textarea>
                             <button type="button" class="ofi-notify-print-btn" data-ofi-notify-btn
                                 @disabled($panelEditUnlocked || $panelNonOriginBlocked)
                                 title="{{ $panelNonOriginBlocked ? 'Approve the non-originating office revision request first.' : ($panelEditUnlocked ? 'Wait for the office to edit and resubmit before notifying them to print and sign.' : '') }}">

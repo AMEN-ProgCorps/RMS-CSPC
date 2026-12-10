@@ -364,30 +364,37 @@ DCS file: CSPC-F-DCC-01 print. Originator stays on the single signature line, co
         }
         .r2-label { padding-left: 0.09in; font-weight: 400; }
         /* Labels keep 0.74 / 0.82; user text starts 0.8in after From's left (1.54in). */
-        .r2-from,
-        .r2-to { padding-left: 0; }
-        .r2-from > span,
-        .r2-to > span {
+        .r2-section {
+            display: flex;
+            align-items: flex-start;
+            flex-shrink: 0;
+            font-size: 11pt;
+            line-height: 0.18in;
+        }
+        .r2-section.is-from { height: 1.08in; }
+        .r2-section.is-to { height: 1.26in; }
+        .r2-section > span {
             flex: 0 0 1.54in;
             width: 1.54in;
             max-width: 1.54in;
             box-sizing: border-box;
             white-space: nowrap;
         }
-        .r2-from > span { padding-left: 0.74in; }
-        .r2-to > span { padding-left: 0.82in; }
-        .r2-write {
-            flex: 1;
-            height: 0.18in;
+        .r2-section.is-from > span { padding-left: 0.74in; }
+        .r2-section.is-to > span { padding-left: 0.82in; }
+        .r2-write-block {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 100%;
             margin: 0 0.12in 0 0;
-            border-bottom: none;
-            overflow: hidden;
-            font-size: 11pt;
-            line-height: 1;
             padding: 0 2px;
+            font-size: 11pt;
+            line-height: 0.18in;
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            overflow: hidden;
         }
-        .r2-write.is-first { border-bottom: none; }
-        .r2-write.is-cont { margin-left: 1.54in; }
 
         /* Row 3: 0.18 × 5 = 0.90in — justification hangs after the label */
         .r3 { height: 0.90in; }
@@ -1027,26 +1034,34 @@ function ofiPrintClean() {
                     <div class="r2-band"></div>
                     <div class="r2-band r2-label" @if($changeDescStyle !== '') style="{{ $changeDescStyle }}" @endif>{{ $lblChangeDesc }}</div>
                     <div class="r2-band"></div>
-                    <div class="r2-band r2-from" @if($fromStyle !== '') style="{{ $fromStyle }}" @endif>
+                    <div class="r2-section is-from" @if($fromStyle !== '') style="{{ $fromStyle }}" @endif>
                         <span>{{ $lblFrom }}</span>
-                        <div class="r2-write is-first">{{ $fromLines[0] ?? '' }}</div>
+                        <div class="r2-write-block" data-dcn-autofit="1">{{ $changeFrom }}</div>
                     </div>
-                    @for($i = 1; $i <= 5; $i++)
-                        <div class="r2-band">
-                            <div class="r2-write is-cont">{{ $fromLines[$i] ?? '' }}</div>
-                        </div>
-                    @endfor
                     <div class="r2-band"></div>
-                    <div class="r2-band r2-to" @if($toStyle !== '') style="{{ $toStyle }}" @endif>
+                    <div class="r2-section is-to" @if($toStyle !== '') style="{{ $toStyle }}" @endif>
                         <span>{{ $lblTo }}</span>
-                        <div class="r2-write is-first">{{ $toLines[0] ?? '' }}</div>
+                        <div class="r2-write-block" data-dcn-autofit="1">{{ $changeTo }}</div>
                     </div>
-                    @for($i = 1; $i <= 6; $i++)
-                        <div class="r2-band">
-                            <div class="r2-write is-cont">{{ $toLines[$i] ?? '' }}</div>
-                        </div>
-                    @endfor
                     <div class="r2-band"></div>
+                    <script>
+                        (function () {
+                            document.querySelectorAll('[data-dcn-autofit="1"]').forEach(function (el) {
+                                var sizes = [
+                                    { fs: '10.5pt', lh: '0.17in' },
+                                    { fs: '10pt', lh: '0.16in' },
+                                    { fs: '9.5pt', lh: '0.15in' },
+                                    { fs: '9pt', lh: '0.145in' },
+                                    { fs: '8.5pt', lh: '0.135in' },
+                                    { fs: '8pt', lh: '0.125in' }
+                                ];
+                                for (var i = 0; i < sizes.length && el.scrollHeight > el.clientHeight + 1; i++) {
+                                    el.style.fontSize = sizes[i].fs;
+                                    el.style.lineHeight = sizes[i].lh;
+                                }
+                            });
+                        })();
+                    </script>
                 </div>
             </td>
         </tr>

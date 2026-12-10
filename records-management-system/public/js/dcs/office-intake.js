@@ -39,13 +39,69 @@
         return String(o.office_name || '').trim();
     }
 
+    function escapeRegex(s) {
+        return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function highlightMatch(text, q) {
+        const raw = String(text || '');
+        const query = String(q || '').trim();
+        if (!query) return escapeHtml(raw);
+        const re = new RegExp('(' + escapeRegex(query) + ')', 'ig');
+        return raw.split(re).map((part, idx) => (
+            idx % 2 === 1
+                ? '<mark class="ofi-dist-dd-mark">' + escapeHtml(part) + '</mark>'
+                : escapeHtml(part)
+        )).join('');
+    }
+
+    function officeDropdownItemHtml(o, opts, q, clusters) {
+        const code = String(o.office_code || '').trim();
+        const name = String(o.office_name || '').trim();
+        const showCode = code !== '' && code.toLowerCase() !== name.toLowerCase();
+        const clusterObj = Array.isArray(clusters) && o.cluster
+            ? clusters.find((c) => String(c.cluster_code || '') === String(o.cluster || ''))
+            : null;
+        const clusterLabel = clusterObj ? String(clusterObj.cluster_name || '').trim() : '';
+
+        const primaryHtml = opts.labelFormat === 'code' && code
+            ? highlightMatch(code, q)
+            : highlightMatch(name || code, q);
+        const subParts = [];
+        if (opts.labelFormat === 'code' && name) {
+            subParts.push(highlightMatch(name, q));
+        }
+        if (clusterLabel) {
+            subParts.push('<span class="ofi-dist-dd-cluster">' + escapeHtml(clusterLabel) + '</span>');
+        }
+
+        return (
+            '<div class="ofi-dist-dd-item" role="option" onmousedown="window.__sourceWidgets[\'' +
+            opts.key +
+            "'].pick(" +
+            o.office_id +
+            ')">' +
+            '<div class="ofi-dist-dd-main">' +
+            '<span class="ofi-dist-dd-name">' + primaryHtml + '</span>' +
+            (subParts.length ? '<span class="ofi-dist-dd-meta">' + subParts.join(' · ') + '</span>' : '') +
+            '</div>' +
+            '<div class="ofi-dist-dd-right">' +
+            (showCode && opts.labelFormat !== 'code'
+                ? '<span class="ofi-dist-dd-code">' + highlightMatch(code, q) + '</span>'
+                : '') +
+            '<span class="ofi-dist-dd-add" aria-hidden="true"><i class="fa-solid fa-plus"></i></span>' +
+            '</div>' +
+            '</div>'
+        );
+    }
+
     function officeDropdownLabel(o, labelFormat) {
         const code = String(o.office_code || '').trim();
         const name = String(o.office_name || '').trim();
         if (labelFormat === 'code' && code) {
             return escapeHtml(code) + (name ? ' — ' + escapeHtml(name) : '');
         }
-        const extra = code ? ' (' + escapeHtml(code) + ')' : '';
+        const extra = code && code.toLowerCase() !== name.toLowerCase() ? ' (' + escapeHtml(code) + ')' : '';
         return escapeHtml(name) + extra;
     }
 
@@ -162,12 +218,21 @@
                     if (opts.inlineChips) {
                         return officeChipHtml(item, opts, offices);
                     }
+                    const office = offices.find((o) => Number(o.office_id) === Number(item.id));
+                    const code = office ? String(office.office_code || '').trim() : '';
+                    const label = String(item.label || '').trim();
+                    const showCode = code !== '' && code.toLowerCase() !== label.toLowerCase();
                     return (
-                        '<div class="reg-inline-chip">' +
-                        '<span>' +
-                        escapeHtml(item.label) +
+                        '<div class="reg-inline-chip ofi-selected-chip">' +
+                        '<span class="ofi-selected-chip-label">' +
+                        escapeHtml(label) +
                         '</span>' +
-                        '<button type="button" onclick="event.stopPropagation(); window.__sourceWidgets[\'' +
+                        (showCode
+                            ? '<span class="ofi-selected-chip-code">' + escapeHtml(code) + '</span>'
+                            : '') +
+                        '<button type="button" class="ofi-selected-chip-remove" title="Remove office" aria-label="Remove ' +
+                        escapeHtml(label) +
+                        '" onclick="event.stopPropagation(); window.__sourceWidgets[\'' +
                         opts.key +
                         '\'].removeItem(\'office\',\'' +
                         escapeHtml(String(item.id)) +
@@ -197,7 +262,17 @@
                     header.setAttribute('data-ofi-panel-count', '1');
                     chipsEl.insertBefore(header, chipsEl.firstChild);
                 }
-                header.textContent = n === 1 ? '1 office selected' : n + ' offices selected';
+                const unit = n === 1 ? 'office selected' : 'offices selected';
+                header.innerHTML =
+                    '<span class="ofi-selected-panel-title">' +
+                    '<span class="ofi-selected-panel-badge">' + n + '</span>' +
+                    '<span>' + unit + '</span>' +
+                    '</span>' +
+                    (n > 0
+                        ? '<button type="button" class="ofi-selected-panel-clear" onclick="event.stopPropagation(); window.__sourceWidgets[\'' +
+                          opts.key +
+                          '\'].clear();">Clear all</button>'
+                        : '');
             }
         }
 
@@ -252,9 +327,11 @@
             const chipsEl = opts.chipsId ? document.getElementById(opts.chipsId) : null;
             if (chipsEl) {
                 chipsEl.innerHTML =
-                    selected.length === 0
-                        ? '<div class="reg-reldocs-empty">Nothing selected yet</div>'
-                        : renderChipList();
+                    '<div class="ofi-selected-panel-body">' +
+                    (selected.length === 0
+                        ? '<div class="ofi-selected-panel-empty"><i class="fa-regular fa-building" aria-hidden="true"></i><span>No offices selected yet</span></div>'
+                        : renderChipList()) +
+                    '</div>';
             }
 
             updateSelectedCount();
@@ -284,15 +361,25 @@
             return dropdown;
         }
 
+        function getRootZoomScale() {
+            const inlineZoom = parseFloat(document.documentElement.style.zoom);
+            if (Number.isFinite(inlineZoom) && inlineZoom > 0) {
+                return inlineZoom;
+            }
+            const computedZoom = parseFloat(window.getComputedStyle(document.documentElement).zoom);
+            return Number.isFinite(computedZoom) && computedZoom > 0 ? computedZoom : 1;
+        }
+
         function positionResultsDropdown(input, dropdown) {
             if (!opts.inlineChips || !input || !dropdown) {
                 return;
             }
             const rect = input.getBoundingClientRect();
+            const zoom = getRootZoomScale();
             dropdown.style.position = 'fixed';
-            dropdown.style.left = rect.left + 'px';
-            dropdown.style.top = rect.bottom + 4 + 'px';
-            dropdown.style.width = Math.max(rect.width, 280) + 'px';
+            dropdown.style.left = rect.left / zoom + 'px';
+            dropdown.style.top = rect.bottom / zoom + 4 + 'px';
+            dropdown.style.width = Math.max(rect.width / zoom, 280) + 'px';
             dropdown.style.right = 'auto';
             dropdown.style.zIndex = '9999';
         }
@@ -323,9 +410,15 @@
                 dropdown.style.display = 'none';
                 return;
             }
+            dropdown.classList.add('ofi-dist-dd');
+            const clusters = Array.isArray(window.__ofiClusters) ? window.__ofiClusters : [];
             const filtered = filterOffices(offices, q).filter((o) => !isSelected(o.office_id));
             if (filtered.length === 0) {
-                dropdown.innerHTML = '<div class="reg-reldocs-noresult">No matching offices found</div>';
+                dropdown.innerHTML =
+                    '<div class="ofi-dist-dd-empty">' +
+                    '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>' +
+                    '<span>No matching offices found</span>' +
+                    '</div>';
                 dropdown.style.display = 'block';
                 if (opts.inlineChips) {
                     positionResultsDropdown(input, dropdown);
@@ -333,19 +426,15 @@
                 }
                 return;
             }
-            dropdown.innerHTML = filtered
-                .map((o) => {
-                    return (
-                        '<div onmousedown="window.__sourceWidgets[\'' +
-                        opts.key +
-                        "'].pick(" +
-                        o.office_id +
-                        ')">' +
-                        officeDropdownLabel(o, opts.labelFormat) +
-                        '</div>'
-                    );
-                })
-                .join('');
+            const countLabel = filtered.length === 1 ? '1 matching office' : filtered.length + ' matching offices';
+            dropdown.innerHTML =
+                '<div class="ofi-dist-dd-head">' +
+                '<span>' + escapeHtml(countLabel) + '</span>' +
+                '<span class="ofi-dist-dd-hint">Click to add</span>' +
+                '</div>' +
+                '<div class="ofi-dist-dd-list" role="listbox">' +
+                filtered.map((o) => officeDropdownItemHtml(o, opts, q, clusters)).join('') +
+                '</div>';
             dropdown.style.display = 'block';
             if (opts.inlineChips) {
                 positionResultsDropdown(input, dropdown);
@@ -452,10 +541,11 @@
 
         function positionPanel(panelEl, anchorEl) {
             const rect = anchorEl.getBoundingClientRect();
+            const zoom = getRootZoomScale();
             panelEl.style.position = 'fixed';
-            panelEl.style.top = rect.bottom + 6 + 'px';
-            panelEl.style.left = rect.left + 'px';
-            panelEl.style.width = rect.width + 'px';
+            panelEl.style.top = rect.bottom / zoom + 6 + 'px';
+            panelEl.style.left = rect.left / zoom + 'px';
+            panelEl.style.width = rect.width / zoom + 'px';
             panelEl.style.zIndex = 9500;
         }
 

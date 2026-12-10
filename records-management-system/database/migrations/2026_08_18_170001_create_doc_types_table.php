@@ -28,7 +28,7 @@ return new class extends Migration
             ['id' => 7,  'parent_id' => 1,    'doc_type_name' => 'Quality Objectives'],
             ['id' => 8,  'parent_id' => 1,    'doc_type_name' => 'FMEA'],
             ['id' => 9,  'parent_id' => 1,    'doc_type_name' => 'Work Instructions'],
-            ['id' => 10, 'parent_id' => 1,    'doc_type_name' => 'Curriculum'],
+            ['id' => 10, 'parent_id' => 2,    'doc_type_name' => 'Curriculum'],
             ['id' => 11, 'parent_id' => 2,    'doc_type_name' => 'Syllabi'],
             ['id' => 12, 'parent_id' => 2,    'doc_type_name' => 'TOS/Rubrics'],
             ['id' => 13, 'parent_id' => 2,    'doc_type_name' => 'Preventive Maintenance Plan'],

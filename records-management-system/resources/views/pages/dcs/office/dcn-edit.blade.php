@@ -258,6 +258,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
                 <div class="reg-card-body ofi-dcn-form">
                     <div class="ofi-dcn-box">
+                        @include('pages.dcs.office.partials.dcn-change-desc-fields', [
+                            'changeFromValue' => old('changeFrom', $dcn->change_from),
+                            'changeToValue' => old('changeTo', $dcn->change_to),
+                        ])
+
                         <div class="ofi-dcn-box-section">
                             <div class="reg-field">
                                 <label for="dcnDocumentTitle">New document title <span class="ofi-req">*</span></label>
@@ -267,18 +272,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     placeholder="New document title"
                                     autocomplete="off">
                                 <div id="dcnSuggestTitle" class="ofi-suggest" hidden></div>
-                            </div>
-                        </div>
-
-                        <div class="ofi-dcn-box-section">
-                            <label class="ofi-dcn-section-label">Detailed Description of Change:</label>
-                            <div class="reg-field">
-                                <label for="changeFrom">From <span class="ofi-req">*</span></label>
-                                <textarea id="changeFrom" name="changeFrom" rows="4" required maxlength="5000" placeholder="Describe the current state…">{{ old('changeFrom', $dcn->change_from) }}</textarea>
-                            </div>
-                            <div class="reg-field">
-                                <label for="changeTo">To <span class="ofi-req">*</span></label>
-                                <textarea id="changeTo" name="changeTo" rows="4" required maxlength="5000" placeholder="Describe the proposed change…">{{ old('changeTo', $dcn->change_to) }}</textarea>
                             </div>
                         </div>
 
@@ -392,9 +385,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </button>
                 <button type="submit" id="ofiDcnSaveBtn" class="reg-btn reg-btn-save" disabled>
                     @if(!empty($canEditLinkedDrf))
-                        <i class="fa-solid fa-arrow-right"></i> Save DCN &amp; edit linked DRF
+                        <i class="fa-solid fa-arrow-right"></i> Correction applied &amp; edit linked DRF
                     @else
-                        <i class="fa-solid fa-paper-plane"></i> Save &amp; resubmit to RFIU
+                        <i class="fa-solid fa-circle-check"></i> Correction applied &amp; resubmit
                     @endif
                 </button>
             </div>

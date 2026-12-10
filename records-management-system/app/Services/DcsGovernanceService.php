@@ -364,6 +364,21 @@ class DcsGovernanceService
                 if (Schema::hasColumn($tbl, 'rfio_registered_at')) {
                     $q->whereNull('rfio_registered_at');
                 }
+                if (Schema::hasColumn($tbl, 'rfio_claimed_at')) {
+                    $q->whereNull('rfio_claimed_at');
+                }
+                if (Schema::hasColumn($tbl, 'rfio_received_at')) {
+                    $q->whereNull('rfio_received_at');
+                }
+                if (Schema::hasColumn($tbl, 'edit_unlocked_at')) {
+                    $q->whereNull('edit_unlocked_at');
+                }
+                if (Schema::hasColumn($tbl, 'registered_request_id')) {
+                    $q->where(function ($sub) {
+                        $sub->whereNull('registered_request_id')
+                            ->orWhere('registered_request_id', 0);
+                    });
+                }
                 if ($kind === 'dcn' && Schema::hasColumn($tbl, 'non_origin_approval_status')) {
                     $q->where(function ($sub) {
                         $sub->whereNull('non_origin_approval_status')

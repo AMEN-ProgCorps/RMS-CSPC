@@ -137,7 +137,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     /** @var list<array{position: string, name: string}> */
     public array $sigApprovals = [['position' => '', 'name' => '']];
     public string $sigClusterCode = '';
+    /** @var list<string> Multi-select clusters when creating signatory assignments */
+    public array $sigClusterCodes = [];
     public string $sigOfficeId = '';
+    /** Incremented after saving/resetting so Alpine & wire:ignore controls re-initialize cleanly. */
+    public int $sigEditorRevision = 0;
 
     /**
      * Sets the active sig history tab.
@@ -178,8 +182,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigEditingDateRange = '';
         $this->sigHistoryForm = $this->sigFormKind === 'dcn' ? 'dcn' : 'drf';
         $this->sigHistoryTab = 'all';
+        $this->sigParentTypeId = '';
+        $this->sigSubTypeId = '';
+        $this->sigSubTypeIds = [];
+        $this->sigCollegeId = '';
         $this->sigClusterCode = '';
+        $this->sigClusterCodes = [];
         $this->sigOfficeId = '';
+        $this->sigEditorRevision++;
         $this->loadSignatoryTemplateFields();
     }
 
@@ -202,6 +212,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigSubTypeIds = [];
         $this->sigCollegeId = '';
         $this->sigClusterCode = '';
+        $this->sigClusterCodes = [];
         $this->sigOfficeId = '';
         $this->syncSigDocTypeKindFromCatalog();
         $this->loadSignatoryTemplateFields();
@@ -213,6 +224,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function updatedSigClusterCode(): void
     {
         $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode) ?? '';
+        $this->sigClusterCodes = $this->sigClusterCode !== '' ? [$this->sigClusterCode] : [];
         // Always reset office when cluster changes to prevent mismatched cluster/office pairs.
         $this->sigOfficeId = '';
     }
@@ -227,17 +239,47 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $officeCluster = OfficeIntakeHelper::resolveOfficeClusterCode($oid);
             if ($officeCluster !== null && $this->sigClusterCode === '') {
                 $this->sigClusterCode = $officeCluster;
+                $this->sigClusterCodes = [$officeCluster];
             }
         }
     }
 
     private function resolvedSigClusterCode(): ?string
     {
-        return OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode);
+        $codes = $this->resolvedSigClusterCodes();
+
+        return count($codes) === 1 ? $codes[0] : null;
+    }
+
+    /**
+     * Normalized, deduplicated list of selected cluster codes.
+     *
+     * @return list<string>
+     */
+    private function resolvedSigClusterCodes(): array
+    {
+        $clean = [];
+        foreach ($this->sigClusterCodes as $raw) {
+            $norm = OfficeIntakeHelper::normalizeClusterCode((string) $raw);
+            if ($norm !== null && ! in_array($norm, $clean, true)) {
+                $clean[] = $norm;
+            }
+        }
+        if ($clean === [] && trim($this->sigClusterCode) !== '') {
+            $norm = OfficeIntakeHelper::normalizeClusterCode($this->sigClusterCode);
+            if ($norm !== null) {
+                $clean[] = $norm;
+            }
+        }
+
+        return $clean;
     }
 
     private function resolvedSigOfficeId(): ?int
     {
+        if (count($this->resolvedSigClusterCodes()) > 1) {
+            return null;
+        }
         $id = (int) $this->sigOfficeId;
 
         return $id > 0 ? $id : null;
@@ -248,8 +290,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      * client-side instant dropdown updates (Document Type → Sub-type → Cluster → Office).
      *
      * @param  list<string|int>  $subIds
+     * @param  list<string>|string  $clusterCodes
      */
-    public function syncSigScopeLive(string $parentId, array $subIds, string $clusterCode, string $officeId): void
+    public function syncSigScopeLive(string $parentId, array $subIds, array|string $clusterCodes, string $officeId): void
     {
         $this->sigParentTypeId = trim($parentId);
         $cleanSubs = array_values(array_unique(array_filter(
@@ -258,8 +301,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         )));
         $this->sigSubTypeIds = $cleanSubs;
         $this->sigSubTypeId = count($cleanSubs) === 1 ? $cleanSubs[0] : '';
-        $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode($clusterCode) ?? '';
-        $this->sigOfficeId = (int) $officeId > 0 ? (string) (int) $officeId : '';
+
+        $rawClusters = is_array($clusterCodes) ? $clusterCodes : [$clusterCodes];
+        $cleanClusters = [];
+        foreach ($rawClusters as $raw) {
+            $norm = OfficeIntakeHelper::normalizeClusterCode((string) $raw);
+            if ($norm !== null && ! in_array($norm, $cleanClusters, true)) {
+                $cleanClusters[] = $norm;
+            }
+        }
+        $this->sigClusterCodes = $cleanClusters;
+        $this->sigClusterCode = count($cleanClusters) === 1 ? $cleanClusters[0] : '';
+        $this->sigOfficeId = (count($cleanClusters) === 1 && (int) $officeId > 0) ? (string) (int) $officeId : '';
         $this->syncSigDocTypeKindFromCatalog();
     }
 
@@ -592,9 +645,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->sigApprovals = $approvals !== [] ? $approvals : [['position' => '', 'name' => '']];
 
         $this->sigClusterCode = OfficeIntakeHelper::normalizeClusterCode((string) ($row->cluster_code ?? '')) ?? '';
+        $this->sigClusterCodes = $this->sigClusterCode !== '' ? [$this->sigClusterCode] : [];
         $this->sigOfficeId = ! empty($row->office_id) ? (string) ((int) $row->office_id) : '';
         $this->sigEditingId = $id;
         $this->sigEditingDateRange = OfficeIntakeHelper::formatSignatoryDateRange($fromRaw, $untilRaw);
+        $this->sigEditorRevision++;
+    }
+
+    /**
+     * Resets all signatory scope selections and input fields so a newly saved
+     * document type / sub-type / cluster selection is cleared immediately.
+     */
+    private function resetSignatoryScopeAndFields(): void
+    {
+        $this->sigEditingId = null;
+        $this->sigEditingDateRange = '';
+        $this->sigParentTypeId = '';
+        $this->sigSubTypeId = '';
+        $this->sigSubTypeIds = [];
+        $this->sigCollegeId = '';
+        $this->sigClusterCode = '';
+        $this->sigClusterCodes = [];
+        $this->sigOfficeId = '';
+        $this->loadSignatoryTemplateFields();
+        $this->sigEditorRevision++;
     }
 
     /**
@@ -604,11 +678,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function cancelSignatoryEdit(): void
     {
-        $this->sigEditingId = null;
-        $this->sigEditingDateRange = '';
-        $this->sigClusterCode = '';
-        $this->sigOfficeId = '';
-        $this->loadSignatoryTemplateFields();
+        $this->resetSignatoryScopeAndFields();
     }
 
     /**
@@ -619,8 +689,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         if ($this->blockIfOutsideWorkingHours()) return;
         \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
-        if (trim($this->sigClusterCode) === '') {
-            $this->fail('Select a cluster for this signatory timeline.');
+        $targetClusters = $this->resolvedSigClusterCodes();
+        if ($targetClusters === []) {
+            $this->fail('Select at least one cluster for this signatory timeline.');
 
             return;
         }
@@ -629,33 +700,49 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
             return;
         }
+        $effectiveOfficeId = count($targetClusters) === 1 ? $this->resolvedSigOfficeId() : null;
+        $validatedPairs = [];
         try {
-            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
-                $this->resolvedSigClusterCode(),
-                $this->resolvedSigOfficeId()
-            );
+            foreach ($targetClusters as $clCode) {
+                $validatedPairs[] = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                    $clCode,
+                    $effectiveOfficeId
+                );
+            }
         } catch (\InvalidArgumentException $e) {
             $this->fail($e->getMessage());
 
             return;
         }
-        $docTypeId = $this->resolvedSigDocTypeId();
-        if ($docTypeId) {
-            $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
-                $this->sigFormKind,
-                $docTypeId,
-                trim($this->sigEffectiveFrom),
-                null,
-                $this->resolvedSigCollegeId(),
-                null,
-                true,
-                $scopePair['cluster_code'],
-                $scopePair['office_id']
-            );
-            if ($conflict !== null) {
-                $this->fail($conflict);
+        $parentIdInt = (int) $this->sigParentTypeId;
+        $hasSubs = $parentIdInt > 0 && Schema::hasTable('dcs_doc_types') && DB::table('dcs_doc_types')
+            ->where('parent_id', $parentIdInt)
+            ->when(Schema::hasColumn('dcs_doc_types', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+            ->exists();
+        $targetDocTypeIds = $hasSubs
+            ? array_values(array_unique(array_filter(array_map('intval', $this->sigSubTypeIds), fn ($id) => $id > 0)))
+            : array_values(array_filter([$this->resolvedSigDocTypeId()]));
+        foreach ($targetDocTypeIds as $dtId) {
+            $dtCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($dtId)
+                ? ((int) $this->sigCollegeId ?: null)
+                : null;
+            foreach ($validatedPairs as $scopePair) {
+                $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                    $this->sigFormKind,
+                    $dtId,
+                    trim($this->sigEffectiveFrom),
+                    null,
+                    $dtCollegeId,
+                    null,
+                    true,
+                    $scopePair['cluster_code'],
+                    $scopePair['office_id']
+                );
+                if ($conflict !== null) {
+                    $this->fail($conflict);
 
-                return;
+                    return;
+                }
             }
         }
         if ($this->sigFormKind === 'drf') {
@@ -741,21 +828,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                 return;
             }
-            if (trim($this->sigClusterCode) === '') {
-                $this->fail('Select a cluster for this signatory timeline.');
+            $targetClusters = $this->resolvedSigClusterCodes();
+            if ($targetClusters === []) {
+                $this->fail('Select at least one cluster for this signatory timeline.');
 
                 return;
             }
-            $scopePair = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
-                $this->resolvedSigClusterCode(),
-                $this->resolvedSigOfficeId()
-            );
-            $clusterCode = $scopePair['cluster_code'];
-            $officeId = $scopePair['office_id'];
+            $effectiveOfficeId = count($targetClusters) === 1 ? $this->resolvedSigOfficeId() : null;
+            $validatedPairs = [];
+            foreach ($targetClusters as $clCode) {
+                $validatedPairs[] = OfficeIntakeHelper::validateSignatoryClusterAndOffice(
+                    $clCode,
+                    $effectiveOfficeId
+                );
+            }
 
             $this->syncSigDocTypeKindFromCatalog();
             $until = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
             if ($this->sigEditingId !== null) {
+                $singlePair = $validatedPairs[0];
                 OfficeIntakeHelper::updateSignatoryTemplate(
                     $this->sigEditingId,
                     $this->sigFormKind,
@@ -766,19 +857,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $from,
                     $until,
                     $this->resolvedSigCollegeId(),
-                    $clusterCode,
-                    $officeId
+                    $singlePair['cluster_code'],
+                    $singlePair['office_id']
                 );
-                $this->sigEditingId = null;
-                $this->sigEditingDateRange = '';
                 $this->flashToast('Signatory timeline updated.', 'success');
+                $this->resetSignatoryScopeAndFields();
                 $this->dispatch('sig-clean');
-                $this->loadSignatoryTemplateFields();
 
                 return;
             }
 
-            // Check if the chosen parent document type has sub-types; if so, save for every selected sub-type.
+            // Check if the chosen parent document type has sub-types; if so, save for every selected sub-type × cluster.
             $parentIdInt = (int) $this->sigParentTypeId;
             $hasSubs = $parentIdInt > 0 && Schema::hasTable('dcs_doc_types') && DB::table('dcs_doc_types')
                 ->where('parent_id', $parentIdInt)
@@ -786,30 +875,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 ->exists();
 
             if ($hasSubs) {
-                $targetSubIds = array_values(array_unique(array_filter(
+                $targetDocTypeIds = array_values(array_unique(array_filter(
                     array_map('intval', $this->sigSubTypeIds),
                     fn ($id) => $id > 0
                 )));
-                if ($targetSubIds === []) {
+                if ($targetDocTypeIds === []) {
                     $this->fail('Select at least one sub-type.');
 
                     return;
                 }
-                // Pre-check all selected sub-types for timeline conflicts before saving any.
-                foreach ($targetSubIds as $subId) {
-                    $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
-                        ? ((int) $this->sigCollegeId ?: null)
-                        : null;
+            } else {
+                $targetDocTypeIds = [$docTypeId];
+            }
+
+            // Pre-check all selected (docType × cluster) pairs for timeline conflicts before saving any.
+            foreach ($targetDocTypeIds as $targetDtId) {
+                $dtCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($targetDtId)
+                    ? ((int) $this->sigCollegeId ?: null)
+                    : null;
+                foreach ($validatedPairs as $scopePair) {
                     $conflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
                         $this->sigFormKind,
-                        $subId,
+                        $targetDtId,
                         $from,
                         $until,
-                        $subCollegeId,
+                        $dtCollegeId,
                         null,
                         $until === null,
-                        $clusterCode,
-                        $officeId
+                        $scopePair['cluster_code'],
+                        $scopePair['office_id']
                     );
                     if ($conflict !== null) {
                         $this->fail($conflict);
@@ -817,47 +911,42 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         return;
                     }
                 }
-                foreach ($targetSubIds as $subId) {
-                    $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
-                        ? ((int) $this->sigCollegeId ?: null)
-                        : null;
+            }
+
+            foreach ($targetDocTypeIds as $targetDtId) {
+                $dtCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($targetDtId)
+                    ? ((int) $this->sigCollegeId ?: null)
+                    : null;
+                foreach ($validatedPairs as $scopePair) {
                     OfficeIntakeHelper::saveSignatoryTemplate(
                         $this->sigFormKind,
                         $this->sigDocTypeKind,
                         $payload,
                         auth()->id(),
-                        $subId,
+                        $targetDtId,
                         $from,
                         $until,
-                        $subCollegeId,
-                        $clusterCode,
-                        $officeId
+                        $dtCollegeId,
+                        $scopePair['cluster_code'],
+                        $scopePair['office_id']
                     );
                 }
-                $savedCount = count($targetSubIds);
-                $this->flashToast(
-                    $savedCount === 1
-                        ? 'Signatory assignment saved for this scope and date window.'
-                        : "Signatory assignment saved for {$savedCount} sub-types.",
-                    'success'
-                );
-            } else {
-                OfficeIntakeHelper::saveSignatoryTemplate(
-                    $this->sigFormKind,
-                    $this->sigDocTypeKind,
-                    $payload,
-                    auth()->id(),
-                    $docTypeId,
-                    $from,
-                    $until,
-                    $this->resolvedSigCollegeId(),
-                    $clusterCode,
-                    $officeId
-                );
-                $this->flashToast('Signatory assignment saved for this scope and date window.', 'success');
             }
+
+            $subCount = count($targetDocTypeIds);
+            $clusterCount = count($validatedPairs);
+            if ($hasSubs && $subCount > 1 && $clusterCount > 1) {
+                $toastMsg = "Signatory assignment saved for {$subCount} sub-types across {$clusterCount} clusters.";
+            } elseif ($hasSubs && $subCount > 1) {
+                $toastMsg = "Signatory assignment saved for {$subCount} sub-types.";
+            } elseif ($clusterCount > 1) {
+                $toastMsg = "Signatory assignment saved across {$clusterCount} clusters.";
+            } else {
+                $toastMsg = 'Signatory assignment saved for this scope and date window.';
+            }
+            $this->flashToast($toastMsg, 'success');
+            $this->resetSignatoryScopeAndFields();
             $this->dispatch('sig-clean');
-            $this->loadSignatoryTemplateFields();
             if ($this->modalKind === 'signatory:replace') {
                 $this->closeModal();
             }
@@ -4831,8 +4920,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $sigOfficeOptions = collect();
         $sigAllOfficeOptions = collect();
         if ($needsSignatories) {
-            $liveCluster = $this->resolvedSigClusterCode();
-            $liveOffice = $this->resolvedSigOfficeId();
+            $liveClusters = $this->resolvedSigClusterCodes();
+            $liveCluster = count($liveClusters) === 1 ? $liveClusters[0] : null;
+            $liveOffice = count($liveClusters) === 1 ? $this->resolvedSigOfficeId() : null;
             $sigClusterOptions = OfficeIntakeHelper::signatoryClusterOptions();
             $sigAllOfficeOptions = OfficeIntakeHelper::signatoryOfficeOptions(null);
             $sigOfficeOptions = $liveCluster !== null
@@ -4848,31 +4938,51 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 $historyForm,
                 'all'
             );
-            $sigHasActiveAssignment = OfficeIntakeHelper::hasActiveSignatoryAssignment(
-                $this->sigFormKind,
-                $this->sigDocTypeKind,
-                $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId(),
-                $liveCluster,
-                $liveOffice
-            );
-            $sigInheritanceHint = OfficeIntakeHelper::signatoryInheritanceHint(
-                $this->sigFormKind,
-                $this->sigDocTypeKind,
-                $this->resolvedSigDocTypeId(),
-                $this->resolvedSigCollegeId(),
-                $liveCluster,
-                $liveOffice
-            );
+            $parentIdInt = (int) $this->sigParentTypeId;
+            $parentSubs = ($parentIdInt > 0 && isset($docTypeSubs[(string) $parentIdInt]))
+                ? $docTypeSubs[(string) $parentIdInt]
+                : collect();
+            $liveDocTypeIds = $this->sigEditingId !== null
+                ? array_values(array_filter([$this->resolvedSigDocTypeId()]))
+                : ($parentSubs->isNotEmpty()
+                    ? array_values(array_unique(array_filter(array_map('intval', $this->sigSubTypeIds), fn ($id) => $id > 0)))
+                    : ($parentIdInt > 0 ? [$parentIdInt] : []));
+
+            $clustersToCheck = $liveClusters !== [] ? $liveClusters : [null];
+            $sigHasActiveAssignment = false;
+            foreach ($liveDocTypeIds as $dtId) {
+                $dtCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($dtId)
+                    ? ((int) $this->sigCollegeId ?: null)
+                    : null;
+                foreach ($clustersToCheck as $clCode) {
+                    if (OfficeIntakeHelper::hasActiveSignatoryAssignment(
+                        $this->sigFormKind,
+                        $this->sigDocTypeKind,
+                        $dtId,
+                        $dtCollegeId,
+                        $clCode,
+                        $liveOffice
+                    )) {
+                        $sigHasActiveAssignment = true;
+                        break 2;
+                    }
+                }
+            }
+            $sigInheritanceHint = count($liveClusters) <= 1
+                ? OfficeIntakeHelper::signatoryInheritanceHint(
+                    $this->sigFormKind,
+                    $this->sigDocTypeKind,
+                    $this->resolvedSigDocTypeId(),
+                    $this->resolvedSigCollegeId(),
+                    $liveCluster,
+                    $liveOffice
+                )
+                : '';
 
             // Live timeline conflict check once the user selects a From date.
             $liveFrom = trim($this->sigEffectiveFrom);
             $liveUntil = trim($this->sigEffectiveUntil) !== '' ? trim($this->sigEffectiveUntil) : null;
             $allowReplace = $this->sigEditingId === null && $liveUntil === null;
-            $parentIdInt = (int) $this->sigParentTypeId;
-            $parentSubs = ($parentIdInt > 0 && isset($docTypeSubs[(string) $parentIdInt]))
-                ? $docTypeSubs[(string) $parentIdInt]
-                : collect();
 
             if ($liveFrom !== '') {
                 if ($this->sigEditingId !== null) {
@@ -4890,42 +5000,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             $liveOffice
                         );
                     }
-                } elseif ($parentSubs->isNotEmpty()) {
-                    $liveSubIds = array_values(array_unique(array_filter(
-                        array_map('intval', $this->sigSubTypeIds),
-                        fn ($id) => $id > 0
-                    )));
-                    foreach ($liveSubIds as $subId) {
-                        $subCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($subId)
+                } else {
+                    foreach ($liveDocTypeIds as $dtId) {
+                        $dtCollegeId = OfficeIntakeHelper::isOfficeDrfSyllabiLike($dtId)
                             ? ((int) $this->sigCollegeId ?: null)
                             : null;
-                        $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
-                            $this->sigFormKind,
-                            $subId,
-                            $liveFrom,
-                            $liveUntil,
-                            $subCollegeId,
-                            null,
-                            $allowReplace,
-                            $liveCluster,
-                            $liveOffice
-                        );
-                        if ($sigTimelineConflict !== null) {
-                            break;
+                        foreach ($clustersToCheck as $clCode) {
+                            $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
+                                $this->sigFormKind,
+                                $dtId,
+                                $liveFrom,
+                                $liveUntil,
+                                $dtCollegeId,
+                                null,
+                                $allowReplace,
+                                $clCode,
+                                $liveOffice
+                            );
+                            if ($sigTimelineConflict !== null) {
+                                break 2;
+                            }
                         }
                     }
-                } elseif ($parentIdInt > 0) {
-                    $sigTimelineConflict = OfficeIntakeHelper::findSignatoryTimelineConflict(
-                        $this->sigFormKind,
-                        $parentIdInt,
-                        $liveFrom,
-                        $liveUntil,
-                        $this->resolvedSigCollegeId(),
-                        null,
-                        $allowReplace,
-                        $liveCluster,
-                        $liveOffice
-                    );
                 }
             }
         }
@@ -5337,18 +5433,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="sig-layout">
                 <div
                     class="sig-editor"
-                    wire:key="sig-editor-{{ $sigFormKind }}-{{ $sigEditingId ?? 'new' }}"
+                    wire:key="sig-editor-{{ $sigFormKind }}-{{ $sigEditingId ?? 'new' }}-{{ $sigEditorRevision }}"
                     x-data="{
                         editing: @js($sigEditingId !== null),
                         parentId: @js((string) $sigParentTypeId),
                         subIds: @js(array_values(array_map('strval', $sigSubTypeIds))),
                         subIdSingle: @js((string) $sigSubTypeId),
                         clusterCode: @js((string) $sigClusterCode),
+                        clusterCodes: @js(array_values(array_map('strval', $sigClusterCodes !== [] ? $sigClusterCodes : ($sigClusterCode !== '' ? [$sigClusterCode] : [])))),
                         officeId: @js((string) $sigOfficeId),
                         subsByParent: @js($sigSubsByParentMap),
                         clusters: @js($sigClustersList),
                         allOffices: @js($sigAllOfficesList),
                         subOpen: false,
+                        clusterOpen: false,
                         currentSubs() {
                             return this.subsByParent[this.parentId] || [];
                         },
@@ -5360,9 +5458,36 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             if (!this.hasSubs()) return true;
                             return this.editing ? this.subIdSingle !== '' : this.subIds.length > 0;
                         },
+                        activeClusterCodes() {
+                            return this.editing ? (this.clusterCode ? [this.clusterCode] : []) : this.clusterCodes;
+                        },
+                        hasClusters() {
+                            return this.activeClusterCodes().length > 0;
+                        },
+                        singleClusterCode() {
+                            const list = this.activeClusterCodes();
+                            return list.length === 1 ? list[0] : '';
+                        },
+                        allClustersPicked() {
+                            return this.clusters.length > 0 && this.clusters.every(c => this.clusterCodes.includes(c.code));
+                        },
+                        clusterTriggerLabel() {
+                            if (!this.scopeReady()) {
+                                return 'Select document type / sub-type first';
+                            }
+                            const n = this.clusterCodes.length;
+                            if (n === 0) return 'Select clusters…';
+                            if (n === 1) {
+                                const hit = this.clusters.find(c => c.code === this.clusterCodes[0]);
+                                return hit ? hit.label : '1 cluster selected';
+                            }
+                            if (this.allClustersPicked()) return 'All clusters (' + n + ')';
+                            return n + ' clusters selected';
+                        },
                         filteredOffices() {
-                            if (!this.clusterCode) return [];
-                            return this.allOffices.filter(o => !o.cluster || o.cluster === this.clusterCode);
+                            const code = this.singleClusterCode();
+                            if (!code) return [];
+                            return this.allOffices.filter(o => !o.cluster || o.cluster === code);
                         },
                         allSubsPicked() {
                             const subs = this.currentSubs();
@@ -5383,12 +5508,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             this.subIds = [];
                             this.subIdSingle = '';
                             this.clusterCode = '';
+                            this.clusterCodes = [];
                             this.officeId = '';
                             this.subOpen = false;
+                            this.clusterOpen = false;
                             $wire.set('sigParentTypeId', this.parentId, false);
                             $wire.set('sigSubTypeIds', [], false);
                             $wire.set('sigSubTypeId', '', false);
                             $wire.set('sigClusterCode', '', false);
+                            $wire.set('sigClusterCodes', [], false);
                             $wire.set('sigOfficeId', '', false);
                         },
                         toggleSub(id) {
@@ -5401,12 +5529,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
                             if (!this.scopeReady()) {
                                 this.clusterCode = '';
+                                this.clusterCodes = [];
                                 this.officeId = '';
+                                this.clusterOpen = false;
                             }
                             $wire.set('sigSubTypeIds', this.subIds, false);
                             $wire.set('sigSubTypeId', this.subIdSingle, false);
-                            if (this.clusterCode) {
-                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            if (this.hasClusters()) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.activeClusterCodes(), this.officeId);
+                            } else {
+                                $wire.set('sigClusterCode', '', false);
+                                $wire.set('sigClusterCodes', [], false);
+                                $wire.set('sigOfficeId', '', false);
                             }
                         },
                         toggleAllSubs() {
@@ -5415,34 +5549,77 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             this.subIdSingle = this.subIds.length === 1 ? this.subIds[0] : '';
                             if (!this.scopeReady()) {
                                 this.clusterCode = '';
+                                this.clusterCodes = [];
                                 this.officeId = '';
+                                this.clusterOpen = false;
                             }
                             $wire.set('sigSubTypeIds', this.subIds, false);
                             $wire.set('sigSubTypeId', this.subIdSingle, false);
-                            if (this.clusterCode) {
-                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.clusterCode, this.officeId);
+                            if (this.hasClusters()) {
+                                $wire.syncSigScopeLive(this.parentId, this.subIds, this.activeClusterCodes(), this.officeId);
+                            } else {
+                                $wire.set('sigClusterCode', '', false);
+                                $wire.set('sigClusterCodes', [], false);
+                                $wire.set('sigOfficeId', '', false);
                             }
+                        },
+                        toggleCluster(code) {
+                            code = String(code || '');
+                            if (!code || !this.scopeReady()) return;
+                            if (this.clusterCodes.includes(code)) {
+                                this.clusterCodes = this.clusterCodes.filter(x => x !== code);
+                            } else {
+                                this.clusterCodes = [...this.clusterCodes, code];
+                            }
+                            this.clusterCode = this.clusterCodes.length === 1 ? this.clusterCodes[0] : '';
+                            if (this.clusterCodes.length !== 1) {
+                                this.officeId = '';
+                            }
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCodes, this.officeId);
+                        },
+                        toggleAllClusters() {
+                            if (!this.scopeReady()) return;
+                            this.clusterCodes = this.allClustersPicked() ? [] : this.clusters.map(c => c.code);
+                            this.clusterCode = this.clusterCodes.length === 1 ? this.clusterCodes[0] : '';
+                            if (this.clusterCodes.length !== 1) {
+                                this.officeId = '';
+                            }
+                            const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCodes, this.officeId);
                         },
                         onClusterChange(val) {
                             this.clusterCode = String(val || '');
+                            this.clusterCodes = this.clusterCode ? [this.clusterCode] : [];
                             this.officeId = '';
                             const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
-                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, '');
+                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCodes, '');
                         },
                         onOfficeChange(val) {
                             this.officeId = String(val || '');
                             const subs = this.editing ? (this.subIdSingle ? [this.subIdSingle] : []) : this.subIds;
-                            $wire.syncSigScopeLive(this.parentId, subs, this.clusterCode, this.officeId);
+                            $wire.syncSigScopeLive(this.parentId, subs, this.activeClusterCodes(), this.officeId);
                         },
                         scopeHint() {
                             if (!this.scopeReady()) {
                                 return 'Select a document type' + (this.hasSubs() ? ' and sub-type' : '') + ' above to see which offices will use these signatories.';
                             }
-                            if (!this.clusterCode) {
-                                return 'Select a cluster above — all offices under that cluster will share these signatories (or pick a specific office override).';
+                            const picked = this.activeClusterCodes();
+                            if (picked.length === 0) {
+                                return 'Select one or more clusters above — all offices under the selected cluster(s) will share these signatories (or pick 1 cluster + a specific office override).';
                             }
-                            const cl = this.clusters.find(c => c.code === this.clusterCode);
-                            const clName = cl ? cl.name : this.clusterCode;
+                            if (picked.length > 1) {
+                                if (!this.editing && this.allClustersPicked()) {
+                                    return 'These signatories are for all ' + picked.length + ' clusters — all offices across every cluster will see and use these signatories.';
+                                }
+                                const names = picked.map(code => {
+                                    const cl = this.clusters.find(c => c.code === code);
+                                    return cl ? cl.name : code;
+                                });
+                                return 'These signatories are for ' + picked.length + ' clusters (' + names.join(', ') + ') — all offices under these clusters will see and use these signatories.';
+                            }
+                            const cl = this.clusters.find(c => c.code === picked[0]);
+                            const clName = cl ? cl.name : picked[0];
                             const clPhrase = /cluster/i.test(clName) ? clName : (clName + ' cluster');
                             if (this.officeId) {
                                 const off = this.allOffices.find(o => o.id === this.officeId);
@@ -5537,24 +5714,60 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 @endif
                             </div>
                             <div class="st-field sig-field">
-                                <label class="st-label">Cluster <span class="st-optional">required</span></label>
-                                <select class="st-input" x-model="clusterCode" @change="onClusterChange($event.target.value)" :disabled="!scopeReady()">
-                                    <option value="" disabled x-text="scopeReady() ? 'Select cluster…' : 'Select document type / sub-type first'"></option>
-                                    @foreach($sigClustersList as $cl)
-                                        <option value="{{ $cl['code'] }}">{{ $cl['label'] }}</option>
-                                    @endforeach
-                                </select>
-                                <span class="sig-field-note" x-text="scopeReady() ? 'All offices under the selected cluster will share these signatories unless overridden by a specific office.' : ('Select a document type' + (hasSubs() ? ' and sub-type' : '') + ' before choosing a cluster.')"></span>
+                                @if($sigEditingId !== null)
+                                    <label class="st-label">Cluster <span class="st-optional">required</span></label>
+                                    <select class="st-input" x-model="clusterCode" @change="onClusterChange($event.target.value)" :disabled="!scopeReady()">
+                                        <option value="" disabled x-text="scopeReady() ? 'Select cluster…' : 'Select document type / sub-type first'"></option>
+                                        @foreach($sigClustersList as $cl)
+                                            <option value="{{ $cl['code'] }}">{{ $cl['label'] }}</option>
+                                        @endforeach
+                                    </select>
+                                @else
+                                    <label class="st-label">Cluster <span class="st-optional">multi-select · required</span></label>
+                                    <div
+                                        class="sig-sub-dd"
+                                        @click.outside="clusterOpen = false"
+                                        @keydown.escape.window="clusterOpen = false"
+                                    >
+                                        <button
+                                            type="button"
+                                            class="st-input sig-sub-dd-trigger"
+                                            :class="{ 'is-open': clusterOpen, 'is-placeholder': !scopeReady() || clusterCodes.length === 0 }"
+                                            :disabled="!scopeReady()"
+                                            @click="if (scopeReady()) clusterOpen = !clusterOpen"
+                                            aria-haspopup="listbox"
+                                            :aria-expanded="clusterOpen ? 'true' : 'false'"
+                                        >
+                                            <span class="sig-sub-dd-label" x-text="clusterTriggerLabel()"></span>
+                                            <i class="fa-solid fa-chevron-down sig-sub-dd-caret" aria-hidden="true"></i>
+                                        </button>
+                                        <div class="sig-sub-dd-menu" x-show="clusterOpen && scopeReady()" x-cloak role="listbox" aria-multiselectable="true">
+                                            <div class="sig-sub-dd-top">
+                                                <span><span x-text="clusterCodes.length"></span> of <span x-text="clusters.length"></span> selected</span>
+                                                <button type="button" class="sig-sub-toggle-all" @click="toggleAllClusters()" x-text="allClustersPicked() ? 'Clear all' : 'Select all'"></button>
+                                            </div>
+                                            <div class="sig-sub-dd-list" wire:ignore>
+                                                <template x-for="cl in clusters" :key="cl.code">
+                                                    <label class="sig-sub-dd-item">
+                                                        <input type="checkbox" :checked="clusterCodes.includes(cl.code)" @change="toggleCluster(cl.code)">
+                                                        <span x-text="cl.label"></span>
+                                                    </label>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </div>
+                                @endif
+                                <span class="sig-field-note" x-text="scopeReady() ? 'Pick one, several, or all clusters — offices under the selected cluster(s) will share these signatories.' : ('Select a document type' + (hasSubs() ? ' and sub-type' : '') + ' before choosing a cluster.')"></span>
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">Office <span class="st-optional">optional</span></label>
-                                <select class="st-input" wire:ignore x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !clusterCode">
-                                    <option value="" x-text="!scopeReady() ? 'Select document type / sub-type first' : (!clusterCode ? 'Select a cluster first' : 'All offices in this cluster')"></option>
+                                <select class="st-input" wire:ignore x-model="officeId" @change="onOfficeChange($event.target.value)" :disabled="!scopeReady() || !singleClusterCode()">
+                                    <option value="" x-text="!scopeReady() ? 'Select document type / sub-type first' : (!hasClusters() ? 'Select a cluster first' : (activeClusterCodes().length > 1 ? 'All offices in selected clusters' : 'All offices in this cluster'))"></option>
                                     <template x-for="off in filteredOffices()" :key="off.id">
                                         <option :value="off.id" :selected="officeId === off.id" x-text="off.name"></option>
                                     </template>
                                 </select>
-                                <span class="sig-field-note">Optional: pick a specific office only if it uses a different reviewer than the rest of its cluster.</span>
+                                <span class="sig-field-note">Optional: pick a single cluster to override a specific office inside it.</span>
                             </div>
                             <div class="st-field sig-field">
                                 <label class="st-label">From</label>
@@ -5568,7 +5781,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
 
-                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigParentTypeId }}-{{ $sigSubTypeId }}-{{ $sigCollegeId }}-{{ $sigClusterCode }}-{{ $sigOfficeId }}" @input="sigDirty = true">
+                    <div class="sig-section" wire:key="sig-people-{{ $sigFormKind }}-{{ $sigEditingId ?? 'new' }}-{{ $sigEditorRevision }}" @input="sigDirty = true">
                         <div class="sig-section-head">
                             <span class="sig-section-num">2</span>
                             <div>
@@ -5646,8 +5859,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <div class="sig-actions">
                         @if($sigParentTypeId === '')
                             <p class="sig-actions-hint">Select a Document type from the catalog to assign signatories.</p>
-                        @elseif($sigClusterCode === '' && $sigEditingId === null)
-                            <p class="sig-actions-hint">Select a Cluster above to assign signatories for that cluster (or a specific office inside it).</p>
+                        @elseif($sigClusterCodes === [] && $sigClusterCode === '' && $sigEditingId === null)
+                            <p class="sig-actions-hint">Select one or more Clusters above to assign signatories for those cluster(s) (or pick 1 cluster + a specific office inside it).</p>
                         @elseif($sigEditingId !== null)
                             <div class="sig-banners-grid">
                                 @if(! empty($sigTimelineConflict))

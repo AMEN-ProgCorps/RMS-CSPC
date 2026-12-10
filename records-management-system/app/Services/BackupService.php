@@ -394,8 +394,42 @@ class BackupService
             return $pA <=> $pB;
         });
 
-        // Sort tables for deletion (highest priority number = child first)
-        $deletionOrder = array_keys($tablesData);
+        // Sort tables for deletion (highest priority number = child first).
+        // Also clear any explicitly listed `clear_tables` (or excluded DCS document tables
+        // when restoring a selective DCS Settings-only backup).
+        $extraClearTables = is_array($payload['clear_tables'] ?? null) ? $payload['clear_tables'] : [];
+        $categoriesIncluded = array_map('strval', (array) ($payload['categories_included'] ?? []));
+        $hasDcsSettingsCategory = in_array('DCS Settings & Catalogs (No Documents)', $categoriesIncluded, true);
+        $hasDcsDocsCategory = in_array('DCS Documents & Operations', $categoriesIncluded, true);
+        $isDcsSettingsWithoutDocs = ($payload['backup_mode'] ?? '') === 'selective'
+            && (
+                ($hasDcsSettingsCategory && !$hasDcsDocsCategory)
+                || (array_key_exists('dcs_doc_types', $tablesData) && !array_key_exists('dcs_document_requests', $tablesData))
+            );
+        if ($isDcsSettingsWithoutDocs) {
+            $extraClearTables = array_merge($extraClearTables, [
+                'dcs_document_requests', 'dcs_approval_records', 'dcs_document_change_notice', 'dcs_doc_revision',
+                'dcs_dcn_reviewers', 'dcs_dcn_approvals',
+                'dcs_document_request_form', 'dcs_office_intake_drf', 'dcs_office_intake_dcn',
+                'dcs_office_drf_batch_items', 'dcs_office_intake_trails',
+                'dcs_office_drf_offices', 'dcs_office_drf_distribute_offices', 'dcs_office_drf_originators',
+                'dcs_office_dcn_offices', 'dcs_office_dcn_reviewers', 'dcs_office_dcn_approvals', 'dcs_office_dcn_originators',
+                'dcs_document_distribution', 'dcs_document_retrieval',
+                'dcs_masterlist_registration', 'dcs_masterlist_keywords', 'dcs_masterlist_originators',
+                'dcs_syllabi', 'dcs_syllabi_drf', 'dcs_syllabi_monitoring_status',
+                'dcs_document_stamps',
+                'dcs_opcr_ratings', 'dcs_monitoring_remarks',
+                'dcs_generated_reports', 'dcs_generated_report_filters',
+                'dcs_drf_offices', 'dcs_distribution_offices', 'dcs_retrieval_offices', 'dcs_dcn_offices',
+                'dcs_masterlist_source_offices', 'dcs_masterlist_related_docs',
+                'dcs_doc_no_shifts', 'dcs_doc_no_shift_lines',
+                'dcs_document_edit_history', 'dcs_document_edit_history_changes',
+                'dcs_random_check_schedules', 'dcs_random_checks', 'dcs_random_check_items',
+                'dcs_activity_events', 'dcs_activity_event_meta',
+            ]);
+        }
+
+        $deletionOrder = array_values(array_unique(array_merge(array_keys($tablesData), $extraClearTables)));
         usort($deletionOrder, function ($a, $b) use ($priorityMap) {
             $pA = $priorityMap[$a] ?? 60;
             $pB = $priorityMap[$b] ?? 60;
@@ -516,6 +550,88 @@ class BackupService
             // 4. Ensure Essential Lookups & Seeds Exist
             $this->ensureEssentialLookups();
             $logCallback("Ensured essential lookups (sys_security_status, sys_condition_key, sys_subsystems)...", 88);
+
+            // 4b. When restoring DCS Settings without DCS Documents, also remove ALL DCS notifications
+            // (by DCS subsystem ID OR `/dcs` redirect URL), deferred RFIU notifications, and
+            // orphan DCS-sourced RDP intake rows so no stale document notices remain.
+            if ($isDcsSettingsWithoutDocs || in_array('dcs_document_requests', $extraClearTables, true)) {
+                try {
+                    $subsystemsTbl = Schema::hasTable('sys_subsystems') ? 'sys_subsystems' : (Schema::hasTable('subsystems') ? 'subsystems' : null);
+                    $notifContentTbl = Schema::hasTable('sys_notif_content') ? 'sys_notif_content' : (Schema::hasTable('notif_content') ? 'notif_content' : null);
+                    $notifTbl = Schema::hasTable('sys_notifications') ? 'sys_notifications' : (Schema::hasTable('notifications') ? 'notifications' : null);
+                    $notifDivTbl = Schema::hasTable('sys_notification_div') ? 'sys_notification_div' : (Schema::hasTable('notification_div') ? 'notification_div' : null);
+
+                    if ($notifContentTbl && $notifTbl) {
+                        $dcsSubIds = [];
+                        if ($subsystemsTbl) {
+                            $subIdCol = Schema::hasColumn($subsystemsTbl, 'subsystem_id') ? 'subsystem_id' : 'id';
+                            $subQ = DB::table($subsystemsTbl);
+                            $subQ->where(function ($q) use ($subsystemsTbl) {
+                                if (Schema::hasColumn($subsystemsTbl, 'subsystem_name')) {
+                                    $q->orWhereRaw("LOWER(TRIM(subsystem_name)) IN ('document control system', 'dcs')")
+                                      ->orWhereRaw("LOWER(subsystem_name) LIKE '%document control%'");
+                                }
+                                if (Schema::hasColumn($subsystemsTbl, 'name')) {
+                                    $q->orWhereRaw("LOWER(TRIM(name)) IN ('document control system', 'dcs')")
+                                      ->orWhereRaw("LOWER(name) LIKE '%document control%'");
+                                }
+                                if (Schema::hasColumn($subsystemsTbl, 'code')) {
+                                    $q->orWhereRaw("LOWER(TRIM(code)) = 'dcs'");
+                                }
+                                if (Schema::hasColumn($subsystemsTbl, 'url_slug')) {
+                                    $q->orWhereRaw("LOWER(TRIM(url_slug)) = 'dcs'");
+                                }
+                            });
+                            $dcsSubIds = array_values(array_unique(array_map('intval', $subQ->pluck($subIdCol)->all())));
+                        }
+
+                        $contentQ = DB::table($notifContentTbl)->where(function ($q) use ($dcsSubIds, $notifContentTbl) {
+                            if (!empty($dcsSubIds)) {
+                                $q->orWhereIn('system', $dcsSubIds);
+                            }
+                            if (Schema::hasColumn($notifContentTbl, 'redirect_url')) {
+                                $q->orWhereRaw("LOWER(TRIM(COALESCE(redirect_url, ''))) = '/dcs'")
+                                  ->orWhereRaw("LOWER(COALESCE(redirect_url, '')) LIKE '/dcs/%'")
+                                  ->orWhereRaw("LOWER(COALESCE(redirect_url, '')) LIKE '/dcs?%'")
+                                  ->orWhereRaw("LOWER(COALESCE(redirect_url, '')) LIKE '%/dcs/%'");
+                            }
+                        });
+                        $contentIds = array_values(array_unique(array_map('intval', $contentQ->pluck('id')->all())));
+
+                        if (!empty($contentIds)) {
+                            $notifIds = DB::table($notifTbl)
+                                ->whereIn('contents', $contentIds)
+                                ->pluck('id')
+                                ->all();
+
+                            if ($notifDivTbl && !empty($notifIds)) {
+                                foreach (array_chunk($notifIds, 500) as $chunk) {
+                                    DB::table($notifDivTbl)->whereIn('id', $chunk)->delete();
+                                }
+                            }
+                            foreach (array_chunk($contentIds, 500) as $chunk) {
+                                DB::table($notifTbl)->whereIn('contents', $chunk)->delete();
+                                DB::table($notifContentTbl)->whereIn('id', $chunk)->delete();
+                            }
+                        }
+                    }
+
+                    // Clear any queued/deferred DCS RFIU notifications stored in system settings.
+                    foreach (['sys_system_settings', 'system_settings'] as $settingsTbl) {
+                        if (Schema::hasTable($settingsTbl) && Schema::hasColumn($settingsTbl, 'key')) {
+                            DB::table($settingsTbl)->where('key', 'dcs_deferred_rfiu_notifications')->delete();
+                        }
+                    }
+
+                    if (Schema::hasTable('rdp_received_documents')) {
+                        DB::table('rdp_received_documents')->where('source_subsystem', 'DCS')->delete();
+                    }
+
+                    $logCallback("Cleared DCS notifications and DCS-sourced intake notices...", 91);
+                } catch (\Throwable $e) {
+                    Log::warning('Could not clear DCS notifications during settings-only restore: ' . $e->getMessage());
+                }
+            }
 
             // 5. PostgreSQL Sequences Resynchronization
             if ($driver === 'pgsql') {

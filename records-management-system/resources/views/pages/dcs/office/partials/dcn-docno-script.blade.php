@@ -14,6 +14,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
     const finderNo = document.getElementById('dcnFinderDocumentNo');
     const finderTitle = document.getElementById('dcnFinderCurrentTitle');
     const finderOriginator = document.getElementById('dcnFinderOriginator');
+    const finderMasterlistId = document.getElementById('dcnFinderMasterlistId');
     const findBtn = document.getElementById('dcnDocNoFind');
     const statusEl = document.getElementById('dcnDocNoFindStatus');
     const suggestEl = document.getElementById('dcnDocNoSuggestions');
@@ -105,7 +106,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         const rev = data.revise_no != null && data.revise_no !== ''
             ? String(data.revise_no)
             : (reviseInput ? reviseInput.value : '');
-        setFieldText('dcnSelectedNo', docNo);
+        setFieldText('dcnSelectedNo', docNo !== '' ? docNo : '—');
         setFieldText('dcnSelectedTitle', title);
         setFieldText('dcnSelectedOriginator', originator);
         setFieldText('dcnSelectedType', type !== '' ? type : '—');
@@ -212,6 +213,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         showDuplicate('');
         confirmed.value = '';
         storedNo.value = '';
+        finderNo.value = '';
+        finderTitle.value = '';
+        finderOriginator.value = '';
+        if (finderMasterlistId) finderMasterlistId.value = '';
         suggestTitle = '';
         suggestOriginator = '';
         suggestApprovals = [];
@@ -393,9 +398,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         storedNo.value = blockedByPolicy ? '' : canonicalNo;
         if (reviseInput) reviseInput.value = data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '';
         if (typeInput) typeInput.value = data.doc_type || '';
-        if (data.document_no) finderNo.value = data.document_no;
-        if (data.current_title) finderTitle.value = data.current_title;
-        if (data.originator) finderOriginator.value = data.originator;
+        finderNo.value = data.document_no ? String(data.document_no).trim() : '';
+        finderTitle.value = data.current_title ? String(data.current_title).trim() : '';
+        finderOriginator.value = data.originator ? String(data.originator).trim() : '';
+        if (finderMasterlistId) finderMasterlistId.value = data.masterlist_id ? String(data.masterlist_id) : '';
         clearSuggestions();
         showDuplicate(data.open_request_message ? String(data.open_request_message) : '');
         if (duplicateMessage) {
@@ -426,6 +432,13 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             : [];
         fillApprovals(approvals, true);
         fillReviewers(reviewers, true);
+        window.dispatchEvent(new CustomEvent('dcn-doc-selected', {
+            detail: {
+                title: (data.current_title || '').trim(),
+                rev: data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '',
+                effectivity_date: (data.effectivity_date || '').trim(),
+            },
+        }));
         applyingMatch = false;
     }
 
@@ -486,7 +499,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         });
     }
 
-    function showEmptySuggestions(q) {
+    function showEmptySuggestions(q, reason) {
         if (!suggestEl) return;
         suggestEl.hidden = false;
         suggestEl.innerHTML = '';
@@ -499,7 +512,11 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         const msg = document.createElement('strong');
         msg.textContent = 'No matching controlled document found for "' + q + '".';
         textWrap.appendChild(msg);
-        if (/syllab|tos|rubric/i.test(q)) {
+        if (reason) {
+            const sub = document.createElement('p');
+            sub.textContent = reason;
+            textWrap.appendChild(sub);
+        } else if (/syllab|tos|rubric/i.test(q)) {
             const sub = document.createElement('p');
             sub.textContent = 'Syllabi and TOS/Rubrics are updated through Recurring DRF, not DCN.';
             textWrap.appendChild(sub);
@@ -545,7 +562,12 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                 if (statusEl) statusEl.hidden = true;
                 return;
             }
-            const data = res.ok ? await res.json() : { found: false, matches: [] };
+            if (!res.ok) {
+                clearSuggestions();
+                setStatus('Could not search documents (HTTP ' + res.status + '). Please refresh and try again.', false);
+                return;
+            }
+            const data = await res.json();
             const matches = Array.isArray(data.matches) && data.matches.length
                 ? data.matches.slice()
                 : (Array.isArray(data.suggestions) ? data.suggestions.slice() : []);
@@ -557,7 +579,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                 showMatchList(matches);
             } else {
                 if (statusEl) statusEl.hidden = true;
-                showEmptySuggestions(q);
+                showEmptySuggestions(q, typeof data.empty_reason === 'string' ? data.empty_reason : '');
             }
         } catch (err) {
             if (seq !== searchSeq) return;
@@ -587,7 +609,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             setStatus('Search by document number or title to select a different document.', false);
         });
     }
-    if (confirmed.value === '1' && storedNo.value.trim() !== '') {
+    const hasSelectedDoc = storedNo.value.trim() !== ''
+        || (finderMasterlistId && finderMasterlistId.value.trim() !== '')
+        || finderTitle.value.trim() !== '';
+    if (confirmed.value === '1' && hasSelectedDoc) {
         showSelected({
             document_no: storedNo.value,
             current_title: finderTitle.value,
@@ -644,11 +669,14 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             showOfficeNotice(duplicateMessage);
             return;
         }
-        if (confirmed.value !== '1' || storedNo.value.trim() === '') {
+        const hasSelected = storedNo.value.trim() !== ''
+            || (finderMasterlistId && finderMasterlistId.value.trim() !== '')
+            || finderTitle.value.trim() !== '';
+        if (confirmed.value !== '1' || !hasSelected) {
             e.preventDefault();
             e.stopPropagation();
             setStatus('Find the registered document before saving.', false);
-            finderNo.focus();
+            if (searchInput) searchInput.focus();
         }
     }, true);
 })();

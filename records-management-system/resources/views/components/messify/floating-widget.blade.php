@@ -60,6 +60,11 @@
                 <div style="width: 28px; height: 28px; border: 3px solid rgba(255,255,255,0.1); border-top-color: #3b82f6; border-radius: 50%; animation: messify-spin 0.8s linear infinite;"></div>
                 <span>Connecting to Chatify...</span>
             </div>
+            <div id="messify-iframe-error" style="position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: #0f172a; color: #cbd5e1; font-size: 13px; text-align: center; padding: 24px; gap: 12px; z-index: 3;">
+                <svg width="32" height="32" fill="none" stroke="#f59e0b" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                <div id="messify-iframe-error-msg" style="font-weight: 500; line-height: 1.4;">Unable to connect to Chatify.</div>
+                <button type="button" onclick="reloadMessifyIframe()" style="background: #2563eb; color: #ffffff; border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">Retry</button>
+            </div>
             <iframe id="messify-iframe" data-src="{{ route('open-chat') }}" style="width: 100%; height: 100%; border: none; display: block;" onload="typeof hideMessifyLoader === 'function' && hideMessifyLoader()" allow="autoplay; clipboard-write"></iframe>
         </div>
     </div>
@@ -483,6 +488,8 @@ body.messify-widget-open #messify-global-widget {
         const iframe = document.getElementById('messify-iframe');
         if (iframe && (!iframe.src || iframe.src.includes('about:blank') || iframe.src === '')) {
             const loader = document.getElementById('messify-iframe-loader');
+            const errOverlay = document.getElementById('messify-iframe-error');
+            if (errOverlay) errOverlay.style.display = 'none';
             if (loader && !messifyLoadedOnce) loader.style.display = 'flex';
             iframe.src = iframe.getAttribute('data-src');
         }
@@ -861,8 +868,10 @@ body.messify-widget-open #messify-global-widget {
     window.reloadMessifyIframe = function() {
         const iframe = document.getElementById('messify-iframe');
         const loader = document.getElementById('messify-iframe-loader');
+        const errOverlay = document.getElementById('messify-iframe-error');
         if (iframe) {
             messifyLoadedOnce = false;
+            if (errOverlay) errOverlay.style.display = 'none';
             if (loader) loader.style.display = 'flex';
             iframe.src = iframe.getAttribute('data-src') + '?t=' + new Date().getTime();
         }
@@ -876,8 +885,21 @@ body.messify-widget-open #messify-global-widget {
         if (!event.data || event.data.type !== 'rms-chatify-auth-failed') return;
         const iframe = document.getElementById('messify-iframe');
         const loader = document.getElementById('messify-iframe-loader');
+        const errOverlay = document.getElementById('messify-iframe-error');
+        const errMsg = document.getElementById('messify-iframe-error-msg');
         if (iframe) iframe.src = 'about:blank';
         if (loader) loader.style.display = 'none';
+        if (errMsg) {
+            const reason = event.data.reason || '';
+            if (reason === 'subsystem_disabled') {
+                errMsg.textContent = 'Chatify is currently disabled by an administrator.';
+            } else if (reason === 'session_expired') {
+                errMsg.textContent = 'Your session expired. Refresh the page to reconnect.';
+            } else {
+                errMsg.textContent = 'Unable to authenticate with Chatify. Click Retry to reconnect.';
+            }
+        }
+        if (errOverlay) errOverlay.style.display = 'flex';
         messifyLoadedOnce = false;
     });
 
@@ -951,10 +973,19 @@ body.messify-widget-open #messify-global-widget {
      * @returns {void}
      */
     window.hideMessifyLoader = function() {
+        const iframe = document.getElementById('messify-iframe');
+        const currentSrc = iframe ? (iframe.getAttribute('src') || iframe.src || '') : '';
+        if (!currentSrc || currentSrc.includes('about:blank')) {
+            return;
+        }
         messifyLoadedOnce = true;
         const loader = document.getElementById('messify-iframe-loader');
+        const errOverlay = document.getElementById('messify-iframe-error');
         if (loader) {
             loader.style.display = 'none';
+        }
+        if (errOverlay) {
+            errOverlay.style.display = 'none';
         }
         disableMessifySearchAutoInput();
         updateUnreadBadge();
@@ -996,6 +1027,8 @@ body.messify-widget-open #messify-global-widget {
 
             if (iframe && (!iframe.src || iframe.src.includes('about:blank') || iframe.src === '')) {
                 const loader = document.getElementById('messify-iframe-loader');
+                const errOverlay = document.getElementById('messify-iframe-error');
+                if (errOverlay) errOverlay.style.display = 'none';
                 if (loader && !messifyLoadedOnce) loader.style.display = 'flex';
                 iframe.src = iframe.getAttribute('data-src');
             } else if (messifyLoadedOnce) {

@@ -159,8 +159,9 @@ $dark_mode = isset($_COOKIE['dark_mode']) && $_COOKIE['dark_mode'] === 'enabled'
 $messifyForcedTheme = null;
 try {
     $pdoTheme = Database::getConnection();
+    $sysSettingsTbl = Database::t('system_settings');
     $stmtTheme = $pdoTheme->prepare(
-        "SELECT `key`, `value` FROM sys_system_settings WHERE `key` IN ('pref_disabled_dark_mode', 'pref_disabled_light_mode')"
+        "SELECT \"key\", \"value\" FROM {$sysSettingsTbl} WHERE \"key\" IN ('pref_disabled_dark_mode', 'pref_disabled_light_mode')"
     );
     $stmtTheme->execute();
     $themeLockRows = $stmtTheme->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];

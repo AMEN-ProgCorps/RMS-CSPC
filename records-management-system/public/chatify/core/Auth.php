@@ -50,7 +50,7 @@ class Auth
                 return true;
             }
             $table = Database::t('subsystems');
-            $stmt = $pdo->query("SELECT EXISTS(SELECT 1 FROM {$table} WHERE subsystem_name = 'Chatify' AND is_active = TRUE)");
+            $stmt = $pdo->query("SELECT EXISTS(SELECT 1 FROM {$table} WHERE subsystem_name IN ('Chatify', 'Messify') AND is_active = TRUE)");
             return (bool) $stmt->fetchColumn();
         } catch (Throwable $e) {
             return true;
@@ -532,12 +532,12 @@ class Auth
      */
     public static function getLaravelSessionId(): ?string
     {
-        $possibleCookieNames = [
+        $possibleCookieNames = array_filter([
+            (string) getEnvValue('SESSION_COOKIE', ''),
             'rms-cspc-session',
             'rms_cspc_session',
             'laravel_session',
-            (string) getEnvValue('SESSION_COOKIE', ''),
-        ];
+        ]);
         $cookieVal = null;
         foreach ($possibleCookieNames as $cn) {
             if (!empty($cn) && isset($_COOKIE[$cn])) {
@@ -580,27 +580,10 @@ class Auth
             }
         }
 
-        // 2. Try reading from .env or .env.docker file
+        // 2. Resolve APP_KEY using the same env precedence as Laravel (.env -> container env -> .env.docker)
         if (!$key) {
-            foreach (['.env', '.env.docker'] as $envName) {
-                $env_file = $laravel_path . '/' . $envName;
-                if (file_exists($env_file)) {
-                    $content = file_get_contents($env_file);
-                    if (preg_match('/^APP_KEY=(base64:[^\s]+)/m', $content, $matches)) {
-                        $key = base64_decode(str_replace('base64:', '', trim($matches[1])));
-                        break;
-                    } elseif (preg_match('/^APP_KEY=([^\s]+)/m', $content, $matches)) {
-                        $key = base64_decode(str_replace('base64:', '', trim($matches[1])));
-                        break;
-                    }
-                }
-            }
-        }
-
-        // 3. Try reading from getenv / $_ENV
-        if (!$key) {
-            $rawKey = getenv('APP_KEY') ?: ($_ENV['APP_KEY'] ?? null);
-            if ($rawKey) {
+            $rawKey = (string) getEnvValue('APP_KEY', '');
+            if ($rawKey !== '') {
                 if (str_starts_with($rawKey, 'base64:')) {
                     $key = base64_decode(substr($rawKey, 7));
                 } else {

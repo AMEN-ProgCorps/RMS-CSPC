@@ -39,7 +39,7 @@ class AuthRedirect
         if ($fetchDest === 'iframe' || $fetchDest === 'empty') {
             header('Content-Type: text/html; charset=UTF-8');
             echo '<!DOCTYPE html><html><head><meta charset="utf-8"><script>'
-                . 'try{parent.postMessage({type:"rms-chatify-auth-failed"},window.location.origin);}catch(e){}'
+                . 'try{parent.postMessage({type:"rms-chatify-auth-failed",reason:"auth"},window.location.origin);}catch(e){}'
                 . 'location.replace("about:blank");'
                 . '</script></head><body></body></html>';
             exit();
@@ -59,7 +59,7 @@ class AuthRedirect
         if ($fetchDest === 'iframe' || $fetchDest === 'empty') {
             header('Content-Type: text/html; charset=UTF-8');
             echo '<!DOCTYPE html><html><head><meta charset="utf-8"><script>'
-                . 'try{parent.postMessage({type:"rms-chatify-auth-failed"},window.location.origin);}catch(e){}'
+                . 'try{parent.postMessage({type:"rms-chatify-auth-failed",reason:"subsystem_disabled"},window.location.origin);}catch(e){}'
                 . 'location.replace("about:blank");'
                 . '</script></head><body></body></html>';
             exit();

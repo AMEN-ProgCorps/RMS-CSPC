@@ -9,46 +9,64 @@
 // Dynamically load settings from Laravel's .env file
 // -----------------------------------------------------------------------------
 $GLOBALS['messify_env'] = [];
-// Prefer .env.docker when present (Docker compose env_file source of truth),
-// then .env. Process getenv() still wins in getEnvValue().
-$inDocker = file_exists('/.dockerenv') || getenv('DOCKER') !== false;
-$envFiles = $inDocker
-    ? [realpath(__DIR__ . '/../../../.env.docker'), realpath(__DIR__ . '/../../../.env')]
-    : [realpath(__DIR__ . '/../../../.env'), realpath(__DIR__ . '/../../../.env.docker')];
-foreach ($envFiles as $envPath) {
-    if ($envPath && file_exists($envPath)) {
-        $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        foreach ($lines as $line) {
-            if (strpos(trim($line), '#') === 0) {
-                continue;
-            }
-            $parts = explode('=', $line, 2);
-            if (count($parts) === 2) {
-                $key = trim($parts[0]);
-                $val = trim($parts[1]);
-                $val = trim($val, "\"'");
-                if (!isset($GLOBALS['messify_env'][$key])) {
-                    $GLOBALS['messify_env'][$key] = $val;
-                }
-            }
+$GLOBALS['messify_dotenv'] = [];
+// Match Laravel's bootstrap/app.php precedence:
+// .env overrides container env vars (Dotenv::createMutable), while .env.docker
+// serves as fallback when a key is not defined in .env or process env.
+$parseEnvFile = static function (?string $envPath): array {
+    $parsed = [];
+    if (!$envPath || !file_exists($envPath)) {
+        return $parsed;
+    }
+    $lines = file($envPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if (!is_array($lines)) {
+        return $parsed;
+    }
+    foreach ($lines as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '' || strpos($trimmed, '#') === 0) {
+            continue;
+        }
+        $parts = explode('=', $line, 2);
+        if (count($parts) === 2) {
+            $key = trim($parts[0]);
+            $val = trim($parts[1]);
+            $val = trim($val, "\"'");
+            $parsed[$key] = $val;
         }
     }
-}
+    return $parsed;
+};
+
+$dotEnvPath    = realpath(__DIR__ . '/../../../.env') ?: null;
+$dockerEnvPath = realpath(__DIR__ . '/../../../.env.docker') ?: null;
+
+$GLOBALS['messify_dotenv'] = $parseEnvFile($dotEnvPath);
+$GLOBALS['messify_env']    = array_merge($parseEnvFile($dockerEnvPath), $GLOBALS['messify_dotenv']);
 $env = $GLOBALS['messify_env'];
 
 if (!function_exists('getEnvValue')) {
     function getEnvValue($key, $default) {
+        // 1. .env takes precedence (mirrors bootstrap/app.php Dotenv::createMutable)
+        if (array_key_exists($key, $GLOBALS['messify_dotenv']) && $GLOBALS['messify_dotenv'][$key] !== '') {
+            return $GLOBALS['messify_dotenv'][$key];
+        }
+        // 2. Process / container environment variables
         $val = getenv($key);
-        if ($val !== false) {
+        if ($val !== false && $val !== '') {
             return $val;
         }
-        if (isset($_ENV[$key])) {
+        if (isset($_ENV[$key]) && $_ENV[$key] !== '') {
             return $_ENV[$key];
         }
-        if (isset($_SERVER[$key])) {
+        if (isset($_SERVER[$key]) && $_SERVER[$key] !== '') {
             return $_SERVER[$key];
         }
-        return isset($GLOBALS['messify_env'][$key]) ? $GLOBALS['messify_env'][$key] : $default;
+        // 3. Fallback to .env.docker / merged env
+        if (isset($GLOBALS['messify_env'][$key]) && $GLOBALS['messify_env'][$key] !== '') {
+            return $GLOBALS['messify_env'][$key];
+        }
+        return $default;
     }
 }
 

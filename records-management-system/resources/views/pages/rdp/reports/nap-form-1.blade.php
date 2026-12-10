@@ -2365,6 +2365,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                     $rootNode->sub_series[] = (object)[
                         'id'                     => $sub->id,
                         'series_title'           => $sub->series_title,
+                        'is_verified'            => $sub->is_verified ?? false,
                         'shorted_type'           => $sub->shorted_type ?: $root->shorted_type,
                         'compiled_period'        => $hasOnlyDisposed ? '—' : $this->compilePeriodCovered($compiledDates),
                         'compiled_volume'        => $hasOnlyDisposed ? '—' : $this->compileVolume($compiledVols),
@@ -2855,6 +2856,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
         }
 
         .corner-symbol { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 14px; color: #2563eb; font-weight: 900; margin-right: 6px; }
+        .nap-unverified-text { color: #dc2626 !important; }
+        [data-theme="dark"] .nap-unverified-text { color: #f87171 !important; }
         .nap-chevron-btn {
             background: transparent;
             border: none;
@@ -3178,10 +3181,13 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                                     @endif
                                 </div>
                             </td>
-                            <td style="font-weight: 800; font-size: 13.5px; color: #0f172a; letter-spacing: 0.3px;">
+                            @php
+                                $isRootUnverified = !(bool)($root->is_verified ?? false);
+                            @endphp
+                            <td style="font-weight: 800; font-size: 13.5px; color: {{ $isRootUnverified ? '#dc2626' : '#0f172a' }}; letter-spacing: 0.3px;">
                                 <div style="display: flex; align-items: center; gap: 8px;">
                                     @if(!$root->has_children)
-                                        <span @click="toggleSubjects('root-{{ $root->id }}')" style="cursor: pointer;" title="Click to hide/unhide subjects">{{ $root->series_title }}</span>
+                                        <span class="{{ $isRootUnverified ? 'nap-unverified-text' : '' }}" @click="toggleSubjects('root-{{ $root->id }}')" style="cursor: pointer; {{ $isRootUnverified ? 'color: #dc2626;' : '' }}" title="Click to hide/unhide subjects">{{ $root->series_title }}</span>
                                         @if(($root->active_records_count ?? 0) > 0)
                                             @if(!empty($root->all_records_locked))
                                                 <span style="font-size: 11px; font-weight: 600; color: #64748b;" title="All records packaged">({{ $root->active_records_count }} packaged)</span>
@@ -3192,7 +3198,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                                             @endif
                                         @endif
                                     @else
-                                        <span @click="toggleRoot('root-{{ $root->id }}')" style="cursor: pointer;" title="Click to hide/unhide group">{{ $root->series_title }}</span>
+                                        <span class="{{ $isRootUnverified ? 'nap-unverified-text' : '' }}" @click="toggleRoot('root-{{ $root->id }}')" style="cursor: pointer; {{ $isRootUnverified ? 'color: #dc2626;' : '' }}" title="Click to hide/unhide group">{{ $root->series_title }}</span>
                                         @php
                                             $activeSubsCount = count(array_filter($root->sub_series, fn($s) => !($s->has_only_disposed ?? false)));
                                         @endphp
@@ -3298,10 +3304,13 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                                             @endif
                                         </div>
                                     </td>
-                                    <td style="padding-left: 20px; font-weight: 700; color: #0f172a;">
+                                    @php
+                                        $isSubUnverified = !(bool)($sub->is_verified ?? false);
+                                    @endphp
+                                    <td style="padding-left: 20px; font-weight: 700; color: {{ $isSubUnverified ? '#dc2626' : '#0f172a' }};">
                                         <div style="display: flex; align-items: center; gap: 6px;">
-                                            <span class="corner-symbol">└</span>
-                                            <span @click="toggleSubjects('sub-{{ $sub->id }}')" style="cursor: pointer;" title="Click to hide/unhide subjects">{{ $sub->series_title }}</span>
+                                            <span class="corner-symbol {{ $isSubUnverified ? 'nap-unverified-text' : '' }}">└</span>
+                                            <span class="{{ $isSubUnverified ? 'nap-unverified-text' : '' }}" @click="toggleSubjects('sub-{{ $sub->id }}')" style="cursor: pointer; {{ $isSubUnverified ? 'color: #dc2626;' : '' }}" title="Click to hide/unhide subjects">{{ $sub->series_title }}</span>
                                             @if(($sub->active_records_count ?? 0) > 0)
                                                 @if(!empty($sub->all_records_locked))
                                                     <span style="font-size: 11px; font-weight: 600; color: #64748b;" title="All records packaged">({{ $sub->active_records_count }} packaged)</span>

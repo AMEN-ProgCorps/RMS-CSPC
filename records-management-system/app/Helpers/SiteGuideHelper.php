@@ -49,6 +49,10 @@ class SiteGuideHelper
      */
     public static function isEnabledForUser(?\App\Models\User $user = null): bool
     {
+        if (UserPreferenceDefaultHelper::isFeatureDisabled('show_site_guides')) {
+            return false;
+        }
+
         $user = $user ?: Auth::user();
 
         if ($user) {

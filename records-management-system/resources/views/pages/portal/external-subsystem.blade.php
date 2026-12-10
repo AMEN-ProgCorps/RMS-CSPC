@@ -626,18 +626,19 @@ new #[Layout('layouts.external-subsystem')] class extends Component
 
         <div class="ext-sub-loader" id="ext-sub-loader" wire:ignore>
             <div class="ext-sub-spinner"></div>
-            <div style="font-size: 13.5px; font-weight: 600;">Loading {{ $subsystemName }}…</div>
+            <div id="ext-sub-loader-text" style="font-size: 13.5px; font-weight: 600;">Loading {{ $subsystemName }}…</div>
         </div>
 
         <iframe
             id="rms-external-iframe"
             class="ext-sub-iframe"
             src="{{ $targetUrl }}"
+            data-base-url="{{ $targetUrl }}"
             title="{{ $subsystemName }}"
             referrerpolicy="no-referrer"
             allow="clipboard-read; clipboard-write; fullscreen; camera; microphone"
             allowfullscreen
-            onload="var l = document.getElementById('ext-sub-loader'); if (l) l.classList.add('hidden');"
+            onload="var l = document.getElementById('ext-sub-loader'); if (l && !l.dataset.retrying) l.classList.add('hidden');"
             wire:ignore
         ></iframe>
     </div>
@@ -648,19 +649,179 @@ new #[Layout('layouts.external-subsystem')] class extends Component
     (function () {
         const iframe = document.getElementById('rms-external-iframe');
         const loader = document.getElementById('ext-sub-loader');
+        const loaderText = document.getElementById('ext-sub-loader-text');
         const reloadBtn = document.getElementById('ext-sub-reload-btn');
 
         if (!iframe || !loader) return;
 
-        iframe.addEventListener('load', () => {
-            loader.classList.add('hidden');
+        const baseUrl = iframe.dataset.baseUrl || iframe.getAttribute('src') || '';
+        const defaultLoaderMsg = loaderText ? loaderText.textContent : 'Loading…';
+        const MAX_AUTO_RETRIES = 3;
+        const RETRY_WINDOW_MS = 30000;
+        const ERROR_STATUS_CODES = '(?:401|403|416|419|500|502|503|504)';
+
+        let retryCount = 0;
+        let lastRetryAt = 0;
+        let retryTimer = null;
+
+        function setLoader(visible, message) {
+            if (loaderText && typeof message === 'string') {
+                loaderText.textContent = message;
+            }
+            if (visible) {
+                loader.classList.remove('hidden');
+            } else {
+                delete loader.dataset.retrying;
+                loader.classList.add('hidden');
+            }
+        }
+
+        function detectSameOriginError() {
+            let doc;
+            try {
+                doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
+            } catch (e) {
+                // Cross-origin iframe: Same-Origin Policy blocks DOM inspection
+                return null;
+            }
+
+            if (!doc) return null;
+
+            const title = (doc.title || '').trim();
+            const bodyText = (doc.body ? (doc.body.innerText || doc.body.textContent || '') : '')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            // 1. Check document title (e.g. "Forbidden", "403 Forbidden", "Page Expired", "416 Refuse")
+            const titleCodeMatch = title.match(new RegExp('^' + ERROR_STATUS_CODES + '(?:\\s*[|\\-:]\\s*[^\\n]+)?$', 'i'));
+            if (titleCodeMatch) {
+                return titleCodeMatch[0];
+            }
+
+            const exactErrorTitles = /^(forbidden|page expired|unauthorized|refuse[d]?|range not satisfiable|server error|internal server error|bad gateway|service unavailable|gateway timeout)$/i;
+            if (exactErrorTitles.test(title) && bodyText.length <= 1500) {
+                const pipeInBody = bodyText.match(new RegExp('\\b' + ERROR_STATUS_CODES + '\\s*\\|\\s*[a-z\\s]{2,40}', 'i'));
+                return pipeInBody ? pipeInBody[0].trim() : title;
+            }
+
+            // 2. Check short error page body (Laravel "403 | Forbidden", "416 | Refuse", "419 | Page Expired", Nginx/Apache)
+            if (bodyText.length > 0 && bodyText.length <= 1200) {
+                const pipeMatch = bodyText.match(new RegExp('\\b' + ERROR_STATUS_CODES + '\\s*\\|\\s*[a-z\\s]{2,40}', 'i'));
+                if (pipeMatch) {
+                    return pipeMatch[0].trim();
+                }
+
+                const phraseMatch = bodyText.match(/\b(403\s+forbidden|416\s+(?:refuse[d]?|range not satisfiable)|419\s+page expired|401\s+unauthorized|500\s+(?:internal\s+)?server error|502\s+bad gateway|503\s+service unavailable|504\s+gateway timeout)\b/i);
+                if (phraseMatch) {
+                    return phraseMatch[1].trim();
+                }
+            }
+
+            return null;
+        }
+
+        function scheduleIframeRefresh(reasonLabel) {
+            const now = Date.now();
+            if (now - lastRetryAt > RETRY_WINDOW_MS) {
+                retryCount = 0;
+            }
+
+            if (retryCount >= MAX_AUTO_RETRIES) {
+                setLoader(false, defaultLoaderMsg);
+                return;
+            }
+
+            retryCount += 1;
+            lastRetryAt = now;
+
+            if (retryTimer) {
+                clearTimeout(retryTimer);
+            }
+
+            loader.dataset.retrying = '1';
+            const delayMs = 800 * retryCount;
+            setLoader(
+                true,
+                'Detected ' + reasonLabel + ' — refreshing (' + retryCount + '/' + MAX_AUTO_RETRIES + ')…'
+            );
+
+            retryTimer = setTimeout(() => {
+                retryTimer = null;
+                let targetHref = baseUrl;
+
+                // On first retry, try reloading the current URL via GET (avoids POST resubmission);
+                // on subsequent retries, fall back to the clean base subsystem URL.
+                if (retryCount === 1) {
+                    try {
+                        const currentHref = iframe.contentWindow && iframe.contentWindow.location && iframe.contentWindow.location.href;
+                        if (currentHref && /^https?:\/\//i.test(currentHref)) {
+                            targetHref = currentHref;
+                        }
+                    } catch (e) {
+                        targetHref = baseUrl;
+                    }
+                }
+
+                try {
+                    if (iframe.contentWindow && targetHref !== baseUrl) {
+                        iframe.contentWindow.location.replace(targetHref);
+                    } else {
+                        iframe.src = targetHref;
+                    }
+                } catch (e) {
+                    iframe.src = baseUrl;
+                }
+            }, delayMs);
+        }
+
+        function handleIframeLoad() {
+            const detectedError = detectSameOriginError();
+            if (detectedError) {
+                scheduleIframeRefresh(detectedError);
+                return;
+            }
+
+            // Healthy load (or cross-origin page): clear retry state and hide loader
+            retryCount = 0;
+            setLoader(false, defaultLoaderMsg);
+        }
+
+        iframe.addEventListener('load', handleIframeLoad);
+
+        iframe.addEventListener('error', () => {
+            scheduleIframeRefresh('load error');
+        });
+
+        // Optional postMessage hook for cross-origin embedded apps to request a refresh on error
+        window.addEventListener('message', (event) => {
+            const data = event && event.data;
+            if (!data || typeof data !== 'object') return;
+            if (data.type === 'rms-iframe-error' || data.type === 'rms-iframe-reload') {
+                const label = data.status ? ('HTTP ' + data.status) : 'page error';
+                scheduleIframeRefresh(label);
+            }
         });
 
         if (reloadBtn) {
             reloadBtn.addEventListener('click', () => {
-                loader.classList.remove('hidden');
-                iframe.src = iframe.getAttribute('src');
+                if (retryTimer) {
+                    clearTimeout(retryTimer);
+                    retryTimer = null;
+                }
+                retryCount = 0;
+                loader.dataset.retrying = '1';
+                setLoader(true, defaultLoaderMsg);
+                iframe.src = baseUrl;
             });
+        }
+
+        // Handle case where same-origin iframe already finished loading before script attached
+        try {
+            if (iframe.contentDocument && iframe.contentDocument.readyState === 'complete' && iframe.contentWindow.location.href !== 'about:blank') {
+                handleIframeLoad();
+            }
+        } catch (e) {
+            // Cross-origin: ignore
         }
     })();
 </script>

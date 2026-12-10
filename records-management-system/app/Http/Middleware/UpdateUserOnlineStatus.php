@@ -109,7 +109,7 @@ class UpdateUserOnlineStatus
                 if ($request->is('open-chat', 'chatify*', 'messify*')
                     || $request->headers->get('Sec-Fetch-Dest') === 'iframe') {
                     return response('<!DOCTYPE html><html><head><script>'
-                        . 'try{parent.postMessage({type:"rms-chatify-auth-failed"},window.location.origin);}catch(e){}'
+                        . 'try{parent.postMessage({type:"rms-chatify-auth-failed",reason:"session_expired"},window.location.origin);}catch(e){}'
                         . 'location.replace("about:blank");'
                         . '</script></head><body></body></html>', 401)
                         ->header('Content-Type', 'text/html');

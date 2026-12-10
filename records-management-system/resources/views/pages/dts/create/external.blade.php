@@ -1964,208 +1964,16 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
                                 <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
                             @enderror
                         </div>
-
-                        <!-- Copy Furnished Selector Box (Search First + Collapsible Office Clusters + Offices Below) -->
-                        <div
-                            class="dts-cf-box"
-                            x-data="{
-                                selected: @entangle('cf_selected_offices'),
-                                originOffice: @entangle('source_office'),
-                                allOffices: @js(array_merge([['office_code' => 'ALL', 'office_name' => 'All Office']], $offices)),
-                                clusters: @js($officeClusters),
-                                activeClusters: [],
-                                openClusters: {},
-                                search: '',
-                                dropdownOpen: false,
-                                officeName(code) {
-                                    const found = this.allOffices.find(o => o.office_code === code);
-                                    return found ? found.office_name : code;
-                                },
-                                clusterMemberCodes(cluster) {
-                                    return (cluster.offices || [])
-                                        .map(o => o.office_code)
-                                        .filter(c => c !== this.originOffice);
-                                },
-                                selectedMembersOf(clusterCode) {
-                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
-                                    if (!cl) return [];
-                                    const sel = this.selected || [];
-                                    return (cl.offices || []).filter(o => sel.includes(o.office_code));
-                                },
-                                get activeClusterObjects() {
-                                    return this.activeClusters
-                                        .map(cc => this.clusters.find(c => c.cluster_code === cc))
-                                        .filter(cl => cl && this.selectedMembersOf(cl.cluster_code).length > 0);
-                                },
-                                get standaloneOffices() {
-                                    const clusteredCodes = new Set();
-                                    this.activeClusterObjects.forEach(cl => {
-                                        this.selectedMembersOf(cl.cluster_code).forEach(o => clusteredCodes.add(o.office_code));
-                                    });
-                                    return (this.selected || []).filter(code => !clusteredCodes.has(code));
-                                },
-                                get filteredClusters() {
-                                    const q = this.search.trim().toLowerCase();
-                                    return this.clusters.filter(cl => {
-                                        if (this.activeClusters.includes(cl.cluster_code) && this.selectedMembersOf(cl.cluster_code).length > 0) {
-                                            return false;
-                                        }
-                                        if (this.clusterMemberCodes(cl).length === 0) return false;
-                                        if (!q) return true;
-                                        return (cl.cluster_name || '').toLowerCase().includes(q)
-                                            || (cl.cluster_code || '').toLowerCase().includes(q)
-                                            || 'cluster'.includes(q);
-                                    });
-                                },
-                                get filteredOffices() {
-                                    const sel = this.selected || [];
-                                    const q = this.search.trim().toLowerCase();
-                                    return this.allOffices.filter(o => {
-                                        if (sel.includes(o.office_code) || o.office_code === this.originOffice) return false;
-                                        if (!q) return true;
-                                        return (o.office_code || '').toLowerCase().includes(q)
-                                            || (o.office_name || '').toLowerCase().includes(q);
-                                    });
-                                },
-                                selectCluster(cl) {
-                                    const codes = this.clusterMemberCodes(cl);
-                                    if (codes.length === 0) return;
-                                    this.selected = Array.from(new Set([...(this.selected || []), ...codes]));
-                                    if (!this.activeClusters.includes(cl.cluster_code)) {
-                                        this.activeClusters = [...this.activeClusters, cl.cluster_code];
-                                    }
-                                    this.openClusters = { ...this.openClusters, [cl.cluster_code]: false };
-                                    this.search = '';
-                                    this.dropdownOpen = false;
-                                },
-                                toggleClusterOpen(clusterCode) {
-                                    this.openClusters = { ...this.openClusters, [clusterCode]: !this.openClusters[clusterCode] };
-                                },
-                                removeCluster(clusterCode) {
-                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
-                                    const toRemove = new Set((cl ? cl.offices : []).map(o => o.office_code));
-                                    this.activeClusters = this.activeClusters.filter(cc => cc !== clusterCode);
-                                    const keepCodes = new Set();
-                                    this.activeClusters.forEach(cc => {
-                                        const other = this.clusters.find(c => c.cluster_code === cc);
-                                        if (other) (other.offices || []).forEach(o => keepCodes.add(o.office_code));
-                                    });
-                                    this.selected = (this.selected || []).filter(code => !toRemove.has(code) || keepCodes.has(code));
-                                },
-                                selectOffice(code) {
-                                    if (!code || (this.selected || []).includes(code)) return;
-                                    this.selected = [...(this.selected || []), code];
-                                    this.search = '';
-                                    this.dropdownOpen = false;
-                                },
-                                removeOffice(code) {
-                                    this.selected = (this.selected || []).filter(c => c !== code);
-                                    this.activeClusters = this.activeClusters.filter(cc => this.selectedMembersOf(cc).length > 0);
-                                }
-                            }"
-                        >
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
-                                <label class="input-label" style="margin: 0;">Copy Furnished Offices</label>
-                                <span x-show="(selected || []).length > 0" class="dts-cf-count-pill" x-text="(selected || []).length + ((selected || []).length === 1 ? ' office' : ' offices')" style="display: none;"></span>
-                            </div>
-
-                            <!-- Search Input First -->
-                            <div style="position: relative;" @click.outside="dropdownOpen = false">
-                                <input type="text"
-                                    x-model="search"
-                                    x-on:focus="dropdownOpen = true"
-                                    x-on:input="dropdownOpen = true"
-                                    class="text-input dts-full-input"
-                                    placeholder="Search office, cluster, or code..."
-                                    autocomplete="off"
-                                    style="font-size: 12.5px; padding: 7px 10px;"
-                                >
-
-                                <div x-show="dropdownOpen" class="dts-custom-dropdown" style="top: 38px; max-height: 220px; display: none;">
-                                    <template x-if="filteredClusters.length > 0">
-                                        <div>
-                                            <div class="dts-dropdown-header">Office Clusters</div>
-                                            <template x-for="cl in filteredClusters" :key="'cl-' + cl.cluster_code">
-                                                <button type="button" class="dts-dropdown-item" x-on:click="selectCluster(cl)" style="width: 100%; text-align: left; border: none; background: none; font-size: 12px;">
-                                                    <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
-                                                        <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11px; flex-shrink: 0;"></i>
-                                                        <strong x-text="cl.cluster_name" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></strong>
-                                                    </span>
-                                                    <span class="dts-cf-dd-pill" x-text="clusterMemberCodes(cl).length + ' offices'"></span>
-                                                </button>
-                                            </template>
-                                        </div>
-                                    </template>
-
-                                    <template x-if="filteredOffices.length > 0">
-                                        <div>
-                                            <div class="dts-dropdown-header" :style="filteredClusters.length > 0 ? 'border-top: 1px solid #e2e8f0;' : ''">Offices</div>
-                                            <template x-for="off in filteredOffices" :key="'off-' + off.office_code">
-                                                <button type="button" class="dts-dropdown-item" x-on:click="selectOffice(off.office_code)" style="width: 100%; text-align: left; border: none; background: none; font-size: 12px; display: block;">
-                                                    <strong x-text="off.office_code"></strong> - <span x-text="off.office_name"></span>
-                                                </button>
-                                            </template>
-                                        </div>
-                                    </template>
-
-                                    <div x-show="filteredClusters.length === 0 && filteredOffices.length === 0" class="dts-dropdown-empty" style="padding: 8px 12px; font-size: 12px;">
-                                        No matching offices or clusters found.
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Selected Clusters (Below Search) -->
-                            <div x-show="activeClusterObjects.length > 0" class="dts-cf-cluster-list" style="display: none; margin-top: 10px; margin-bottom: 0;">
-                                <template x-for="cl in activeClusterObjects" :key="cl.cluster_code">
-                                    <div class="dts-cf-cluster-card">
-                                        <div class="dts-cf-cluster-header">
-                                            <button type="button" class="dts-cf-cluster-toggle" x-on:click="toggleClusterOpen(cl.cluster_code)">
-                                                <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11.5px;"></i>
-                                                <span class="dts-cf-cluster-name" x-text="cl.cluster_name"></span>
-                                                <span class="dts-cf-cluster-count" x-text="selectedMembersOf(cl.cluster_code).length + ' ' + (selectedMembersOf(cl.cluster_code).length === 1 ? 'office' : 'offices')"></span>
-                                                <i class="fa-solid fa-chevron-down dts-cf-cluster-chevron" :class="{ 'is-open': openClusters[cl.cluster_code] }"></i>
-                                            </button>
-                                            <button type="button" class="dts-cf-cluster-remove" x-on:click="removeCluster(cl.cluster_code)" title="Remove cluster">&times;</button>
-                                        </div>
-
-                                        <div x-show="openClusters[cl.cluster_code]" class="dts-cf-cluster-members" style="display: none;">
-                                            <template x-for="off in selectedMembersOf(cl.cluster_code)" :key="off.office_code">
-                                                <div class="dts-cf-cluster-member-row">
-                                                    <div style="min-width: 0; display: flex; align-items: center; gap: 6px;">
-                                                        <span class="dts-cf-member-code" x-text="off.office_code"></span>
-                                                        <span class="dts-cf-member-name" x-text="off.office_name"></span>
-                                                    </div>
-                                                    <button type="button" class="dts-cf-member-del" x-on:click="removeOffice(off.office_code)" title="Exclude this office">&times;</button>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-
-                            <!-- Selected Standalone Offices (Below Search) -->
-                            <div x-show="standaloneOffices.length > 0" class="dts-cf-standalone-list" style="display: none;">
-                                <template x-for="code in standaloneOffices" :key="code">
-                                    <span class="badge dts-cf-badge">
-                                        <span x-text="officeName(code)"></span>
-                                        <button type="button" x-on:click="removeOffice(code)" style="border: none; background: none; color: inherit; cursor: pointer; font-weight: bold; font-size: 13px; padding: 0 2px; line-height: 1;">&times;</button>
-                                    </span>
-                                </template>
-                            </div>
-                            @error('cf_selected_offices')
-                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                            @enderror
-                        </div>
                     </div>
 
-                    <!-- RIGHT COLUMN: Transaction Flow / Path & Live Client-Side Flow Diagram -->
+                    <!-- RIGHT COLUMN: Transaction Flow / Path, Live Client-Side Flow Diagram & Copy Furnished Offices -->
                     <div class="dts-create-col-right">
                         <div class="dts-section-head">
                             <span class="dts-section-num">2</span>
                             <i class="fa-regular fa-file-lines dts-section-ico" aria-hidden="true"></i>
                             <div class="dts-section-meta">
                                 <div class="dts-section-title">Document Details &amp; Routing</div>
-                                <div class="dts-section-sub">Specify the transaction routing flow and preview its path.</div>
+                                <div class="dts-section-sub">Specify the transaction routing flow, preview its path, and add copy furnished offices.</div>
                             </div>
                         </div>
                         <!-- Transaction Flow / Path field -->
@@ -2408,6 +2216,198 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create External
                                 @endif
                             </div>
                         </div>
+                        </div>
+
+                        <!-- Copy Furnished Selector Box (Below Flow Diagram) -->
+                        <div
+                            class="dts-cf-box"
+                            x-data="{
+                                selected: @entangle('cf_selected_offices'),
+                                originOffice: @entangle('source_office'),
+                                allOffices: @js(array_merge([['office_code' => 'ALL', 'office_name' => 'All Office']], $offices)),
+                                clusters: @js($officeClusters),
+                                activeClusters: [],
+                                openClusters: {},
+                                search: '',
+                                dropdownOpen: false,
+                                officeName(code) {
+                                    const found = this.allOffices.find(o => o.office_code === code);
+                                    return found ? found.office_name : code;
+                                },
+                                clusterMemberCodes(cluster) {
+                                    return (cluster.offices || [])
+                                        .map(o => o.office_code)
+                                        .filter(c => c !== this.originOffice);
+                                },
+                                selectedMembersOf(clusterCode) {
+                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
+                                    if (!cl) return [];
+                                    const sel = this.selected || [];
+                                    return (cl.offices || []).filter(o => sel.includes(o.office_code));
+                                },
+                                get activeClusterObjects() {
+                                    return this.activeClusters
+                                        .map(cc => this.clusters.find(c => c.cluster_code === cc))
+                                        .filter(cl => cl && this.selectedMembersOf(cl.cluster_code).length > 0);
+                                },
+                                get standaloneOffices() {
+                                    const clusteredCodes = new Set();
+                                    this.activeClusterObjects.forEach(cl => {
+                                        this.selectedMembersOf(cl.cluster_code).forEach(o => clusteredCodes.add(o.office_code));
+                                    });
+                                    return (this.selected || []).filter(code => !clusteredCodes.has(code));
+                                },
+                                get filteredClusters() {
+                                    const q = this.search.trim().toLowerCase();
+                                    return this.clusters.filter(cl => {
+                                        if (this.activeClusters.includes(cl.cluster_code) && this.selectedMembersOf(cl.cluster_code).length > 0) {
+                                            return false;
+                                        }
+                                        if (this.clusterMemberCodes(cl).length === 0) return false;
+                                        if (!q) return true;
+                                        return (cl.cluster_name || '').toLowerCase().includes(q)
+                                            || (cl.cluster_code || '').toLowerCase().includes(q)
+                                            || 'cluster'.includes(q);
+                                    });
+                                },
+                                get filteredOffices() {
+                                    const sel = this.selected || [];
+                                    const q = this.search.trim().toLowerCase();
+                                    return this.allOffices.filter(o => {
+                                        if (sel.includes(o.office_code) || o.office_code === this.originOffice) return false;
+                                        if (!q) return true;
+                                        return (o.office_code || '').toLowerCase().includes(q)
+                                            || (o.office_name || '').toLowerCase().includes(q);
+                                    });
+                                },
+                                selectCluster(cl) {
+                                    const codes = this.clusterMemberCodes(cl);
+                                    if (codes.length === 0) return;
+                                    this.selected = Array.from(new Set([...(this.selected || []), ...codes]));
+                                    if (!this.activeClusters.includes(cl.cluster_code)) {
+                                        this.activeClusters = [...this.activeClusters, cl.cluster_code];
+                                    }
+                                    this.openClusters = { ...this.openClusters, [cl.cluster_code]: false };
+                                    this.search = '';
+                                    this.dropdownOpen = false;
+                                },
+                                toggleClusterOpen(clusterCode) {
+                                    this.openClusters = { ...this.openClusters, [clusterCode]: !this.openClusters[clusterCode] };
+                                },
+                                removeCluster(clusterCode) {
+                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
+                                    const toRemove = new Set((cl ? cl.offices : []).map(o => o.office_code));
+                                    this.activeClusters = this.activeClusters.filter(cc => cc !== clusterCode);
+                                    const keepCodes = new Set();
+                                    this.activeClusters.forEach(cc => {
+                                        const other = this.clusters.find(c => c.cluster_code === cc);
+                                        if (other) (other.offices || []).forEach(o => keepCodes.add(o.office_code));
+                                    });
+                                    this.selected = (this.selected || []).filter(code => !toRemove.has(code) || keepCodes.has(code));
+                                },
+                                selectOffice(code) {
+                                    if (!code || (this.selected || []).includes(code)) return;
+                                    this.selected = [...(this.selected || []), code];
+                                    this.search = '';
+                                    this.dropdownOpen = false;
+                                },
+                                removeOffice(code) {
+                                    this.selected = (this.selected || []).filter(c => c !== code);
+                                    this.activeClusters = this.activeClusters.filter(cc => this.selectedMembersOf(cc).length > 0);
+                                }
+                            }"
+                        >
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
+                                <label class="input-label" style="margin: 0;">Copy Furnished Offices</label>
+                                <span x-show="(selected || []).length > 0" class="dts-cf-count-pill" x-text="(selected || []).length + ((selected || []).length === 1 ? ' office' : ' offices')" style="display: none;"></span>
+                            </div>
+
+                            <!-- Search Input First -->
+                            <div style="position: relative;" @click.outside="dropdownOpen = false">
+                                <input type="text"
+                                    x-model="search"
+                                    x-on:focus="dropdownOpen = true"
+                                    x-on:input="dropdownOpen = true"
+                                    class="text-input dts-full-input"
+                                    placeholder="Search office, cluster, or code..."
+                                    autocomplete="off"
+                                    style="font-size: 12.5px; padding: 7px 10px;"
+                                >
+
+                                <div x-show="dropdownOpen" class="dts-custom-dropdown" style="top: 38px; max-height: 220px; display: none;">
+                                    <template x-if="filteredClusters.length > 0">
+                                        <div>
+                                            <div class="dts-dropdown-header">Office Clusters</div>
+                                            <template x-for="cl in filteredClusters" :key="'cl-' + cl.cluster_code">
+                                                <button type="button" class="dts-dropdown-item" x-on:click="selectCluster(cl)" style="width: 100%; text-align: left; border: none; background: none; font-size: 12px;">
+                                                    <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
+                                                        <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11px; flex-shrink: 0;"></i>
+                                                        <strong x-text="cl.cluster_name" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></strong>
+                                                    </span>
+                                                    <span class="dts-cf-dd-pill" x-text="clusterMemberCodes(cl).length + ' offices'"></span>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </template>
+
+                                    <template x-if="filteredOffices.length > 0">
+                                        <div>
+                                            <div class="dts-dropdown-header" :style="filteredClusters.length > 0 ? 'border-top: 1px solid #e2e8f0;' : ''">Offices</div>
+                                            <template x-for="off in filteredOffices" :key="'off-' + off.office_code">
+                                                <button type="button" class="dts-dropdown-item" x-on:click="selectOffice(off.office_code)" style="width: 100%; text-align: left; border: none; background: none; font-size: 12px; display: block;">
+                                                    <strong x-text="off.office_code"></strong> - <span x-text="off.office_name"></span>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </template>
+
+                                    <div x-show="filteredClusters.length === 0 && filteredOffices.length === 0" class="dts-dropdown-empty" style="padding: 8px 12px; font-size: 12px;">
+                                        No matching offices or clusters found.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Selected Clusters (Below Search) -->
+                            <div x-show="activeClusterObjects.length > 0" class="dts-cf-cluster-list" style="display: none; margin-top: 10px; margin-bottom: 0;">
+                                <template x-for="cl in activeClusterObjects" :key="cl.cluster_code">
+                                    <div class="dts-cf-cluster-card">
+                                        <div class="dts-cf-cluster-header">
+                                            <button type="button" class="dts-cf-cluster-toggle" x-on:click="toggleClusterOpen(cl.cluster_code)">
+                                                <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11.5px;"></i>
+                                                <span class="dts-cf-cluster-name" x-text="cl.cluster_name"></span>
+                                                <span class="dts-cf-cluster-count" x-text="selectedMembersOf(cl.cluster_code).length + ' ' + (selectedMembersOf(cl.cluster_code).length === 1 ? 'office' : 'offices')"></span>
+                                                <i class="fa-solid fa-chevron-down dts-cf-cluster-chevron" :class="{ 'is-open': openClusters[cl.cluster_code] }"></i>
+                                            </button>
+                                            <button type="button" class="dts-cf-cluster-remove" x-on:click="removeCluster(cl.cluster_code)" title="Remove cluster">&times;</button>
+                                        </div>
+
+                                        <div x-show="openClusters[cl.cluster_code]" class="dts-cf-cluster-members" style="display: none;">
+                                            <template x-for="off in selectedMembersOf(cl.cluster_code)" :key="off.office_code">
+                                                <div class="dts-cf-cluster-member-row">
+                                                    <div style="min-width: 0; display: flex; align-items: center; gap: 6px;">
+                                                        <span class="dts-cf-member-code" x-text="off.office_code"></span>
+                                                        <span class="dts-cf-member-name" x-text="off.office_name"></span>
+                                                    </div>
+                                                    <button type="button" class="dts-cf-member-del" x-on:click="removeOffice(off.office_code)" title="Exclude this office">&times;</button>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Selected Standalone Offices (Below Search) -->
+                            <div x-show="standaloneOffices.length > 0" class="dts-cf-standalone-list" style="display: none;">
+                                <template x-for="code in standaloneOffices" :key="code">
+                                    <span class="badge dts-cf-badge">
+                                        <span x-text="officeName(code)"></span>
+                                        <button type="button" x-on:click="removeOffice(code)" style="border: none; background: none; color: inherit; cursor: pointer; font-weight: bold; font-size: 13px; padding: 0 2px; line-height: 1;">&times;</button>
+                                    </span>
+                                </template>
+                            </div>
+                            @error('cf_selected_offices')
+                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
+                            @enderror
                         </div>
                     </div>
                 </div>

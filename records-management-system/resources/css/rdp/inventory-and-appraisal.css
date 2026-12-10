@@ -399,6 +399,11 @@ textarea.ia-input {
     border: 1px solid #a7f3d0;
     color: #065f46;
 }
+.ia-badge-red {
+    background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+}
 .ia-badge-blue {
     background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
     border: 1px solid #93c5fd;
@@ -424,6 +429,7 @@ textarea.ia-input {
     font-size: 15px;
 }
 .ia-badge-green .ia-badge-icon-circle { background: rgba(5, 150, 105, 0.12); }
+.ia-badge-red .ia-badge-icon-circle   { background: rgba(220, 38, 38, 0.12); }
 .ia-badge-blue .ia-badge-icon-circle  { background: rgba(37, 99, 235, 0.1); }
 .ia-badge-emerald .ia-badge-icon-circle { background: rgba(22, 163, 74, 0.1); }
 
@@ -997,6 +1003,12 @@ textarea.ia-input {
     background: rgba(16, 185, 129, 0.15) !important;
     border-color: rgba(16, 185, 129, 0.3) !important;
     color: #34d399 !important;
+}
+
+[data-theme="dark"] .ia-badge-red {
+    background: rgba(239, 68, 68, 0.15) !important;
+    border-color: rgba(239, 68, 68, 0.35) !important;
+    color: #f87171 !important;
 }
 
 [data-theme="dark"] .ia-badge-emerald {

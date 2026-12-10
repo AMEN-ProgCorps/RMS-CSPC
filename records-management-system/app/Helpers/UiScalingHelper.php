@@ -49,7 +49,7 @@ class UiScalingHelper
      */
     public static function isEnabledForUser(?\App\Models\User $user = null): bool
     {
-        if (! self::isEnabled()) {
+        if (! self::isEnabled() || UserPreferenceDefaultHelper::isFeatureDisabled('ui_responsive_scaling')) {
             return false;
         }
 

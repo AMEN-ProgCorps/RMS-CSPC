@@ -41,6 +41,34 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
     }
 
     /**
+     * Restricts record series queries so verified series are visible to all offices,
+     * while unverified series are only visible to the originating office that created them.
+     */
+    protected function applySeriesVisibilityScope($query, string $table = 'rdp_record_series'): void
+    {
+        $user = Auth::user();
+        $userOfficeCode = $user?->details?->office?->office_code ?? $user?->details?->office_code ?? null;
+
+        $query->where("{$table}.is_active", true);
+        $query->where(function ($q) use ($table, $userOfficeCode, $user) {
+            $q->where("{$table}.is_verified", true)
+              ->orWhere(function ($unverifiedQ) use ($table, $userOfficeCode, $user) {
+                  $unverifiedQ->where(function ($vQ) use ($table) {
+                      $vQ->where("{$table}.is_verified", false)
+                         ->orWhereNull("{$table}.is_verified");
+                  });
+                  if (!empty($userOfficeCode)) {
+                      $unverifiedQ->where("{$table}.recorded_at_office", $userOfficeCode);
+                  } elseif ($user?->id) {
+                      $unverifiedQ->where("{$table}.created_by", $user->id);
+                  } else {
+                      $unverifiedQ->whereRaw('1 = 0');
+                  }
+              });
+        });
+    }
+
+    /**
      * Resolves the target leaf record based on the current series_title and subsections.
      * Returns an array with:
      * - 'exists': bool, true if record exists in the database
@@ -71,8 +99,8 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
 
         foreach ($allTitles as $idx => $t) {
             $q = DB::table('rdp_record_series')
-                ->where('series_title', 'ilike', $t)
-                ->where('is_active', true);
+                ->where('series_title', 'ilike', $t);
+            $this->applySeriesVisibilityScope($q);
 
             if ($idx === 0) {
                 $q->whereNull('parent_id');
@@ -189,8 +217,8 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
         $currentParentId = null;
         foreach ($allTitles as $idx => $t) {
             $q = DB::table('rdp_record_series')
-                ->where('series_title', 'ilike', $t)
-                ->where('is_active', true);
+                ->where('series_title', 'ilike', $t);
+            $this->applySeriesVisibilityScope($q);
 
             if ($idx === 0) {
                 $q->whereNull('parent_id');
@@ -219,11 +247,12 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
                 'rdp_record_series.id',
                 'rdp_record_series.series_title',
                 'rdp_record_series.recorded_at_office',
+                'rdp_record_series.is_verified',
                 'rdp_record_series_type.shorted_type',
                 'office.office_name as recorded_office_name',
             ])
-            ->where('rdp_record_series.parent_id', $currentParentId)
-            ->where('rdp_record_series.is_active', true);
+            ->where('rdp_record_series.parent_id', $currentParentId);
+        $this->applySeriesVisibilityScope($query);
 
         $currentSubInput = trim((string)($this->subsections[$index] ?? ''));
         if (!empty($currentSubInput)) {
@@ -470,11 +499,11 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
             foreach ($allTitles as $idx => $t) {
                 $isLeaf = ($idx === count($allTitles) - 1);
 
-                $existing = DB::table('rdp_record_series')
+                $existingQuery = DB::table('rdp_record_series')
                     ->where('series_title', 'ilike', $t)
-                    ->where('parent_id', $currentParentId)
-                    ->where('is_active', true)
-                    ->first();
+                    ->where('parent_id', $currentParentId);
+                $this->applySeriesVisibilityScope($existingQuery);
+                $existing = $existingQuery->first();
 
                 // If ancestor node is officially verified, protect it and reuse its id
                 if ($existing && (bool)($existing->is_verified ?? false)) {
@@ -609,11 +638,11 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
                 if ($idx === 0 && $this->editingSeriesId) {
                     $existing = DB::table('rdp_record_series')->where('id', $this->editingSeriesId)->first();
                 } else {
-                    $existing = DB::table('rdp_record_series')
+                    $existingQuery = DB::table('rdp_record_series')
                         ->where('series_title', 'ilike', $t)
-                        ->where('parent_id', $currentParentId)
-                        ->where('is_active', true)
-                        ->first();
+                        ->where('parent_id', $currentParentId);
+                    $this->applySeriesVisibilityScope($existingQuery);
+                    $existing = $existingQuery->first();
                 }
 
                 // If ancestor is officially verified, protect it!
@@ -683,10 +712,12 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
                 'rdp_record_series.id',
                 'rdp_record_series.series_title',
                 'rdp_record_series.recorded_at_office',
+                'rdp_record_series.is_verified',
                 'rdp_record_series_type.shorted_type',
                 'office.office_name as recorded_office_name',
             ])
             ->whereNull('rdp_record_series.parent_id');
+        $this->applySeriesVisibilityScope($parentSuggestionsQuery);
 
         if (!empty($term)) {
             $searchTerm = '%' . $term . '%';
@@ -789,7 +820,10 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
                                         @if(!empty($suggestion->shorted_type))
                                             <span style="font-size: 10.5px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">{{ $suggestion->shorted_type }}</span>
                                         @endif
-                                        <span style="font-weight: 700; color: #0f172a;">{{ $suggestion->series_title }}</span>
+                                        @if(!(bool)($suggestion->is_verified ?? false))
+                                            <span style="font-size: 10.5px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">UNVERIFIED</span>
+                                        @endif
+                                        <span style="font-weight: 700; color: {{ !(bool)($suggestion->is_verified ?? false) ? '#b91c1c' : '#0f172a' }};">{{ $suggestion->series_title }}</span>
                                     </div>
                                     @if(!empty($suggestion->recorded_at_office))
                                         <span style="font-size: 10px; font-weight: 700; color: #64748b; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;">
@@ -852,7 +886,10 @@ new #[Layout('layouts.rdp')] #[Title('Records and Disposition Schedule')] class 
                                                 @if(!empty($suggestion->shorted_type))
                                                     <span style="font-size: 10.5px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">{{ $suggestion->shorted_type }}</span>
                                                 @endif
-                                                <span style="font-weight: 700; color: #0f172a;">{{ $suggestion->series_title }}</span>
+                                                @if(!(bool)($suggestion->is_verified ?? false))
+                                                    <span style="font-size: 10.5px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">UNVERIFIED</span>
+                                                @endif
+                                                <span style="font-weight: 700; color: {{ !(bool)($suggestion->is_verified ?? false) ? '#b91c1c' : '#0f172a' }};">{{ $suggestion->series_title }}</span>
                                             </div>
                                             @if(!empty($suggestion->recorded_at_office))
                                                 <span style="font-size: 10px; font-weight: 700; color: #64748b; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;">

@@ -43,6 +43,8 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
     {
         if (empty($val)) {
             $this->selectedSeriesTypeFilter = null;
+        } elseif ($val === 'unverified') {
+            $this->selectedSeriesTypeFilter = 'unverified';
         } else {
             $this->selectedSeriesTypeFilter = (int)$val;
         }
@@ -55,16 +57,65 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
     /**
      * Sets the active series type filter.
      *
-     * @param ?int $typeId
+     * @param int|string|null $typeId
      *
      * @return void
      */
-    public function setSeriesTypeFilter(?int $typeId): void
+    public function setSeriesTypeFilter(int|string|null $typeId): void
     {
-        $this->selectedSeriesTypeFilter = $typeId;
+        if ($typeId === '' || $typeId === null) {
+            $this->selectedSeriesTypeFilter = null;
+        } elseif ($typeId === 'unverified') {
+            $this->selectedSeriesTypeFilter = 'unverified';
+        } else {
+            $this->selectedSeriesTypeFilter = (int)$typeId;
+        }
         $this->selectedParentId = null;
         $this->selectedParentTypeId = null;
         $this->selectedParentOffice = null;
+    }
+
+    /**
+     * Restricts record series queries so verified series are visible to all offices,
+     * while unverified series are only visible to the originating office that created them.
+     */
+    protected function applySeriesVisibilityScope($query, string $table = 'rdp_record_series'): void
+    {
+        $user = Auth::user();
+        $userOfficeCode = $user?->details?->office?->office_code ?? $user?->details?->office_code ?? null;
+
+        $query->where("{$table}.is_active", true);
+        $query->where(function ($q) use ($table, $userOfficeCode, $user) {
+            $q->where("{$table}.is_verified", true)
+              ->orWhere(function ($unverifiedQ) use ($table, $userOfficeCode, $user) {
+                  $unverifiedQ->where(function ($vQ) use ($table) {
+                      $vQ->where("{$table}.is_verified", false)
+                         ->orWhereNull("{$table}.is_verified");
+                  });
+                  if (!empty($userOfficeCode)) {
+                      $unverifiedQ->where("{$table}.recorded_at_office", $userOfficeCode);
+                  } elseif ($user?->id) {
+                      $unverifiedQ->where("{$table}.created_by", $user->id);
+                  } else {
+                      $unverifiedQ->whereRaw('1 = 0');
+                  }
+              });
+        });
+    }
+
+    /**
+     * Applies the selected series type filter (official type ID or 'unverified').
+     */
+    protected function applySeriesTypeFilter($query, string $table = 'rdp_record_series'): void
+    {
+        if ($this->selectedSeriesTypeFilter === 'unverified') {
+            $query->where(function ($q) use ($table) {
+                $q->where("{$table}.is_verified", false)
+                  ->orWhereNull("{$table}.is_verified");
+            });
+        } elseif (!empty($this->selectedSeriesTypeFilter) && is_numeric($this->selectedSeriesTypeFilter)) {
+            $query->where("{$table}.series_type", (int)$this->selectedSeriesTypeFilter);
+        }
     }
 
     // Predefined vs Custom Series Flag
@@ -3054,9 +3105,12 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         }
 
         $this->selectedSeriesHierarchy = array_map(function ($s) {
+            $isVerified = (bool)($s->is_verified ?? false);
             return [
+                'id' => $s->id ?? null,
                 'title' => $s->series_title,
-                'is_predefined' => true,
+                'is_predefined' => $isVerified,
+                'is_verified' => $isVerified,
             ];
         }, $chain);
 
@@ -3239,6 +3293,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         }
 
         $parentQuery = DB::table('rdp_record_series')->where('series_title', 'ilike', $parentTitle);
+        $this->applySeriesVisibilityScope($parentQuery);
 
         if ($index === 0 && $this->selectedParentId) {
             $parentQuery->where('id', $this->selectedParentId);
@@ -3262,14 +3317,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 'rdp_record_series.id',
                 'rdp_record_series.series_title',
                 'rdp_record_series.recorded_at_office',
+                'rdp_record_series.is_verified',
                 'rdp_record_series_type.shorted_type',
                 'office.office_name as recorded_office_name',
             ])
             ->where('rdp_record_series.parent_id', $parentRecord->id);
 
-        if ($this->selectedSeriesTypeFilter) {
-            $query->where('rdp_record_series.series_type', $this->selectedSeriesTypeFilter);
-        }
+        $this->applySeriesVisibilityScope($query);
+        $this->applySeriesTypeFilter($query);
 
         $currentSubInput = trim($this->subsections[$index] ?? '');
         if (!empty($currentSubInput)) {
@@ -3277,6 +3332,65 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         }
 
         return $query->distinct()->limit(10)->get();
+    }
+
+    /**
+     * Resolves verification status for the modal's parent series and each subsection/sub-subsection.
+     * Returns ['parent' => bool|null, 'subsections' => [idx => bool|null]] where:
+     * - null  = empty input
+     * - true  = officially verified record series
+     * - false = unverified (existing unverified DB series or newly typed custom series)
+     */
+    public function getModalSeriesVerificationStates(): array
+    {
+        $states = [
+            'parent' => null,
+            'subsections' => [],
+        ];
+
+        $parentTitle = trim($this->parentSeriesTitle);
+        if (empty($parentTitle)) {
+            return $states;
+        }
+
+        $parentQuery = DB::table('rdp_record_series')
+            ->where('series_title', 'ilike', $parentTitle);
+        $this->applySeriesVisibilityScope($parentQuery);
+
+        if ($this->selectedParentId) {
+            $parentQuery->where('id', $this->selectedParentId);
+        } else {
+            $parentQuery->whereNull('parent_id');
+            $this->applySeriesTypeFilter($parentQuery);
+        }
+
+        $currentNode = $parentQuery->first();
+        $states['parent'] = $currentNode ? (bool)($currentNode->is_verified ?? false) : false;
+
+        foreach ($this->subsections as $idx => $sub) {
+            $subTitle = trim((string)$sub);
+            if (empty($subTitle)) {
+                $states['subsections'][$idx] = null;
+                $currentNode = null;
+                continue;
+            }
+
+            if (!$currentNode) {
+                $states['subsections'][$idx] = false;
+                continue;
+            }
+
+            $childQuery = DB::table('rdp_record_series')
+                ->where('parent_id', $currentNode->id)
+                ->where('series_title', 'ilike', $subTitle);
+            $this->applySeriesVisibilityScope($childQuery);
+            $childNode = $childQuery->first();
+
+            $states['subsections'][$idx] = $childNode ? (bool)($childNode->is_verified ?? false) : false;
+            $currentNode = $childNode;
+        }
+
+        return $states;
     }
 
     /**
@@ -3298,24 +3412,26 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         // 1. Locate root parent record
         $parentQuery = DB::table('rdp_record_series')->where('series_title', 'ilike', $parentTitle);
+        $this->applySeriesVisibilityScope($parentQuery);
         if ($this->selectedParentId) {
             $parentQuery->where('id', $this->selectedParentId);
-        } elseif ($this->selectedSeriesTypeFilter) {
-            $parentQuery->where('series_type', $this->selectedSeriesTypeFilter);
+        } else {
+            $this->applySeriesTypeFilter($parentQuery);
         }
         $currentParent = $parentQuery->first();
 
-        // If parent does not exist in the official list, it is a custom series (NAP Form 2)
-        if (!$currentParent) {
+        // If parent does not exist in the official list or is unverified, it is a custom series (NAP Form 2)
+        if (!$currentParent || !(bool)($currentParent->is_verified ?? false)) {
             return true;
         }
 
         // Check each subsection in the chain
         foreach ($this->subsections as $idx => $sub) {
             // Check if current parent has official subsections in DB
-            $hasOfficialChildren = DB::table('rdp_record_series')
-                ->where('parent_id', $currentParent->id)
-                ->exists();
+            $childrenQuery = DB::table('rdp_record_series')
+                ->where('parent_id', $currentParent->id);
+            $this->applySeriesVisibilityScope($childrenQuery);
+            $hasOfficialChildren = $childrenQuery->exists();
 
             // If there are no longer subsections below this parent in the verified database,
             // adding this subsection means it will be recorded in NAP Form 2
@@ -3325,13 +3441,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
             $subTitle = trim($sub);
             if (!empty($subTitle)) {
-                $childRecord = DB::table('rdp_record_series')
+                $childQuery = DB::table('rdp_record_series')
                     ->where('parent_id', $currentParent->id)
-                    ->where('series_title', 'ilike', $subTitle)
-                    ->first();
+                    ->where('series_title', 'ilike', $subTitle);
+                $this->applySeriesVisibilityScope($childQuery);
+                $childRecord = $childQuery->first();
 
-                if (!$childRecord) {
-                    // User specified a custom title not in the verified list
+                if (!$childRecord || !(bool)($childRecord->is_verified ?? false)) {
+                    // User specified a custom/unverified title not in the verified list
                     return true;
                 }
 
@@ -3377,10 +3494,11 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         $parentId = $id;
         if (!$parentId) {
-            $parentRecord = DB::table('rdp_record_series')
+            $parentLookup = DB::table('rdp_record_series')
                 ->where('series_title', 'ilike', trim($title))
-                ->when($typeId, fn($q) => $q->where('series_type', $typeId))
-                ->first();
+                ->when($typeId, fn($q) => $q->where('series_type', $typeId));
+            $this->applySeriesVisibilityScope($parentLookup);
+            $parentRecord = $parentLookup->first();
             $parentId = $parentRecord?->id;
             if ($parentRecord) {
                 $this->selectedParentId = $parentRecord->id;
@@ -3390,7 +3508,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         }
 
         if ($parentId) {
-            $hasChild = DB::table('rdp_record_series')->where('parent_id', $parentId)->exists();
+            $childCheck = DB::table('rdp_record_series')->where('parent_id', $parentId);
+            $this->applySeriesVisibilityScope($childCheck);
+            $hasChild = $childCheck->exists();
             if ($hasChild) {
                 $this->subsections = [''];
                 $this->activeSubDropdownIndex = 0;
@@ -3418,9 +3538,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         if ($index === 0) {
             $parentRecordId = $this->selectedParentId;
             if (!$parentRecordId && !empty($this->parentSeriesTitle)) {
-                $parentRecordId = DB::table('rdp_record_series')
-                    ->where('series_title', 'ilike', trim($this->parentSeriesTitle))
-                    ->value('id');
+                $pQ = DB::table('rdp_record_series')
+                    ->where('series_title', 'ilike', trim($this->parentSeriesTitle));
+                $this->applySeriesVisibilityScope($pQ);
+                $parentRecordId = $pQ->value('id');
             }
         } else {
             $chainTitles = array_merge([$this->parentSeriesTitle], array_slice($this->subsections, 0, $index));
@@ -3428,6 +3549,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             foreach ($chainTitles as $cIdx => $cTitle) {
                 if ($cIdx === 0 && $currId) continue;
                 $q = DB::table('rdp_record_series')->where('series_title', 'ilike', trim($cTitle));
+                $this->applySeriesVisibilityScope($q);
                 if ($currId) {
                     $q->where('parent_id', $currId);
                 }
@@ -3438,21 +3560,27 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         $subRecord = null;
         if ($parentRecordId) {
-            $subRecord = DB::table('rdp_record_series')
+            $subQ = DB::table('rdp_record_series')
                 ->where('parent_id', $parentRecordId)
-                ->where('series_title', 'ilike', trim($title))
-                ->first();
+                ->where('series_title', 'ilike', trim($title));
+            $this->applySeriesVisibilityScope($subQ);
+            $subRecord = $subQ->first();
         }
         if (!$subRecord) {
-            $subRecord = DB::table('rdp_record_series')
-                ->where('series_title', 'ilike', trim($title))
-                ->first();
+            $subQ = DB::table('rdp_record_series')
+                ->where('series_title', 'ilike', trim($title));
+            $this->applySeriesVisibilityScope($subQ);
+            $subRecord = $subQ->first();
         }
 
         // If this subsection has sub-subsections, automatically add a subsection input below it
-        if ($subRecord && DB::table('rdp_record_series')->where('parent_id', $subRecord->id)->exists()) {
-            $this->subsections[] = '';
-            $this->activeSubDropdownIndex = $index + 1;
+        if ($subRecord) {
+            $subChildCheck = DB::table('rdp_record_series')->where('parent_id', $subRecord->id);
+            $this->applySeriesVisibilityScope($subChildCheck);
+            if ($subChildCheck->exists()) {
+                $this->subsections[] = '';
+                $this->activeSubDropdownIndex = $index + 1;
+            }
         }
     }
 
@@ -3484,9 +3612,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         if ($index === 0) {
             $parentRecordId = $this->selectedParentId;
             if (!$parentRecordId && !empty($this->parentSeriesTitle)) {
-                $parentRecordId = DB::table('rdp_record_series')
-                    ->where('series_title', 'ilike', trim($this->parentSeriesTitle))
-                    ->value('id');
+                $pQ = DB::table('rdp_record_series')
+                    ->where('series_title', 'ilike', trim($this->parentSeriesTitle));
+                $this->applySeriesVisibilityScope($pQ);
+                $parentRecordId = $pQ->value('id');
             }
         } else {
             $chainTitles = array_merge([$this->parentSeriesTitle], array_slice($this->subsections, 0, $index));
@@ -3494,6 +3623,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             foreach ($chainTitles as $cIdx => $cTitle) {
                 if ($cIdx === 0 && $currId) continue;
                 $q = DB::table('rdp_record_series')->where('series_title', 'ilike', trim($cTitle));
+                $this->applySeriesVisibilityScope($q);
                 if ($currId) {
                     $q->where('parent_id', $currId);
                 }
@@ -3504,15 +3634,20 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         $subRecord = null;
         if ($parentRecordId) {
-            $subRecord = DB::table('rdp_record_series')
+            $subQ = DB::table('rdp_record_series')
                 ->where('parent_id', $parentRecordId)
-                ->where('series_title', 'ilike', $trimmed)
-                ->first();
+                ->where('series_title', 'ilike', $trimmed);
+            $this->applySeriesVisibilityScope($subQ);
+            $subRecord = $subQ->first();
         }
-        if ($subRecord && DB::table('rdp_record_series')->where('parent_id', $subRecord->id)->exists()) {
-            if (!isset($this->subsections[$index + 1])) {
-                $this->subsections[] = '';
-                $this->activeSubDropdownIndex = $index + 1;
+        if ($subRecord) {
+            $subChildCheck = DB::table('rdp_record_series')->where('parent_id', $subRecord->id);
+            $this->applySeriesVisibilityScope($subChildCheck);
+            if ($subChildCheck->exists()) {
+                if (!isset($this->subsections[$index + 1])) {
+                    $this->subsections[] = '';
+                    $this->activeSubDropdownIndex = $index + 1;
+                }
             }
         }
     }
@@ -3592,14 +3727,13 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 ->leftJoin('rdp_remarks_logic', 'rdp_record_series.remarks', '=', 'rdp_remarks_logic.id')
                 ->select(['rdp_record_series.*', 'rdp_remarks_logic.remarks_value as remarks'])
                 ->where('rdp_record_series.series_title', 'ilike', $t);
+            $this->applySeriesVisibilityScope($query);
             if ($idx === 0) {
                 if ($this->selectedParentId) {
                     $query->where('rdp_record_series.id', $this->selectedParentId);
                 } else {
                     $query->whereNull('rdp_record_series.parent_id');
-                    if ($this->selectedSeriesTypeFilter) {
-                        $query->where('rdp_record_series.series_type', $this->selectedSeriesTypeFilter);
-                    }
+                    $this->applySeriesTypeFilter($query);
                 }
             } elseif ($currentParentId) {
                 $query->where('rdp_record_series.parent_id', $currentParentId);
@@ -3613,10 +3747,12 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             if ($existsNode) {
                 $currentParentId = $existsNode->id;
                 $lastNode = $existsNode;
+                $isVerifiedNode = (bool)($existsNode->is_verified ?? false);
                 $this->selectedSeriesHierarchy[] = [
                     'id' => $existsNode->id,
                     'title' => $t,
-                    'is_predefined' => true,
+                    'is_predefined' => $isVerifiedNode,
+                    'is_verified' => $isVerifiedNode,
                 ];
             } else {
                 $currentParentId = null;
@@ -3625,6 +3761,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                     'id' => null,
                     'title' => $t,
                     'is_predefined' => false,
+                    'is_verified' => false,
                 ];
             }
         }
@@ -3634,9 +3771,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         // 1. Condition: When the Parent record has a Subsection in the database,
         // the Apply Series will not continue without specifying a subsection.
         if ($parentNode) {
-            $parentHasSubsections = DB::table('rdp_record_series')
-                ->where('parent_id', $parentNode->id)
-                ->exists();
+            $parentSubQuery = DB::table('rdp_record_series')
+                ->where('parent_id', $parentNode->id);
+            $this->applySeriesVisibilityScope($parentSubQuery);
+            $parentHasSubsections = $parentSubQuery->exists();
 
             $validSubsections = array_filter(array_map('trim', $this->subsections), fn($s) => !empty($s));
             if ($parentHasSubsections && count($validSubsections) === 0) {
@@ -3645,10 +3783,11 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             }
         } else {
             // Check if user entered a title that is actually a subsection in the database (parent_id is not null)
-            $isActuallySubsection = DB::table('rdp_record_series')
+            $subCheckQuery = DB::table('rdp_record_series')
                 ->where('series_title', 'ilike', $parentTitle)
-                ->whereNotNull('parent_id')
-                ->first();
+                ->whereNotNull('parent_id');
+            $this->applySeriesVisibilityScope($subCheckQuery);
+            $isActuallySubsection = $subCheckQuery->first();
 
             if ($isActuallySubsection) {
                 $actualParent = DB::table('rdp_record_series')->where('id', $isActuallySubsection->parent_id)->first();
@@ -3660,9 +3799,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         // Also if the selected leaf node itself has further child subsections
         if ($lastNode) {
-            $leafHasSubsections = DB::table('rdp_record_series')
-                ->where('parent_id', $lastNode->id)
-                ->exists();
+            $leafSubQuery = DB::table('rdp_record_series')
+                ->where('parent_id', $lastNode->id);
+            $this->applySeriesVisibilityScope($leafSubQuery);
+            $leafHasSubsections = $leafSubQuery->exists();
 
             if ($leafHasSubsections) {
                 $this->seriesModalError = "The selected series '{$lastNode->series_title}' contains further subsections. Please select a specific subsection to continue.";
@@ -3671,14 +3811,15 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         }
 
         // 2. Condition: If the user's selected record series has no Active Period/Storage Period,
-        // Apply Series will not continue.
+        // Apply Series will not continue (only enforced for officially verified series).
         $targetSeries = $lastNode;
         if (!$targetSeries) {
-            $targetSeries = DB::table('rdp_record_series')
+            $fallbackQuery = DB::table('rdp_record_series')
                 ->leftJoin('rdp_remarks_logic', 'rdp_record_series.remarks', '=', 'rdp_remarks_logic.id')
                 ->select(['rdp_record_series.*', 'rdp_remarks_logic.remarks_value as remarks'])
-                ->where('rdp_record_series.series_title', 'ilike', $leafTitle)
-                ->first();
+                ->where('rdp_record_series.series_title', 'ilike', $leafTitle);
+            $this->applySeriesVisibilityScope($fallbackQuery);
+            $targetSeries = $fallbackQuery->first();
         }
 
         $isCustomApplied = false;
@@ -3707,7 +3848,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         $hasStoragePeriod = $retention && !empty(trim($retention->storage_period ?? '')) && strtolower(trim($retention->storage_period ?? '')) !== 'none';
         $hasRemarksCondition = !empty(trim($effectiveRemarks ?? ''));
 
-        if (!$isPermanentSeries && !$hasActivePeriod && !$hasStoragePeriod && !$hasRemarksCondition) {
+        $isTargetUnverified = !(bool)($targetSeries->is_verified ?? false);
+
+        if (!$isTargetUnverified && !$isPermanentSeries && !$hasActivePeriod && !$hasStoragePeriod && !$hasRemarksCondition) {
             $this->seriesModalError = "The selected record series '{$targetSeries->series_title}' has no Active Period, Storage Period, or Remarks condition configured and cannot be applied.";
             return;
         }
@@ -3715,7 +3858,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         // --- All checks passed: apply series to the form ---
         $this->selectedSeriesTitle = implode(' ➔ ', $fullPathTitles);
         $this->record_series_id = $targetSeries->id;
-        $this->isCustomSeries = $isCustomApplied;
+        $this->isCustomSeries = $isCustomApplied || $isTargetUnverified;
 
         $this->hasPredefinedRemarks = false;
         $this->hasPredefinedRetention = false;
@@ -3741,12 +3884,19 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             $this->storage_period = mb_strtoupper($retention->storage_period ?? '');
             $this->retention_period = mb_strtoupper($this->computeTotalPeriod($this->active_period, $this->storage_period, false));
             $this->time_value = 'T';
-        } else {
+        } elseif ($hasRemarksCondition) {
             // Governed by condition in Remarks
             $this->is_permanent = false;
             $this->active_period = '';
             $this->storage_period = '';
             $this->retention_period = 'SEE REMARKS';
+            $this->time_value = 'T';
+        } else {
+            // Unverified series without configured retention yet — allow user to fill retention on the form
+            $this->is_permanent = false;
+            $this->active_period = '';
+            $this->storage_period = '';
+            $this->retention_period = '';
             $this->time_value = 'T';
         }
 
@@ -3774,14 +3924,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 'rdp_record_series.series_title',
                 'rdp_record_series.series_type',
                 'rdp_record_series.recorded_at_office',
+                'rdp_record_series.is_verified',
                 'rdp_record_series_type.shorted_type',
                 'office.office_name as recorded_office_name',
             ])
             ->whereNull('rdp_record_series.parent_id');
 
-        if ($this->selectedSeriesTypeFilter) {
-            $parentSuggestionsQuery->where('rdp_record_series.series_type', $this->selectedSeriesTypeFilter);
-        }
+        $this->applySeriesVisibilityScope($parentSuggestionsQuery);
+        $this->applySeriesTypeFilter($parentSuggestionsQuery);
 
         if (!empty($term)) {
             $searchTerm = '%' . $term . '%';
@@ -3815,10 +3965,12 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             $parentSuggestions = $parentSuggestionsQuery->orderBy('rdp_record_series.series_title', 'asc')->limit(10)->get();
         }
 
-        $allSeriesSuggestions = DB::table('rdp_record_series')
+        $allSeriesSuggestionsQuery = DB::table('rdp_record_series')
             ->select('series_title')
-            ->when($this->selectedSeriesTypeFilter, fn($q) => $q->where('series_type', $this->selectedSeriesTypeFilter))
-            ->when(!empty(trim($this->parentSeriesTitle)), fn($q) => $q->where('series_title', 'ilike', '%' . trim($this->parentSeriesTitle) . '%'))
+            ->when(!empty(trim($this->parentSeriesTitle)), fn($q) => $q->where('series_title', 'ilike', '%' . trim($this->parentSeriesTitle) . '%'));
+        $this->applySeriesVisibilityScope($allSeriesSuggestionsQuery);
+        $this->applySeriesTypeFilter($allSeriesSuggestionsQuery);
+        $allSeriesSuggestions = $allSeriesSuggestionsQuery
             ->distinct()
             ->orderBy('series_title', 'asc')
             ->limit(10)
@@ -4065,9 +4217,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 $existingQuery = DB::table('rdp_record_series')
                     ->where('series_title', 'ilike', $trimmed)
                     ->where('parent_id', $lastSeriesId);
+                $this->applySeriesVisibilityScope($existingQuery);
 
-                if ($idx === 0 && $this->selectedSeriesTypeFilter) {
-                    $existingQuery->where('series_type', $this->selectedSeriesTypeFilter);
+                if ($idx === 0) {
+                    $this->applySeriesTypeFilter($existingQuery);
                 }
 
                 $existing = $existingQuery->first();
@@ -4075,12 +4228,17 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 if ($existing) {
                     $lastSeriesId = $existing->id;
                 } else {
+                    $insertSeriesType = ($idx === 0 && is_numeric($this->selectedSeriesTypeFilter))
+                        ? (int)$this->selectedSeriesTypeFilter
+                        : null;
                     $lastSeriesId = DB::table('rdp_record_series')->insertGetId([
                         'series_title'       => $trimmed,
                         'parent_id'          => $lastSeriesId,
-                        'series_type'        => ($idx === 0) ? $this->selectedSeriesTypeFilter : null,
+                        'series_type'        => $insertSeriesType,
                         'recorded_at_office' => $userOfficeCode,
                         'created_by'         => $user?->id,
+                        'is_verified'        => false,
+                        'is_active'          => true,
                         'created_at'         => now(),
                         'updated_at'         => now(),
                     ]);
@@ -4449,9 +4607,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 $existingQuery = DB::table('rdp_record_series')
                     ->where('series_title', 'ilike', $trimmed)
                     ->where('parent_id', $lastSeriesId);
+                $this->applySeriesVisibilityScope($existingQuery);
 
-                if ($idx === 0 && $this->selectedSeriesTypeFilter) {
-                    $existingQuery->where('series_type', $this->selectedSeriesTypeFilter);
+                if ($idx === 0) {
+                    $this->applySeriesTypeFilter($existingQuery);
                 }
 
                 $existing = $existingQuery->first();
@@ -4459,12 +4618,17 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 if ($existing) {
                     $lastSeriesId = $existing->id;
                 } else {
+                    $insertSeriesType = ($idx === 0 && is_numeric($this->selectedSeriesTypeFilter))
+                        ? (int)$this->selectedSeriesTypeFilter
+                        : null;
                     $lastSeriesId = DB::table('rdp_record_series')->insertGetId([
                         'series_title'       => $trimmed,
                         'parent_id'          => $lastSeriesId,
-                        'series_type'        => ($idx === 0) ? $this->selectedSeriesTypeFilter : null,
+                        'series_type'        => $insertSeriesType,
                         'recorded_at_office' => $userOfficeCode,
                         'created_by'         => $user?->id,
+                        'is_verified'        => false,
+                        'is_active'          => true,
                         'created_at'         => now(),
                         'updated_at'         => now(),
                     ]);
@@ -5268,19 +5432,28 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 <div class="ia-form-row" wire:key="ia-row-series">
                     <span class="ia-label ia-label-required">Record Series Title</span>
                     <div style="flex: 1; display: flex; align-items: center;">
+                        @php
+                            $hasUnverifiedSelectedSeries = !empty($selectedSeriesHierarchy)
+                                && collect($selectedSeriesHierarchy)->contains(fn($n) => !(bool)($n['is_verified'] ?? $n['is_predefined'] ?? false));
+                        @endphp
                         @if($isAppraising && !$dcsOfficeFreeAppraisal && $selectedSeriesTitle)
-                            <div class="ia-badge ia-badge-green" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; padding: 10px 16px;">
+                            <div class="ia-badge {{ $hasUnverifiedSelectedSeries ? 'ia-badge-red' : 'ia-badge-green' }}" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; padding: 10px 16px;">
                                 <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
                                     @if(!empty($selectedSeriesHierarchy))
                                         @foreach($selectedSeriesHierarchy as $idx => $node)
+                                            @php
+                                                $nodeVerified = (bool)($node['is_verified'] ?? $node['is_predefined'] ?? false);
+                                            @endphp
                                             @if($idx > 0)
-                                                <span style="margin: 0 4px; color: #059669; font-weight: 800;">➔</span>
+                                                <span style="margin: 0 4px; color: {{ $hasUnverifiedSelectedSeries ? '#dc2626' : '#059669' }}; font-weight: 800;">➔</span>
                                             @endif
-                                            <span style="font-weight: 800; color: #065f46;">{{ $node['title'] }}</span>
-                                            @if($node['is_predefined'])
+                                            <span style="font-weight: 800; color: {{ $nodeVerified ? ($hasUnverifiedSelectedSeries ? '#991b1b' : '#065f46') : '#dc2626' }};">{{ $node['title'] }}</span>
+                                            @if($nodeVerified)
                                                 <span style="font-size: 10px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">PREDEFINED</span>
+                                            @elseif(!empty($node['id']))
+                                                <span style="font-size: 10px; font-weight: 800; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">UNVERIFIED</span>
                                             @else
-                                                <span style="font-size: 10px; font-weight: 800; background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">USER</span>
+                                                <span style="font-size: 10px; font-weight: 800; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">USER • UNVERIFIED</span>
                                             @endif
                                         @endforeach
                                     @else
@@ -5293,18 +5466,23 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                 </span>
                             </div>
                         @elseif($selectedSeriesTitle)
-                            <div class="ia-badge ia-badge-green" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; padding: 10px 16px;">
+                            <div class="ia-badge {{ $hasUnverifiedSelectedSeries ? 'ia-badge-red' : 'ia-badge-green' }}" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; padding: 10px 16px;">
                                 <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px;">
                                     @if(!empty($selectedSeriesHierarchy))
                                         @foreach($selectedSeriesHierarchy as $idx => $node)
+                                            @php
+                                                $nodeVerified = (bool)($node['is_verified'] ?? $node['is_predefined'] ?? false);
+                                            @endphp
                                             @if($idx > 0)
-                                                <span style="margin: 0 4px; color: #059669; font-weight: 800;">➔</span>
+                                                <span style="margin: 0 4px; color: {{ $hasUnverifiedSelectedSeries ? '#dc2626' : '#059669' }}; font-weight: 800;">➔</span>
                                             @endif
-                                            <span style="font-weight: 800; color: #065f46;">{{ $node['title'] }}</span>
-                                            @if($node['is_predefined'])
+                                            <span style="font-weight: 800; color: {{ $nodeVerified ? ($hasUnverifiedSelectedSeries ? '#991b1b' : '#065f46') : '#dc2626' }};">{{ $node['title'] }}</span>
+                                            @if($nodeVerified)
                                                 <span style="font-size: 10px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">PREDEFINED</span>
+                                            @elseif(!empty($node['id']))
+                                                <span style="font-size: 10px; font-weight: 800; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">UNVERIFIED</span>
                                             @else
-                                                <span style="font-size: 10px; font-weight: 800; background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">USER</span>
+                                                <span style="font-size: 10px; font-weight: 800; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; display: inline-flex; align-items: center;">USER • UNVERIFIED</span>
                                             @endif
                                         @endforeach
                                     @else
@@ -6270,21 +6448,36 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                     {{ $typeItem->shorted_type }} ({{ $typeItem->type_name }})
                                 </option>
                             @endforeach
+                            <option value="unverified">Unverified (My Office Only)</option>
                         </select>
                     </div>
 
+                    @php
+                        $modalSeriesStates = $this->getModalSeriesVerificationStates();
+                        $isParentUnverified = ($modalSeriesStates['parent'] === false);
+                    @endphp
+
                     <div style="margin-bottom: 16px; position: relative; z-index: 40;" wire:click.outside="$set('showParentDropdown', false)">
-                        <label class="ia-modal-label">Parent Record Series Title *:</label>
-                        <input type="text" class="ia-input" wire:model.live.debounce.150ms="parentSeriesTitle" wire:focus="$set('showParentDropdown', true)" placeholder="Search or type parent title..." style="width: 100%;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+                            <label class="ia-modal-label" style="margin-bottom: 0; {{ $isParentUnverified ? 'color: #b91c1c;' : '' }}">Parent Record Series Title *:</label>
+                            @if($isParentUnverified)
+                                <span style="font-size: 10px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.4px; text-transform: uppercase;">UNVERIFIED</span>
+                            @endif
+                        </div>
+                        <input type="text" class="ia-input" wire:model.live.debounce.150ms="parentSeriesTitle" wire:focus="$set('showParentDropdown', true)" placeholder="Search or type parent title..." style="width: 100%; {{ $isParentUnverified ? 'border-color: #ef4444; background: #fef2f2; color: #b91c1c; font-weight: 700;' : '' }}">
                         @if($showParentDropdown && count($parentSuggestions) > 0)
                             <div class="ia-autocomplete-dropdown">
                                 @foreach($parentSuggestions as $sugg)
+                                    @php $suggUnverified = !(bool)($sugg->is_verified ?? false); @endphp
                                     <div wire:click="selectParentSuggestion('{{ addslashes($sugg->series_title) }}', {{ $sugg->id ?? 'null' }}, {{ $sugg->series_type ?? 'null' }}, '{{ addslashes($sugg->recorded_at_office ?? '') }}')" class="ia-autocomplete-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px;">
                                         <div style="display: flex; align-items: center; gap: 8px;">
                                             @if(!empty($sugg->shorted_type))
                                                 <span style="font-size: 10.5px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">{{ $sugg->shorted_type }}</span>
                                             @endif
-                                            <span style="font-weight: 700; color: #0f172a;">{{ $sugg->series_title }}</span>
+                                            @if($suggUnverified)
+                                                <span style="font-size: 10.5px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">UNVERIFIED</span>
+                                            @endif
+                                            <span style="font-weight: 700; color: {{ $suggUnverified ? '#b91c1c' : '#0f172a' }};">{{ $sugg->series_title }}</span>
                                         </div>
                                         @if(!empty($sugg->recorded_at_office))
                                             <span style="font-size: 10px; font-weight: 700; color: #64748b; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;">
@@ -6302,16 +6495,20 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             $parentLabel = ($idx === 0) 
                                 ? ($parentSeriesTitle ? trim($parentSeriesTitle) : 'Parent Series') 
                                 : (!empty($subsections[$idx - 1]) ? trim($subsections[$idx - 1]) : ('Subsection #' . $idx));
+                            $isSubUnverified = (($modalSeriesStates['subsections'][$idx] ?? null) === false);
                         @endphp
                         <div style="margin-left: {{ min(($idx + 1) * 24, 72) }}px; margin-bottom: 14px; position: relative; z-index: {{ max(30 - $idx, 10) }};" wire:click.outside="$set('activeSubDropdownIndex', null)">
                             <!-- Hierarchy context label (aligned directly above the input box) -->
                             <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 5px; padding-left: 28px; font-size: 11.5px;">
-                                <span style="font-weight: 700; color: {{ $idx === 0 ? '#2563eb' : '#7c3aed' }};">
+                                <span style="font-weight: 700; color: {{ $isSubUnverified ? '#dc2626' : ($idx === 0 ? '#2563eb' : '#7c3aed') }};">
                                     {{ $idx === 0 ? 'Subsection' : 'Sub-subsection' }}
                                 </span>
                                 <span style="color: #64748b; font-weight: 500;">
                                     under <strong style="font-weight: 700; color: #1e293b;">{{ $parentLabel }}</strong>
                                 </span>
+                                @if($isSubUnverified)
+                                    <span style="font-size: 9.5px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.4px; text-transform: uppercase;">UNVERIFIED</span>
+                                @endif
                             </div>
 
                             <!-- Row with L-tree connector, input, and remove button -->
@@ -6319,22 +6516,26 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                 <!-- Visual "L" elbow tree branch indicator -->
                                 <div style="display: flex; align-items: center; justify-content: center; width: 20px; height: 38px; flex-shrink: 0;" title="{{ $idx === 0 ? 'Subsection under parent' : 'Sub-subsection' }}">
                                     <svg width="20" height="38" viewBox="0 0 20 38" fill="none">
-                                        <path d="M 5 0 L 5 19 L 18 19" stroke="{{ $idx === 0 ? '#3b82f6' : '#8b5cf6' }}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                                        <path d="M 5 0 L 5 19 L 18 19" stroke="{{ $isSubUnverified ? '#ef4444' : ($idx === 0 ? '#3b82f6' : '#8b5cf6') }}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
                                     </svg>
                                 </div>
 
                                 <!-- Input with Autocomplete dropdown -->
                                 <div style="flex: 1; position: relative;">
-                                    <input type="text" class="ia-input" wire:model.live="subsections.{{ $idx }}" wire:focus="$set('activeSubDropdownIndex', {{ $idx }})" placeholder="{{ $idx === 0 ? 'Subsection title...' : 'Sub-subsection title...' }}" style="width: 100%;">
+                                    <input type="text" class="ia-input" wire:model.live="subsections.{{ $idx }}" wire:focus="$set('activeSubDropdownIndex', {{ $idx }})" placeholder="{{ $idx === 0 ? 'Subsection title...' : 'Sub-subsection title...' }}" style="width: 100%; {{ $isSubUnverified ? 'border-color: #ef4444; background: #fef2f2; color: #b91c1c; font-weight: 700;' : '' }}">
 
                                     @if($activeSubDropdownIndex === $idx && count($this->getSubSuggestions($idx)) > 0)
                                         <div class="ia-autocomplete-dropdown" style="top: 100%; left: 0; right: 0; z-index: 1050;">
                                             @foreach($this->getSubSuggestions($idx) as $subSugg)
+                                                @php $subSuggUnverified = !(bool)($subSugg->is_verified ?? false); @endphp
                                                 <div wire:click="selectSubSuggestion({{ $idx }}, '{{ addslashes($subSugg->series_title) }}')" class="ia-autocomplete-item" style="display: flex; align-items: center; gap: 8px;">
                                                     @if(!empty($subSugg->shorted_type))
                                                         <span style="font-size: 10.5px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">{{ $subSugg->shorted_type }}</span>
                                                     @endif
-                                                    <span style="font-weight: 700; color: #0f172a;">{{ $subSugg->series_title }}</span>
+                                                    @if($subSuggUnverified)
+                                                        <span style="font-size: 10.5px; font-weight: 800; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase;">UNVERIFIED</span>
+                                                    @endif
+                                                    <span style="font-weight: 700; color: {{ $subSuggUnverified ? '#b91c1c' : '#0f172a' }};">{{ $subSugg->series_title }}</span>
                                                 </div>
                                             @endforeach
                                         </div>

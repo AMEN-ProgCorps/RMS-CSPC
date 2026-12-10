@@ -19,6 +19,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
     /** System-wide defaults for all non-keybind user preference toggles */
     public array $userPrefDefaults = [];
+    /** System-wide administrative feature locks (disabled due to bug/policy) for user preferences */
+    public array $userPrefDisabled = [];
+    /** System-wide default theme ('light' or 'dark') */
+    public string $defaultTheme = 'light';
+    /** Whether Dark Mode is administratively disabled system-wide */
+    public bool $darkModeDisabled = false;
+    /** Whether Light Mode is administratively disabled system-wide */
+    public bool $lightModeDisabled = false;
     public bool $dcsOfficeDrfFormsEnabled = false;
     public bool $dcsOfficeDrfLogbooksEnabled = false;
     /** Allow soft-delete of registered documents from DCS Update → Recycle Bin */
@@ -590,9 +598,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $this->siteGuidesDefaultEnabled = \App\Helpers\SiteGuideHelper::isDefaultEnabled();
 
         $this->userPrefDefaults = [];
+        $this->userPrefDisabled = [];
         foreach (\App\Helpers\UserPreferenceDefaultHelper::definitions() as $prefCol => $prefDef) {
             $this->userPrefDefaults[$prefCol] = \App\Helpers\UserPreferenceDefaultHelper::getDefault($prefCol);
+            $this->userPrefDisabled[$prefCol] = \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled($prefCol);
         }
+        $this->defaultTheme = \App\Helpers\UserPreferenceDefaultHelper::getDefaultTheme();
+        $this->darkModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled();
+        $this->lightModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled();
 
         $ext = \DB::table('sys_system_settings')->where('key', 'dts_email_access_required_external')->value('value');
         $this->emailAccessRequiredExternal = ($ext !== 'false');
@@ -1753,6 +1766,151 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     }
 
     /**
+     * Administratively disable (lock off) or re-enable a user preference feature system-wide.
+     * Useful when a feature has a bug and must be turned off for everyone until fixed.
+     */
+    public function toggleUserPrefFeatureDisabled(string $column): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        $defs = \App\Helpers\UserPreferenceDefaultHelper::definitions();
+        if (! isset($defs[$column])) {
+            $this->errorMessage = 'Unsupported preference setting.';
+            return;
+        }
+
+        try {
+            $currentlyDisabled = \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled($column);
+            $nextDisabled = ! $currentlyDisabled;
+            \App\Helpers\UserPreferenceDefaultHelper::setFeatureDisabled($column, $nextDisabled);
+            $this->userPrefDisabled[$column] = $nextDisabled;
+
+            if ($column === 'ui_responsive_scaling') {
+                $effective = ! $nextDisabled && $this->uiResponsiveScalingEnabled;
+                $this->dispatch('rms-viewport-scale-toggled', enabled: $effective);
+            }
+
+            $label = $defs[$column]['label'];
+            $logTable = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            if (\Illuminate\Support\Facades\Schema::hasTable($logTable)) {
+                \DB::table($logTable)->insert([
+                    'changes' => ($nextDisabled ? 'DISABLED (locked) ' : 'RE-ENABLED ') . "the {$label} feature system-wide.",
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+            }
+
+            $this->successMessage = $nextDisabled
+                ? "{$label} feature has been disabled system-wide. Users cannot enable it until you re-enable the feature."
+                : "{$label} feature has been re-enabled system-wide.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to update feature availability: ' . $e->getMessage();
+        }
+    }
+
+    /**
+     * Apply Light or Dark theme to ALL user accounts and set it as the system default.
+     */
+    public function applyThemeToAll(string $theme): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        $theme = in_array($theme, ['light', 'dark'], true) ? $theme : 'light';
+
+        if ($theme === 'dark' && \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled()) {
+            $this->errorMessage = 'Dark Mode is currently disabled system-wide. Re-enable Dark Mode first before applying it to all accounts.';
+            return;
+        }
+        if ($theme === 'light' && \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled()) {
+            $this->errorMessage = 'Light Mode is currently disabled system-wide. Re-enable Light Mode first before applying it to all accounts.';
+            return;
+        }
+
+        try {
+            $updated = \App\Helpers\UserPreferenceDefaultHelper::applyThemeToAllUsers($theme);
+            $this->defaultTheme = $theme;
+
+            $modeLabel = ucfirst($theme) . ' Mode';
+            $logTable = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            if (\Illuminate\Support\Facades\Schema::hasTable($logTable)) {
+                \DB::table($logTable)->insert([
+                    'changes' => "Set Theme Appearance to {$modeLabel} for all users ({$updated} personal setting record(s) updated) and updated system default.",
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+            }
+
+            $this->js("localStorage.setItem('rms-theme', '{$theme}'); document.documentElement.setAttribute('data-theme', '{$theme}'); document.cookie = 'rms_theme={$theme}; path=/; max-age=31536000; SameSite=Lax'; document.cookie = 'dark_mode=" . ($theme === 'dark' ? 'enabled' : 'disabled') . "; path=/; max-age=31536000; SameSite=Lax';");
+            $this->successMessage = "Theme Appearance has been set to {$modeLabel} for all accounts and saved as the default.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to apply theme to all users: ' . $e->getMessage();
+        }
+    }
+
+    /**
+     * Administratively disable or re-enable Dark Mode or Light Mode system-wide.
+     */
+    public function toggleThemeModeDisabled(string $mode): void
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        if (! in_array($mode, ['dark', 'light'], true)) {
+            $this->errorMessage = 'Unsupported theme mode.';
+            return;
+        }
+
+        try {
+            if ($mode === 'dark') {
+                $nextDisabled = ! \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled();
+                \App\Helpers\UserPreferenceDefaultHelper::setDarkModeDisabled($nextDisabled);
+                if ($nextDisabled && $this->defaultTheme === 'dark') {
+                    \App\Helpers\UserPreferenceDefaultHelper::setDefaultTheme('light');
+                }
+            } else {
+                $nextDisabled = ! \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled();
+                \App\Helpers\UserPreferenceDefaultHelper::setLightModeDisabled($nextDisabled);
+                if ($nextDisabled && $this->defaultTheme === 'light') {
+                    \App\Helpers\UserPreferenceDefaultHelper::setDefaultTheme('dark');
+                }
+            }
+
+            $this->darkModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isDarkModeDisabled();
+            $this->lightModeDisabled = \App\Helpers\UserPreferenceDefaultHelper::isLightModeDisabled();
+            $this->defaultTheme = \App\Helpers\UserPreferenceDefaultHelper::getDefaultTheme();
+
+            $forced = \App\Helpers\UserPreferenceDefaultHelper::forcedTheme();
+            if ($forced !== null) {
+                $this->js("window.RMS_FORCED_THEME = '{$forced}'; document.documentElement.setAttribute('data-theme', '{$forced}');");
+            } else {
+                $this->js("window.RMS_FORCED_THEME = null;");
+            }
+
+            $modeLabel = ucfirst($mode) . ' Mode';
+            $forcedLabel = $forced ? ucfirst($forced) . ' Mode' : 'none';
+            $logTable = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            if (\Illuminate\Support\Facades\Schema::hasTable($logTable)) {
+                \DB::table($logTable)->insert([
+                    'changes' => ($nextDisabled ? "DISABLED {$modeLabel} system-wide (forcing {$forcedLabel})." : "RE-ENABLED {$modeLabel} system-wide."),
+                    'admin_id' => auth()->id(),
+                    'what_system' => 3,
+                    'when_changes' => now(),
+                ]);
+            }
+
+            $this->successMessage = $nextDisabled
+                ? "{$modeLabel} has been disabled system-wide. All users are locked to {$forcedLabel} until you re-enable it."
+                : "{$modeLabel} has been re-enabled system-wide. Users can now switch between Light and Dark modes.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to update theme availability: ' . $e->getMessage();
+        }
+    }
+
+    /**
      * Apply Sites (Form Section Guides) enabled/disabled state to all user accounts
      * and update the system-wide default.
      */
@@ -1814,6 +1972,19 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         ]
                     );
                 }
+                $themeToSave = in_array($this->defaultTheme, ['light', 'dark'], true) ? $this->defaultTheme : 'light';
+                if ($this->darkModeDisabled) {
+                    $themeToSave = 'light';
+                } elseif ($this->lightModeDisabled) {
+                    $themeToSave = 'dark';
+                }
+                \DB::table('sys_system_settings')->updateOrInsert(
+                    ['key' => \App\Helpers\UserPreferenceDefaultHelper::THEME_DEFAULT_KEY],
+                    [
+                        'value' => $themeToSave,
+                        'updated_at' => now(),
+                    ]
+                );
                 \App\Helpers\UserPreferenceDefaultHelper::clearCache();
 
                 \DB::table('sys_system_settings')->updateOrInsert(
@@ -2925,15 +3096,93 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     </div>
 
                     <div class="settings-landscape-grid">
+                        <!-- Theme Appearance (Light / Dark Mode) -->
+                        <div wire:key="user-pref-default-theme" class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; {{ ($darkModeDisabled || $lightModeDisabled) ? 'border-left: 3px solid #dc2626; padding-left: 12px;' : '' }}">
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                        Theme Appearance (Light / Dark Mode)
+                                        @if($darkModeDisabled)
+                                            <span style="display: inline-flex; align-items: center; gap: 4px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700;">
+                                                <i class="fa-solid fa-lock"></i> Dark Mode Disabled (Locked to Light)
+                                            </span>
+                                        @elseif($lightModeDisabled)
+                                            <span style="display: inline-flex; align-items: center; gap: 4px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700;">
+                                                <i class="fa-solid fa-lock"></i> Light Mode Disabled (Locked to Dark)
+                                            </span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">Controls the default interface theme for new accounts and allows temporarily disabling Dark Mode or Light Mode system-wide (e.g., if a theme bug occurs). Disabling a mode locks all users to the other mode and disables the switch in Profile Settings.</span>
+                                </div>
+                                <div style="display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                                    <span style="font-size: 11.5px; color: #64748b; font-weight: 600;">Default:</span>
+                                    <select wire:model="defaultTheme"
+                                            @disabled($darkModeDisabled || $lightModeDisabled)
+                                            style="height: 34px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 12.5px; font-weight: 600; color: #0f172a; background: #ffffff; cursor: {{ ($darkModeDisabled || $lightModeDisabled) ? 'not-allowed' : 'pointer' }}; opacity: {{ ($darkModeDisabled || $lightModeDisabled) ? '0.6' : '1' }};">
+                                        <option value="light">Light Mode</option>
+                                        <option value="dark">Dark Mode</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1;">
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <span style="font-size: 11.5px; color: #64748b; font-weight: 500;">
+                                        Set for <strong>all accounts</strong>:
+                                    </span>
+                                    <button type="button"
+                                            wire:click="applyThemeToAll('light')"
+                                            wire:confirm="Set Light Mode for ALL users and save it as the default theme?"
+                                            @disabled($lightModeDisabled)
+                                            style="background: #f59e0b; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: {{ $lightModeDisabled ? 'not-allowed' : 'pointer' }}; opacity: {{ $lightModeDisabled ? '0.5' : '1' }}; display: inline-flex; align-items: center; gap: 5px;">
+                                        <i class="fa-solid fa-sun"></i> Light for All
+                                    </button>
+                                    <button type="button"
+                                            wire:click="applyThemeToAll('dark')"
+                                            wire:confirm="Set Dark Mode for ALL users and save it as the default theme?"
+                                            @disabled($darkModeDisabled)
+                                            style="background: #1e293b; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: {{ $darkModeDisabled ? 'not-allowed' : 'pointer' }}; opacity: {{ $darkModeDisabled ? '0.5' : '1' }}; display: inline-flex; align-items: center; gap: 5px;">
+                                        <i class="fa-solid fa-moon"></i> Dark for All
+                                    </button>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <span style="font-size: 11.5px; color: #64748b; font-weight: 500;">
+                                        Feature Lock:
+                                    </span>
+                                    <button type="button"
+                                            wire:click="toggleThemeModeDisabled('dark')"
+                                            wire:confirm="{{ $darkModeDisabled ? 'Re-enable Dark Mode system-wide so users can switch to it again?' : 'Disable Dark Mode system-wide? All users will be forced to Light Mode and cannot switch to Dark Mode until re-enabled.' }}"
+                                            style="background: {{ $darkModeDisabled ? '#059669' : '#b91c1c' }}; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                        <i class="fa-solid {{ $darkModeDisabled ? 'fa-lock-open' : 'fa-lock' }}"></i>
+                                        {{ $darkModeDisabled ? 'Re-enable Dark Mode' : 'Disable Dark Mode' }}
+                                    </button>
+                                    <button type="button"
+                                            wire:click="toggleThemeModeDisabled('light')"
+                                            wire:confirm="{{ $lightModeDisabled ? 'Re-enable Light Mode system-wide so users can switch to it again?' : 'Disable Light Mode system-wide? All users will be forced to Dark Mode and cannot switch to Light Mode until re-enabled.' }}"
+                                            style="background: {{ $lightModeDisabled ? '#059669' : '#b91c1c' }}; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                        <i class="fa-solid {{ $lightModeDisabled ? 'fa-lock-open' : 'fa-lock' }}"></i>
+                                        {{ $lightModeDisabled ? 'Re-enable Light Mode' : 'Disable Light Mode' }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         @foreach(\App\Helpers\UserPreferenceDefaultHelper::definitions() as $prefCol => $prefDef)
-                            <div wire:key="user-pref-default-{{ $prefCol }}" class="setting-item" style="flex-direction: column; align-items: stretch; gap: 10px;">
+                            @php $isFeatureLocked = (bool) ($userPrefDisabled[$prefCol] ?? false); @endphp
+                            <div wire:key="user-pref-default-{{ $prefCol }}" class="setting-item" style="flex-direction: column; align-items: stretch; gap: 10px; {{ $isFeatureLocked ? 'border-left: 3px solid #dc2626; padding-left: 12px;' : '' }}">
                                 <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
                                     <div class="setting-details">
-                                        <span class="setting-title">{{ $prefDef['label'] }}</span>
+                                        <span class="setting-title" style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                            {{ $prefDef['label'] }}
+                                            @if($isFeatureLocked)
+                                                <span style="display: inline-flex; align-items: center; gap: 4px; background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700;">
+                                                    <i class="fa-solid fa-lock"></i> Feature Disabled
+                                                </span>
+                                            @endif
+                                        </span>
                                         <span class="setting-desc">{{ $prefDef['description'] }}</span>
                                     </div>
-                                    <label class="switch" style="flex-shrink: 0;">
-                                        <input type="checkbox" wire:model="userPrefDefaults.{{ $prefCol }}">
+                                    <label class="switch" style="flex-shrink: 0; {{ $isFeatureLocked ? 'opacity: 0.5; pointer-events: none;' : '' }}" title="{{ $isFeatureLocked ? 'Feature is disabled system-wide' : 'Default state for new accounts' }}">
+                                        <input type="checkbox" wire:model="userPrefDefaults.{{ $prefCol }}" @disabled($isFeatureLocked)>
                                         <span class="slider"></span>
                                     </label>
                                 </div>
@@ -2945,7 +3194,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                         <button type="button"
                                                 wire:click="applyUserPrefToAll('{{ $prefCol }}', true)"
                                                 wire:confirm="Enable {{ $prefDef['label'] }} for ALL users and set it as enabled by default?"
-                                                style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                                @disabled($isFeatureLocked)
+                                                style="background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: {{ $isFeatureLocked ? 'not-allowed' : 'pointer' }}; opacity: {{ $isFeatureLocked ? '0.5' : '1' }}; display: inline-flex; align-items: center; gap: 5px;">
                                             <i class="fa-solid fa-check-double"></i> Enable for All
                                         </button>
                                         <button type="button"
@@ -2953,6 +3203,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                                 wire:confirm="Disable {{ $prefDef['label'] }} for ALL users and set it as disabled by default?"
                                                 style="background: #dc2626; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
                                             <i class="fa-solid fa-ban"></i> Disable for All
+                                        </button>
+                                        <button type="button"
+                                                wire:click="toggleUserPrefFeatureDisabled('{{ $prefCol }}')"
+                                                wire:confirm="{{ $isFeatureLocked ? 'Re-enable ' . $prefDef['label'] . ' system-wide so users can configure and use it again?' : 'Disable (lock off) ' . $prefDef['label'] . ' system-wide? Users will be unable to turn this feature on until you re-enable it.' }}"
+                                                style="background: {{ $isFeatureLocked ? '#2563eb' : '#475569' }}; color: #ffffff; border: none; border-radius: 6px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                            <i class="fa-solid {{ $isFeatureLocked ? 'fa-lock-open' : 'fa-lock' }}"></i>
+                                            {{ $isFeatureLocked ? 'Re-enable Feature' : 'Disable Feature' }}
                                         </button>
                                     </div>
                                 </div>

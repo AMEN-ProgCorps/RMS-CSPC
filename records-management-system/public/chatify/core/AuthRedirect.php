@@ -39,7 +39,7 @@ class AuthRedirect
         if ($fetchDest === 'iframe' || $fetchDest === 'empty') {
             header('Content-Type: text/html; charset=UTF-8');
             echo '<!DOCTYPE html><html><head><meta charset="utf-8"><script>'
-                . 'try{parent.postMessage({type:"rms-chatify-auth-failed"},window.location.origin);}catch(e){}'
+                . 'try{parent.postMessage({type:"rms-chatify-auth-failed",reason:"auth"},window.location.origin);}catch(e){}'
                 . 'location.replace("about:blank");'
                 . '</script></head><body></body></html>';
             exit();
@@ -47,6 +47,25 @@ class AuthRedirect
 
         // Full-page Chatify entry: redirect to RMS login.
         header('Location: ' . RMS_LOGIN_URL);
+        exit();
+    }
+
+    public static function toSubsystemDisabled(): void
+    {
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
+
+        $fetchDest = $_SERVER['HTTP_SEC_FETCH_DEST'] ?? '';
+        if ($fetchDest === 'iframe' || $fetchDest === 'empty') {
+            header('Content-Type: text/html; charset=UTF-8');
+            echo '<!DOCTYPE html><html><head><meta charset="utf-8"><script>'
+                . 'try{parent.postMessage({type:"rms-chatify-auth-failed",reason:"subsystem_disabled"},window.location.origin);}catch(e){}'
+                . 'location.replace("about:blank");'
+                . '</script></head><body></body></html>';
+            exit();
+        }
+
+        header('Location: /portal');
         exit();
     }
 }

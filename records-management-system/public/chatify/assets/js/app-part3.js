@@ -1074,7 +1074,9 @@
       const moonIcon = document.getElementById('darkModeMoonIcon');
       const sunIcon = document.getElementById('darkModeSunIcon');
       const headerBtn = document.getElementById('darkModeHeaderBtn');
+      const isThemeLocked = !!window.MESSIFY_FORCED_THEME;
       if (headerBtn) {
+        headerBtn.style.display = isThemeLocked ? 'none' : '';
         headerBtn.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
         headerBtn.setAttribute('aria-label', isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode');
       }
@@ -1086,15 +1088,31 @@
       const chk = document.getElementById('darkModeToggle');
       if (chk) {
         chk.checked = isDark;
+        chk.disabled = isThemeLocked;
         const slider = chk.closest('label')?.querySelector('.slider-bg');
         const knob = chk.closest('label')?.querySelector('.slider-knob');
-        if (slider) slider.style.background = isDark ? '#1b74e4' : 'var(--border-color)';
+        if (slider) {
+          slider.style.background = isDark ? '#1b74e4' : 'var(--border-color)';
+          slider.style.opacity = isThemeLocked ? '0.5' : '1';
+        }
         if (knob) knob.style.left = isDark ? '21px' : '3px';
       }
     }
     window.syncDarkModeUI = syncDarkModeUI;
 
     function toggleDarkMode(forceVal) {
+      if (window.MESSIFY_FORCED_THEME) {
+        const forcedDark = window.MESSIFY_FORCED_THEME === 'dark';
+        if (forcedDark) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          document.body.setAttribute('data-theme', 'dark');
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+          document.body.removeAttribute('data-theme');
+        }
+        syncDarkModeUI();
+        return;
+      }
       const root = document.documentElement;
       const currentDark = root.getAttribute('data-theme') === 'dark';
       const enableDark = (typeof forceVal === 'boolean') ? forceVal : !currentDark;
@@ -7952,10 +7970,16 @@
       }
 
       const isKicked = reason === 'kicked';
-      const title = isKicked ? 'Logged in on another device' : 'Session expired';
-      const body  = isKicked
-      ? 'Your account has been logged in on another device or browser. You will be automatically redirected to the login page.'
-      : 'Your session has expired. Please log in again.';
+      const isDisabled = reason === 'subsystem_disabled';
+      const redirectUrl = isDisabled ? '/portal' : 'logout.php';
+      const title = isDisabled
+        ? 'Chatify is currently disabled'
+        : (isKicked ? 'Logged in on another device' : 'Session expired');
+      const body = isDisabled
+        ? 'The Chatify messaging subsystem has been disabled by an administrator. Returning to the portal.'
+        : (isKicked
+          ? 'Your account has been logged in on another device or browser. You will be automatically redirected to the login page.'
+          : 'Your session has expired. Please log in again.');
 
       // Dismiss virtual keyboard on Android & iOS before showing overlay.
       // Blurring the active element forces the keyboard to retract immediately.
@@ -7984,7 +8008,7 @@
           <div style="font-size:38px;margin-bottom:12px;">⚠️</div>
           <div style="font-size:16px;font-weight:700;color:var(--text-primary,#050505);margin-bottom:8px;">${title}</div>
           <div style="font-size:13px;color:var(--text-secondary,#65676b);margin-bottom:22px;line-height:1.5;">${body}</div>
-          <button onclick="window.location.href='logout.php'" style="
+          <button onclick="window.location.href='${redirectUrl}'" style="
             background:#1b74e4;color:#fff;border:none;border-radius:8px;
             padding:10px 28px;font-size:14px;font-weight:600;cursor:pointer;
             font-family:'Inter',sans-serif;width:100%;
@@ -7994,7 +8018,7 @@
       document.body.appendChild(overlay);
 
       // Auto-redirect after 8 seconds — no need to wait for user to tap OK
-      setTimeout(() => { window.location.href = 'logout.php'; }, 8000);
+      setTimeout(() => { window.location.href = redirectUrl; }, 8000);
     }
 
     let _checkSessionInFlight = false;

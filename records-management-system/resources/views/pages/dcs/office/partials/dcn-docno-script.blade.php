@@ -499,7 +499,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         });
     }
 
-    function showEmptySuggestions(q) {
+    function showEmptySuggestions(q, reason) {
         if (!suggestEl) return;
         suggestEl.hidden = false;
         suggestEl.innerHTML = '';
@@ -512,7 +512,11 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         const msg = document.createElement('strong');
         msg.textContent = 'No matching controlled document found for "' + q + '".';
         textWrap.appendChild(msg);
-        if (/syllab|tos|rubric/i.test(q)) {
+        if (reason) {
+            const sub = document.createElement('p');
+            sub.textContent = reason;
+            textWrap.appendChild(sub);
+        } else if (/syllab|tos|rubric/i.test(q)) {
             const sub = document.createElement('p');
             sub.textContent = 'Syllabi and TOS/Rubrics are updated through Recurring DRF, not DCN.';
             textWrap.appendChild(sub);
@@ -558,7 +562,12 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                 if (statusEl) statusEl.hidden = true;
                 return;
             }
-            const data = res.ok ? await res.json() : { found: false, matches: [] };
+            if (!res.ok) {
+                clearSuggestions();
+                setStatus('Could not search documents (HTTP ' + res.status + '). Please refresh and try again.', false);
+                return;
+            }
+            const data = await res.json();
             const matches = Array.isArray(data.matches) && data.matches.length
                 ? data.matches.slice()
                 : (Array.isArray(data.suggestions) ? data.suggestions.slice() : []);
@@ -570,7 +579,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                 showMatchList(matches);
             } else {
                 if (statusEl) statusEl.hidden = true;
-                showEmptySuggestions(q);
+                showEmptySuggestions(q, typeof data.empty_reason === 'string' ? data.empty_reason : '');
             }
         } catch (err) {
             if (seq !== searchSeq) return;
@@ -600,7 +609,10 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             setStatus('Search by document number or title to select a different document.', false);
         });
     }
-    if (confirmed.value === '1' && storedNo.value.trim() !== '') {
+    const hasSelectedDoc = storedNo.value.trim() !== ''
+        || (finderMasterlistId && finderMasterlistId.value.trim() !== '')
+        || finderTitle.value.trim() !== '';
+    if (confirmed.value === '1' && hasSelectedDoc) {
         showSelected({
             document_no: storedNo.value,
             current_title: finderTitle.value,
@@ -657,11 +669,14 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             showOfficeNotice(duplicateMessage);
             return;
         }
-        if (confirmed.value !== '1' || storedNo.value.trim() === '') {
+        const hasSelected = storedNo.value.trim() !== ''
+            || (finderMasterlistId && finderMasterlistId.value.trim() !== '')
+            || finderTitle.value.trim() !== '';
+        if (confirmed.value !== '1' || !hasSelected) {
             e.preventDefault();
             e.stopPropagation();
             setStatus('Find the registered document before saving.', false);
-            finderNo.focus();
+            if (searchInput) searchInput.focus();
         }
     }, true);
 })();

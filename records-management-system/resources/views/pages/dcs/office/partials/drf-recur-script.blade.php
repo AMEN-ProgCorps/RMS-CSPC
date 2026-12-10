@@ -884,7 +884,12 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 if (statusEl) statusEl.hidden = true;
                 return;
             }
-            const data = res.ok ? await res.json() : { found: false, matches: [] };
+            if (!res.ok) {
+                clearSuggestions();
+                setStatus('Could not search documents (HTTP ' + res.status + '). Please refresh and try again.', false);
+                return;
+            }
+            const data = await res.json();
             const matches = Array.isArray(data.matches) && data.matches.length
                 ? data.matches.slice()
                 : (Array.isArray(data.suggestions) ? data.suggestions.slice() : []);
@@ -1002,7 +1007,7 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
             e.preventDefault();
             e.stopPropagation();
             setStatus('Find the registered document before saving.', false);
-            finderNo.focus();
+            if (searchInput) searchInput.focus();
         }
     }, true);
 })();

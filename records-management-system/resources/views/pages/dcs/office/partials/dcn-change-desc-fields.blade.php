@@ -246,7 +246,7 @@
     const getDocTitleInput = () => document.getElementById('dcnDocumentTitle');
 
     function fetchedPrevTitle() {
-        const finderTitle = document.getElementById('dcnFinderTitle');
+        const finderTitle = document.getElementById('dcnFinderCurrentTitle');
         const selTitle = document.getElementById('dcnSelectedTitle');
         const v1 = finderTitle ? String(finderTitle.value || '').trim() : '';
         if (v1 !== '') return v1;
@@ -293,7 +293,7 @@
             docTitleInput.dispatchEvent(new Event('input', { bubbles: true }));
         } else {
             const pt = fetchedPrevTitle();
-            if (pt !== '' && docTitleInput.value.trim() === '') {
+            if (pt !== '') {
                 docTitleInput.value = pt;
                 docTitleInput.dispatchEvent(new Event('input', { bubbles: true }));
             }
@@ -413,7 +413,7 @@
         if (prevTitle !== '' && fromTitle) {
             fromTitle.value = prevTitle;
         }
-        if (selectedEffDate !== '' && fromEffDate) {
+        if (fromEffDate) {
             fromEffDate.value = selectedEffDate;
         }
         if (fromRev) {

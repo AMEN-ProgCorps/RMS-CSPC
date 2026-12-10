@@ -2304,11 +2304,15 @@ class OfficeIntakeHelper
         // Flexible live search: single query box (Document No. or Document Title or Originator)
         if ($q !== '') {
             $matches = self::searchRevisableByQuery($q, $exceptId, $purpose);
+            $emptyReason = ($matches === [] && $purpose === 'dcn')
+                ? self::diagnoseEmptyDcnSearch($q)
+                : null;
 
             return [
                 'found' => $matches !== [],
                 'matches' => $matches,
                 'suggestions' => $matches,
+                'empty_reason' => $emptyReason,
             ];
         }
 
@@ -2571,14 +2575,26 @@ class OfficeIntakeHelper
 
         $originDisplay = RegisterQueryHelper::masterlistOriginatorNameSql('ml');
 
+        $hasDrfTitleLink = self::hasTableCached(self::DRF_TABLE)
+            && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id')
+            && self::hasColumnCached(self::DRF_TABLE, 'doc_title');
+
         $query = DB::table('dcs_masterlist_registration as ml')
             ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
             ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
             ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
-            ->where(function ($w) use ($like, $originDisplay) {
+            ->where(function ($w) use ($like, $originDisplay, $hasDrfTitleLink) {
                 $w->whereRaw("LOWER(COALESCE(ml.doc_no, '')) LIKE ?", [$like])
                     ->orWhereRaw("LOWER(COALESCE(ml.doc_title, '')) LIKE ?", [$like])
                     ->orWhereRaw("LOWER(COALESCE({$originDisplay}, '')) LIKE ?", [$like]);
+                if ($hasDrfTitleLink) {
+                    $w->orWhereExists(function ($sub) use ($like) {
+                        $sub->select(DB::raw(1))
+                            ->from(self::DRF_TABLE . ' as drf_t')
+                            ->whereColumn('drf_t.registered_request_id', 'ml.request_id')
+                            ->whereRaw("LOWER(COALESCE(drf_t.doc_title, '')) LIKE ?", [$like]);
+                    });
+                }
             });
 
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
@@ -2656,6 +2672,111 @@ class OfficeIntakeHelper
         }
 
         return $out;
+    }
+
+    /**
+     * Explains why a DCN search returned no results when the office has a matching DRF
+     * that is ineligible for DCN (e.g. Syllabi/TOS, obsolete, deleted, draft, or missing
+     * masterlist registration). Office-scoped for privacy.
+     */
+    private static function diagnoseEmptyDcnSearch(string $q): ?string
+    {
+        $q = trim($q);
+        if ($q === '' || ! self::hasTableCached(self::DRF_TABLE)) {
+            return null;
+        }
+
+        $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], mb_strtolower($q));
+        $like = '%' . $escaped . '%';
+
+        $drfQuery = DB::table(self::DRF_TABLE . ' as d')
+            ->whereRaw("LOWER(COALESCE(d.doc_title, '')) LIKE ?", [$like]);
+        self::applyOwnOfficeIntakeScope($drfQuery, 'd', 'drf');
+
+        $select = ['d.id', 'd.doc_title'];
+        if (self::hasColumnCached(self::DRF_TABLE, 'registered_request_id')) {
+            $select[] = 'd.registered_request_id';
+        }
+        if (self::hasColumnCached(self::DRF_TABLE, 'rfio_registered_at')) {
+            $select[] = 'd.rfio_registered_at';
+        }
+        if (self::hasColumnCached(self::DRF_TABLE, 'sub_type_id')) {
+            $select[] = 'd.sub_type_id';
+        }
+
+        $drfs = $drfQuery->orderByDesc('d.id')->limit(10)->get($select);
+        if ($drfs->isEmpty()) {
+            return null;
+        }
+
+        $hasUnregisteredOnly = true;
+        foreach ($drfs as $drf) {
+            $reqId = (int) ($drf->registered_request_id ?? 0);
+            $regAt = $drf->rfio_registered_at ?? null;
+            if ($reqId < 1 && empty($regAt)) {
+                continue;
+            }
+            $hasUnregisteredOnly = false;
+
+            if (! empty($drf->sub_type_id) && self::isOfficeDrfSyllabiLike((int) $drf->sub_type_id)) {
+                return 'Your matching DRF is a Syllabi / TOS / Rubrics document — these are updated via Recurring DRF, not DCN.';
+            }
+
+            if ($reqId < 1) {
+                return 'Your DRF is marked Registered, but it is not linked to a Masterlist Registration record yet. Ask RFIU to verify the Masterlist entry.';
+            }
+
+            $req = DB::table('dcs_document_requests as dr')
+                ->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 'dr.doc_type_id')
+                ->leftJoin('dcs_doc_types as st', 'st.id', '=', 'dr.sub_type_id')
+                ->where('dr.id', $reqId)
+                ->first([
+                    'dr.id',
+                    self::hasColumnCached('dcs_document_requests', 'deleted_at') ? 'dr.deleted_at' : DB::raw('NULL as deleted_at'),
+                    self::hasColumnCached('dcs_document_requests', 'is_draft') ? 'dr.is_draft' : DB::raw('false as is_draft'),
+                    'dr.sub_type_id',
+                    'dt.doc_type_name',
+                    'st.doc_type_name as sub_type_name',
+                ]);
+            if (! $req) {
+                return 'The linked document request for your DRF no longer exists in the Register.';
+            }
+            if (! empty($req->deleted_at)) {
+                return 'The registered document for your DRF was moved to the Recycle Bin / deleted by RFIU.';
+            }
+            if (! empty($req->is_draft)) {
+                return 'The registration for your DRF is still saved as a Draft by RFIU and is not finalized yet.';
+            }
+            if (
+                self::isOfficeDrfSyllabiLike((int) ($req->sub_type_id ?? 0))
+                || RegisterQueryHelper::isSyllabiLikeName(isset($req->sub_type_name) ? (string) $req->sub_type_name : null)
+                || RegisterQueryHelper::isSyllabiLikeName(isset($req->doc_type_name) ? (string) $req->doc_type_name : null)
+            ) {
+                return 'This registered document is a Syllabi / TOS / Rubrics type — update it via Recurring DRF instead of DCN.';
+            }
+
+            $ml = DB::table('dcs_masterlist_registration')
+                ->where('request_id', $reqId)
+                ->orderByDesc('id')
+                ->first([
+                    'id',
+                    'doc_title',
+                    RegisterQueryHelper::supportsRevisionStatus() ? 'revision_status' : DB::raw("'latest' as revision_status"),
+                ]);
+            if (! $ml) {
+                return 'Your DRF was saved in Register without a Masterlist Registration entry (Step 3). Ask RFIU to complete its Masterlist Registration first.';
+            }
+            $revStatus = strtolower(trim((string) ($ml->revision_status ?? 'latest')));
+            if ($revStatus !== '' && $revStatus !== 'latest') {
+                return 'Your registered document is currently marked "' . ucfirst($revStatus) . '". Only the latest revision can be revised via DCN.';
+            }
+        }
+
+        if ($hasUnregisteredOnly) {
+            return 'Your matching DRF is not registered by RFIU yet. Only registered controlled documents can be revised via DCN.';
+        }
+
+        return null;
     }
 
     /**
@@ -2758,10 +2879,9 @@ class OfficeIntakeHelper
             ) {
                 return false;
             }
-            // Exclude documents explicitly marked non-revisable.
-            if (property_exists($row, 'allows_revision') && $row->allows_revision !== null && ! (bool) $row->allows_revision) {
-                return false;
-            }
+            // Note: ml.allows_revision = false is used as a unique-index carve-out for
+            // "Register another copy" / shared or blank doc_no rows, NOT to block DCN revision
+            // of non-Syllabi controlled documents.
         }
 
         $status = strtolower(trim((string) ($row->revision_status ?? 'latest')));
@@ -2802,27 +2922,35 @@ class OfficeIntakeHelper
             return;
         }
 
-        $officeId = RegisterQueryHelper::currentOfficeId();
-        if (! $officeId || $officeId < 1) {
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        $userId = (int) (auth()->id() ?? 0);
+        if ($officeId < 1 && $userId < 1) {
             $query->whereRaw('1 = 0');
 
             return;
         }
 
-        $hasSource = self::hasTableCached('dcs_masterlist_source_offices');
-        $hasDist = self::hasTableCached('dcs_document_distribution')
+        $hasSource = $officeId > 0 && self::hasTableCached('dcs_masterlist_source_offices');
+        $hasRegDrfOffices = $officeId > 0
+            && self::hasTableCached('dcs_document_request_form')
+            && self::hasTableCached('dcs_drf_offices');
+        $hasDist = $officeId > 0
+            && self::hasTableCached('dcs_document_distribution')
             && self::hasTableCached('dcs_distribution_offices');
         $hasReceivedAt = $hasDist && self::hasColumnCached('dcs_distribution_offices', 'office_received_at');
         $hasDrfOwn = self::hasTableCached(self::DRF_TABLE)
-            && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id');
-        $hasDrfOffices = self::hasTableCached(self::DRF_OFFICES_TABLE);
+            && (self::hasColumnCached(self::DRF_TABLE, 'registered_request_id')
+                || self::hasColumnCached(self::DRF_TABLE, 'rfio_registered_at'));
+        $hasDrfRegReqId = $hasDrfOwn && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id');
+        $hasDrfRegAt = $hasDrfOwn && self::hasColumnCached(self::DRF_TABLE, 'rfio_registered_at');
+        $hasDrfOffices = $officeId > 0 && self::hasTableCached(self::DRF_OFFICES_TABLE);
         $hasDcnOwn = self::hasTableCached(self::DCN_TABLE)
             && self::hasColumnCached(self::DCN_TABLE, 'registered_request_id');
-        $hasDcnOffices = self::hasTableCached(self::DCN_OFFICES_TABLE);
+        $hasDcnOffices = $officeId > 0 && self::hasTableCached(self::DCN_OFFICES_TABLE);
         $accDetails = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-        $hasAccDetails = self::hasTableCached($accDetails) && self::hasColumnCached($accDetails, 'office_id');
+        $hasAccDetails = $officeId > 0 && self::hasTableCached($accDetails) && self::hasColumnCached($accDetails, 'office_id');
 
-        if (! $hasSource && ! $hasDist && ! $hasDrfOwn && ! $hasDcnOwn) {
+        if (! $hasSource && ! $hasRegDrfOffices && ! $hasDist && ! $hasDrfOwn && ! $hasDcnOwn) {
             $query->whereRaw('1 = 0');
 
             return;
@@ -2830,10 +2958,14 @@ class OfficeIntakeHelper
 
         $query->where(function ($scope) use (
             $officeId,
+            $userId,
             $hasSource,
+            $hasRegDrfOffices,
             $hasDist,
             $hasReceivedAt,
             $hasDrfOwn,
+            $hasDrfRegReqId,
+            $hasDrfRegAt,
             $hasDrfOffices,
             $hasDcnOwn,
             $hasDcnOffices,
@@ -2851,13 +2983,44 @@ class OfficeIntakeHelper
                 });
                 $applied = true;
             }
-            if ($hasDrfOwn && ($hasDrfOffices || $hasAccDetails)) {
+            if ($hasRegDrfOffices) {
                 $method = $applied ? 'orWhereExists' : 'whereExists';
-                $scope->{$method}(function ($q) use ($officeId, $hasDrfOffices, $accDetails, $hasAccDetails) {
+                $scope->{$method}(function ($q) use ($officeId) {
+                    $q->select(DB::raw(1))
+                        ->from('dcs_document_request_form as dcn_reg_drf')
+                        ->join('dcs_drf_offices as dcn_reg_drfo', 'dcn_reg_drfo.document_request_form_id', '=', 'dcn_reg_drf.id')
+                        ->whereColumn('dcn_reg_drf.request_id', 'ml.request_id')
+                        ->where('dcn_reg_drfo.office_id', $officeId);
+                });
+                $applied = true;
+            }
+            if ($hasDrfOwn && ($hasDrfOffices || $hasAccDetails || $userId > 0)) {
+                $method = $applied ? 'orWhereExists' : 'whereExists';
+                $scope->{$method}(function ($q) use ($officeId, $userId, $hasDrfRegReqId, $hasDrfRegAt, $hasDrfOffices, $accDetails, $hasAccDetails) {
                     $q->select(DB::raw(1))
                         ->from(self::DRF_TABLE . ' as dcn_own_drf')
-                        ->whereColumn('dcn_own_drf.registered_request_id', 'ml.request_id')
-                        ->where(function ($owner) use ($officeId, $hasDrfOffices, $accDetails, $hasAccDetails) {
+                        ->where(function ($link) use ($hasDrfRegReqId, $hasDrfRegAt) {
+                            $linked = false;
+                            if ($hasDrfRegReqId) {
+                                $link->whereColumn('dcn_own_drf.registered_request_id', 'ml.request_id');
+                                $linked = true;
+                            }
+                            if ($hasDrfRegAt) {
+                                $m = $linked ? 'orWhere' : 'where';
+                                $link->{$m}(function ($legacy) use ($hasDrfRegReqId) {
+                                    $legacy->whereNotNull('dcn_own_drf.rfio_registered_at')
+                                        ->whereRaw("TRIM(COALESCE(dcn_own_drf.doc_title, '')) <> ''")
+                                        ->whereRaw('LOWER(TRIM(dcn_own_drf.doc_title)) = LOWER(TRIM(ml.doc_title))');
+                                    if ($hasDrfRegReqId) {
+                                        $legacy->where(function ($unlinked) {
+                                            $unlinked->whereNull('dcn_own_drf.registered_request_id')
+                                                ->orWhere('dcn_own_drf.registered_request_id', 0);
+                                        });
+                                    }
+                                });
+                            }
+                        })
+                        ->where(function ($owner) use ($officeId, $userId, $hasDrfOffices, $accDetails, $hasAccDetails) {
                             $used = false;
                             if ($hasDrfOffices) {
                                 $owner->whereExists(function ($sub) use ($officeId) {
@@ -2876,18 +3039,23 @@ class OfficeIntakeHelper
                                         ->whereColumn('dcn_own_drf_ad.account_id', 'dcn_own_drf.created_by')
                                         ->where('dcn_own_drf_ad.office_id', $officeId);
                                 });
+                                $used = true;
+                            }
+                            if ($userId > 0) {
+                                $m = $used ? 'orWhere' : 'where';
+                                $owner->{$m}('dcn_own_drf.created_by', $userId);
                             }
                         });
                 });
                 $applied = true;
             }
-            if ($hasDcnOwn && ($hasDcnOffices || $hasAccDetails)) {
+            if ($hasDcnOwn && ($hasDcnOffices || $hasAccDetails || $userId > 0)) {
                 $method = $applied ? 'orWhereExists' : 'whereExists';
-                $scope->{$method}(function ($q) use ($officeId, $hasDcnOffices, $accDetails, $hasAccDetails) {
+                $scope->{$method}(function ($q) use ($officeId, $userId, $hasDcnOffices, $accDetails, $hasAccDetails) {
                     $q->select(DB::raw(1))
                         ->from(self::DCN_TABLE . ' as dcn_own_dcn')
                         ->whereColumn('dcn_own_dcn.registered_request_id', 'ml.request_id')
-                        ->where(function ($owner) use ($officeId, $hasDcnOffices, $accDetails, $hasAccDetails) {
+                        ->where(function ($owner) use ($officeId, $userId, $hasDcnOffices, $accDetails, $hasAccDetails) {
                             $used = false;
                             if ($hasDcnOffices) {
                                 $owner->whereExists(function ($sub) use ($officeId) {
@@ -2906,6 +3074,11 @@ class OfficeIntakeHelper
                                         ->whereColumn('dcn_own_dcn_ad.account_id', 'dcn_own_dcn.created_by')
                                         ->where('dcn_own_dcn_ad.office_id', $officeId);
                                 });
+                                $used = true;
+                            }
+                            if ($userId > 0) {
+                                $m = $used ? 'orWhere' : 'where';
+                                $owner->{$m}('dcn_own_dcn.created_by', $userId);
                             }
                         });
                 });
@@ -3342,7 +3515,7 @@ class OfficeIntakeHelper
 
         $matched = null;
         if ($pickedMlId > 0) {
-            $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId);
+            $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId, 'dcn');
         }
         if (! $matched) {
             $matched = self::findRevisableRegistrationMatch($finderNo, $currentTitle, $finderOriginator);
@@ -3393,7 +3566,7 @@ class OfficeIntakeHelper
         $pickedMlId = (int) $request->input('finderMasterlistId', 0);
         $pickedRequestId = (int) $request->input('finderRequestId', 0);
 
-        if (! $confirmed || ($storedNo === '' && $finderNo === '')) {
+        if (! $confirmed || ($storedNo === '' && $finderNo === '' && $pickedMlId < 1)) {
             throw ValidationException::withMessages([
                 'finderDocumentNo' => 'Find the registered document before saving.',
             ]);
@@ -3401,7 +3574,7 @@ class OfficeIntakeHelper
 
         $matched = null;
         if ($pickedMlId > 0) {
-            $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId);
+            $matched = self::findRevisableRegistrationByMasterlistId($pickedMlId, 'recur');
         }
         if (! $matched && $pickedRequestId > 0 && $currentTitle !== '') {
             $matched = self::findRevisableRegistrationMatch($finderNo !== '' ? $finderNo : $storedNo, $currentTitle, $finderOriginator, 'recur');
@@ -3459,7 +3632,7 @@ class OfficeIntakeHelper
     /**
      * Loads or finds data for find revisable registration by masterlist id.
      */
-    public static function findRevisableRegistrationByMasterlistId(int $masterlistId): ?object
+    public static function findRevisableRegistrationByMasterlistId(int $masterlistId, ?string $purpose = null): ?object
     {
         if ($masterlistId < 1 || ! self::hasTableCached('dcs_masterlist_registration')) {
             return null;
@@ -3474,6 +3647,13 @@ class OfficeIntakeHelper
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
         RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
         RegisterQueryHelper::applyExcludeOfficeIntakeRequests($query, 'dr');
+        if ($purpose !== null) {
+            if ($purpose !== 'recur') {
+                RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
+            }
+            self::excludeObsoleteRevisions($query);
+            self::applyDcnOfficeVisibilityScope($query, $purpose);
+        }
 
         $select = [
             'ml.id as ml_id',
@@ -3487,11 +3667,22 @@ class OfficeIntakeHelper
             'st.doc_type_name as sub_type_name',
             DB::raw($originDisplay.' as originator_label'),
         ];
+        if (RegisterQueryHelper::supportsRevisionStatus()) {
+            $select[] = 'ml.revision_status';
+        }
         if (RegisterQueryHelper::supportsAllowsRevisionColumn()) {
             $select[] = 'ml.allows_revision';
         }
 
-        return $query->first($select);
+        $row = $query->first($select);
+        if (! $row) {
+            return null;
+        }
+        if ($purpose !== null && ! self::rowEligibleForRevisablePurpose($row, $purpose)) {
+            return null;
+        }
+
+        return $row;
     }
 
     /**
@@ -5448,6 +5639,10 @@ class OfficeIntakeHelper
 
         $postedKind = strtolower(trim((string) ($data['docTypeKind'] ?? '')));
         $data = self::resolveOfficeDrfTypeSelection($data);
+        if ($postedKind === 'external') {
+            $data['docTypeId'] = null;
+            $data['subTypeId'] = null;
+        }
 
         $catalog = self::resolveIntakeCatalogSelection(
             isset($data['docTypeId']) ? (int) $data['docTypeId'] : null,
@@ -5476,7 +5671,7 @@ class OfficeIntakeHelper
         $existingDrf = self::findOfficeDrf($id);
         $beforeTrailSnapshot = self::snapshotDrfForTrail($id, $existingDrf);
         $existingPreviousNo = trim((string) ($existingDrf->previous_document_no ?? ''));
-        if ($existingPreviousNo !== '' && self::findSourceDcnIdForOfficeDrf($id) === null) {
+        if ($existingPreviousNo !== '' && self::findSourceDcnIdForOfficeDrf($id) === null && empty($syllabiCtx['is_syllabi'])) {
             self::assertNoOpenDuplicateRecurringDrf(
                 $existingPreviousNo,
                 trim((string) ($existingDrf->previous_document_title ?? $existingDrf->doc_title ?? '')),
@@ -5688,7 +5883,7 @@ class OfficeIntakeHelper
         $beforeDcnSnapshot = self::snapshotDcnForTrail($id, $existing);
         $now = now();
 
-        DB::transaction(function () use ($data, $id, $docNo, $docTitle, $previousDocNo, $reviewers, $approvals, $now) {
+        DB::transaction(function () use ($data, $existing, $id, $docNo, $docTitle, $previousDocNo, $reviewers, $approvals, $now) {
             $row = [
                 'updated_at' => $now,
             ];
@@ -5727,6 +5922,23 @@ class OfficeIntakeHelper
             }
             if (self::hasColumnCached('dcs_office_intake_dcn', 'office_printed_by')) {
                 $row['office_printed_by'] = null;
+            }
+            if (
+                self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')
+                && strtolower(trim((string) ($existing->non_origin_approval_status ?? ''))) === 'rejected'
+            ) {
+                $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
+                    ? 'pending'
+                    : 'approved';
+                if (self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approved_at')) {
+                    $row['non_origin_approved_at'] = null;
+                }
+                if (self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approved_by')) {
+                    $row['non_origin_approved_by'] = null;
+                }
+                if (self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_rejection_reason')) {
+                    $row['non_origin_rejection_reason'] = null;
+                }
             }
 
             $affected = DB::table('dcs_office_intake_dcn')
@@ -5769,11 +5981,10 @@ class OfficeIntakeHelper
             'document_no' => $docNo,
             'document_title' => $docTitle,
             'originator_name' => $data['originatorName'] ?? '',
-            'dcn_date' => $data['dcnDate'] ?? '',
-            'revision_no' => $data['revisionNo'] ?? '',
-            'brief_purpose' => $data['briefPurpose'] ?? '',
-            'sections_affected' => $data['sectionsAffected'] ?? '',
-            'change_details' => $data['changeDetails'] ?? '',
+            'department_on' => $data['departmentDate'] ?? '',
+            'brief_purpose' => $data['dcnJustification'] ?? '',
+            'change_from' => $data['changeFrom'] ?? '',
+            'change_to' => $data['changeTo'] ?? '',
         ]);
         RegisterPersistHelper::logAdminChange(
             'Updated office DCN'

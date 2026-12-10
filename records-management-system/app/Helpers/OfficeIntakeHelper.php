@@ -3328,6 +3328,7 @@ class OfficeIntakeHelper
         $docNo = (string) ($row->doc_no ?? '');
         $docTitle = (string) ($row->doc_title ?? '');
         $originLabel = trim((string) ($row->originator_label ?? ''));
+        $matchedMlId = (int) ($row->ml_id ?? $row->id ?? 0);
         if ($purpose === 'recur') {
             // Non-syllabi: only one open Recurring DRF at a time per registered document.
             // Syllabi/TOS: allow multiple open Recurring DRFs for remaining courses until
@@ -3347,7 +3348,7 @@ class OfficeIntakeHelper
                     $payload['open_request_message'] = 'A Recurring DRF for this document is already submitted by another office and still waiting to be registered.';
                 }
             } else {
-                $openDcn = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], null);
+                $openDcn = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], null, $matchedMlId > 0 ? $matchedMlId : null);
                 if ($openDcn) {
                     $payload['open_request_type'] = 'dcn';
                     $payload['open_request_message'] = self::duplicateDcnBlocksRecurringMessage($openDcn);
@@ -3383,7 +3384,6 @@ class OfficeIntakeHelper
             }
         } else {
             // Block non-originating office DCN revisions right during "Find document" when disabled by Admin Console policy.
-            $matchedMlId = (int) ($row->ml_id ?? $row->id ?? 0);
             if ($matchedMlId > 0 && RegisterQueryHelper::isLimitedDcsUser() && ! \App\Services\DcsGovernanceService::isNonOriginDcnAllowed()) {
                 $currOfficeId = RegisterQueryHelper::currentOfficeId();
                 $origSrc = self::originalSourceOfficesForMasterlist($matchedMlId);
@@ -3397,7 +3397,7 @@ class OfficeIntakeHelper
                 }
             }
             if (empty($payload['open_request_type'])) {
-                $open = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], $exceptId);
+                $open = self::findOpenDuplicateDcn($docNo, $docTitle, '', [$originLabel], $exceptId, $matchedMlId > 0 ? $matchedMlId : null);
                 if ($open) {
                     $payload['open_request_type'] = 'dcn';
                     $payload['open_request_message'] = self::duplicateDcnMessage($open);
@@ -3406,7 +3406,21 @@ class OfficeIntakeHelper
                         $payload['open_dcn_id'] = (int) $open->id;
                         $payload['open_request_url'] = route('dcs.office.dcn.show', ['id' => (int) $open->id], false);
                     } else {
-                        $payload['open_request_message'] = 'A Document Change Notice for this document is already submitted by another office and still waiting to be registered.';
+                        $payload['open_request_message'] = 'A Document Change Notice for this document is already submitted by another office and has not been registered by RFIU yet. Wait until it is registered before submitting another revision.';
+                    }
+                } else {
+                    $openRecur = self::findOpenDuplicateRecurringDrf($docNo, $docTitle, null);
+                    if ($openRecur) {
+                        $payload['open_request_type'] = 'recurring_drf';
+                        $payload['open_request_message'] = self::duplicateRecurringDrfMessage($openRecur)
+                            .' Wait until it is registered before submitting a DCN.';
+                        if (self::userCanAccessOfficeIntakeRecord($openRecur, 'drf')) {
+                            $payload['open_request_id'] = (int) $openRecur->id;
+                            $payload['open_drf_id'] = (int) $openRecur->id;
+                            $payload['open_request_url'] = route('dcs.office.drf.show', ['id' => (int) $openRecur->id], false);
+                        } else {
+                            $payload['open_request_message'] = 'A Recurring DRF for this document is already submitted by another office and still waiting to be registered.';
+                        }
                     }
                 }
             }
@@ -3852,23 +3866,51 @@ class OfficeIntakeHelper
         if ($docNo === '') {
             $docNo = trim((string) ($dcn->document_no ?? ''));
         }
-        $registered = self::latestRegistrationForDocNo($docNo);
+        $sourceMasterlistId = (int) ($dcn->source_masterlist_id ?? 0);
+        $registered = $sourceMasterlistId > 0
+            ? self::findRevisableRegistrationByMasterlistId($sourceMasterlistId)
+            : null;
+        if (! $registered && $docNo !== '') {
+            $registered = self::latestRegistrationForDocNo($docNo);
+        }
         $kind = 'internal';
         $label = '';
+        $typeName = '';
+        $subName = '';
         $officeIds = [];
         $docTypeId = null;
         $subTypeId = null;
         if ($registered) {
             $typeName = trim((string) ($registered->doc_type_name ?? ''));
             $subName = trim((string) ($registered->sub_type_name ?? ''));
-            $label = $subName !== '' ? $subName : $typeName;
+            if ($typeName !== '' && $subName !== '' && mb_strtolower($typeName) !== mb_strtolower($subName)) {
+                $label = $typeName.' — '.$subName;
+            } else {
+                $label = $subName !== '' ? $subName : $typeName;
+            }
+            $catalog = self::resolveIntakeCatalogSelection(
+                (int) ($registered->doc_type_id ?? 0) ?: null,
+                (int) ($registered->sub_type_id ?? 0) ?: null
+            );
+            $docTypeId = $catalog['doc_type_id'];
+            $subTypeId = $catalog['sub_type_id'];
+            $kind = $catalog['doc_type_kind'] ?: 'internal';
             if (str_contains(mb_strtolower($typeName.' '.$subName), 'external')) {
                 $kind = 'external';
             }
-            $docTypeId = (int) ($registered->doc_type_id ?? 0) ?: null;
-            $subTypeId = (int) ($registered->sub_type_id ?? 0) ?: null;
+            if ($kind === 'internal' && $docTypeId !== null) {
+                foreach (self::enabledOfficeDrfTypeRadios() as $opt) {
+                    if ((int) ($opt['id'] ?? 0) === $docTypeId) {
+                        $kind = (string) $opt['slug'];
+                        $subTypeId = null;
+                        break;
+                    }
+                }
+            }
             $officeIds = self::distributionOfficeIdsForRequest((int) ($registered->request_id ?? 0));
         }
+        $hasResolvedType = $registered !== null
+            && ($kind === 'external' || $docTypeId !== null || $subTypeId !== null);
 
         return [
             'drfTitle' => $title,
@@ -3878,8 +3920,10 @@ class OfficeIntakeHelper
             'docTypeKind' => $kind,
             'docTypeId' => $docTypeId,
             'subTypeId' => $subTypeId,
+            'docTypeName' => $typeName,
+            'subTypeName' => $subName,
             'docTypeLabel' => $label,
-            'lockDocType' => $registered !== null,
+            'lockDocType' => $hasResolvedType,
             'distributeOfficeIds' => $officeIds,
         ];
     }
@@ -4066,7 +4110,8 @@ class OfficeIntakeHelper
         string $currentTitle,
         string $newTitle,
         array $originators,
-        ?int $exceptId = null
+        ?int $exceptId = null,
+        ?int $sourceMasterlistId = null
     ): ?object {
         if (! self::hasTableCached('dcs_office_intake_dcn')) {
             return null;
@@ -4074,11 +4119,35 @@ class OfficeIntakeHelper
 
         self::reconcileClaimedIntakesWithRegistrations();
 
-        $docNo = mb_strtolower(trim($docNo));
-        if ($docNo === '') {
-            return null;
+        $hasSourceMlCol = self::hasColumnCached('dcs_office_intake_dcn', 'source_masterlist_id');
+        $cols = ['id', 'document_no', 'document_title'];
+        if (self::hasColumnCached('dcs_office_intake_dcn', 'created_by')) {
+            $cols[] = 'created_by';
+        }
+        if (self::hasColumnCached('dcs_office_intake_dcn', 'originator_name')) {
+            $cols[] = 'originator_name';
+        }
+        if ($hasSourceMlCol) {
+            $cols[] = 'source_masterlist_id';
         }
 
+        // Exact masterlist match catches duplicate open DCNs even when doc_no is blank
+        // or when the pending DCN changed both title and originator.
+        if ($sourceMasterlistId && $sourceMasterlistId > 0 && $hasSourceMlCol) {
+            $byMlQuery = self::openIntakeScope('dcs_office_intake_dcn')
+                ->where('source_masterlist_id', $sourceMasterlistId);
+            if ($exceptId) {
+                $byMlQuery->where('id', '<>', $exceptId);
+            }
+            $byMl = $byMlQuery->orderBy('id')->first($cols);
+            if ($byMl) {
+                self::hydrateIntakeOriginators('dcn', [$byMl]);
+
+                return $byMl;
+            }
+        }
+
+        $docNo = mb_strtolower(trim($docNo));
         $titles = array_values(array_unique(array_filter(array_map(
             static fn ($value) => mb_strtolower(trim((string) $value)),
             [$currentTitle, $newTitle]
@@ -4087,7 +4156,28 @@ class OfficeIntakeHelper
             static fn ($value) => mb_strtolower(trim((string) $value)),
             $originators
         ))));
-        if ($titles === [] && $origins === []) {
+
+        if ($docNo === '') {
+            if ($titles === []) {
+                return null;
+            }
+            $noCodeQuery = self::openIntakeScope('dcs_office_intake_dcn');
+            if ($exceptId) {
+                $noCodeQuery->where('id', '<>', $exceptId);
+            }
+            if ($hasSourceMlCol) {
+                $noCodeQuery->where(function ($inner) {
+                    $inner->whereNull('source_masterlist_id')->orWhere('source_masterlist_id', 0);
+                });
+            }
+            $noCodeQuery->whereRaw("LOWER(TRIM(COALESCE(document_title, ''))) IN (".implode(',', array_fill(0, count($titles), '?')).')', $titles);
+            $byTitle = $noCodeQuery->orderBy('id')->first($cols);
+            if ($byTitle) {
+                self::hydrateIntakeOriginators('dcn', [$byTitle]);
+
+                return $byTitle;
+            }
+
             return null;
         }
 
@@ -4100,19 +4190,39 @@ class OfficeIntakeHelper
                 ->orWhereRaw("LOWER(TRIM(COALESCE(document_no, ''))) = ?", [$docNo]);
         });
 
-        $cols = ['id', 'document_no', 'document_title'];
-        if (self::hasColumnCached('dcs_office_intake_dcn', 'originator_name')) {
-            $cols[] = 'originator_name';
-        }
         $candidates = $query->orderBy('id')->get($cols);
         self::hydrateIntakeOriginators('dcn', $candidates);
+        $legacyFallback = null;
         foreach ($candidates as $row) {
+            $rowMlId = $hasSourceMlCol ? (int) ($row->source_masterlist_id ?? 0) : 0;
+            // Different explicit masterlist record sharing the same doc_no is not a duplicate.
+            if ($sourceMasterlistId && $sourceMasterlistId > 0 && $rowMlId > 0 && $rowMlId !== $sourceMasterlistId) {
+                continue;
+            }
             $title = mb_strtolower(trim((string) ($row->document_title ?? '')));
             $origin = mb_strtolower(trim((string) ($row->originator_name ?? '')));
             $sameTitle = $title !== '' && in_array($title, $titles, true);
             $sameOrigin = $origin !== '' && in_array($origin, $origins, true);
             if ($sameTitle || $sameOrigin) {
                 return $row;
+            }
+            if ($rowMlId < 1 && $legacyFallback === null) {
+                $legacyFallback = $row;
+            }
+        }
+
+        // Legacy open DCN without source_masterlist_id whose title & originator both changed:
+        // if only one latest registered masterlist record has this doc_no, it is the same document.
+        if ($legacyFallback !== null && self::hasTableCached('dcs_masterlist_registration')) {
+            $docNoCountQ = DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->whereRaw('LOWER(TRIM(ml.doc_no)) = ?', [$docNo]);
+            RegisterQueryHelper::applyNotDeleted($docNoCountQ, 'dr');
+            RegisterQueryHelper::applyExcludeDrafts($docNoCountQ, 'dr');
+            RegisterQueryHelper::applyExcludeOfficeIntakeRequests($docNoCountQ, 'dr');
+            RegisterQueryHelper::applyLatestRevisionStatus($docNoCountQ, 'ml');
+            if ($docNoCountQ->count() <= 1) {
+                return $legacyFallback;
             }
         }
 
@@ -4129,7 +4239,8 @@ class OfficeIntakeHelper
         $label = trim($no.($title !== '' ? ' — '.$title : ''));
 
         return 'A Document Change Notice for '.($label !== '' ? $label : 'this document')
-            .' is already submitted and still waiting to be registered. Open DCN #'.(int) $row->id.'.';
+            .' is already submitted and has not been registered by RFIU yet (DCN #'.(int) $row->id
+            .'). Wait until it is registered before submitting another revision.';
     }
 
     /**
@@ -4234,9 +4345,10 @@ class OfficeIntakeHelper
         string $currentTitle,
         string $newTitle,
         array $originators,
-        ?int $exceptId = null
+        ?int $exceptId = null,
+        ?int $sourceMasterlistId = null
     ): void {
-        $existing = self::findOpenDuplicateDcn($docNo, $currentTitle, $newTitle, $originators, $exceptId);
+        $existing = self::findOpenDuplicateDcn($docNo, $currentTitle, $newTitle, $originators, $exceptId, $sourceMasterlistId);
         if (! $existing) {
             return;
         }
@@ -4453,7 +4565,113 @@ class OfficeIntakeHelper
      *
      * DEBUG: DRF create fails / duplicate blocked → validation + assertNoOpenDuplicate*.
      */
+    /**
+     * Prevents duplicate creation when a browser/user submits the same form twice
+     * (double-click, network retry, or back-button resubmit) using a per-render
+     * submissionToken and an atomic Cache::lock.
+     */
+    private static function runWithSubmissionIdempotency(string $scope, Request $request, callable $callback): RedirectResponse
+    {
+        $rawToken = trim((string) $request->input('submissionToken', ''));
+        if ($rawToken === '' || strlen($rawToken) > 64 || ! preg_match('/^[A-Za-z0-9\-_]+$/', $rawToken)) {
+            return $callback();
+        }
+
+        $userId = (int) auth()->id();
+        $doneKey = "dcs.ofi.submit.done.{$scope}.{$userId}.{$rawToken}";
+        $lockKey = "dcs.ofi.submit.lock.{$scope}.{$userId}.{$rawToken}";
+
+        $cached = Cache::get($doneKey);
+        if (is_array($cached) && ! empty($cached['url'])) {
+            $resp = redirect()->to((string) $cached['url']);
+            if (! empty($cached['success'])) {
+                $resp->with('success', (string) $cached['success']);
+            }
+            if (! empty($cached['locked'])) {
+                $resp->with('locked', true);
+            }
+
+            return $resp;
+        }
+
+        $lock = null;
+        try {
+            $lock = Cache::lock($lockKey, 20);
+            $lock->block(8);
+        } catch (\Throwable) {
+            $lock = null;
+        }
+
+        try {
+            $cached = Cache::get($doneKey);
+            if (is_array($cached) && ! empty($cached['url'])) {
+                $resp = redirect()->to((string) $cached['url']);
+                if (! empty($cached['success'])) {
+                    $resp->with('success', (string) $cached['success']);
+                }
+                if (! empty($cached['locked'])) {
+                    $resp->with('locked', true);
+                }
+
+                return $resp;
+            }
+
+            /** @var RedirectResponse $response */
+            $response = $callback();
+
+            $targetUrl = $response->getTargetUrl();
+            $successMsg = session()->get('success');
+            if ($targetUrl !== '' && is_string($successMsg) && $successMsg !== '') {
+                try {
+                    Cache::put($doneKey, [
+                        'url' => $targetUrl,
+                        'success' => $successMsg,
+                        'locked' => (bool) session()->get('locked', false),
+                    ], 300);
+                } catch (\Throwable) {
+                    // Best-effort cache write.
+                }
+            }
+
+            return $response;
+        } finally {
+            if ($lock !== null) {
+                try {
+                    $lock->release();
+                } catch (\Throwable) {
+                    // Ignore if lock already expired.
+                }
+            }
+        }
+    }
+
+    /**
+     * Serializes concurrent intake inserts for the same user inside a PostgreSQL transaction
+     * so two simultaneous requests cannot both pass duplicate checks before either commits.
+     */
+    private static function acquirePgUserIntakeXactLock(string $scope, int $userId): void
+    {
+        if ($userId < 1) {
+            return;
+        }
+        try {
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                $namespace = $scope === 'dcn' ? 41002 : 41001;
+                DB::statement('SELECT pg_advisory_xact_lock(?, ?)', [$namespace, $userId]);
+            }
+        } catch (\Throwable) {
+            // Non-fatal fallback if driver does not support advisory locks.
+        }
+    }
+
     public static function storeDrf(Request $request): RedirectResponse
+    {
+        return self::runWithSubmissionIdempotency('drf', $request, function () use ($request): RedirectResponse {
+            return self::storeDrfInternal($request);
+        });
+    }
+
+    private static function storeDrfInternal(Request $request): RedirectResponse
     {
         self::assertCanAccessIntake();
         if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
@@ -4638,7 +4856,9 @@ class OfficeIntakeHelper
                 [
                     $previousOriginator,
                     trim((string) ($data['originatorName'] ?? '')),
-                ]
+                ],
+                null,
+                $previousMasterlistId > 0 ? $previousMasterlistId : null
             );
             if ($openDcn) {
                 throw ValidationException::withMessages([
@@ -4799,6 +5019,7 @@ class OfficeIntakeHelper
                 $previousMasterlistId,
                 $previousRequestId
             ) {
+                self::acquirePgUserIntakeXactLock('drf', $userId);
                 $created = [];
                 foreach ($itemsByCollege as $grp) {
                     $grpItems = $grp['items'];
@@ -4821,6 +5042,7 @@ class OfficeIntakeHelper
                         }
                     }
                     $combinedOriginator = implode(', ', $allOriginators);
+                    self::assertNoOpenDuplicateDrf($summaryTitle, $combinedOriginator);
                     $sharedDesc = trim((string) ($data['descriptionReason'] ?? ''));
                     $summaryDesc = $sharedDesc !== '' ? $sharedDesc : trim((string) ($firstItem['descriptionReason'] ?? ''));
                     $grpItems = array_map(static function (array $bItem) use ($summaryDesc): array {
@@ -4985,6 +5207,7 @@ class OfficeIntakeHelper
             $userId,
             $now,
             $sourceDcnId,
+            $isRecurring,
             $previousDocNo,
             $previousTitle,
             $previousOriginator,
@@ -4992,6 +5215,17 @@ class OfficeIntakeHelper
             $previousRequestId,
             $syllabiCtx
         ) {
+                self::acquirePgUserIntakeXactLock('drf', $userId);
+                if ($sourceDcnId > 0) {
+                    self::assertOfficeDcnCanCreateDrf($sourceDcnId);
+                }
+                if ($isRecurring && empty($syllabiCtx['is_syllabi'])) {
+                    self::assertNoOpenDuplicateRecurringDrf($previousDocNo, $previousTitle);
+                }
+                self::assertNoOpenDuplicateDrf(
+                    (string) ($data['drfTitle'] ?? ''),
+                    (string) ($data['originatorName'] ?? '')
+                );
                 $row = [
                     'drf_no' => null,
                     'drf_date' => $data['drfDate'] ?? null,
@@ -5386,6 +5620,13 @@ class OfficeIntakeHelper
      */
     public static function storeDcn(Request $request): RedirectResponse
     {
+        return self::runWithSubmissionIdempotency('dcn', $request, function () use ($request): RedirectResponse {
+            return self::storeDcnInternal($request);
+        });
+    }
+
+    private static function storeDcnInternal(Request $request): RedirectResponse
+    {
         self::assertCanAccessIntake();
         if (\App\Services\DcsGovernanceService::isIntakeFrozen() && RegisterQueryHelper::isLimitedDcsUser()) {
             return back()->withInput()->with('error', \App\Services\DcsGovernanceService::intakeFreezeMessage());
@@ -5444,8 +5685,20 @@ class OfficeIntakeHelper
             [
                 trim((string) $request->input('finderOriginator', '')),
                 trim((string) ($data['originatorName'] ?? '')),
-            ]
+            ],
+            null,
+            $sourceMasterlistId > 0 ? $sourceMasterlistId : null
         );
+        $openRecurDrf = self::findOpenDuplicateRecurringDrf(
+            $previousDocNo,
+            trim((string) $request->input('finderCurrentTitle', ''))
+        );
+        if ($openRecurDrf) {
+            throw ValidationException::withMessages([
+                'finderDocumentNo' => self::duplicateRecurringDrfMessage($openRecurDrf)
+                    .' Wait until it is registered before submitting a DCN.',
+            ]);
+        }
         $reviewers = self::reviewersPayloadFromRequest($data);
         $approvals = self::approvalsPayloadFromRequest($data);
 
@@ -5464,7 +5717,19 @@ class OfficeIntakeHelper
                 ? mb_substr(implode(', ', $origSourceOffices['names']), 0, 500)
                 : null;
 
-            $id = DB::transaction(function () use ($data, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $isNonOriginating, $originalOfficeNames, $reviewers, $approvals, $userId, $now, $expectsDrf) {
+            $id = DB::transaction(function () use ($request, $data, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $isNonOriginating, $originalOfficeNames, $reviewers, $approvals, $userId, $now, $expectsDrf) {
+                self::acquirePgUserIntakeXactLock('dcn', $userId);
+                self::assertNoOpenDuplicateDcn(
+                    $previousDocNo,
+                    trim((string) $request->input('finderCurrentTitle', '')),
+                    $docTitle,
+                    [
+                        trim((string) $request->input('finderOriginator', '')),
+                        trim((string) ($data['originatorName'] ?? '')),
+                    ],
+                    null,
+                    $sourceMasterlistId > 0 ? $sourceMasterlistId : null
+                );
                 $row = [
                     'dcn_no' => null,
                     'dcn_date' => now()->toDateString(),
@@ -5856,11 +6121,13 @@ class OfficeIntakeHelper
 
         self::assertApprovalRowsComplete($request);
 
-        if (trim((string) ($data['finderDocumentNo'] ?? '')) !== '') {
+        $sourceMasterlistId = (int) ($existing->source_masterlist_id ?? 0);
+        if (trim((string) ($data['finderDocumentNo'] ?? '')) !== '' || (int) $request->input('finderMasterlistId', 0) > 0) {
             $resolved = self::resolveOfficeDcnDocument($request);
             $docNo = $resolved['document_no'];
             $docTitle = $resolved['document_title'];
             $previousDocNo = $resolved['previous_document_no'];
+            $sourceMasterlistId = (int) ($resolved['masterlist_id'] ?? 0) ?: $sourceMasterlistId;
         } else {
             $previousDocNo = trim((string) ($existing->previous_document_no ?? ''))
                 ?: trim((string) ($existing->document_no ?? ''));
@@ -5876,17 +6143,21 @@ class OfficeIntakeHelper
                 trim((string) $request->input('finderOriginator', '')),
                 trim((string) ($data['originatorName'] ?? '')),
             ],
-            $id
+            $id,
+            $sourceMasterlistId > 0 ? $sourceMasterlistId : null
         );
         $reviewers = self::reviewersPayloadFromRequest($data);
         $approvals = self::approvalsPayloadFromRequest($data);
         $beforeDcnSnapshot = self::snapshotDcnForTrail($id, $existing);
         $now = now();
 
-        DB::transaction(function () use ($data, $existing, $id, $docNo, $docTitle, $previousDocNo, $reviewers, $approvals, $now) {
+        DB::transaction(function () use ($data, $existing, $id, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $reviewers, $approvals, $now) {
             $row = [
                 'updated_at' => $now,
             ];
+            if ($sourceMasterlistId > 0 && self::hasColumnCached('dcs_office_intake_dcn', 'source_masterlist_id')) {
+                $row['source_masterlist_id'] = $sourceMasterlistId;
+            }
             if (self::hasColumnCached('dcs_office_intake_dcn', 'brief_purpose')) {
                 $row['brief_purpose'] = $data['dcnJustification'];
             }

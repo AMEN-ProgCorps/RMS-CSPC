@@ -30,6 +30,8 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
     const searchUrl = @json(url('/dcs/api/office/revisable-documents'));
     const exceptDcnId = form.getAttribute('data-except-dcn') || '';
     let duplicateMessage = '';
+    let duplicateRequestUrl = '';
+    let duplicateRequestType = '';
     let searchTimer = null;
     let searchSeq = 0;
 
@@ -165,13 +167,21 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             +     '</div>'
             +   '</div>'
             + '</div>'
-            + '<div style="padding:12px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;justify-content:flex-end;">'
+            + '<div id="ofiNoticeFooter" style="padding:12px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">'
             +   '<button type="button" id="ofiNoticeOk" style="height:36px;padding:0 18px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">Understood</button>'
             + '</div>';
 
         card.querySelector('#ofiNoticeKicker').textContent = opts.kicker || 'Already submitted';
         card.querySelector('#ofiNoticeTitle').textContent = opts.title || 'This document already has a request';
         card.querySelector('#ofiNoticeMessage').textContent = message;
+        if (opts.actionUrl) {
+            var footer = card.querySelector('#ofiNoticeFooter');
+            var link = document.createElement('a');
+            link.href = String(opts.actionUrl);
+            link.textContent = opts.actionLabel || 'Open existing request';
+            link.style.cssText = 'display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:8px;border:1px solid ' + cardBorder + ';background:transparent;color:' + titleColor + ';font-size:0.82rem;font-weight:700;text-decoration:none;';
+            footer.insertBefore(link, footer.firstChild);
+        }
 
         root.appendChild(card);
         document.body.appendChild(root);
@@ -196,13 +206,30 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
      *
      * @param {*} message
      */
-    function showDuplicate(message) {
+    function showDuplicate(message, url, reqType) {
         duplicateMessage = message || '';
+        duplicateRequestUrl = url || '';
+        duplicateRequestType = reqType || '';
         form.dataset.openRequestMessage = duplicateMessage;
+        window.dispatchEvent(new CustomEvent('dcn-open-request-changed', {
+            detail: { blocked: duplicateMessage !== '', message: duplicateMessage },
+        }));
         const box = document.getElementById('dcnSelectedDuplicate');
         if (!box) return;
         box.hidden = duplicateMessage === '';
-        box.textContent = duplicateMessage;
+        box.innerHTML = '';
+        if (duplicateMessage !== '') {
+            const msgSpan = document.createElement('span');
+            msgSpan.textContent = duplicateMessage;
+            box.appendChild(msgSpan);
+            if (duplicateRequestUrl) {
+                const link = document.createElement('a');
+                link.href = duplicateRequestUrl;
+                link.textContent = duplicateRequestType === 'recurring_drf' ? ' Open existing DRF →' : ' Open existing DCN →';
+                link.style.cssText = 'margin-left:8px;font-weight:700;text-decoration:underline;color:inherit;white-space:nowrap;';
+                box.appendChild(link);
+            }
+        }
     }
 
     /**
@@ -403,14 +430,35 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         finderOriginator.value = data.originator ? String(data.originator).trim() : '';
         if (finderMasterlistId) finderMasterlistId.value = data.masterlist_id ? String(data.masterlist_id) : '';
         clearSuggestions();
-        showDuplicate(data.open_request_message ? String(data.open_request_message) : '');
+        showDuplicate(
+            data.open_request_message ? String(data.open_request_message) : '',
+            data.open_request_url ? String(data.open_request_url) : '',
+            data.open_request_type ? String(data.open_request_type) : ''
+        );
         if (duplicateMessage) {
             setStatus(duplicateMessage, false);
-            showOfficeNotice(duplicateMessage, blockedByPolicy ? {
-                variant: 'policy',
-                kicker: 'Revision restricted',
-                title: 'Non-originating office revision not allowed',
-            } : {});
+            const noticeOpts = blockedByPolicy
+                ? {
+                    variant: 'policy',
+                    kicker: 'Revision restricted',
+                    title: 'Non-originating office revision not allowed',
+                }
+                : (data.open_request_type === 'recurring_drf'
+                    ? {
+                        variant: 'policy',
+                        kicker: 'Unregistered DRF exists',
+                        title: 'This document already has a pending Recurring DRF',
+                        actionUrl: duplicateRequestUrl,
+                        actionLabel: 'Open existing DRF',
+                    }
+                    : {
+                        variant: 'policy',
+                        kicker: 'Unregistered DCN exists',
+                        title: 'This document already has a pending DCN',
+                        actionUrl: duplicateRequestUrl,
+                        actionLabel: 'Open existing DCN',
+                    });
+            showOfficeNotice(duplicateMessage, noticeOpts);
         } else {
             setStatus('Latest revision selected. Choose a different document if this is not the one to revise.', true);
         }
@@ -481,6 +529,15 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             titleSpan.className = 'ofi-finder-suggest-title';
             titleSpan.textContent = item.current_title || 'Untitled document';
             top.appendChild(titleSpan);
+
+            if (item.open_request_message) {
+                const dupBadge = document.createElement('span');
+                dupBadge.style.cssText = 'margin-left:auto;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;white-space:nowrap;';
+                dupBadge.textContent = item.open_request_type === 'non_origin_blocked'
+                    ? 'Restricted'
+                    : (item.open_request_type === 'recurring_drf' ? 'Pending DRF' : 'Pending DCN');
+                top.appendChild(dupBadge);
+            }
 
             btn.appendChild(top);
 
@@ -665,8 +722,16 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             e.preventDefault();
             e.stopPropagation();
             setStatus(duplicateMessage, false);
-            showDuplicate(duplicateMessage);
-            showOfficeNotice(duplicateMessage);
+            showDuplicate(duplicateMessage, duplicateRequestUrl, duplicateRequestType);
+            showOfficeNotice(duplicateMessage, {
+                variant: 'policy',
+                kicker: duplicateRequestType === 'recurring_drf' ? 'Unregistered DRF exists' : 'Unregistered DCN exists',
+                title: duplicateRequestType === 'recurring_drf'
+                    ? 'This document already has a pending Recurring DRF'
+                    : 'This document already has a pending DCN',
+                actionUrl: duplicateRequestUrl,
+                actionLabel: duplicateRequestType === 'recurring_drf' ? 'Open existing DRF' : 'Open existing DCN',
+            });
             return;
         }
         const hasSelected = storedNo.value.trim() !== ''

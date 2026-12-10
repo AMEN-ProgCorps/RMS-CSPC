@@ -61,6 +61,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         <form method="POST" action="{{ route('dcs.office.dcn.store', absolute: false) }}" id="ofiDcnForm">
             @csrf
+            <input type="hidden" name="submissionToken" value="{{ \Illuminate\Support\Str::uuid()->toString() }}">
             @include('pages.dcs.office.partials.dcn-docno-fields', [
                 'initialDocNo' => old('documentNo', ''),
                 'initialDocTitle' => old('documentTitle', ''),
@@ -251,11 +252,14 @@ window.__ofiPrevDcnSignatories = @json($prevDcnSignatories ?? ['reviewers' => []
      * Renders and synchronizes confirm in the DOM.
      */
     function syncConfirm() {
-        saveBtn.disabled = !confirmBox.checked;
-        saveBtn.setAttribute('aria-disabled', confirmBox.checked ? 'false' : 'true');
+        const blocked = !!(form.dataset.openRequestMessage && form.dataset.openRequestMessage.trim() !== '');
+        const disabled = !confirmBox.checked || blocked;
+        saveBtn.disabled = disabled;
+        saveBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
     }
 
     confirmBox.addEventListener('change', syncConfirm);
+    window.addEventListener('dcn-open-request-changed', syncConfirm);
     if (alsoDrf) alsoDrf.addEventListener('change', syncAlsoDrf);
     syncConfirm();
     syncAlsoDrf();
@@ -270,8 +274,23 @@ window.__ofiPrevDcnSignatories = @json($prevDcnSignatories ?? ['reviewers' => []
         e.preventDefault();
     });
 
+    let isSubmitting = false;
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) {
+            isSubmitting = false;
+            syncConfirm();
+            syncAlsoDrf();
+        }
+    });
+
     form.addEventListener('submit', function (e) {
         if (e.submitter && e.submitter.id === 'ofiDcnPreviewBtn') return;
+        if (isSubmitting) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        if (e.defaultPrevented) return;
         if (!confirmBox.checked) {
             e.preventDefault();
             alert('Please confirm that all the inputted data are correct before saving.');
@@ -294,6 +313,7 @@ window.__ofiPrevDcnSignatories = @json($prevDcnSignatories ?? ['reviewers' => []
             return;
         }
         const continueDrf = !!(alsoDrf && alsoDrf.checked);
+        isSubmitting = true;
         saveBtn.disabled = true;
         saveBtn.innerHTML = continueDrf
             ? '<i class="fa-solid fa-spinner fa-spin"></i> Saving DCN…'

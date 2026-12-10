@@ -137,6 +137,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $oldDrfDate
                 );
             }
+        } elseif ($oldDocTypeId !== '' && empty($docCatalog['childrenByParent'][$oldDocTypeId])) {
+            $sigPrefill = OfficeIntakeHelper::drfSignatoryPrefill(
+                $oldDocTypeKind !== '' ? $oldDocTypeKind : 'internal',
+                (int) $oldDocTypeId,
+                null,
+                null,
+                $oldDrfDate
+            );
         }
         if (! empty($prefill['from_duplicate_id']) && ! $sigPrefill) {
             $sigPrefill = [
@@ -240,6 +248,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         <form method="POST" action="{{ route('dcs.office.drf.store', absolute: false) }}" id="ofiDrfForm">
             @csrf
+            <input type="hidden" name="submissionToken" value="{{ \Illuminate\Support\Str::uuid()->toString() }}">
             @if(($fromDcnId ?? 0) > 0)
                 <input type="hidden" name="from_dcn" value="{{ $fromDcnId }}">
             @endif
@@ -296,6 +305,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             $isOptInKind = in_array($docTypeKind, ['forms', 'logbooks'], true);
                         @endphp
                         @if($lockDocType)
+                            @php
+                                $lockedDocTypeName = trim((string) ($prefill['docTypeName'] ?? ''));
+                                $lockedSubTypeName = trim((string) ($prefill['subTypeName'] ?? ''));
+                                if ($lockedDocTypeName === '' && ! empty($prefill['docTypeLabel'])) {
+                                    $lockedDocTypeName = trim((string) $prefill['docTypeLabel']);
+                                }
+                            @endphp
                             <input type="hidden" name="docTypeKind" id="drfDocTypeKind" value="{{ $docTypeKind !== '' ? $docTypeKind : 'internal' }}">
                             <input type="hidden" name="docTypeId" id="drfDocTypeId" value="{{ $selectedParent }}">
                             <input type="hidden" name="subTypeId" id="drfSubTypeId" value="{{ $selectedSub }}">
@@ -306,7 +322,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <label class="ofi-radio"><input type="checkbox" disabled @checked($docTypeKind === $opt['slug'])> {{ $opt['label'] }}</label>
                                 @endforeach
                             </div>
-                            @if(!empty($prefill['docTypeLabel']))
+                            @if($docTypeKind === 'internal' && ($lockedDocTypeName !== '' || $lockedSubTypeName !== ''))
+                                <div class="reg-grid-2" style="margin-top:10px;">
+                                    <div class="reg-field" style="margin:0;">
+                                        <label>Document type</label>
+                                        <input type="text" value="{{ $lockedDocTypeName !== '' ? $lockedDocTypeName : '—' }}" disabled readonly>
+                                    </div>
+                                    <div class="reg-field" style="margin:0;">
+                                        <label>Sub-type</label>
+                                        <input type="text" value="{{ $lockedSubTypeName !== '' ? $lockedSubTypeName : 'None' }}" disabled readonly>
+                                    </div>
+                                </div>
+                            @elseif(!empty($prefill['docTypeLabel']))
                                 <p class="ofi-hint">Document type: {{ $prefill['docTypeLabel'] }}</p>
                             @endif
                             <p class="ofi-hint">This follows the document being revised and cannot be changed. RFIU will register with this type.</p>
@@ -769,7 +796,8 @@ window.__ofiSourceConfigs = [
         }
         if (kind === 'forms' || kind === 'logbooks') {
             const checked = form.querySelector('input[name="docTypeKind"]:checked');
-            const optInId = checked ? String(checked.getAttribute('data-optin-doc-type-id') || '') : '';
+            const optInId = (checked ? String(checked.getAttribute('data-optin-doc-type-id') || '') : '')
+                || (parentSelect ? String(parentSelect.value || '') : '');
             if (timelines.length) {
                 return optInId ? matchTimeline(optInId, '') : null;
             }
@@ -1019,8 +1047,26 @@ window.__ofiSourceConfigs = [
         e.preventDefault();
     });
 
+    let isSubmitting = false;
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) {
+            isSubmitting = false;
+            syncConfirm();
+        }
+    });
+
     form.addEventListener('submit', function (e) {
         if (e.submitter && e.submitter.id === 'ofiDrfPreviewBtn') return;
+        if (isSubmitting) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        if (e.defaultPrevented) return;
+        if (form.classList.contains('is-new-syl-blocked')) {
+            e.preventDefault();
+            return;
+        }
         if (!confirmBox.checked) {
             e.preventDefault();
             showOfiAlert('Please confirm that all the inputted data are correct before saving.');
@@ -1065,8 +1111,17 @@ window.__ofiSourceConfigs = [
             return;
         }
 
+        // Let sibling submit listeners (e.g. syllabi batch validation) run first; if none cancel, lock.
+        isSubmitting = true;
         saveBtn.disabled = true;
         saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
+        queueMicrotask(function () {
+            if (e.defaultPrevented) {
+                isSubmitting = false;
+                saveBtn.innerHTML = '<i class="fa-solid fa-lock"></i> Save (cannot edit later)';
+                syncConfirm();
+            }
+        });
     });
 
     if (@json(!empty($templateSig))) {

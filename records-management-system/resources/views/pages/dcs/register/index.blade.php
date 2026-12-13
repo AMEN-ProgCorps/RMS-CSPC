@@ -11829,11 +11829,15 @@ function catalogCoursesForContext() {
             if (seen.has(dedupe)) return;
             seen.add(dedupe);
             if (courseType && String(c.course_type || '') !== courseType) return;
-            // Only courses tagged with a School Year in Settings appear.
-            // Rows with no school year are excluded from registration.
-            const courseSy = Number(c.school_year_id || 0);
-            if (courseSy <= 0) return;
-            if (schoolYearId && String(courseSy) !== String(schoolYearId)) return;
+            // Curriculum-versioned courses apply across school years; legacy courses require a matching school_year_id.
+            const courseCurrId = Number(c.curriculum_id || 0);
+            if (courseCurrId > 0) {
+                if (String(c.curriculum_status || 'active') === 'phased_out') return;
+            } else {
+                const courseSy = Number(c.school_year_id || 0);
+                if (courseSy <= 0) return;
+                if (schoolYearId && String(courseSy) !== String(schoolYearId)) return;
+            }
             merged.push({
                 ...c,
                 program_id: String(programId),

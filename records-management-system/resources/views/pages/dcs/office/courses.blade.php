@@ -39,9 +39,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public ?int $editingCurriculumId = null;
     public string $currName = '';
     public string $currEffectiveYear = '';
+    public string $currCopyProgramId = '';
     public string $currCopyFromId = '';
+    public array $currCopyCourseIds = [];
     public bool $currIsDefault = false;
     public string $currNotes = '';
+
+    // Custom confirmation modal state (replaces native browser confirm())
+    public bool $showConfirmModal = false;
+    public string $confirmAction = '';
+    public int $confirmTargetId = 0;
+    public string $confirmTitle = '';
+    public string $confirmMessage = '';
+    public string $confirmItemName = '';
+    public string $confirmButtonLabel = 'Delete';
 
     // Course modal state
     public bool $showCourseModal = false;
@@ -213,6 +224,112 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->flashError = '';
     }
 
+    private function loadCopySourceCourses(int $programId, int $curriculumId)
+    {
+        if ($programId < 1 || $curriculumId < 1) {
+            return collect();
+        }
+        $q = DB::table('dcs_program_courses as pc')
+            ->leftJoin('dcs_semesters as s', 's.id', '=', 'pc.semester_id')
+            ->where('pc.program_id', $programId)
+            ->where('pc.curriculum_id', $curriculumId);
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses', 'pc');
+
+        return $q
+            ->orderByRaw("CASE pc.year_level
+                WHEN '1st Year' THEN 1
+                WHEN '2nd Year' THEN 2
+                WHEN '3rd Year' THEN 3
+                WHEN '4th Year' THEN 4
+                WHEN '5th Year' THEN 5
+                ELSE 99 END")
+            ->orderBy('pc.semester_id')
+            ->orderBy('pc.course_type')
+            ->orderBy('pc.course_code')
+            ->orderBy('pc.course_name')
+            ->get([
+                'pc.id',
+                'pc.course_code',
+                'pc.course_name',
+                'pc.year_level',
+                'pc.course_type',
+                'pc.semester_id',
+                's.semester_name',
+            ]);
+    }
+
+    public function updatedCurrCopyProgramId(): void
+    {
+        $pid = (int) $this->currCopyProgramId;
+        if ($pid < 1) {
+            $this->currCopyFromId = '';
+            $this->currCopyCourseIds = [];
+
+            return;
+        }
+        $currs = $this->programCurricula($pid);
+        $first = $currs->first();
+        $this->currCopyFromId = $first ? (string) $first->id : '';
+        $this->currCopyCourseIds = $first
+            ? $this->loadCopySourceCourses($pid, (int) $first->id)->pluck('id')->map(fn ($v) => (int) $v)->all()
+            : [];
+    }
+
+    public function updatedCurrCopyFromId(): void
+    {
+        $pid = (int) $this->currCopyProgramId;
+        $cid = (int) $this->currCopyFromId;
+        if ($pid < 1 || $cid < 1) {
+            $this->currCopyCourseIds = [];
+
+            return;
+        }
+        $this->currCopyCourseIds = $this->loadCopySourceCourses($pid, $cid)->pluck('id')->map(fn ($v) => (int) $v)->all();
+    }
+
+    public function askConfirm(string $action, int $id, string $itemName = ''): void
+    {
+        $this->assertAuthorized();
+        $this->confirmAction = $action;
+        $this->confirmTargetId = $id;
+        $this->confirmItemName = trim($itemName);
+
+        if ($action === 'deleteCurriculum') {
+            $this->confirmTitle = 'Delete Curriculum Version?';
+            $this->confirmMessage = 'Only unused curricula with zero syllabi or DRF records can be deleted. This action cannot be undone.';
+            $this->confirmButtonLabel = 'Delete Curriculum';
+        } elseif ($action === 'deleteCourse') {
+            $this->confirmTitle = 'Remove Course?';
+            $this->confirmMessage = 'Courses already referenced by syllabi or DRFs cannot be deleted. This action cannot be undone.';
+            $this->confirmButtonLabel = 'Remove Course';
+        } elseif ($action === 'deleteEquivalency') {
+            $this->confirmTitle = 'Remove Equivalency Mapping?';
+            $this->confirmMessage = 'This removes the old-to-new course equivalency mapping from this program.';
+            $this->confirmButtonLabel = 'Remove Mapping';
+        } else {
+            return;
+        }
+
+        $this->showConfirmModal = true;
+    }
+
+    public function executeConfirm(): void
+    {
+        $action = $this->confirmAction;
+        $id = $this->confirmTargetId;
+        $this->showConfirmModal = false;
+        $this->confirmAction = '';
+        $this->confirmTargetId = 0;
+
+        if ($action === 'deleteCurriculum' && $id > 0) {
+            $this->deleteCurriculum($id);
+        } elseif ($action === 'deleteCourse' && $id > 0) {
+            $this->deleteCourse($id);
+        } elseif ($action === 'deleteEquivalency' && $id > 0) {
+            $this->deleteEquivalency($id);
+        }
+    }
+
     public function openCreateCurriculum(): void
     {
         $this->assertAuthorized();
@@ -226,7 +343,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $code = trim((string) ($prog->program_code ?? $prog->program_name ?? 'Program'));
         $this->currName = $code . ' Curriculum ' . date('Y');
         $this->currEffectiveYear = (string) date('Y');
+        $this->currCopyProgramId = (string) $this->selectedProgramId;
         $this->currCopyFromId = $this->selectedCurriculumId > 0 ? (string) $this->selectedCurriculumId : '';
+        $this->currCopyCourseIds = $this->selectedCurriculumId > 0
+            ? $this->loadCopySourceCourses($this->selectedProgramId, $this->selectedCurriculumId)->pluck('id')->map(fn ($v) => (int) $v)->all()
+            : [];
         $this->currIsDefault = true;
         $this->currNotes = '';
         $this->flashError = '';
@@ -247,17 +368,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->editingCurriculumId = (int) $row->id;
         $this->currName = (string) $row->curriculum_name;
         $this->currEffectiveYear = $row->effective_year !== null ? (string) $row->effective_year : '';
+        $this->currCopyProgramId = '';
         $this->currCopyFromId = '';
+        $this->currCopyCourseIds = [];
         $this->currIsDefault = (bool) $row->is_default_for_new;
         $this->currNotes = (string) ($row->notes ?? '');
         $this->flashError = '';
         $this->showCurriculumModal = true;
     }
 
-    public function saveCurriculum(): void
+    public function saveCurriculum(?array $selectedCopyCourseIds = null): void
     {
         $this->assertAuthorized();
         $this->assertOwnsProgram($this->selectedProgramId);
+
+        if (is_array($selectedCopyCourseIds)) {
+            $this->currCopyCourseIds = array_values(array_unique(array_filter(array_map('intval', $selectedCopyCourseIds), fn ($v) => $v > 0)));
+        }
 
         $name = trim($this->currName);
         if ($name === '') {
@@ -322,19 +449,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     'updated_at' => $now,
                 ]);
 
-                // Optional: Copy all courses from selected old curriculum
+                // Optional: Copy selected courses from chosen program & curriculum
+                $copyProgId = (int) ($this->currCopyProgramId ?: $this->selectedProgramId);
                 $copyFromId = (int) $this->currCopyFromId;
-                if ($copyFromId > 0) {
+                $selectedCopyIds = array_values(array_unique(array_filter(array_map('intval', $this->currCopyCourseIds), fn ($v) => $v > 0)));
+                if ($copyProgId > 0 && $copyFromId > 0 && $selectedCopyIds !== []) {
+                    $this->assertOwnsProgram($copyProgId);
                     $srcValid = DB::table('dcs_program_curricula')
                         ->where('id', $copyFromId)
-                        ->where('program_id', $this->selectedProgramId)
+                        ->where('program_id', $copyProgId)
                         ->whereNull('deleted_at')
                         ->exists();
 
                     if ($srcValid) {
                         $srcQ = DB::table('dcs_program_courses')
-                            ->where('program_id', $this->selectedProgramId)
-                            ->where('curriculum_id', $copyFromId);
+                            ->where('program_id', $copyProgId)
+                            ->where('curriculum_id', $copyFromId)
+                            ->whereIn('id', $selectedCopyIds);
                         SettingsRecycleHelper::applyNotDeleted($srcQ, 'dcs_program_courses');
                         $srcCourses = $srcQ->get();
 
@@ -1149,11 +1280,62 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
         $selectedCurriculum = $curricula->firstWhere('id', $this->selectedCurriculumId);
 
+        $activeSyRow = Schema::hasTable('dcs_school_years')
+            ? (Schema::hasColumn('dcs_school_years', 'is_active')
+                ? DB::table('dcs_school_years')->where('is_active', true)->first(['id', 'school_year'])
+                : null) ?? DB::table('dcs_school_years')->orderByDesc('id')->first(['id', 'school_year'])
+            : null;
+        $activeSyLabel = (string) ($activeSyRow->school_year ?? '');
+        $activeSyStart = \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($activeSyLabel);
+        $activeCurriculaArr = $curricula
+            ->filter(fn ($c) => ($c->status ?? 'active') === 'active')
+            ->map(fn ($c) => [
+                'id' => (int) $c->id,
+                'effective_year' => $c->effective_year !== null ? (int) $c->effective_year : null,
+                'status' => (string) ($c->status ?: 'active'),
+            ])->values()->all();
+        $cohortYearMap = \App\Helpers\CurriculumCohortHelper::activeYearLevelsByCurriculum($activeCurriculaArr, $activeSyStart);
+        $cohortServingByCurriculum = [];
+        foreach ($cohortYearMap as $cId => $levels) {
+            $cohortServingByCurriculum[$cId] = \App\Helpers\CurriculumCohortHelper::formatYearLevels($levels);
+        }
+
+        $copySourceCurricula = collect();
+        $copySourceCourseCounts = [];
+        $copySourceCourses = collect();
+        if ($this->showCurriculumModal && ! $this->editingCurriculumId) {
+            $copyPid = (int) ($this->currCopyProgramId ?: $this->selectedProgramId);
+            if ($copyPid > 0) {
+                $copySourceCurricula = $this->programCurricula($copyPid);
+                if ($copySourceCurricula->isNotEmpty()) {
+                    $cCntQ = DB::table('dcs_program_courses')
+                        ->where('program_id', $copyPid)
+                        ->whereIn('curriculum_id', $copySourceCurricula->pluck('id')->all());
+                    SettingsRecycleHelper::applyNotDeleted($cCntQ, 'dcs_program_courses');
+                    $copySourceCourseCounts = $cCntQ
+                        ->selectRaw('curriculum_id, COUNT(*) as total')
+                        ->groupBy('curriculum_id')
+                        ->pluck('total', 'curriculum_id')
+                        ->map(fn ($v) => (int) $v)
+                        ->all();
+                }
+                $copyCid = (int) $this->currCopyFromId;
+                if ($copyCid > 0) {
+                    $copySourceCourses = $this->loadCopySourceCourses($copyPid, $copyCid);
+                }
+            }
+        }
+
         return [
             'programs' => $programs,
             'curricula' => $curricula,
             'selectedCurriculum' => $selectedCurriculum,
             'courseCountsByCurriculum' => $courseCountsByCurriculum,
+            'copySourceCurricula' => $copySourceCurricula,
+            'copySourceCourseCounts' => $copySourceCourseCounts,
+            'copySourceCourses' => $copySourceCourses,
+            'activeSyLabel' => $activeSyLabel,
+            'cohortServingByCurriculum' => $cohortServingByCurriculum,
             'semesters' => $semesters,
             'yearLevels' => $yearLevels,
             'courseTypes' => $courseTypes,
@@ -1292,6 +1474,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                     @endif
                                     <span>{{ $cnt }} {{ $cnt === 1 ? 'course' : 'courses' }}</span>
                                 </div>
+                                @if(! $isPhasedOut && $activeSyLabel !== '' && array_key_exists((int) $cur->id, $cohortServingByCurriculum))
+                                    @php $servingLbl = $cohortServingByCurriculum[(int) $cur->id]; @endphp
+                                    <div class="ofi-cur-cohort-line {{ $servingLbl === '' ? 'is-done' : '' }}">
+                                        <i class="fa-solid {{ $servingLbl === '' ? 'fa-box-archive' : 'fa-users' }}"></i>
+                                        @if($servingLbl !== '')
+                                            <span>Serving <strong>{{ $servingLbl }}</strong> (S/Y {{ $activeSyLabel }})</span>
+                                        @else
+                                            <span>All cohorts graduated for S/Y {{ $activeSyLabel }} — auto-excluded</span>
+                                        @endif
+                                    </div>
+                                @endif
                                 <div class="ofi-cur-version-actions" wire:click.stop>
                                     <button type="button" class="ofi-cur-mini-btn" wire:click="openEditCurriculum({{ (int) $cur->id }})" title="Edit curriculum details">
                                         <i class="fa-solid fa-pen"></i> Edit
@@ -1308,8 +1501,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                     <button
                                         type="button"
                                         class="ofi-cur-mini-btn is-danger"
-                                        wire:click="deleteCurriculum({{ (int) $cur->id }})"
-                                        wire:confirm="Delete this curriculum version? Only unused curricula with zero syllabi/DRF records can be deleted."
+                                        wire:click="askConfirm('deleteCurriculum', {{ (int) $cur->id }}, {{ \Illuminate\Support\Js::from($cur->curriculum_name) }})"
+                                        title="Delete curriculum version"
                                     >
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
@@ -1432,8 +1625,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                                 <button
                                                     type="button"
                                                     class="ofi-cur-mini-btn is-danger"
-                                                    wire:click="deleteCourse({{ (int) $c->id }})"
-                                                    wire:confirm="Remove this course? Courses already referenced by syllabi or DRFs cannot be deleted."
+                                                    wire:click="askConfirm('deleteCourse', {{ (int) $c->id }}, {{ \Illuminate\Support\Js::from(($c->course_code ? $c->course_code . ' — ' : '') . $c->course_name) }})"
+                                                    title="Remove course"
                                                 >
                                                     <i class="fa-solid fa-trash"></i>
                                                 </button>
@@ -1535,7 +1728,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                     </td>
                                     <td>{{ $eq->remarks ?: '—' }}</td>
                                     <td style="text-align:right;">
-                                        <button type="button" class="ofi-cur-mini-btn is-danger" wire:click="deleteEquivalency({{ (int) $eq->id }})" wire:confirm="Remove this equivalency mapping?">
+                                        <button
+                                            type="button"
+                                            class="ofi-cur-mini-btn is-danger"
+                                            wire:click="askConfirm('deleteEquivalency', {{ (int) $eq->id }}, {{ \Illuminate\Support\Js::from(($eq->old_code ?: $eq->old_name) . ' = ' . ($eq->new_code ?: $eq->new_name)) }})"
+                                            title="Remove equivalency mapping"
+                                        >
                                             <i class="fa-solid fa-trash"></i>
                                         </button>
                                     </td>
@@ -1556,33 +1754,181 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
     {{-- Modal: Create / Edit Curriculum Version --}}
     @if($showCurriculumModal)
-        <div class="ofi-cur-modal-backdrop" wire:click.self="$set('showCurriculumModal', false)">
-            <div class="ofi-cur-modal">
+        @php
+            $copyCoursesSeed = $copySourceCourses->map(fn ($c) => [
+                'id' => (int) $c->id,
+                'code' => (string) ($c->course_code ?? ''),
+                'name' => (string) ($c->course_name ?? ''),
+                'year' => (string) ($c->year_level ?: 'Unassigned'),
+                'sem' => (string) ($c->semester_name ?: 'No Semester'),
+                'type' => (string) ($c->course_type ?: 'Major'),
+                'groupKey' => ($c->year_level ?: 'Unassigned') . ', ' . ($c->semester_name ?: 'No Semester'),
+            ])->values()->all();
+            $copySelectedSeed = array_values(array_map('intval', $currCopyCourseIds));
+        @endphp
+        <div
+            class="ofi-cur-modal-backdrop"
+            wire:click.self="$set('showCurriculumModal', false)"
+            wire:key="curr-modal-{{ $editingCurriculumId ? 'edit-' . $editingCurriculumId : 'new-' . $currCopyProgramId . '-' . $currCopyFromId }}"
+            x-data="{
+                allCourses: @js($copyCoursesSeed),
+                selectedIds: @js($copySelectedSeed),
+                search: '',
+                filteredCourses() {
+                    const q = this.search.trim().toLowerCase();
+                    if (!q) return this.allCourses;
+                    return this.allCourses.filter(c =>
+                        c.code.toLowerCase().includes(q)
+                        || c.name.toLowerCase().includes(q)
+                        || c.type.toLowerCase().includes(q)
+                        || c.groupKey.toLowerCase().includes(q)
+                    );
+                },
+                groupedFiltered() {
+                    const map = new Map();
+                    this.filteredCourses().forEach(c => {
+                        if (!map.has(c.groupKey)) map.set(c.groupKey, []);
+                        map.get(c.groupKey).push(c);
+                    });
+                    return Array.from(map.entries()).map(([label, items]) => ({ label, items }));
+                },
+                isSelected(id) {
+                    return this.selectedIds.includes(id);
+                },
+                toggleOne(id) {
+                    const idx = this.selectedIds.indexOf(id);
+                    if (idx === -1) this.selectedIds.push(id);
+                    else this.selectedIds.splice(idx, 1);
+                },
+                isGroupAllSelected(items) {
+                    return items.length > 0 && items.every(c => this.selectedIds.includes(c.id));
+                },
+                toggleGroup(items) {
+                    if (this.isGroupAllSelected(items)) {
+                        const rm = new Set(items.map(c => c.id));
+                        this.selectedIds = this.selectedIds.filter(id => !rm.has(id));
+                    } else {
+                        items.forEach(c => {
+                            if (!this.selectedIds.includes(c.id)) this.selectedIds.push(c.id);
+                        });
+                    }
+                },
+                selectAllVisible() {
+                    this.filteredCourses().forEach(c => {
+                        if (!this.selectedIds.includes(c.id)) this.selectedIds.push(c.id);
+                    });
+                },
+                clearVisible() {
+                    const rm = new Set(this.filteredCourses().map(c => c.id));
+                    this.selectedIds = this.selectedIds.filter(id => !rm.has(id));
+                }
+            }"
+        >
+            <div class="ofi-cur-modal {{ $editingCurriculumId ? '' : 'ofi-cur-modal-wide' }}">
                 <div class="ofi-cur-modal-head">
-                    <h3>{{ $editingCurriculumId ? 'Edit Curriculum Version' : 'New Curriculum Version' }}</h3>
+                    <div>
+                        <h3>{{ $editingCurriculumId ? 'Edit Curriculum Version' : 'New Curriculum Version' }}</h3>
+                        @if(! $editingCurriculumId)
+                            <p class="ofi-cur-modal-sub">Create a new curriculum version and optionally pick which courses to copy from any program in your college.</p>
+                        @endif
+                    </div>
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showCurriculumModal', false)">&times;</button>
                 </div>
                 <div class="ofi-cur-modal-body">
-                    <div class="ofi-cur-field">
-                        <label>Curriculum Name <span class="ofi-req">*</span></label>
-                        <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Curriculum 2024">
-                    </div>
-                    <div class="ofi-cur-field">
-                        <label>Effective Year</label>
-                        <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2024" min="1950" max="2100">
-                    </div>
-                    @if(! $editingCurriculumId && $curricula->isNotEmpty())
+                    <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
-                            <label>Copy Courses From Old Curriculum (recommended)</label>
-                            <select wire:model="currCopyFromId" class="ofi-cur-select">
-                                <option value="">Start empty (do not copy)</option>
-                                @foreach($curricula as $cur)
-                                    <option value="{{ $cur->id }}">{{ $cur->curriculum_name }} ({{ $courseCountsByCurriculum[(int) $cur->id] ?? 0 }} courses)</option>
-                                @endforeach
-                            </select>
-                            <small class="ofi-cur-help">Clones all courses into the new version so you only edit the renamed/changed courses. The old curriculum stays untouched.</small>
+                            <label>Curriculum Name <span class="ofi-req">*</span></label>
+                            <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Curriculum 2026">
+                        </div>
+                        <div class="ofi-cur-field">
+                            <label>Effective Year</label>
+                            <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2026" min="1950" max="2100">
+                        </div>
+                    </div>
+
+                    @if(! $editingCurriculumId)
+                        <div class="ofi-cur-copy-panel">
+                            <div class="ofi-cur-copy-panel-head">
+                                <span class="ofi-cur-copy-title"><i class="fa-solid fa-copy"></i> Copy Courses From Existing Curriculum (optional)</span>
+                                <span class="ofi-cur-copy-sub">Old curriculum stays untouched.</span>
+                            </div>
+
+                            <div class="ofi-cur-grid-2">
+                                <div class="ofi-cur-field">
+                                    <label>Source Program</label>
+                                    <select wire:model.live="currCopyProgramId" class="ofi-cur-select">
+                                        @foreach($programs as $prog)
+                                            <option value="{{ $prog->id }}">{{ $prog->program_code ?: $prog->program_name }}{{ $prog->program_code && $prog->program_name ? ' — ' . $prog->program_name : '' }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="ofi-cur-field">
+                                    <label>Source Curriculum</label>
+                                    <select wire:model.live="currCopyFromId" class="ofi-cur-select">
+                                        <option value="">Start empty (do not copy)</option>
+                                        @foreach($copySourceCurricula as $cur)
+                                            <option value="{{ $cur->id }}">{{ $cur->curriculum_name }} ({{ $copySourceCourseCounts[(int) $cur->id] ?? 0 }} courses)</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            </div>
+
+                            @if($currCopyFromId !== '' && $copySourceCourses->isNotEmpty())
+                                <div class="ofi-cur-copy-picker">
+                                    <div class="ofi-cur-copy-toolbar">
+                                        <div class="ofi-cur-copy-search-wrap">
+                                            <i class="fa-solid fa-magnifying-glass"></i>
+                                            <input type="search" x-model="search" class="ofi-cur-input ofi-cur-copy-search" placeholder="Search course code, name, or year level…">
+                                        </div>
+                                        <div class="ofi-cur-copy-actions">
+                                            <span class="ofi-cur-copy-count">
+                                                <strong x-text="selectedIds.length"></strong> / <span x-text="allCourses.length"></span> selected
+                                            </span>
+                                            <button type="button" class="ofi-cur-mini-btn" @click="selectAllVisible()">Select all</button>
+                                            <button type="button" class="ofi-cur-mini-btn" @click="clearVisible()">Clear</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="ofi-cur-copy-list">
+                                        <template x-for="grp in groupedFiltered()" :key="grp.label">
+                                            <div class="ofi-cur-copy-group">
+                                                <label class="ofi-cur-copy-group-head">
+                                                    <input type="checkbox" :checked="isGroupAllSelected(grp.items)" @change="toggleGroup(grp.items)">
+                                                    <span class="ofi-cur-copy-group-lbl" x-text="grp.label"></span>
+                                                    <span class="ofi-cur-copy-group-cnt" x-text="grp.items.length + (grp.items.length === 1 ? ' course' : ' courses')"></span>
+                                                </label>
+                                                <div class="ofi-cur-copy-rows">
+                                                    <template x-for="c in grp.items" :key="c.id">
+                                                        <label class="ofi-cur-copy-row" :class="isSelected(c.id) ? 'is-checked' : ''">
+                                                            <input type="checkbox" :checked="isSelected(c.id)" @change="toggleOne(c.id)">
+                                                            <span
+                                                                class="ofi-cur-type-pill"
+                                                                :class="{
+                                                                    'is-major': c.type === 'Major',
+                                                                    'is-ge': c.type === 'GE Courses',
+                                                                    'is-pe': c.type === 'PE Courses',
+                                                                    'is-nstp': c.type === 'NSTP'
+                                                                }"
+                                                                x-text="c.type"
+                                                            ></span>
+                                                            <span class="ofi-cur-code" x-text="c.code || '—'"></span>
+                                                            <span class="ofi-cur-copy-cname" x-text="c.name"></span>
+                                                        </label>
+                                                    </template>
+                                                </div>
+                                            </div>
+                                        </template>
+                                        <div class="ofi-cur-copy-empty" x-show="filteredCourses().length === 0">
+                                            No courses match your search.
+                                        </div>
+                                    </div>
+                                </div>
+                            @elseif($currCopyFromId !== '')
+                                <div class="ofi-cur-copy-empty">This curriculum version has no courses yet.</div>
+                            @endif
                         </div>
                     @endif
+
                     <div class="ofi-cur-field">
                         <label>Notes (optional)</label>
                         <textarea wire:model="currNotes" class="ofi-cur-input" rows="2" placeholder="CHED CMO reference or revision summary…"></textarea>
@@ -1592,10 +1938,59 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <span>Set as default curriculum for new incoming students</span>
                     </label>
                 </div>
+                <div class="ofi-cur-modal-foot ofi-cur-modal-foot-between">
+                    <div>
+                        @if(! $editingCurriculumId && $currCopyFromId !== '' && $copySourceCourses->isNotEmpty())
+                            <span class="ofi-cur-bulk-summary">
+                                Will copy <strong x-text="selectedIds.length"></strong>
+                                <span x-text="selectedIds.length === 1 ? 'course' : 'courses'"></span>
+                            </span>
+                        @endif
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showCurriculumModal', false)">Cancel</button>
+                        <button
+                            type="button"
+                            class="ofi-cur-btn is-primary"
+                            @if($editingCurriculumId)
+                                wire:click="saveCurriculum"
+                            @else
+                                @click="$wire.saveCurriculum(selectedIds)"
+                            @endif
+                        >
+                            <i class="fa-solid fa-check"></i> {{ $editingCurriculumId ? 'Save Changes' : 'Create Curriculum' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Modal: Custom Styled Confirmation Dialog --}}
+    @if($showConfirmModal)
+        <div
+            class="ofi-cur-modal-backdrop ofi-cur-confirm-backdrop"
+            wire:click.self="$set('showConfirmModal', false)"
+            x-data
+            @keydown.escape.window="$wire.set('showConfirmModal', false)"
+        >
+            <div class="ofi-cur-modal ofi-cur-confirm-modal" role="alertdialog" aria-modal="true">
+                <div class="ofi-cur-confirm-body">
+                    <div class="ofi-cur-confirm-ico">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </div>
+                    <div class="ofi-cur-confirm-content">
+                        <h3>{{ $confirmTitle }}</h3>
+                        @if($confirmItemName !== '')
+                            <div class="ofi-cur-confirm-item">{{ $confirmItemName }}</div>
+                        @endif
+                        <p>{{ $confirmMessage }}</p>
+                    </div>
+                </div>
                 <div class="ofi-cur-modal-foot">
-                    <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showCurriculumModal', false)">Cancel</button>
-                    <button type="button" class="ofi-cur-btn is-primary" wire:click="saveCurriculum">
-                        <i class="fa-solid fa-check"></i> {{ $editingCurriculumId ? 'Save Changes' : 'Create Curriculum' }}
+                    <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showConfirmModal', false)">Cancel</button>
+                    <button type="button" class="ofi-cur-btn is-danger-solid" wire:click="executeConfirm">
+                        <i class="fa-solid fa-trash-can"></i> {{ $confirmButtonLabel }}
                     </button>
                 </div>
             </div>
@@ -1980,7 +2375,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 .ofi-cur-pill.is-active { background: #dcfce7; color: #166534; }
 .ofi-cur-pill.is-muted { background: #e2e8f0; color: #475569; }
 .ofi-cur-pill.is-default { background: #dbeafe; color: #1d4ed8; }
-.ofi-cur-version-meta { font-size: 0.78rem; color: #64748b; display: flex; gap: 6px; margin-bottom: 12px; }
+.ofi-cur-version-meta { font-size: 0.78rem; color: #64748b; display: flex; gap: 6px; margin-bottom: 10px; }
+.ofi-cur-cohort-line { display: inline-flex; align-items: center; gap: 6px; font-size: 0.73rem; color: #1e40af; background: #eff6ff; border: 1px solid #dbeafe; padding: 4px 9px; border-radius: 7px; margin-bottom: 10px; width: fit-content; }
+.ofi-cur-cohort-line.is-done { color: #92400e; background: #fffbeb; border-color: #fde68a; }
 .ofi-cur-version-actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed #dbe2ec; }
 .ofi-cur-btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 9px; font-size: 0.84rem; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease; }
 .ofi-cur-btn.is-primary { background: #0d2a7a; color: #fff; box-shadow: 0 2px 6px rgba(13, 42, 122, 0.2); }
@@ -2074,4 +2471,39 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 .ofi-cur-check { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: #1e293b; cursor: pointer; }
 .ofi-cur-warn-box { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border-radius: 9px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.8rem; line-height: 1.45; }
 .ofi-req { color: #dc2626; }
+.ofi-cur-btn.is-danger-solid { background: #dc2626; color: #fff; box-shadow: 0 2px 6px rgba(220, 38, 38, 0.22); }
+.ofi-cur-btn.is-danger-solid:hover { background: #b91c1c; }
+.ofi-cur-confirm-backdrop { z-index: 10060; }
+.ofi-cur-confirm-modal { max-width: 440px; }
+.ofi-cur-confirm-body { display: flex; align-items: flex-start; gap: 14px; padding: 22px 22px 18px; }
+.ofi-cur-confirm-ico { width: 44px; height: 44px; border-radius: 12px; background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; display: inline-flex; align-items: center; justify-content: center; font-size: 1.15rem; flex-shrink: 0; }
+.ofi-cur-confirm-content { min-width: 0; flex: 1; }
+.ofi-cur-confirm-content h3 { margin: 0 0 8px; font-size: 1.04rem; font-weight: 700; color: #0f172a; }
+.ofi-cur-confirm-item { display: inline-block; max-width: 100%; margin: 0 0 8px; padding: 4px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; color: #0f172a; font-size: 0.82rem; font-weight: 600; word-break: break-word; }
+.ofi-cur-confirm-content p { margin: 0; font-size: 0.83rem; color: #475569; line-height: 1.5; }
+.ofi-cur-copy-panel { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ofi-cur-copy-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ofi-cur-copy-title { font-size: 0.84rem; font-weight: 700; color: #0d2a7a; display: inline-flex; align-items: center; gap: 7px; }
+.ofi-cur-copy-sub { font-size: 0.74rem; color: #64748b; }
+.ofi-cur-copy-picker { display: flex; flex-direction: column; gap: 8px; }
+.ofi-cur-copy-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ofi-cur-copy-search-wrap { position: relative; flex: 1; min-width: 180px; }
+.ofi-cur-copy-search-wrap i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 0.8rem; pointer-events: none; }
+.ofi-cur-copy-search { padding: 7px 10px 7px 30px !important; font-size: 0.82rem !important; }
+.ofi-cur-copy-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ofi-cur-copy-count { font-size: 0.77rem; color: #475569; margin-right: 2px; }
+.ofi-cur-copy-count strong { color: #0d2a7a; }
+.ofi-cur-copy-list { border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; max-height: 270px; overflow-y: auto; }
+.ofi-cur-copy-group { border-bottom: 1px solid #f1f5f9; }
+.ofi-cur-copy-group:last-child { border-bottom: none; }
+.ofi-cur-copy-group-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #eff6ff; border-bottom: 1px solid #dbeafe; cursor: pointer; position: sticky; top: 0; z-index: 1; margin: 0; }
+.ofi-cur-copy-group-lbl { font-size: 0.78rem; font-weight: 700; color: #0d2a7a; flex: 1; }
+.ofi-cur-copy-group-cnt { font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #dbeafe; color: #1e40af; }
+.ofi-cur-copy-rows { display: flex; flex-direction: column; }
+.ofi-cur-copy-row { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border-bottom: 1px solid #f8fafc; cursor: pointer; font-size: 0.82rem; color: #1e293b; margin: 0; transition: background 0.1s ease; }
+.ofi-cur-copy-row:last-child { border-bottom: none; }
+.ofi-cur-copy-row:hover { background: #f8fafc; }
+.ofi-cur-copy-row.is-checked { background: #f8fbff; }
+.ofi-cur-copy-cname { font-weight: 600; color: #0f172a; flex: 1; min-width: 0; }
+.ofi-cur-copy-empty { text-align: center; padding: 18px 12px; color: #64748b; font-size: 0.81rem; }
 </style>

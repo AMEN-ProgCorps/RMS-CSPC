@@ -145,6 +145,16 @@ All course types require college + program (catalog is per program).
         <div class="ofi-year-level-pills" id="ofiDrfYearLevelPicker"></div>
     </div>
 
+    <div class="ofi-add-faculty-bar" id="ofiDrfAddFacultyWrap">
+        <label class="ofi-add-faculty-toggle">
+            <input type="checkbox" id="ofiDrfAllowAdditionalFaculty" name="allowAdditionalFaculty" value="1" @checked(old('allowAdditionalFaculty'))>
+            <span>
+                <strong>Allow additional faculty submission</strong>
+                <span class="ofi-add-faculty-sub">— show already requested or registered courses so another faculty (or a late submission) can submit a separate syllabus for the same course.</span>
+            </span>
+        </label>
+    </div>
+
     <div class="ofi-batch-courses{{ $sylOldMode === 'batch' ? '' : ' is-ofi-hidden' }}" id="ofiDrfBatchCoursesWrap" @if($sylOldMode !== 'batch') hidden @endif>
         <div class="ofi-batch-courses-bar">
             <div class="ofi-batch-courses-title">

@@ -124,7 +124,7 @@
             if (suppressNextInput) return;
             const info = activeTokenInfo();
             const q = info.token.toLowerCase();
-            if (q.length < 2) {
+            if (q.length < 1) {
                 closeMenu();
                 return;
             }

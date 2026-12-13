@@ -1509,24 +1509,78 @@ class RegisterQueryHelper
     }
 
     /**
-     * Resolves the DCS College linked to the authenticated user's office (via dcs_colleges.office_id).
+     * Resolves the DCS College linked to the authenticated user's office (via dcs_colleges.office_id,
+     * with automatic fallback matching by college_code or normalized college_name).
      * Non-college offices return null.
      */
     public static function currentCollege(): ?object
     {
         static $memo = [];
         $officeId = self::currentOfficeId();
-        if (! $officeId || ! self::hasTableCached('dcs_colleges') || ! self::hasColumnCached('dcs_colleges', 'office_id')) {
+        if (! $officeId || ! self::hasTableCached('dcs_colleges')) {
             return null;
         }
         if (array_key_exists($officeId, $memo)) {
             return $memo[$officeId];
         }
 
-        $q = DB::table('dcs_colleges')->where('office_id', $officeId);
-        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+        $hasOfficeIdCol = self::hasColumnCached('dcs_colleges', 'office_id');
+        if ($hasOfficeIdCol) {
+            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
+            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
+            if ($direct) {
+                return $memo[$officeId] = $direct;
+            }
+        }
 
-        return $memo[$officeId] = $q->first(['id', 'office_id', 'college_code', 'college_name']);
+        // Fallback: match the user's office_code or normalized office_name (& <-> and) against dcs_colleges.
+        $office = auth()->user()?->details?->office;
+        $officeCode = strtoupper(trim((string) ($office->office_code ?? '')));
+        $officeName = trim((string) ($office->office_name ?? ''));
+        if ($officeCode === '' && $officeName === '') {
+            $officeTable = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+            if (self::hasTableCached($officeTable)) {
+                $oRow = DB::table($officeTable)->where('id', $officeId)->first(['office_code', 'office_name']);
+                $officeCode = strtoupper(trim((string) ($oRow->office_code ?? '')));
+                $officeName = trim((string) ($oRow->office_name ?? ''));
+            }
+        }
+
+        $normalize = static function (string $s): string {
+            $s = mb_strtolower(trim($s));
+            $s = str_replace('&', ' and ', $s);
+            $s = (string) preg_replace('/[^a-z0-9]+/u', ' ', $s);
+
+            return trim($s);
+        };
+        $normOfficeName = $normalize($officeName);
+
+        if ($officeCode !== '' || $normOfficeName !== '') {
+            $allQ = DB::table('dcs_colleges');
+            SettingsRecycleHelper::applyNotDeleted($allQ, 'dcs_colleges');
+            $cols = $hasOfficeIdCol ? ['id', 'office_id', 'college_code', 'college_name'] : ['id', 'college_code', 'college_name'];
+            foreach ($allQ->get($cols) as $col) {
+                $cCode = strtoupper(trim((string) ($col->college_code ?? '')));
+                $cNorm = $normalize((string) ($col->college_name ?? ''));
+                $matched = ($officeCode !== '' && $cCode !== '' && $cCode === $officeCode)
+                    || ($normOfficeName !== '' && $cNorm !== '' && $cNorm === $normOfficeName);
+                if ($matched) {
+                    if ($hasOfficeIdCol && empty($col->office_id)) {
+                        try {
+                            DB::table('dcs_colleges')->where('id', (int) $col->id)->update(['office_id' => $officeId]);
+                            $col->office_id = $officeId;
+                        } catch (\Throwable) {
+                            // non-fatal
+                        }
+                    }
+
+                    return $memo[$officeId] = $col;
+                }
+            }
+        }
+
+        return $memo[$officeId] = null;
     }
 
     /**

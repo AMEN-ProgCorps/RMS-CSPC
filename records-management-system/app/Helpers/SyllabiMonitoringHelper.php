@@ -232,6 +232,42 @@ class SyllabiMonitoringHelper
         }
         $courses = $coursesQ->orderBy('pc.course_name')->orderBy('pc.id')->get($courseColumns);
 
+        // Cohort-based curriculum progression when viewing "All active curricula":
+        // Each year level only counts courses from the active curriculum serving that cohort in this S/Y.
+        if ($hasCurriculum && ($curriculumId === null || $curriculumId <= 0) && $hasYearLevel) {
+            $syStartYear = CurriculumCohortHelper::parseSchoolYearStart((string) ($schoolYear->school_year ?? ''));
+            if ($syStartYear !== null) {
+                $activeCurriculaByProg = [];
+                $curRows = DB::table('dcs_program_curricula')
+                    ->whereIn('program_id', $ids)
+                    ->where('status', 'active')
+                    ->whereNull('deleted_at')
+                    ->get(['id', 'program_id', 'effective_year', 'status']);
+                foreach ($curRows as $cr) {
+                    $activeCurriculaByProg[(int) $cr->program_id][] = [
+                        'id' => (int) $cr->id,
+                        'effective_year' => $cr->effective_year !== null ? (int) $cr->effective_year : null,
+                        'status' => (string) ($cr->status ?: 'active'),
+                    ];
+                }
+                $courses = $courses->filter(function ($c) use ($activeCurriculaByProg, $syStartYear) {
+                    $cCurrId = (int) ($c->curriculum_id ?? 0);
+                    if ($cCurrId < 1) {
+                        return true;
+                    }
+                    $pid = (int) ($c->program_id ?? 0);
+                    $progCurrs = $activeCurriculaByProg[$pid] ?? [];
+                    $resolved = CurriculumCohortHelper::resolveCurriculumForYearLevel(
+                        $progCurrs,
+                        $syStartYear,
+                        (string) ($c->year_level ?? '')
+                    );
+
+                    return $resolved === null || $resolved === $cCurrId;
+                })->values();
+            }
+        }
+
         $coursesByProgram = $courses->groupBy(fn ($c) => $c->program_id === null ? 0 : (int) $c->program_id);
 
         $syllabiTypeId = self::subtypeId('syllabi');

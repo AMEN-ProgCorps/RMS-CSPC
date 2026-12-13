@@ -301,6 +301,45 @@ All course types use college + program (per-program catalog).
         return takenSchoolYearIdsForCourseId(courseId, programIdOverride, collegeIdOverride).indexOf(syId) !== -1;
     }
 
+    function allowAdditionalFacultyOn() {
+        const cb = document.getElementById('ofiDrfAllowAdditionalFaculty');
+        return !!(cb && cb.checked);
+    }
+
+    function existingOriginatorsForCourse(courseId, programIdOverride, collegeIdOverride) {
+        const collegeId = resolveCollegeIdForProgram(programIdOverride, collegeIdOverride);
+        const programId = String(programIdOverride || (programSel ? programSel.value : '') || '');
+        const semesterId = semesterSel ? String(semesterSel.value || '') : '';
+        const syId = schoolYearSel ? String(schoolYearSel.value || '') : '';
+        const subTypeId = selectedSubTypeId();
+        if (!collegeId || !programId || !semesterId || !courseId || !subTypeId || !syId) return [];
+        const key = collegeId + ':' + programId + ':' + semesterId + ':' + String(courseId) + ':' + subTypeId + ':' + syId;
+        const raw = (catalog.existingOriginatorsByCourse || {})[key] || [];
+        return Array.isArray(raw) ? raw.map(function (s) { return String(s || '').trim(); }).filter(Boolean) : [];
+    }
+
+    function ensureBatchSlots(cid, autoTitle) {
+        const cur = batchItemState[cid];
+        if (Array.isArray(cur) && cur.length > 0) {
+            cur.forEach(function (slot) {
+                if (!slot.titleManual && autoTitle) slot.title = autoTitle;
+            });
+            return cur;
+        }
+        if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+            if (!cur.titleManual && autoTitle) cur.title = autoTitle;
+            batchItemState[cid] = [cur];
+            return batchItemState[cid];
+        }
+        batchItemState[cid] = [{
+            title: autoTitle || '',
+            titleManual: false,
+            originator: '',
+            description: '',
+        }];
+        return batchItemState[cid];
+    }
+
     function updateBatchCount() {
         if (!batchCountEl) return;
         const n = selectedBatchIds.size;
@@ -321,17 +360,15 @@ All course types use college + program (per-program catalog).
         }
 
         const picked = currentCourses.filter(function (c) { return selectedBatchIds.has(String(c.id)); });
-        if (batchDrfsSub) {
-            batchDrfsSub.textContent = picked.length > 0
-                ? (picked.length + ' separate DRF' + (picked.length === 1 ? '' : 's') + ' will be created — fill in the title and originator for each course (all share the Description below).')
-                : 'Select courses above — each course gets its own DRF with a separate title and originator (all share the Description below).';
-        }
         if (batchCopyDescBtn) {
             batchCopyDescBtn.hidden = true;
         }
 
         batchDrfCards.innerHTML = '';
         if (!picked.length) {
+            if (batchDrfsSub) {
+                batchDrfsSub.textContent = 'Select courses above — each course gets its own DRF with a separate title and originator (all share the Description below).';
+            }
             batchDrfCards.innerHTML = '<div class="ofi-batch-empty">No courses selected yet. Check courses above to generate individual DRF forms.</div>';
             return;
         }
@@ -339,10 +376,12 @@ All course types use college + program (per-program catalog).
         const showDrfProgramHeaders = selectedProgramIds.size > 1
             || new Set(picked.map(function (c) { return String(c._program_id || ''); }).filter(Boolean)).size > 1;
         let lastDrfProgId = null;
+        let globalIdx = 0;
 
-        picked.forEach(function (course, idx) {
+        picked.forEach(function (course) {
             const cid = String(course.id);
             const pid = String(course._program_id || '');
+            const cIdVal = String(course._college_id || '');
             const code = String(course.course_code || '').trim();
             const cname = String(course.course_name || '').trim();
             const year = String(course.year_level || '').trim();
@@ -350,6 +389,7 @@ All course types use college + program (per-program catalog).
             const pCode = String(course._program_code || '').trim();
             const cName = String(course._college_name || '').trim();
             const autoTitle = buildTitleForCourseName(cname, pName, cName);
+            const existingOrigs = existingOriginatorsForCourse(cid, pid, cIdVal);
 
             if (showDrfProgramHeaders && pid && pid !== lastDrfProgId) {
                 lastDrfProgId = pid;
@@ -360,102 +400,148 @@ All course types use college + program (per-program catalog).
                 batchDrfCards.appendChild(pHdr);
             }
 
-            if (!batchItemState[cid]) {
-                batchItemState[cid] = {
-                    title: autoTitle,
-                    titleManual: false,
-                    originator: '',
-                    description: '',
-                };
-            } else if (!batchItemState[cid].titleManual && autoTitle) {
-                batchItemState[cid].title = autoTitle;
-            }
-            const st = batchItemState[cid];
+            const slots = ensureBatchSlots(cid, autoTitle);
 
-            const card = document.createElement('div');
-            card.className = 'ofi-batch-drf-card';
-            card.dataset.courseId = cid;
+            slots.forEach(function (st, slotIdx) {
+                const idx = globalIdx++;
+                const card = document.createElement('div');
+                card.className = 'ofi-batch-drf-card' + (slotIdx > 0 ? ' is-extra-faculty' : '');
+                card.dataset.courseId = cid;
+                card.dataset.slotIndex = String(slotIdx);
 
-            const head = document.createElement('div');
-            head.className = 'ofi-batch-drf-card-head';
+                const head = document.createElement('div');
+                head.className = 'ofi-batch-drf-card-head';
 
-            const badge = document.createElement('span');
-            badge.className = 'ofi-batch-drf-badge';
-            badge.textContent = 'DRF #' + (idx + 1);
-            head.appendChild(badge);
+                const badge = document.createElement('span');
+                badge.className = 'ofi-batch-drf-badge';
+                badge.textContent = 'DRF #' + (idx + 1);
+                head.appendChild(badge);
 
-            if (year) {
-                const yr = document.createElement('span');
-                yr.className = 'ofi-batch-year';
-                yr.style.marginLeft = '0';
-                yr.textContent = year;
-                head.appendChild(yr);
-            }
+                if (slots.length > 1) {
+                    const facBadge = document.createElement('span');
+                    facBadge.className = 'ofi-batch-faculty-num';
+                    facBadge.textContent = 'Faculty #' + (slotIdx + 1);
+                    head.appendChild(facBadge);
+                }
 
-            const courseTitle = document.createElement('span');
-            courseTitle.className = 'ofi-batch-drf-course';
-            courseTitle.textContent = (code ? (code + ' — ') : '') + cname;
-            head.appendChild(courseTitle);
-            card.appendChild(head);
+                if (year) {
+                    const yr = document.createElement('span');
+                    yr.className = 'ofi-batch-year';
+                    yr.style.marginLeft = '0';
+                    yr.textContent = year;
+                    head.appendChild(yr);
+                }
 
-            const hiddenCid = document.createElement('input');
-            hiddenCid.type = 'hidden';
-            hiddenCid.name = 'batchItems[' + idx + '][course_id]';
-            hiddenCid.value = cid;
-            card.appendChild(hiddenCid);
+                const courseTitle = document.createElement('span');
+                courseTitle.className = 'ofi-batch-drf-course';
+                courseTitle.textContent = (code ? (code + ' — ') : '') + cname;
+                head.appendChild(courseTitle);
 
-            const hiddenCourseId = document.createElement('input');
-            hiddenCourseId.type = 'hidden';
-            hiddenCourseId.name = 'courseIds[]';
-            hiddenCourseId.value = cid;
-            card.appendChild(hiddenCourseId);
+                if (slotIdx === 0) {
+                    const addFacBtn = document.createElement('button');
+                    addFacBtn.type = 'button';
+                    addFacBtn.className = 'ofi-batch-add-faculty-btn';
+                    addFacBtn.innerHTML = '<i class="fa-solid fa-user-plus" aria-hidden="true"></i> + Another faculty';
+                    addFacBtn.title = 'Add a separate DRF for another faculty teaching this same course';
+                    addFacBtn.addEventListener('click', function () {
+                        slots.push({
+                            title: autoTitle,
+                            titleManual: false,
+                            originator: '',
+                            description: '',
+                        });
+                        renderBatchDrfCards();
+                    });
+                    head.appendChild(addFacBtn);
+                } else {
+                    const rmFacBtn = document.createElement('button');
+                    rmFacBtn.type = 'button';
+                    rmFacBtn.className = 'ofi-batch-rm-faculty-btn';
+                    rmFacBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i> Remove';
+                    rmFacBtn.addEventListener('click', function () {
+                        slots.splice(slotIdx, 1);
+                        renderBatchDrfCards();
+                    });
+                    head.appendChild(rmFacBtn);
+                }
 
-            const fields = document.createElement('div');
-            fields.className = 'ofi-batch-drf-fields';
+                card.appendChild(head);
 
-            // Document Title
-            const titleWrap = document.createElement('div');
-            titleWrap.className = 'ofi-batch-drf-full';
-            const titleLbl = document.createElement('label');
-            titleLbl.innerHTML = 'Document Title <span class="ofi-req">*</span>';
-            const titleIn = document.createElement('input');
-            titleIn.type = 'text';
-            titleIn.name = 'batchItems[' + idx + '][drfTitle]';
-            titleIn.required = true;
-            titleIn.placeholder = 'Enter document title';
-            titleIn.value = st.title || autoTitle || '';
-            titleIn.addEventListener('input', function () {
-                st.title = this.value;
-                st.titleManual = this.value.trim() !== '' && this.value.trim() !== buildTitleForCourseName(cname, pName, cName);
+                if (existingOrigs.length > 0) {
+                    const existBanner = document.createElement('div');
+                    existBanner.className = 'ofi-batch-existing-banner';
+                    existBanner.innerHTML = '<i class="fa-solid fa-circle-info" aria-hidden="true"></i> ';
+                    const txt = document.createElement('span');
+                    txt.textContent = 'Existing submission(s) for this course: ' + existingOrigs.join(', ') + ' — enter a different faculty originator below.';
+                    existBanner.appendChild(txt);
+                    card.appendChild(existBanner);
+                }
+
+                const hiddenCid = document.createElement('input');
+                hiddenCid.type = 'hidden';
+                hiddenCid.name = 'batchItems[' + idx + '][course_id]';
+                hiddenCid.value = cid;
+                card.appendChild(hiddenCid);
+
+                if (slotIdx === 0) {
+                    const hiddenCourseId = document.createElement('input');
+                    hiddenCourseId.type = 'hidden';
+                    hiddenCourseId.name = 'courseIds[]';
+                    hiddenCourseId.value = cid;
+                    card.appendChild(hiddenCourseId);
+                }
+
+                const fields = document.createElement('div');
+                fields.className = 'ofi-batch-drf-fields';
+
+                // Document Title
+                const titleWrap = document.createElement('div');
+                titleWrap.className = 'ofi-batch-drf-full';
+                const titleLbl = document.createElement('label');
+                titleLbl.innerHTML = 'Document Title <span class="ofi-req">*</span>';
+                const titleIn = document.createElement('input');
+                titleIn.type = 'text';
+                titleIn.name = 'batchItems[' + idx + '][drfTitle]';
+                titleIn.required = true;
+                titleIn.placeholder = 'Enter document title';
+                titleIn.value = st.title || autoTitle || '';
+                titleIn.addEventListener('input', function () {
+                    st.title = this.value;
+                    st.titleManual = this.value.trim() !== '' && this.value.trim() !== buildTitleForCourseName(cname, pName, cName);
+                });
+                titleWrap.appendChild(titleLbl);
+                titleWrap.appendChild(titleIn);
+                fields.appendChild(titleWrap);
+
+                // Originator
+                const origWrap = document.createElement('div');
+                origWrap.className = 'ofi-batch-drf-full';
+                const origLbl = document.createElement('label');
+                origLbl.innerHTML = 'Originator <span class="ofi-req">*</span>';
+                const origIn = document.createElement('input');
+                origIn.type = 'text';
+                origIn.name = 'batchItems[' + idx + '][originatorName]';
+                origIn.required = true;
+                origIn.placeholder = slotIdx > 0 ? 'Enter another faculty / originator' : 'Enter or select faculty / originator (separate with comma if shared)';
+                origIn.value = st.originator || '';
+                origIn.addEventListener('input', function () {
+                    st.originator = this.value;
+                });
+                origWrap.appendChild(origLbl);
+                origWrap.appendChild(origIn);
+                if (typeof window.ofiAttachOriginatorAutocomplete === 'function') {
+                    window.ofiAttachOriginatorAutocomplete(origIn);
+                }
+                fields.appendChild(origWrap);
+
+                card.appendChild(fields);
+                batchDrfCards.appendChild(card);
             });
-            titleWrap.appendChild(titleLbl);
-            titleWrap.appendChild(titleIn);
-            fields.appendChild(titleWrap);
-
-            // Originator
-            const origWrap = document.createElement('div');
-            origWrap.className = 'ofi-batch-drf-full';
-            const origLbl = document.createElement('label');
-            origLbl.innerHTML = 'Originator <span class="ofi-req">*</span>';
-            const origIn = document.createElement('input');
-            origIn.type = 'text';
-            origIn.name = 'batchItems[' + idx + '][originatorName]';
-            origIn.required = true;
-            origIn.placeholder = 'Enter or select faculty / originator';
-            origIn.value = st.originator || '';
-            origIn.addEventListener('input', function () {
-                st.originator = this.value;
-            });
-            origWrap.appendChild(origLbl);
-            origWrap.appendChild(origIn);
-            if (typeof window.ofiAttachOriginatorAutocomplete === 'function') {
-                window.ofiAttachOriginatorAutocomplete(origIn);
-            }
-            fields.appendChild(origWrap);
-
-            card.appendChild(fields);
-            batchDrfCards.appendChild(card);
         });
+
+        if (batchDrfsSub) {
+            batchDrfsSub.textContent = globalIdx + ' separate DRF' + (globalIdx === 1 ? '' : 's') + ' will be created — fill in the title and originator for each (use "+ Another faculty" for separate syllabi on the same course).';
+        }
     }
 
     function syncBatchTitles() {
@@ -464,16 +550,15 @@ All course types use college + program (per-program catalog).
             const cid = String(c.id);
             if (!selectedBatchIds.has(cid)) return;
             const auto = buildTitleForCourseName(c.course_name, c._program_name, c._college_name);
-            if (!batchItemState[cid]) {
-                batchItemState[cid] = { title: auto, titleManual: false, originator: '', description: '' };
-            } else if (!batchItemState[cid].titleManual) {
-                batchItemState[cid].title = auto;
-            }
-            const card = batchDrfCards && batchDrfCards.querySelector('.ofi-batch-drf-card[data-course-id="' + cid + '"]');
-            if (card && !batchItemState[cid].titleManual) {
-                const input = card.querySelector('input[name$="[drfTitle]"]');
-                if (input && auto) input.value = auto;
-            }
+            const slots = ensureBatchSlots(cid, auto);
+            const cards = batchDrfCards ? batchDrfCards.querySelectorAll('.ofi-batch-drf-card[data-course-id="' + cid + '"]') : [];
+            cards.forEach(function (card, sIdx) {
+                const st = slots[sIdx];
+                if (st && !st.titleManual && auto) {
+                    const input = card.querySelector('input[name$="[drfTitle]"]');
+                    if (input) input.value = auto;
+                }
+            });
         });
     }
 
@@ -513,20 +598,39 @@ All course types use college + program (per-program catalog).
         currentCourses.forEach(function (c) { courseById[String(c.id)] = c; });
         [...selectedBatchIds].forEach(function (id) {
             const cObj = courseById[id];
-            if (!validIds.has(id) || isCourseTakenForSelectedYear(id, cObj && cObj._program_id)) {
+            if (!validIds.has(id) || (!allowAdditionalFacultyOn() && isCourseTakenForSelectedYear(id, cObj && cObj._program_id))) {
                 selectedBatchIds.delete(id);
             }
         });
 
         const query = batchSearchEl ? String(batchSearchEl.value || '').trim().toLowerCase() : '';
+        function curriculumMetaForCourse(course) {
+            const cId = Number(course && course.curriculum_id || 0);
+            const pid = String(course && course._program_id || '');
+            let name = String(course && course.curriculum_name || '').trim();
+            let status = String(course && course.curriculum_status || 'active').trim();
+            let isDefault = false;
+            const list = ((catalog.curriculaByProgram || {})[pid]) || [];
+            if (cId > 0 && list.length) {
+                const found = list.find(function (cur) { return Number(cur.id) === cId; });
+                if (found) {
+                    name = String(found.curriculum_name || name).trim();
+                    status = String(found.status || status).trim();
+                    isDefault = !!found.is_default_for_new;
+                }
+            }
+            return { id: cId, name: name, status: status, isDefault: isDefault };
+        }
         function courseMatchesQuery(course) {
             if (!query) return true;
+            const cMeta = curriculumMetaForCourse(course);
             const hay = (
                 String(course.course_code || '') + ' ' +
                 String(course.course_name || '') + ' ' +
                 String(course.year_level || '') + ' ' +
                 String(course._program_code || '') + ' ' +
-                String(course._program_name || '')
+                String(course._program_name || '') + ' ' +
+                String(cMeta.name || '')
             ).toLowerCase();
             return hay.indexOf(query) !== -1;
         }
@@ -610,8 +714,12 @@ All course types use college + program (per-program catalog).
                 batchList.appendChild(yHead);
             }
 
-            const blocked = isCourseTakenForSelectedYear(id, pid);
+            const allowExtra = allowAdditionalFacultyOn();
+            const isTaken = isCourseTakenForSelectedYear(id, pid, course._college_id);
+            const isReg = isCourseRegisteredForSelectedYear(id, pid, course._college_id);
+            const blocked = !allowExtra && isTaken;
             const checked = !blocked && selectedBatchIds.has(id);
+            const existingOrigs = (isTaken || isReg) ? existingOriginatorsForCourse(id, pid, course._college_id) : [];
 
             const row = document.createElement('label');
             row.className = 'ofi-batch-row' + (checked ? ' is-checked' : '') + (blocked ? ' is-blocked' : '');
@@ -650,11 +758,27 @@ All course types use college + program (per-program catalog).
             nameSpan.textContent = name;
             row.appendChild(nameSpan);
 
+            const currMeta = curriculumMetaForCourse(course);
+            if (currMeta.name) {
+                const currBadge = document.createElement('span');
+                const isPhased = currMeta.status === 'phased_out';
+                currBadge.className = 'ofi-batch-curr' + (isPhased ? ' is-phased' : (currMeta.isDefault ? ' is-default' : ' is-old'));
+                currBadge.textContent = currMeta.name + (isPhased ? ' • Phased Out' : (currMeta.isDefault ? ' • Default' : ''));
+                row.appendChild(currBadge);
+            }
+
             if (blocked) {
                 const takenTag = document.createElement('span');
                 takenTag.className = 'ofi-batch-taken';
                 takenTag.textContent = 'Already requested';
                 row.appendChild(takenTag);
+            } else if (allowExtra && (isReg || isTaken)) {
+                const existTag = document.createElement('span');
+                existTag.className = 'ofi-batch-existing';
+                const prefix = isReg ? 'Registered' : 'Requested';
+                const preview = existingOrigs.length > 0 ? (': ' + existingOrigs.slice(0, 2).join(', ') + (existingOrigs.length > 2 ? ' +' + (existingOrigs.length - 2) : '')) : '';
+                existTag.textContent = prefix + preview;
+                row.appendChild(existTag);
             }
 
             batchList.appendChild(row);
@@ -664,8 +788,9 @@ All course types use college + program (per-program catalog).
             batchList.innerHTML = '<div class="ofi-batch-empty">' + (query ? 'No courses match your filter.' : (allCoursesAlreadyRegistered ? 'All courses for this selection are already registered.' : 'No available courses for this program.')) + '</div>';
         }
         if (batchSelectAllBtn) {
+            const allowExtraSel = allowAdditionalFacultyOn();
             const selectableInTab = tabCourses.filter(function (c) {
-                return !isCourseTakenForSelectedYear(String(c.id), c._program_id);
+                return allowExtraSel || !isCourseTakenForSelectedYear(String(c.id), c._program_id);
             });
             const allSelectedInTab = selectableInTab.length > 0 && selectableInTab.every(function (c) {
                 return selectedBatchIds.has(String(c.id));
@@ -794,13 +919,27 @@ All course types use college + program (per-program catalog).
         if (isBatch && list.length > 0) {
             const acts = document.createElement('div');
             acts.className = 'ofi-cp-head-actions';
-            const allBtn = document.createElement('button');
-            allBtn.type = 'button';
-            allBtn.textContent = 'All';
-            if (lockedByOther) allBtn.disabled = true;
-            allBtn.addEventListener('click', function (e) {
+            const allChecked = list.every(function (p) {
+                return selectedProgramIds.has(String(p.program_id));
+            });
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.textContent = allChecked ? 'Clear' : 'All';
+            if (!allChecked && lockedByOther) toggleBtn.disabled = true;
+            toggleBtn.addEventListener('click', function (e) {
                 e.preventDefault();
                 e.stopPropagation();
+                if (allChecked) {
+                    list.forEach(function (p) { selectedProgramIds.delete(String(p.program_id)); });
+                    renderCpColleges(activeCpCollegeId);
+                    syncMultiProgramUI();
+                    rebuildSemesters(!!recurringSyllabiLock);
+                    rebuildSchoolYears(!!recurringSyllabiLock);
+                    rebuildCourses(false);
+                    syncRecurringSyllabiLockInputs();
+                    syncTitle();
+                    return;
+                }
                 if (lockedByOther) {
                     notifyOneCollegeOnly(lockedName);
                     return;
@@ -814,23 +953,7 @@ All course types use college + program (per-program catalog).
                 syncRecurringSyllabiLockInputs();
                 syncTitle();
             });
-            const clearBtn = document.createElement('button');
-            clearBtn.type = 'button';
-            clearBtn.textContent = 'Clear';
-            clearBtn.addEventListener('click', function (e) {
-                e.preventDefault();
-                e.stopPropagation();
-                list.forEach(function (p) { selectedProgramIds.delete(String(p.program_id)); });
-                renderCpColleges(activeCpCollegeId);
-                syncMultiProgramUI();
-                rebuildSemesters(!!recurringSyllabiLock);
-                rebuildSchoolYears(!!recurringSyllabiLock);
-                rebuildCourses(false);
-                syncRecurringSyllabiLockInputs();
-                syncTitle();
-            });
-            acts.appendChild(allBtn);
-            acts.appendChild(clearBtn);
+            acts.appendChild(toggleBtn);
             head.appendChild(acts);
         }
         cpProgramsEl.appendChild(head);
@@ -1229,12 +1352,41 @@ All course types use college + program (per-program catalog).
         }
         fillSelect(courseSel, currentCourses, 'id', 'course_name', placeholder, keep);
         if (courseSel && schoolYearId) {
+            const courseLookup = {};
+            const distinctCurricula = new Set();
+            currentCourses.forEach(function (c) {
+                courseLookup[String(c.id)] = c;
+                if (Number(c.curriculum_id || 0) > 0) distinctCurricula.add(String(c.curriculum_id));
+            });
+            const includePhasedNow = document.getElementById('ofiDrfIncludePhasedOut');
+            const showCurrInOption = distinctCurricula.size > 1 || !!(includePhasedNow && includePhasedNow.checked);
+            const allowExtraSingle = allowAdditionalFacultyOn();
             [...courseSel.options].forEach(function (opt) {
                 if (!opt.value) return;
-                if (isCourseTakenForSelectedYear(opt.value)) {
+                const cObj = courseLookup[String(opt.value)];
+                if (cObj && showCurrInOption && Number(cObj.curriculum_id || 0) > 0) {
+                    const pid = String(cObj._program_id || '');
+                    const list = ((catalog.curriculaByProgram || {})[pid]) || [];
+                    const found = list.find(function (cur) { return Number(cur.id) === Number(cObj.curriculum_id); });
+                    const cName = found ? String(found.curriculum_name || '').trim() : String(cObj.curriculum_name || '').trim();
+                    const isPhased = (found ? found.status : cObj.curriculum_status) === 'phased_out';
+                    const isDef = !!(found && found.is_default_for_new);
+                    if (cName) {
+                        opt.textContent = opt.textContent + ' [' + cName + (isPhased ? ' — Phased Out' : (isDef ? ' — Default' : '')) + ']';
+                    }
+                }
+                const pid = cObj ? cObj._program_id : undefined;
+                const cidVal = cObj ? cObj._college_id : undefined;
+                const isTakenOpt = isCourseTakenForSelectedYear(opt.value, pid, cidVal);
+                const isRegOpt = isCourseRegisteredForSelectedYear(opt.value, pid, cidVal);
+                if (!allowExtraSingle && isTakenOpt) {
                     opt.disabled = true;
                     opt.textContent = opt.textContent + ' (Already requested)';
                     if (courseSel.value === opt.value) courseSel.value = '';
+                } else if (allowExtraSingle && (isRegOpt || isTakenOpt)) {
+                    const origs = existingOriginatorsForCourse(opt.value, pid, cidVal);
+                    const lbl = isRegOpt ? 'Registered' : 'Requested';
+                    opt.textContent = opt.textContent + ' (' + lbl + (origs.length ? ': ' + origs.slice(0, 2).join(', ') : '') + ')';
                 }
             });
         }
@@ -1306,23 +1458,26 @@ All course types use college + program (per-program catalog).
         }
 
         // Case 2: All configured courses for this S/Y are already requested or registered.
-        const progIds = activeProgramIds();
-        const allTaken = allContextCourses.length > 0 && allContextCourses.every(function (c) {
-            return isCourseTakenForSelectedYear(String(c.id), c._program_id);
-        });
-        if (progIds.length > 0 && (allCoursesAlreadyRegistered || allTaken)) {
-            const hasSameSyReg = regList.some(function (r) { return String(r.school_year_id) === schoolYearId; });
-            if (titleEl) titleEl.textContent = 'All courses for S/Y ' + syLabel + ' are already requested or registered';
-            if (textEl) {
-                textEl.textContent = 'Every course for ' + collegeName + ' (' + courseType + ', ' + semesterName + ', S/Y ' + syLabel
-                    + ') is already requested or registered.'
-                    + (hasSameSyReg ? ' Use Recurring DRF to request the next school year.' : '');
+        // Skip blocking when "Allow additional faculty submission" is checked.
+        if (!allowAdditionalFacultyOn()) {
+            const progIds = activeProgramIds();
+            const allTaken = allContextCourses.length > 0 && allContextCourses.every(function (c) {
+                return isCourseTakenForSelectedYear(String(c.id), c._program_id);
+            });
+            if (progIds.length > 0 && (allCoursesAlreadyRegistered || allTaken)) {
+                const hasSameSyReg = regList.some(function (r) { return String(r.school_year_id) === schoolYearId; });
+                if (titleEl) titleEl.textContent = 'All courses for S/Y ' + syLabel + ' are already requested or registered';
+                if (textEl) {
+                    textEl.textContent = 'Every course for ' + collegeName + ' (' + courseType + ', ' + semesterName + ', S/Y ' + syLabel
+                        + ') is already requested or registered. Check "Allow additional faculty submission" below if submitting for another faculty.'
+                        + (hasSameSyReg ? ' Or use Recurring DRF for the next school year.' : '');
+                }
+                if (linkEl) linkEl.hidden = !hasSameSyReg;
+                box.hidden = false;
+                box.style.display = 'flex';
+                form.classList.add('is-new-syl-blocked');
+                return;
             }
-            if (linkEl) linkEl.hidden = !hasSameSyReg;
-            box.hidden = false;
-            box.style.display = 'flex';
-            form.classList.add('is-new-syl-blocked');
-            return;
         }
 
         hideGuard();
@@ -1374,6 +1529,25 @@ All course types use college + program (per-program catalog).
             }
         }
         const selectedCurrId = currSel ? String(currSel.value || '') : '';
+        const selectedSyStart = parseSchoolYearStart(selectText(schoolYearSel));
+        function resolveCohortCurriculumId(pid, yearLabel) {
+            if (!selectedSyStart || !yearLabel) return null;
+            const list = ((catalog.curriculaByProgram || {})[pid] || []).filter(function (cur) {
+                return String(cur.status || 'active') === 'active' && Number(cur.effective_year || 0) > 0;
+            });
+            if (list.length < 2) return null;
+            const m = String(yearLabel).trim().match(/^([1-6])/);
+            if (!m) return null;
+            const entryYear = selectedSyStart - (Number(m[1]) - 1);
+            const sorted = list.slice().sort(function (a, b) {
+                const cmp = Number(b.effective_year) - Number(a.effective_year);
+                return cmp !== 0 ? cmp : (Number(b.id) - Number(a.id));
+            });
+            for (let i = 0; i < sorted.length; i++) {
+                if (Number(sorted[i].effective_year) <= entryYear) return Number(sorted[i].id);
+            }
+            return Number(sorted[sorted.length - 1].id);
+        }
 
         const combined = [];
         let matchedBeforeRegisteredFilter = 0;
@@ -1394,6 +1568,11 @@ All course types use college + program (per-program catalog).
                     if (cCurr > 0) {
                         if (!includePhased && String(c.curriculum_status || 'active') === 'phased_out') return false;
                         if (selectedCurrId && String(cCurr) !== selectedCurrId) return false;
+                        // When viewing "All active curricula" (not phased-out), match each year level to its cohort's curriculum.
+                        if (!selectedCurrId && !includePhased) {
+                            const cohortCurrId = resolveCohortCurriculumId(pid, year);
+                            if (cohortCurrId !== null && cCurr !== cohortCurrId) return false;
+                        }
                         return true;
                     }
                     const cSy = c.school_year_id !== undefined && c.school_year_id !== null ? String(c.school_year_id) : '';
@@ -1401,8 +1580,9 @@ All course types use college + program (per-program catalog).
                     return true;
                 });
                 matchedBeforeRegisteredFilter += matchingContext.length;
+                const allowExtraList = allowAdditionalFacultyOn();
                 const filtered = sortCoursesByCode(matchingContext.filter(function (c) {
-                    return !isCourseRegisteredForSelectedYear(c.id, pid, cId);
+                    return allowExtraList || !isCourseRegisteredForSelectedYear(c.id, pid, cId);
                 }));
                 filtered.forEach(function (c) {
                     combined.push(Object.assign({}, c, {
@@ -1571,12 +1751,15 @@ All course types use college + program (per-program catalog).
                         if (!item || !item.course_id) return;
                         const cid = String(item.course_id);
                         selectedBatchIds.add(cid);
-                        batchItemState[cid] = {
+                        if (!Array.isArray(batchItemState[cid])) {
+                            batchItemState[cid] = [];
+                        }
+                        batchItemState[cid].push({
                             title: String(item.drfTitle || ''),
                             titleManual: String(item.drfTitle || '').trim() !== '',
                             originator: String(item.originatorName || ''),
                             description: String(item.descriptionReason || ''),
-                        };
+                        });
                     });
                 }
             } catch (_) {
@@ -1824,12 +2007,17 @@ All course types use college + program (per-program catalog).
     });
     const currFilterSel = document.getElementById('ofiDrfCurriculumId');
     const includePhasedEl = document.getElementById('ofiDrfIncludePhasedOut');
+    const allowAddFacultyEl = document.getElementById('ofiDrfAllowAdditionalFaculty');
     if (currFilterSel) currFilterSel.addEventListener('change', function () {
         rebuildCourses(false);
         syncTitle();
     });
     if (includePhasedEl) includePhasedEl.addEventListener('change', function () {
         rebuildCourses(false);
+        syncTitle();
+    });
+    if (allowAddFacultyEl) allowAddFacultyEl.addEventListener('change', function () {
+        rebuildCourses(true);
         syncTitle();
     });
     if (courseSel) courseSel.addEventListener('change', syncTitle);

@@ -729,6 +729,9 @@
             '</div>' +
             '<p style="margin:6px 0 10px 0;font-size:12px;color:#475569;line-height:1.45;">' + message + '</p>' +
             '<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">' +
+                (info.type === 'page' && (info.targetUrl || info.path)
+                    ? '<button type="button" id="rms-side-error-retry" style="border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;">Try Again</button>'
+                    : '') +
                 '<button type="button" id="rms-side-error-report" style="border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;">Report / Info</button>' +
                 '<button type="button" id="rms-side-error-dismiss" style="border:none;background:#ef4444;color:#ffffff;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;">Dismiss</button>' +
             '</div>';
@@ -737,6 +740,7 @@
 
         var closeBtn = document.getElementById('rms-side-error-close');
         var dismissBtn = document.getElementById('rms-side-error-dismiss');
+        var retryBtn = document.getElementById('rms-side-error-retry');
         var reportBtn = document.getElementById('rms-side-error-report');
 
         var closeCard = function (allowRetry) {
@@ -752,6 +756,15 @@
 
         if (closeBtn) closeBtn.onclick = function () { closeCard(true); };
         if (dismissBtn) dismissBtn.onclick = function () { closeCard(true); };
+        if (retryBtn) {
+            retryBtn.onclick = function () {
+                var dest = (info && (info.targetUrl || info.path)) || '';
+                closeCard(true);
+                if (dest) {
+                    window.location.assign(dest);
+                }
+            };
+        }
         if (reportBtn) {
             reportBtn.onclick = function () {
                 window.dispatchEvent(new CustomEvent('rms-open-report-problem', {

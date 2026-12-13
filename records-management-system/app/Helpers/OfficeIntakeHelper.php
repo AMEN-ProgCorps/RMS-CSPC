@@ -4800,6 +4800,7 @@ class OfficeIntakeHelper
             'approvedByDesignation' => 'required|string|max:255',
             'from_dcn' => 'nullable|integer',
             'drfMode' => 'nullable|in:recurring',
+            'allowAdditionalFaculty' => 'nullable|boolean',
             'confirmDataCorrect' => 'accepted',
         ], [
             'distributeToOffice.required' => 'Please select at least one office in Distribute Document To.',
@@ -5102,13 +5103,10 @@ class OfficeIntakeHelper
                         : $firstTitle;
                     $allOriginators = [];
                     foreach ($grpItems as $bItem) {
-                        $joined = RegisterPersistHelper::joinedOriginatorNames($bItem['originatorName'] ?? '');
-                        if ($joined !== '') {
-                            foreach (preg_split('/\s*,\s*/', $joined) ?: [] as $part) {
-                                $part = trim((string) $part);
-                                if ($part !== '' && ! in_array($part, $allOriginators, true)) {
-                                    $allOriginators[] = $part;
-                                }
+                        foreach (RegisterPersistHelper::parseOriginatorNameList($bItem['originatorName'] ?? '') as $part) {
+                            $part = trim((string) $part);
+                            if ($part !== '' && ! in_array($part, $allOriginators, true)) {
+                                $allOriginators[] = $part;
                             }
                         }
                     }
@@ -8445,6 +8443,209 @@ class OfficeIntakeHelper
         return in_array($schoolYearId, $registered[$key] ?? [], true);
     }
 
+    /**
+     * Map of "collegeId:programId:semesterId:courseId:subTypeId:schoolYearId"
+     * to list of existing originator names (from open office DRFs & registered syllabi).
+     *
+     * @return array<string, list<string>>
+     */
+    public static function officeDrfSyllabiExistingOriginatorsByCourse(?int $exceptDrfId = null): array
+    {
+        $map = [];
+        try {
+            $pushOrig = static function (array &$target, $collegeId, $programId, $semesterId, $courseId, $subTypeId, $schoolYearId, ?string $originator): void {
+            $c = (int) $collegeId;
+            $p = (int) $programId;
+            $sem = (int) $semesterId;
+            $cid = (int) $courseId;
+            $sub = (int) $subTypeId;
+            $sy = (int) $schoolYearId;
+            if ($c < 1 || $p < 0 || $sem < 1 || $cid < 1 || $sub < 1 || $sy < 1) {
+                return;
+            }
+            $orig = trim((string) $originator);
+            if ($orig === '') {
+                $orig = 'Existing submission';
+            }
+            $key = $c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
+            if (! isset($target[$key])) {
+                $target[$key] = [];
+            }
+            $lower = mb_strtolower($orig);
+            foreach ($target[$key] as $existing) {
+                if (mb_strtolower($existing) === $lower) {
+                    return;
+                }
+            }
+            $target[$key][] = $orig;
+        };
+
+        // 1. Open office DRF intake (single + batch items)
+        if (
+            self::hasTableCached('dcs_office_intake_drf')
+            && self::hasColumnCached('dcs_office_intake_drf', 'course_id')
+            && self::hasColumnCached('dcs_office_intake_drf', 'school_year_id')
+        ) {
+            $intakeQ = self::openIntakeScope('dcs_office_intake_drf')
+                ->whereNotNull('college_id')
+                ->whereNotNull('semester_id')
+                ->whereNotNull('school_year_id');
+            $hasSubTypeCol = self::hasColumnCached('dcs_office_intake_drf', 'sub_type_id');
+            if ($hasSubTypeCol) {
+                $intakeQ->whereNotNull('sub_type_id');
+            }
+            if ($exceptDrfId !== null && $exceptDrfId > 0) {
+                $intakeQ->where('id', '!=', $exceptDrfId);
+            }
+            $drfCols = ['id', 'college_id', 'program_id', 'semester_id', 'course_id', 'school_year_id'];
+            if ($hasSubTypeCol) {
+                $drfCols[] = 'sub_type_id';
+            }
+            $hasDrfOrigCol = self::hasColumnCached('dcs_office_intake_drf', 'originator_name');
+            if ($hasDrfOrigCol) {
+                $drfCols[] = 'originator_name';
+            }
+            $drfRows = $intakeQ->get($drfCols);
+
+            $drfIds = $drfRows->pluck('id')->map(fn ($v) => (int) $v)->all();
+            $drfOrigMap = [];
+            if ($drfIds !== [] && self::hasTableCached('dcs_office_drf_originators') && self::hasTableCached('dcs_originators')) {
+                $oRows = DB::table('dcs_office_drf_originators as j')
+                    ->join('dcs_originators as og', 'og.id', '=', 'j.originator_id')
+                    ->whereIn('j.office_intake_drf_id', $drfIds)
+                    ->orderBy('j.id')
+                    ->get(['j.office_intake_drf_id', 'og.originator_name']);
+                foreach ($oRows as $oRow) {
+                    $did = (int) $oRow->office_intake_drf_id;
+                    $nm = trim((string) ($oRow->originator_name ?? ''));
+                    if ($nm !== '') {
+                        $drfOrigMap[$did][] = $nm;
+                    }
+                }
+            }
+
+            $batchByDrf = [];
+            if ($drfIds !== [] && self::hasTableCached('dcs_office_drf_batch_items')) {
+                $bRows = DB::table('dcs_office_drf_batch_items')
+                    ->whereIn('office_intake_drf_id', $drfIds)
+                    ->get(['office_intake_drf_id', 'course_id', 'originator_name']);
+                foreach ($bRows as $bRow) {
+                    $batchByDrf[(int) $bRow->office_intake_drf_id][] = $bRow;
+                }
+            }
+
+            $allCids = [];
+            foreach ($drfRows as $r) {
+                if (! empty($r->course_id)) {
+                    $allCids[(int) $r->course_id] = (int) $r->course_id;
+                }
+                foreach ($batchByDrf[(int) $r->id] ?? [] as $bi) {
+                    if (! empty($bi->course_id)) {
+                        $allCids[(int) $bi->course_id] = (int) $bi->course_id;
+                    }
+                }
+            }
+            $courseProgMap = ($allCids !== [] && self::hasTableCached('dcs_program_courses'))
+                ? DB::table('dcs_program_courses')->whereIn('id', array_values($allCids))->pluck('program_id', 'id')->map(fn ($v) => (int) $v)->all()
+                : [];
+
+            foreach ($drfRows as $r) {
+                $did = (int) $r->id;
+                $drfFallbackOrig = ! empty($drfOrigMap[$did])
+                    ? implode(', ', $drfOrigMap[$did])
+                    : ($hasDrfOrigCol ? trim((string) ($r->originator_name ?? '')) : '');
+                $subTypeVal = $hasSubTypeCol ? ($r->sub_type_id ?? 0) : 0;
+                $items = $batchByDrf[$did] ?? [];
+                if ($items !== []) {
+                    foreach ($items as $bi) {
+                        $cid = (int) ($bi->course_id ?? 0);
+                        $pid = $courseProgMap[$cid] ?? (int) ($r->program_id ?? 0);
+                        $orig = trim((string) ($bi->originator_name ?? '')) ?: $drfFallbackOrig;
+                        $pushOrig($map, $r->college_id, $pid, $r->semester_id, $cid, $subTypeVal, $r->school_year_id, $orig);
+                    }
+                } elseif (! empty($r->course_id)) {
+                    $cid = (int) $r->course_id;
+                    $pid = $courseProgMap[$cid] ?? (int) ($r->program_id ?? 0);
+                    $pushOrig($map, $r->college_id, $pid, $r->semester_id, $cid, $subTypeVal, $r->school_year_id, $drfFallbackOrig);
+                }
+            }
+        }
+
+        // 2. Registered syllabi in dcs_syllabi
+        if (self::hasTableCached('dcs_syllabi') && self::hasTableCached('dcs_document_requests')) {
+            $regQ = DB::table('dcs_syllabi as s')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+                ->leftJoin(
+                    DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
+                    'ml.request_id',
+                    '=',
+                    's.request_id'
+                )
+                ->where('s.is_available', true)
+                ->whereNotNull('s.course_id')
+                ->whereNotNull('s.school_year_id')
+                ->whereNotNull('dr.sub_type_id');
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $regQ->whereNull('dr.deleted_at');
+            }
+            if (RegisterQueryHelper::supportsDrafts()) {
+                $regQ->where(function ($w) {
+                    $w->where('dr.is_draft', false)->orWhereNull('dr.is_draft');
+                });
+            }
+            $regQ->where(function ($w) {
+                $w->whereNull('ml.revision_status')
+                    ->orWhereRaw("LOWER(TRIM(ml.revision_status)) NOT IN ('obsolete', 'archived', 'superseded')");
+            });
+
+            $regCols = ['s.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
+            $hasDrOrig = self::hasColumnCached('dcs_document_requests', 'originator_name');
+            if ($hasDrOrig) {
+                $regCols[] = 'dr.originator_name';
+            }
+            $regRows = $regQ->get($regCols);
+
+            $reqOrigMap = [];
+            $reqIds = $regRows->pluck('request_id')->unique()->filter()->values()->all();
+            if ($reqIds !== [] && self::hasTableCached('dcs_request_originators')) {
+                if (self::hasColumnCached('dcs_request_originators', 'originator_id') && self::hasTableCached('dcs_originators')) {
+                    $oRows = DB::table('dcs_request_originators as j')
+                        ->join('dcs_originators as og', 'og.id', '=', 'j.originator_id')
+                        ->whereIn('j.request_id', $reqIds)
+                        ->orderBy('j.id')
+                        ->get(['j.request_id', 'og.originator_name']);
+                } elseif (self::hasColumnCached('dcs_request_originators', 'originator_name')) {
+                    $oRows = DB::table('dcs_request_originators')
+                        ->whereIn('request_id', $reqIds)
+                        ->orderBy('id')
+                        ->get(['request_id', 'originator_name']);
+                } else {
+                    $oRows = collect();
+                }
+                foreach ($oRows as $oRow) {
+                    $rid = (int) $oRow->request_id;
+                    $nm = trim((string) ($oRow->originator_name ?? ''));
+                    if ($nm !== '') {
+                        $reqOrigMap[$rid][] = $nm;
+                    }
+                }
+            }
+
+            foreach ($regRows as $row) {
+                $rid = (int) ($row->request_id ?? 0);
+                $orig = ! empty($reqOrigMap[$rid])
+                    ? implode(', ', $reqOrigMap[$rid])
+                    : ($hasDrOrig ? trim((string) ($row->originator_name ?? '')) : '');
+                $pushOrig($map, $row->college_id, $row->program_id, $row->semester_id, $row->course_id, $row->sub_type_id, $row->school_year_id, $orig);
+            }
+        }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
+        return $map;
+    }
+
     private static function drfBatchCoursesPath(): string
     {
         $dir = storage_path('app/private');
@@ -8613,6 +8814,15 @@ class OfficeIntakeHelper
         if (self::hasTableCached('dcs_office_drf_batch_items')) {
             DB::table('dcs_office_drf_batch_items')->where('office_intake_drf_id', $drfId)->delete();
             if (count($clean) > 1) {
+                // Allow multiple faculty rows for the same course_id inside one batch DRF.
+                $uniqueCids = array_unique(array_column($clean, 'course_id'));
+                if (count($uniqueCids) < count($clean)) {
+                    try {
+                        DB::statement('ALTER TABLE dcs_office_drf_batch_items DROP CONSTRAINT IF EXISTS dcs_drf_batch_items_drf_course_uq');
+                    } catch (\Throwable) {
+                        // ignore if already dropped or unsupported driver
+                    }
+                }
                 $now = now();
                 foreach ($clean as $idx => $row) {
                     DB::table('dcs_office_drf_batch_items')->insert([
@@ -8997,6 +9207,7 @@ class OfficeIntakeHelper
             'schoolYears' => self::officeDrfActiveSchoolYears($exceptDrfId),
             'takenSchoolYearsByCourse' => self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId),
             'registeredSchoolYearsByCourse' => self::officeDrfSyllabiRegisteredSchoolYearsByCourse(),
+            'existingOriginatorsByCourse' => self::officeDrfSyllabiExistingOriginatorsByCourse($exceptDrfId),
             'registeredContexts' => self::officeDrfRegisteredSyllabiContexts(),
         ];
     }
@@ -9349,26 +9560,58 @@ class OfficeIntakeHelper
             throw ValidationException::withMessages(['schoolYearId' => 'Select a valid school year.']);
         }
 
+        $allowAdditionalFaculty = ! empty($data['allowAdditionalFaculty']);
+        $isBatchSubmission = strtolower(trim((string) ($data['syllabiMode'] ?? 'single'))) === 'batch'
+            && ! empty($data['batchItems'])
+            && is_array($data['batchItems']);
+
+        // Build per-course submitted originator lists (supports multiple faculty cards for the same course in Batch mode)
+        $submittedOriginatorsByCourse = [];
+        if ($isBatchSubmission) {
+            foreach ($data['batchItems'] as $bItem) {
+                $bCid = (int) ($bItem['course_id'] ?? 0);
+                $bOrig = trim((string) ($bItem['originatorName'] ?? ''));
+                if ($bCid > 0) {
+                    $submittedOriginatorsByCourse[$bCid][] = $bOrig;
+                }
+            }
+            // Prevent duplicate identical originator for the same course within the same batch
+            foreach ($submittedOriginatorsByCourse as $bCid => $origList) {
+                $seen = [];
+                foreach ($origList as $oStr) {
+                    $norm = mb_strtolower(trim((string) preg_replace('/\s+/', ' ', $oStr)));
+                    if ($norm !== '' && isset($seen[$norm])) {
+                        $cLabel = trim((string) ($matchedCourses->get($bCid)->course_name ?? 'This course'));
+                        throw ValidationException::withMessages([
+                            'batchItems' => "Duplicate faculty \"{$oStr}\" for {$cLabel} in the same batch. Enter a different faculty originator for each separate DRF.",
+                        ]);
+                    }
+                    $seen[$norm] = true;
+                }
+            }
+        } else {
+            $singleOrig = trim((string) ($data['originatorName'] ?? ''));
+            foreach ($courseIds as $cid) {
+                $submittedOriginatorsByCourse[$cid] = [$singleOrig];
+            }
+        }
+
+        $existingOriginatorsMap = $allowAdditionalFaculty
+            ? self::officeDrfSyllabiExistingOriginatorsByCourse($exceptDrfId)
+            : [];
+
         foreach ($courseIds as $cid) {
             $courseProgramId = (int) ($matchedCourses->get($cid)->program_id ?? $programId);
             $courseCollegeId = (int) ($matchedPrograms->get($courseProgramId)->college_id ?? $collegeId);
-            if (self::officeDrfSyllabiCourseSchoolYearRegistered(
+            $isReg = self::officeDrfSyllabiCourseSchoolYearRegistered(
                 $courseCollegeId,
                 $courseProgramId,
                 $semesterId,
                 $cid,
                 $schoolYearId,
                 $subTypeId
-            )) {
-                $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
-                $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
-                $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
-                throw ValidationException::withMessages([
-                    'courseId' => trim($courseName) . ' is already registered for ' . $subLabel
-                        . ' (S/Y ' . ($sy !== '' ? $sy : 'that school year') . ') and cannot be requested again.',
-                ]);
-            }
-            if (self::officeDrfSyllabiCourseSchoolYearTaken(
+            );
+            $isTaken = self::officeDrfSyllabiCourseSchoolYearTaken(
                 $courseCollegeId,
                 $courseProgramId,
                 $semesterId,
@@ -9376,14 +9619,44 @@ class OfficeIntakeHelper
                 $schoolYearId,
                 $exceptDrfId,
                 $subTypeId
-            )) {
+            );
+
+            if ($allowAdditionalFaculty && ($isReg || $isTaken)) {
+                $origKey = $courseCollegeId . ':' . $courseProgramId . ':' . $semesterId . ':' . $cid . ':' . $subTypeId . ':' . $schoolYearId;
+                $existingList = $existingOriginatorsMap[$origKey] ?? [];
+                $existingNorms = array_map(
+                    fn ($o) => mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $o))),
+                    $existingList
+                );
+                foreach ($submittedOriginatorsByCourse[$cid] ?? [] as $subOrig) {
+                    $subNorm = mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $subOrig)));
+                    if ($subNorm !== '' && in_array($subNorm, $existingNorms, true)) {
+                        $courseName = trim((string) ($matchedCourses->get($cid)->course_name ?? 'This course'));
+                        throw ValidationException::withMessages([
+                            'originatorName' => "{$courseName} already has a submission by \"{$subOrig}\" for this school year. Enter a different faculty originator for an additional submission.",
+                        ]);
+                    }
+                }
+                continue;
+            }
+
+            if ($isReg) {
+                $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
+                $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
+                $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
+                throw ValidationException::withMessages([
+                    'courseId' => trim($courseName) . ' is already registered for ' . $subLabel
+                        . ' (S/Y ' . ($sy !== '' ? $sy : 'that school year') . '). Enable "Allow additional faculty submission" to submit for another faculty.',
+                ]);
+            }
+            if ($isTaken) {
                 $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
                 $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
                 $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
                 throw ValidationException::withMessages([
                     'schoolYearId' => trim($courseName) . ' already has an open office ' . $subLabel
                         . ' request for S/Y ' . ($sy !== '' ? $sy : 'that school year')
-                        . '. Finish or cancel that request first, or choose another school year.',
+                        . '. Enable "Allow additional faculty submission" if submitting for another faculty.',
                 ]);
             }
         }
@@ -9578,8 +9851,8 @@ class OfficeIntakeHelper
             if ($name === '') {
                 continue;
             }
-            // Junction may join multiple originators with ", ".
-            foreach (preg_split('/\s*,\s*/', $name) ?: [] as $part) {
+            // Junction may join multiple originators with ", "; preserve extensions/credentials.
+            foreach (RegisterPersistHelper::parseOriginatorNameList($name) as $part) {
                 $part = trim((string) $part);
                 if ($part === '') {
                     continue;

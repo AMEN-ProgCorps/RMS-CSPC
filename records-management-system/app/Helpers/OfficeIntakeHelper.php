@@ -13108,13 +13108,23 @@ class OfficeIntakeHelper
                 $batchIds = self::drfBatchCourseIds((int) ($drf->id ?? 0), $drf);
                 $batchItems = self::drfBatchItems((int) ($drf->id ?? 0), $drf);
                 $courseOriginators = [];
+                $courseOriginatorCopies = [];
                 foreach ($batchItems as $bItem) {
                     $bCid = (int) ($bItem['course_id'] ?? 0);
                     $bOrig = trim((string) ($bItem['originatorName'] ?? ''));
                     if ($bCid > 0 && $bOrig !== '') {
                         $parts = RegisterPersistHelper::parseSyllabiFacultyNames($bOrig);
                         if ($parts !== []) {
-                            $courseOriginators[(string) $bCid] = $parts;
+                            $cidKey = (string) $bCid;
+                            $courseOriginatorCopies[$cidKey][] = $parts;
+                            if (! isset($courseOriginators[$cidKey])) {
+                                $courseOriginators[$cidKey] = [];
+                            }
+                            foreach ($parts as $pName) {
+                                if (! in_array($pName, $courseOriginators[$cidKey], true)) {
+                                    $courseOriginators[$cidKey][] = $pName;
+                                }
+                            }
                         }
                     }
                 }
@@ -13156,6 +13166,7 @@ class OfficeIntakeHelper
                     'course_id' => $syllabi['course_id'],
                     'course_ids' => $batchIds,
                     'course_originators' => $courseOriginators,
+                    'course_originator_copies' => $courseOriginatorCopies,
                     'originator_names' => RegisterPersistHelper::parseSyllabiFacultyNames((string) ($drf->originator_name ?? '')),
                     'course_name' => $syllabi['course'],
                     'semester_id' => $syllabi['semester_id'],

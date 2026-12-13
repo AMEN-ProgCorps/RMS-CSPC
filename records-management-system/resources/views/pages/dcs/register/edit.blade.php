@@ -9531,6 +9531,90 @@ function applyOfficeIntakeSyllabiDrfDefaults(prefill) {
     const perCourseOriginators = (syl.course_originators && typeof syl.course_originators === 'object')
         ? syl.course_originators
         : null;
+    const perCourseCopies = (syl.course_originator_copies && typeof syl.course_originator_copies === 'object')
+        ? syl.course_originator_copies
+        : null;
+
+    function seedSyllabiIntakeCopyGroups(firstRow, copyGroups) {
+        if (!firstRow || !Array.isArray(copyGroups) || !copyGroups.length) return;
+        const groupId = firstRow.dataset.group;
+        const getRows = () => groupId
+            ? [...document.querySelectorAll(`#syllabiTableBody tr[data-group="${groupId}"]`)]
+                .sort((a, b) => (parseInt(a.dataset.copyNo, 10) || 0) - (parseInt(b.dataset.copyNo, 10) || 0))
+            : [firstRow];
+
+        const rowNames = (tr) => {
+            const uid = tr.dataset.uid;
+            if (!uid) return [];
+            const st = window.__syllabiFaculty?.[uid];
+            if (st?.selected?.length) {
+                return st.selected.map((s) => String(s.label || '').trim().toLowerCase()).filter(Boolean);
+            }
+            const hiddenVal = String(document.getElementById('syllabiFacultyHidden_' + uid)?.value || '').trim();
+            return hiddenVal ? hiddenVal.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) : [];
+        };
+
+        let rows = getRows();
+        const existingSignatures = rows
+            .map((r) => rowNames(r).slice().sort().join('|'))
+            .filter(Boolean);
+
+        const pendingGroups = copyGroups
+            .map((grp) => (Array.isArray(grp) ? grp : [grp])
+                .map((n) => resolveSyllabiFacultyStampLabel(n))
+                .filter(Boolean))
+            .filter((grp) => {
+                if (!grp.length) return false;
+                const sig = grp.map((n) => n.toLowerCase()).slice().sort().join('|');
+                return !existingSignatures.includes(sig);
+            });
+
+        if (!pendingGroups.length) return;
+
+        const emptyCount = rows.filter((r) => rowNames(r).length === 0).length;
+        const shortfall = pendingGroups.length - emptyCount;
+        if (shortfall > 0) {
+            const copiesInput = firstRow.querySelector('.syllabi-merged-copies')
+                || firstRow.querySelector('input[name="syllabiCopies[]"]');
+            if (copiesInput && typeof handleCopiesChange === 'function') {
+                const nextCopies = Math.max(rows.length + shortfall, pendingGroups.length);
+                copiesInput.value = String(nextCopies);
+                handleCopiesChange(copiesInput);
+                rows = getRows();
+            }
+        }
+
+        const emptyRows = rows.filter((r) => rowNames(r).length === 0);
+        pendingGroups.forEach((grp, i) => {
+            const targetRow = emptyRows[i];
+            if (!targetRow) {
+                grp.forEach((name) => seedSyllabiFacultyFromOriginator(name, firstRow));
+                return;
+            }
+            const uid = targetRow.dataset.uid;
+            if (!uid) return;
+            if (typeof ensureFacultyState === 'function') ensureFacultyState(uid);
+            if (typeof setSyllabiFacultyMode === 'function') {
+                setSyllabiFacultyMode(uid, grp.length > 1 || rows.length <= 1 ? 'multi' : 'single');
+            }
+            grp.forEach((label) => {
+                if (typeof window.addSyllabiFaculty === 'function') {
+                    window.addSyllabiFaculty(uid, label, false);
+                } else {
+                    const st = window.__syllabiFaculty?.[uid];
+                    if (st) {
+                        st.selected.push({ label });
+                        if (typeof syncSyllabiFacultyInputDisplay === 'function') {
+                            syncSyllabiFacultyInputDisplay(uid, { force: true });
+                        }
+                    }
+                }
+            });
+            if (typeof setSyllabiFacultyRowEnabled === 'function') {
+                setSyllabiFacultyRowEnabled(targetRow, true);
+            }
+        });
+    }
 
     window.__syllabiIntakeStampLock = true;
     try {
@@ -9575,10 +9659,19 @@ function applyOfficeIntakeSyllabiDrfDefaults(prefill) {
                     dateInput.value = drfDate;
                 }
             }
-            const rowOriginators = (perCourseOriginators && courseId && Array.isArray(perCourseOriginators[courseId]) && perCourseOriginators[courseId].length)
-                ? perCourseOriginators[courseId]
-                : originators;
-            rowOriginators.forEach((name) => seedSyllabiFacultyFromOriginator(name, tr));
+            const copyGroups = (perCourseCopies && courseId && Array.isArray(perCourseCopies[courseId]) && perCourseCopies[courseId].length)
+                ? perCourseCopies[courseId]
+                : null;
+            if (copyGroups) {
+                seedSyllabiIntakeCopyGroups(tr, copyGroups);
+            } else {
+                const rowOriginators = (perCourseOriginators && courseId && Array.isArray(perCourseOriginators[courseId]) && perCourseOriginators[courseId].length)
+                    ? perCourseOriginators[courseId]
+                    : originators;
+                if (rowOriginators.length) {
+                    seedSyllabiIntakeCopyGroups(tr, [rowOriginators]);
+                }
+            }
         });
     } finally {
         window.__syllabiIntakeStampLock = false;

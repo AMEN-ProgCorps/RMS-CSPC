@@ -1673,11 +1673,7 @@ class RegisterQueryHelper
         }
 
         if ($module === 'recycle_bin') {
-            if (empty($perms->dcs_can_recycle_bin)) {
-                return false;
-            }
-
-            return self::isFullDcsUser() || ! empty($perms->is_sadm);
+            return self::canAccessAdminRecycleBin();
         }
 
         if (! empty($perms->is_sadm)) {
@@ -2255,31 +2251,24 @@ class RegisterQueryHelper
     }
 
     /**
-     * HEAD Admin of DCS — Recycle Bin clearance (dcs_can_recycle_bin).
-     * Not Super Admin: Super Admin is system-wide (users, etc.) and does not own this role by default.
+     * Legacy alias — now unified with Admin Console Recycle Bin clearance (Super Admin or can_access_recycle_bin).
      *
      * DEBUG: unexpected allow/deny → check this predicate.
      */
     public static function isDocumentControlHead(): bool
     {
-        return self::canAccessDcsModule('recycle_bin');
+        return self::canAccessAdminRecycleBin();
     }
 
     /**
-     * Permanent delete from Recycle Bin — HEAD Admin of DCS, Super Admin, or Admin Recycle Bin access.
+     * Permanent delete from Recycle Bin — Super Admin or Admin Recycle Bin access.
      * Soft-delete still available to regular DCS admins; Delete forever needs the secret code in Admin Recycle Bin.
      *
      * DEBUG: unexpected allow/deny → check this predicate.
      */
     public static function canPermanentlyDeleteDcsDocuments(): bool
     {
-        if (self::isDocumentControlHead()) {
-            return true;
-        }
-
-        $perms = auth()->user()?->permissions;
-
-        return (bool) ($perms && ($perms->is_sadm || ! empty($perms->can_access_recycle_bin)));
+        return self::canAccessAdminRecycleBin();
     }
 
     /**

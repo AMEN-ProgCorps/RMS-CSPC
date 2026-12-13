@@ -65,7 +65,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $dcsCanManageCourses = false;
     public bool $dcsCanViewSyllabiMonitoring = false;
     public bool $dcsCanAdmin = false;
-    public bool $dcsCanRecycleBin = false;
     // Granular DCS Admin sub-clearances (enabled together when dcsCanAdmin turns on, individually tunable)
     public bool $dcsCanRegister = false;
     public bool $dcsCanReviewIntake = false;
@@ -226,7 +225,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->dcsCanManageCourses = false;
         $this->dcsCanViewSyllabiMonitoring = false;
         $this->dcsCanAdmin = false;
-        $this->dcsCanRecycleBin = false;
         $this->canModifyDocflow = false;
         $this->canModifyAccountlist = false;
         $this->canModifyPass = false;
@@ -326,7 +324,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->dcsCanManageCourses = (bool) ($perms->dcs_can_manage_courses ?? false);
                 $this->dcsCanViewSyllabiMonitoring = (bool) ($perms->dcs_can_view_syllabi_monitoring ?? false);
                 $this->dcsCanAdmin = $this->roleHasDcsAdminPages($perms);
-                $this->dcsCanRecycleBin = (bool) ($perms->dcs_can_recycle_bin ?? false);
                 $this->dcsCanRegister = (bool) ($perms->dcs_can_register ?? false);
                 $this->dcsCanReviewIntake = (bool) ($perms->dcs_can_review_intake ?? false);
                 $this->dcsCanStamping = (bool) ($perms->dcs_can_stamping ?? false);
@@ -483,11 +480,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             + ($this->canRdpModifySeries ? 1 : 0)
             + ($this->canRdpGenerateReports ? 1 : 0);
 
-        // DCS (4)
+        // DCS (3)
         $dcsActive = ($this->canAccessDcs ? 1 : 0)
             + ($this->dcsCanOfficeIntake ? 1 : 0)
-            + ($this->dcsCanAdmin ? 1 : 0)
-            + ($this->dcsCanRecycleBin ? 1 : 0);
+            + ($this->dcsCanAdmin ? 1 : 0);
 
         // Admin Console (10)
         $adminActive = ($this->canModifyUser ? 1 : 0)
@@ -513,11 +509,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             'core'     => ['active' => $coreActive, 'total' => 5],
             'dts'      => ['active' => $dtsActive, 'total' => 17],
             'rdp'      => ['active' => $rdpActive, 'total' => 14],
-            'dcs'      => ['active' => $dcsActive, 'total' => 4],
+            'dcs'      => ['active' => $dcsActive, 'total' => 3],
             'admin'    => ['active' => $adminActive, 'total' => 10],
             'external' => ['active' => $extActive, 'total' => $extTotal],
             'totalActive' => $totalActive,
-            'totalClearances' => 5 + 17 + 14 + 4 + 10 + $extTotal,
+            'totalClearances' => 5 + 17 + 14 + 3 + 10 + $extTotal,
         ];
     }
 
@@ -678,7 +674,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->canAccessDcs = false;
             $this->dcsCanOfficeIntake = false;
             $this->dcsCanAdmin = false;
-            $this->dcsCanRecycleBin = false;
         } elseif ($module === 'admin') {
             $this->canModifyUser = false;
             $this->canModifyAccountlist = false;
@@ -877,7 +872,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         }
         $perms->dcs_can_register = $adminPages && $this->dcsCanRegister;
         $perms->dcs_can_settings = $adminPages && $this->dcsCanSettings;
-        $perms->dcs_can_recycle_bin = $this->canAccessDcs && $this->dcsCanRecycleBin;
+        $perms->dcs_can_recycle_bin = false;
         $perms->dcs_can_review_intake = $adminPages && $this->dcsCanReviewIntake;
         $perms->dcs_can_reports = $adminPages && $this->dcsCanReports;
         $perms->dcs_can_review = $adminPages && $this->dcsCanReview;
@@ -1019,12 +1014,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->dcsCanManageCourses = false;
             $this->dcsCanViewSyllabiMonitoring = false;
             $this->dcsCanAdmin = false;
-            $this->dcsCanRecycleBin = false;
             $this->canAccessDcsAdmin = false;
             return;
         }
 
-        if (! $this->dcsCanAdmin && ! $this->dcsCanRecycleBin) {
+        if (! $this->dcsCanAdmin) {
             $this->dcsCanOfficeIntake = true;
         }
     }
@@ -1040,7 +1034,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if ($value) {
             $this->dcsCanAdmin = false;
-            $this->dcsCanRecycleBin = false;
         } else {
             $this->dcsCanManageCourses = false;
             $this->dcsCanViewSyllabiMonitoring = false;
@@ -1081,20 +1074,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     }
 
     /**
-     * Lifecycle hook executed after updating the dcs can recycle bin property.
-     *
-     * @param mixed $value
-     *
-     * @return void
-     */
-    public function updatedDcsCanRecycleBin($value): void
-    {
-        if ($value) {
-            $this->dcsCanOfficeIntake = false;
-        }
-    }
-
-    /**
      * Filters and queries dcs clearance exclusivity based on criteria.
      * @return void
      */
@@ -1102,7 +1081,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if ($this->dcsCanOfficeIntake) {
             $this->dcsCanAdmin = false;
-            $this->dcsCanRecycleBin = false;
         } else {
             $this->dcsCanManageCourses = false;
             $this->dcsCanViewSyllabiMonitoring = false;
@@ -1181,7 +1159,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canAccessDcs = true;
         $this->dcsCanOfficeIntake = false;
         $this->dcsCanAdmin = true;
-        $this->dcsCanRecycleBin = true;
         $this->canModifyDocflow = true;
         $this->canModifyAccountlist = true;
         $this->canModifyPass = true;
@@ -2638,20 +2615,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <!-- Document Control System Clearances (gated by Access DCS only — not Administrative Access) -->
                             <div class="permissions-section-card">
                                 <span class="permissions-section-title"><i class="fa-solid fa-stamp"></i> Document Control System (DCS) Clearances</span>
-                                <p class="permission-toggle-desc" style="margin: 0 0 0.75rem;">Access DCS turns Office Intake on by default. Switch to Admin DCS when needed — they cannot be on together. Super Admin already has Admin DCS pages. Recycle Bin is Head Admin only and also cannot combine with Office Intake.</p>
+                                <p class="permission-toggle-desc" style="margin: 0 0 0.75rem;">Access DCS turns Office Intake on by default. Switch to Admin DCS when needed — they cannot be on together. Super Admin already has Admin DCS pages.</p>
                                 @if($canAccessDcs && !$isSadm && !$dcsCanOfficeIntake && !$dcsCanAdmin)
                                     <div style="margin: 0 0 0.85rem; padding: 0.65rem 0.9rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.8rem; font-weight: 600;">
                                         <i class="fa-solid fa-triangle-exclamation" style="margin-right: 6px;"></i> Required: Select either <strong>Office Intake (Client)</strong> or <strong>Document Controller (Admin DCS)</strong> before saving this role.
                                     </div>
                                 @endif
                                 <div class="permissions-grid-layout">
-                                    <div class="permission-toggle-row" style="{{ (!$canAccessDcs || $dcsCanAdmin || $dcsCanRecycleBin) ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
+                                    <div class="permission-toggle-row" style="{{ (!$canAccessDcs || $dcsCanAdmin) ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
                                         <div class="permission-toggle-info">
                                             <span class="permission-toggle-title">Office Intake (Client)</span>
-                                            <span class="permission-toggle-desc">Client path: My DRF, My DCN, and office documents for submitting offices. Disabled while Admin DCS or Recycle Bin is on.</span>
+                                            <span class="permission-toggle-desc">Client path: My DRF, My DCN, and office documents for submitting offices. Disabled while Admin DCS is on.</span>
                                         </div>
                                         <label class="switch">
-                                            <input type="checkbox" wire:model.live="dcsCanOfficeIntake" {{ (!$canAccessDcs || $dcsCanAdmin || $dcsCanRecycleBin) ? 'disabled' : '' }}>
+                                            <input type="checkbox" wire:model.live="dcsCanOfficeIntake" {{ (!$canAccessDcs || $dcsCanAdmin) ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -2662,16 +2639,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                         </div>
                                         <label class="switch">
                                             <input type="checkbox" wire:model.live="dcsCanAdmin" {{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'disabled' : '' }}>
-                                            <span class="slider"></span>
-                                        </label>
-                                    </div>
-                                    <div class="permission-toggle-row" style="{{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'opacity: 0.5; transition: opacity 0.2s ease;' : '' }}">
-                                        <div class="permission-toggle-info">
-                                            <span class="permission-toggle-title">Recycle Bin (Head Admin)</span>
-                                            <span class="permission-toggle-desc">Head Admin of DCS only. Stacks with Admin DCS: review, restore, or permanently delete soft-deleted documents. Not included with Super Admin or Admin DCS alone.</span>
-                                        </div>
-                                        <label class="switch">
-                                            <input type="checkbox" wire:model.live="dcsCanRecycleBin" {{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'disabled' : '' }}>
                                             <span class="slider"></span>
                                         </label>
                                     </div>
@@ -3753,13 +3720,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                         @endif
 
                         @if(empty($permSearch) || str_contains(strtolower('Office Intake (Client)'), strtolower($permSearch)))
-                            <div class="m-permission-card" style="{{ (!$canAccessDcs || $dcsCanAdmin || $dcsCanRecycleBin) ? 'opacity: 0.5;' : '' }}">
+                            <div class="m-permission-card" style="{{ (!$canAccessDcs || $dcsCanAdmin) ? 'opacity: 0.5;' : '' }}">
                                 <div class="m-permission-info">
                                     <span class="m-permission-title">Office Intake (Client Path)</span>
                                     <span class="m-permission-desc">Client path: My DRF, My DCN, and office documents for submitting offices.</span>
                                 </div>
                                 <label class="switch">
-                                    <input type="checkbox" wire:model.live="dcsCanOfficeIntake" {{ (!$canAccessDcs || $dcsCanAdmin || $dcsCanRecycleBin) ? 'disabled' : '' }}>
+                                    <input type="checkbox" wire:model.live="dcsCanOfficeIntake" {{ (!$canAccessDcs || $dcsCanAdmin) ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>
@@ -3773,19 +3740,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model.live="dcsCanAdmin" {{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'disabled' : '' }}>
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                        @endif
-
-                        @if(empty($permSearch) || str_contains(strtolower('Recycle Bin (Head Admin)'), strtolower($permSearch)))
-                            <div class="m-permission-card" style="{{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'opacity: 0.5;' : '' }}">
-                                <div class="m-permission-info">
-                                    <span class="m-permission-title">Recycle Bin (Head Admin)</span>
-                                    <span class="m-permission-desc">Review, restore, or permanently delete soft-deleted documents. Not combined with Office Intake.</span>
-                                </div>
-                                <label class="switch">
-                                    <input type="checkbox" wire:model.live="dcsCanRecycleBin" {{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'disabled' : '' }}>
                                     <span class="slider"></span>
                                 </label>
                             </div>

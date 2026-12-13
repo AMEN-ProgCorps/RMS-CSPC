@@ -258,9 +258,9 @@ class OfficeIntakeHelper
         $statuses = [];
         foreach ($query->get($select) as $row) {
             $rowId = (int) $row->id;
-            $isReg = ($hasRegAtCol && ! empty($row->rfio_registered_at))
-                || ($hasRegIdCol && (int) ($row->registered_request_id ?? 0) > 0)
-                || self::isIntakeRegistered($type, $rowId);
+            // Draft-linked registrations (is_draft = true) are NOT registered yet —
+            // delegate to isIntakeRegistered() which enforces intakeRegistrationMeta rules.
+            $isReg = self::isIntakeRegistered($type, $rowId);
             $nonOriginSt = $hasNonOriginCol ? strtolower(trim((string) ($row->non_origin_approval_status ?? ''))) : '';
             $isEditUnlocked = $hasEditCol && ! empty($row->edit_unlocked_at);
             $isPrintNotified = $hasPrintCol && ! empty($row->rfio_print_notified_at);
@@ -1916,8 +1916,80 @@ class OfficeIntakeHelper
         );
 
         $requestId = (int) ($duplicate->request_id ?? 0);
+        if ($requestId > 0) {
+            return $requestId;
+        }
 
-        return $requestId > 0 ? $requestId : null;
+        // Also match an active draft registration for the same college + course type + semester + S/Y
+        // (including multi-program drafts when a follow-up request covers a subset/single program).
+        $currentDrfId = (int) ($drf->id ?? 0);
+        if (self::hasTableCached('dcs_syllabi') && self::hasTableCached('dcs_document_requests')) {
+            $draftQ = DB::table('dcs_syllabi as s')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+                ->where('s.college_id', $collegeId)
+                ->where('s.semester_id', $semesterId)
+                ->where(function ($syQ) use ($schoolYearId) {
+                    $syQ->where('s.school_year_id', $schoolYearId)
+                        ->orWhere(function ($nullSy) use ($schoolYearId) {
+                            $nullSy->whereNull('s.school_year_id')
+                                ->whereExists(function ($drfSub) use ($schoolYearId) {
+                                    $drfSub->select(DB::raw(1))
+                                        ->from('dcs_office_intake_drf as ofi_d')
+                                        ->whereColumn('ofi_d.registered_request_id', 's.request_id')
+                                        ->where('ofi_d.school_year_id', $schoolYearId);
+                                });
+                        });
+                });
+            if ($subTypeId > 0) {
+                $draftQ->where('dr.sub_type_id', $subTypeId);
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $draftQ->whereNull('dr.deleted_at');
+            }
+            if (self::hasColumnCached('dcs_program_courses', 'course_type')) {
+                $draftQ->join('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+                    ->where('pc.course_type', $courseType);
+            }
+            $draftMatch = $draftQ->orderByDesc('s.request_id')->value('s.request_id');
+            if ((int) $draftMatch > 0) {
+                return (int) $draftMatch;
+            }
+        }
+
+        // Fallback: another DRF in the same college/semester/S/Y/sub-type/course-type that already
+        // proceeded to registration (even if its draft has not saved syllabi rows yet).
+        if (
+            self::hasTableCached(self::DRF_TABLE)
+            && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id')
+            && self::hasTableCached('dcs_document_requests')
+        ) {
+            $peerQ = DB::table(self::DRF_TABLE . ' as peer')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'peer.registered_request_id')
+                ->where('peer.college_id', $collegeId)
+                ->where('peer.semester_id', $semesterId)
+                ->where('peer.school_year_id', $schoolYearId)
+                ->where('peer.registered_request_id', '>', 0);
+            if ($currentDrfId > 0) {
+                $peerQ->where('peer.id', '!=', $currentDrfId);
+            }
+            if ($subTypeId > 0 && self::hasColumnCached(self::DRF_TABLE, 'sub_type_id')) {
+                $peerQ->where('peer.sub_type_id', $subTypeId);
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $peerQ->whereNull('dr.deleted_at');
+            }
+            foreach ($peerQ->orderByDesc('peer.registered_request_id')->get(['peer.*']) as $peerRow) {
+                $peerCtx = self::officeDrfSyllabiContextFromRow($peerRow);
+                if (trim((string) ($peerCtx['course_type'] ?? '')) === $courseType) {
+                    $peerReqId = (int) ($peerRow->registered_request_id ?? 0);
+                    if ($peerReqId > 0) {
+                        return $peerReqId;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -4432,8 +4504,18 @@ class OfficeIntakeHelper
             $query->whereNull('rfio_registered_at');
         }
         if (self::hasColumnCached($table, 'registered_request_id')) {
-            $query->where(function ($inner) {
-                $inner->whereNull('registered_request_id')->orWhere('registered_request_id', 0);
+            $supportsDrafts = self::hasTableCached('dcs_document_requests') && RegisterQueryHelper::supportsDrafts();
+            $query->where(function ($inner) use ($table, $supportsDrafts) {
+                $inner->whereNull($table . '.registered_request_id')
+                    ->orWhere($table . '.registered_request_id', 0);
+                if ($supportsDrafts) {
+                    $inner->orWhereExists(function ($draftSub) use ($table) {
+                        $draftSub->select(DB::raw(1))
+                            ->from('dcs_document_requests as ofi_open_dr')
+                            ->whereColumn('ofi_open_dr.id', $table . '.registered_request_id')
+                            ->where('ofi_open_dr.is_draft', true);
+                    });
+                }
             });
         }
         if ($table === 'dcs_office_intake_dcn' && self::hasColumnCached($table, 'non_origin_approval_status')) {
@@ -11471,8 +11553,18 @@ class OfficeIntakeHelper
             $query->whereNull('rfio_registered_at');
         }
         if (self::hasColumnCached($table, 'registered_request_id')) {
-            $query->where(function ($inner) {
-                $inner->whereNull('registered_request_id')->orWhere('registered_request_id', 0);
+            $supportsDrafts = self::hasTableCached('dcs_document_requests') && RegisterQueryHelper::supportsDrafts();
+            $query->where(function ($inner) use ($table, $supportsDrafts) {
+                $inner->whereNull($table . '.registered_request_id')
+                    ->orWhere($table . '.registered_request_id', 0);
+                if ($supportsDrafts) {
+                    $inner->orWhereExists(function ($draftSub) use ($table) {
+                        $draftSub->select(DB::raw(1))
+                            ->from('dcs_document_requests as ofi_open_dr')
+                            ->whereColumn('ofi_open_dr.id', $table . '.registered_request_id')
+                            ->where('ofi_open_dr.is_draft', true);
+                    });
+                }
             });
         }
 
@@ -12869,6 +12961,13 @@ class OfficeIntakeHelper
             422,
             'Wait for the submitting office to edit and resubmit this form before confirming receipt.'
         );
+        if (self::hasColumnCached($table, 'rfio_print_notified_at')) {
+            abort_if(
+                empty($record->rfio_print_notified_at),
+                422,
+                'Notify the submitting office in Step 1 before confirming receipt.'
+            );
+        }
 
         if (! self::hasColumnCached($table, 'rfio_received_at')) {
             abort(422, 'Received tracking is not available yet. Please run migrations.');
@@ -14021,11 +14120,11 @@ class OfficeIntakeHelper
             }
         });
 
-        // Received masterlist is the current copy this office holds, not earlier revisions.
-        // A copy with a pending DCS appraisal stays on Incoming until that office creates the record.
+        // Received masterlist keeps all revisions this office has received & appraised (latest as parent, superseded/obsolete as collapsible children).
+        // A newly incoming copy with a pending DCS appraisal stays on Incoming until that office creates the record, without removing the older copy from Masterlist.
         if ($receiptFilter === 'received') {
-            RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
             if ($keepAwaitingAppraisal) {
+                RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
                 self::onlyPendingAppraisal($query, $officeId);
             } else {
                 self::excludePendingAppraisal($query, $officeId);
@@ -14465,7 +14564,7 @@ class OfficeIntakeHelper
     /**
      * Filtered masterlist query for one office + receipt/type tab (before distinct).
      */
-    private static function officeDocumentsFilteredQuery(
+    public static function officeDocumentsFilteredQuery(
         string $groupKey,
         int $officeId,
         string $receiptFilter

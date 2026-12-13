@@ -16,6 +16,7 @@ use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class extends Component
 {
+    public bool $isAdminMode = false;
     public int $collegeId = 0;
     public string $collegeCode = '';
     public string $collegeName = '';
@@ -39,6 +40,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public ?int $editingCurriculumId = null;
     public string $currName = '';
     public string $currEffectiveYear = '';
+    public string $currStatus = 'active';
     public string $currCopyProgramId = '';
     public string $currCopyFromId = '';
     public array $currCopyCourseIds = [];
@@ -84,8 +86,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public string $equivNewCourseId = '';
     public string $equivRemarks = '';
 
-    public function mount(): void
+    public function mount(bool $adminMode = false): void
     {
+        if ($adminMode || request()->routeIs('dcs.curricula')) {
+            abort_unless(RegisterQueryHelper::isFullDcsUser(), 403, 'You do not have permission to manage curricula and courses.');
+            $this->isAdminMode = true;
+
+            $firstCollege = $this->allColleges()->first();
+            if ($firstCollege) {
+                $this->collegeId = (int) $firstCollege->id;
+                $this->collegeCode = (string) ($firstCollege->college_code ?? '');
+                $this->collegeName = (string) ($firstCollege->college_name ?? '');
+                $firstProgram = $this->collegePrograms()->first();
+                if ($firstProgram) {
+                    $this->selectedProgramId = (int) $firstProgram->id;
+                    $this->selectDefaultCurriculumForProgram();
+                }
+            }
+
+            return;
+        }
+
         abort_unless(RegisterQueryHelper::canManageCollegeCourses(), 403, 'You do not have permission to manage college curricula and courses.');
 
         $college = RegisterQueryHelper::currentCollege();
@@ -102,8 +123,55 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
     }
 
+    private function allColleges()
+    {
+        if (! Schema::hasTable('dcs_colleges')) {
+            return collect();
+        }
+
+        $q = DB::table('dcs_colleges')
+            ->orderBy('college_code')
+            ->orderBy('college_name');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+
+        return $q->get(['id', 'college_code', 'college_name']);
+    }
+
+    public function selectCollege(int $collegeId): void
+    {
+        abort_unless($this->isAdminMode && RegisterQueryHelper::isFullDcsUser(), 403);
+        $col = $this->allColleges()->firstWhere('id', $collegeId);
+        if (! $col) {
+            return;
+        }
+
+        $this->collegeId = (int) $col->id;
+        $this->collegeCode = (string) ($col->college_code ?? '');
+        $this->collegeName = (string) ($col->college_name ?? '');
+        $this->flashSuccess = '';
+        $this->flashError = '';
+        $this->filterSemesterId = '';
+        $this->filterYearLevel = '';
+        $this->filterCourseType = '';
+        $this->searchCourse = '';
+        $this->equivOldCurriculumId = '';
+        $this->equivOldCourseId = '';
+        $this->equivNewCurriculumId = '';
+        $this->equivNewCourseId = '';
+
+        $firstProgram = $this->collegePrograms()->first();
+        $this->selectedProgramId = $firstProgram ? (int) $firstProgram->id : 0;
+        $this->selectDefaultCurriculumForProgram();
+    }
+
     private function assertAuthorized(): void
     {
+        if ($this->isAdminMode) {
+            abort_unless(RegisterQueryHelper::isFullDcsUser(), 403);
+
+            return;
+        }
+
         abort_unless(RegisterQueryHelper::canManageCollegeCourses(), 403);
         $college = RegisterQueryHelper::currentCollege();
         abort_unless($college !== null && (int) $college->id === $this->collegeId, 403);
@@ -113,7 +181,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     {
         $exists = DB::table('dcs_programs')
             ->where('id', $programId)
-            ->where('college_id', $this->collegeId)
+            ->when(! $this->isAdminMode, fn ($q) => $q->where('college_id', $this->collegeId))
             ->when(Schema::hasColumn('dcs_programs', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
             ->exists();
         abort_unless($exists, 403, 'Program does not belong to your college.');
@@ -330,7 +398,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
     }
 
-    public function openCreateCurriculum(): void
+    public function updatedCurrStatus(): void
+    {
+        if ($this->currStatus === 'phased_out') {
+            $this->currIsDefault = false;
+        }
+    }
+
+    public function openCreateCurriculum(bool $forPreviousYear = false): void
     {
         $this->assertAuthorized();
         if ($this->selectedProgramId < 1) {
@@ -341,14 +416,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->editingCurriculumId = null;
         $prog = DB::table('dcs_programs')->where('id', $this->selectedProgramId)->first(['program_code', 'program_name']);
         $code = trim((string) ($prog->program_code ?? $prog->program_name ?? 'Program'));
-        $this->currName = $code . ' Curriculum ' . date('Y');
-        $this->currEffectiveYear = (string) date('Y');
+        $targetYear = $forPreviousYear ? ((int) date('Y') - 1) : (int) date('Y');
+        $this->currName = $code . ' Curriculum ' . $targetYear;
+        $this->currEffectiveYear = (string) $targetYear;
+        $this->currStatus = 'active';
         $this->currCopyProgramId = (string) $this->selectedProgramId;
-        $this->currCopyFromId = $this->selectedCurriculumId > 0 ? (string) $this->selectedCurriculumId : '';
-        $this->currCopyCourseIds = $this->selectedCurriculumId > 0
-            ? $this->loadCopySourceCourses($this->selectedProgramId, $this->selectedCurriculumId)->pluck('id')->map(fn ($v) => (int) $v)->all()
-            : [];
-        $this->currIsDefault = true;
+        if ($forPreviousYear) {
+            $this->currCopyFromId = '';
+            $this->currCopyCourseIds = [];
+            $this->currIsDefault = false;
+        } else {
+            $this->currCopyFromId = $this->selectedCurriculumId > 0 ? (string) $this->selectedCurriculumId : '';
+            $this->currCopyCourseIds = $this->selectedCurriculumId > 0
+                ? $this->loadCopySourceCourses($this->selectedProgramId, $this->selectedCurriculumId)->pluck('id')->map(fn ($v) => (int) $v)->all()
+                : [];
+            $this->currIsDefault = true;
+        }
         $this->currNotes = '';
         $this->flashError = '';
         $this->showCurriculumModal = true;
@@ -368,6 +451,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->editingCurriculumId = (int) $row->id;
         $this->currName = (string) $row->curriculum_name;
         $this->currEffectiveYear = $row->effective_year !== null ? (string) $row->effective_year : '';
+        $this->currStatus = in_array((string) ($row->status ?? 'active'), ['active', 'phased_out'], true)
+            ? (string) $row->status
+            : 'active';
         $this->currCopyProgramId = '';
         $this->currCopyFromId = '';
         $this->currCopyCourseIds = [];
@@ -416,8 +502,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $now = now();
         $copiedCount = 0;
 
-        DB::transaction(function () use ($name, $effYear, $now, &$copiedCount) {
-            if ($this->currIsDefault) {
+        $status = in_array($this->currStatus, ['active', 'phased_out'], true) ? $this->currStatus : 'active';
+        $isDefault = $status === 'phased_out' ? false : $this->currIsDefault;
+
+        DB::transaction(function () use ($name, $effYear, $status, $isDefault, $now, &$copiedCount) {
+            if ($isDefault) {
                 DB::table('dcs_program_curricula')
                     ->where('program_id', $this->selectedProgramId)
                     ->whereNull('deleted_at')
@@ -431,7 +520,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     ->update([
                         'curriculum_name' => $name,
                         'effective_year' => $effYear,
-                        'is_default_for_new' => $this->currIsDefault,
+                        'status' => $status,
+                        'is_default_for_new' => $isDefault,
                         'notes' => trim($this->currNotes) ?: null,
                         'updated_at' => $now,
                     ]);
@@ -441,8 +531,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     'program_id' => $this->selectedProgramId,
                     'curriculum_name' => $name,
                     'effective_year' => $effYear,
-                    'status' => 'active',
-                    'is_default_for_new' => $this->currIsDefault,
+                    'status' => $status,
+                    'is_default_for_new' => $isDefault,
                     'notes' => trim($this->currNotes) ?: null,
                     'created_by' => auth()->id(),
                     'created_at' => $now,
@@ -1327,6 +1417,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
 
         return [
+            'colleges' => $this->isAdminMode ? $this->allColleges() : collect(),
             'programs' => $programs,
             'curricula' => $curricula,
             'selectedCurriculum' => $selectedCurriculum,
@@ -1354,14 +1445,39 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         <div class="ofi-cur-hdr-main">
             <h1>Curriculum Versions &amp; Course Catalog</h1>
             <p class="ofi-cur-sub">
-                Scoped to <strong>{{ $collegeCode ? $collegeCode . ' — ' : '' }}{{ $collegeName }}</strong>.
-                Never overwrite course names for a new curriculum — create a new curriculum version and copy from the old one.
+                @if($isAdminMode)
+                    Admin DCS — manage current and previous-year curricula and courses across all colleges.
+                    Add historical curricula from earlier years so you can register past curricula and courses accurately.
+                @else
+                    Scoped to <strong>{{ $collegeCode ? $collegeCode . ' — ' : '' }}{{ $collegeName }}</strong>.
+                    Never overwrite course names for a new curriculum — create a new curriculum version and copy from the old one.
+                @endif
             </p>
         </div>
-        <div class="ofi-cur-college-pill">
-            <i class="fa-solid fa-building-columns"></i>
-            <span>{{ $collegeCode ?: $collegeName }}</span>
-        </div>
+        @if($isAdminMode && $colleges->isNotEmpty())
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <label for="adminDcsCollegeSelect" style="font-size:12px;font-weight:700;color:#475569;white-space:nowrap;">
+                    <i class="fa-solid fa-building-columns"></i> College:
+                </label>
+                <select
+                    id="adminDcsCollegeSelect"
+                    class="ofi-cur-select"
+                    style="min-width:240px;max-width:340px;"
+                    wire:change="selectCollege($event.target.value)"
+                >
+                    @foreach($colleges as $col)
+                        <option value="{{ (int) $col->id }}" @selected($collegeId === (int) $col->id)>
+                            {{ $col->college_code ? $col->college_code . ' — ' : '' }}{{ $col->college_name }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+        @else
+            <div class="ofi-cur-college-pill">
+                <i class="fa-solid fa-building-columns"></i>
+                <span>{{ $collegeCode ?: $collegeName }}</span>
+            </div>
+        @endif
     </header>
 
     @if($flashSuccess !== '')
@@ -1430,19 +1546,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <h2>Curriculum Versions</h2>
                         <p>Each curriculum version holds its own courses. Old versions stay in the database for 2nd–4th year and irregular students.</p>
                     </div>
-                    <button type="button" class="ofi-cur-btn is-primary" wire:click="openCreateCurriculum">
-                        <i class="fa-solid fa-plus"></i> New Curriculum Version
-                    </button>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="ofi-cur-btn is-secondary" wire:click="openCreateCurriculum(true)" title="Add a historical curriculum from an earlier year (e.g. 2018–2025)">
+                            <i class="fa-solid fa-clock-rotate-left"></i> Add Previous-Year Curriculum
+                        </button>
+                        <button type="button" class="ofi-cur-btn is-primary" wire:click="openCreateCurriculum(false)">
+                            <i class="fa-solid fa-plus"></i> New Curriculum Version
+                        </button>
+                    </div>
                 </div>
 
                 @if($curricula->isEmpty())
                     <div class="ofi-cur-inline-empty">
                         <div class="ofi-cur-empty-ico"><i class="fa-solid fa-layer-group"></i></div>
                         <div class="ofi-cur-empty-title">No curriculum versions yet for this program</div>
-                        <p class="ofi-cur-empty-desc">Create your first curriculum version (e.g. <em>BSIT Curriculum 2026</em>) to start organizing courses by year level and semester.</p>
-                        <button type="button" class="ofi-cur-btn is-primary" wire:click="openCreateCurriculum">
-                            <i class="fa-solid fa-plus"></i> New Curriculum Version
-                        </button>
+                        <p class="ofi-cur-empty-desc">Create a current or previous-year curriculum version (e.g. <em>BSIT Curriculum 2018</em> or <em>BSIT Curriculum {{ date('Y') }}</em>) to organize courses by year level and semester.</p>
+                        <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;">
+                            <button type="button" class="ofi-cur-btn is-secondary" wire:click="openCreateCurriculum(true)">
+                                <i class="fa-solid fa-clock-rotate-left"></i> Add Previous-Year Curriculum
+                            </button>
+                            <button type="button" class="ofi-cur-btn is-primary" wire:click="openCreateCurriculum(false)">
+                                <i class="fa-solid fa-plus"></i> New Curriculum Version
+                            </button>
+                        </div>
                     </div>
                 @else
                     <div class="ofi-cur-version-grid">
@@ -1838,12 +1964,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
                             <label>Curriculum Name <span class="ofi-req">*</span></label>
-                            <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Curriculum 2026">
+                            <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Curriculum 2018">
                         </div>
                         <div class="ofi-cur-field">
                             <label>Effective Year</label>
-                            <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2026" min="1950" max="2100">
+                            <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2018 or {{ date('Y') }}" min="1950" max="2100">
+                            <span style="font-size:11px;color:#64748b;margin-top:3px;display:block;">Enter any current or previous year (1950–2100) to register historical curricula.</span>
                         </div>
+                    </div>
+
+                    <div class="ofi-cur-field">
+                        <label>Status</label>
+                        <select wire:model.live="currStatus" class="ofi-cur-select">
+                            <option value="active">Active (current or ongoing cohort)</option>
+                            <option value="phased_out">Phased Out / Historical (previous years)</option>
+                        </select>
                     </div>
 
                     @if(! $editingCurriculumId)
@@ -1934,8 +2069,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <textarea wire:model="currNotes" class="ofi-cur-input" rows="2" placeholder="CHED CMO reference or revision summary…"></textarea>
                     </div>
                     <label class="ofi-cur-check">
-                        <input type="checkbox" wire:model="currIsDefault">
-                        <span>Set as default curriculum for new incoming students</span>
+                        <input type="checkbox" wire:model="currIsDefault" @disabled($currStatus === 'phased_out')>
+                        <span>Set as default curriculum for new incoming students{{ $currStatus === 'phased_out' ? ' (disabled for phased-out curricula)' : '' }}</span>
                     </label>
                 </div>
                 <div class="ofi-cur-modal-foot ofi-cur-modal-foot-between">

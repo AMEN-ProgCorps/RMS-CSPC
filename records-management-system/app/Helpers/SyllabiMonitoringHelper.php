@@ -305,7 +305,8 @@ class SyllabiMonitoringHelper
             $syllabiLacking = max(0, $target - $syllabiActual);
             $lackingNames = self::lackingCourseLabels($catalog, $syllabiActualIds);
             $lackingGroups = self::lackingCoursesByYear($catalog, $syllabiActualIds);
-            $syllabiControlledGroups = self::controlledCoursesByYear($catalog, $syllabiActualIds);
+            $syllabiLackingDetailedGroups = self::detailedCoursesByYear($catalog, $syllabiActualIds, false);
+            $syllabiControlledGroups = self::detailedCoursesByYear($catalog, $syllabiActualIds, true);
 
             $tosTarget = $target;
             $tosActual = $tosActualIds->intersect($catalogIds)->count();
@@ -338,7 +339,8 @@ class SyllabiMonitoringHelper
             $tosLacking = max(0, $tosTarget - $tosActual);
             $tosLackingNames = self::lackingCourseLabels($catalog, $tosActualIds);
             $tosLackingGroups = self::lackingCoursesByYear($catalog, $tosActualIds);
-            $tosControlledGroups = self::controlledCoursesByYear($catalog, $tosActualIds);
+            $tosLackingDetailedGroups = self::detailedCoursesByYear($catalog, $tosActualIds, false);
+            $tosControlledGroups = self::detailedCoursesByYear($catalog, $tosActualIds, true);
             $tosDrfLackingNames = self::lackingCourseLabels($catalog, $tosDrfCourseIds);
             $tosDrfLackingGroups = self::lackingCoursesByYear($catalog, $tosDrfCourseIds);
 
@@ -357,8 +359,10 @@ class SyllabiMonitoringHelper
                 'syllabi_lacking' => $syllabiLacking,
                 'syllabi_lacking_names' => $lackingNames,
                 'syllabi_lacking_groups' => $lackingGroups,
+                'syllabi_lacking_detailed_groups' => $syllabiLackingDetailedGroups,
                 'syllabi_controlled_groups' => $syllabiControlledGroups,
                 'tos_controlled_groups' => $tosControlledGroups,
+                'tos_lacking_detailed_groups' => $tosLackingDetailedGroups,
                 'submission_dates' => self::uniqueDates($syllabiSubs, 'date_received'),
                 'effectivity_date' => self::uniqueDates($syllabiSubs, 'effectivity_date'),
                 'released_date' => self::uniqueDates($syllabiSubs, 'released_date'),
@@ -700,16 +704,20 @@ class SyllabiMonitoringHelper
     }
 
     /**
-     * Groups already-controlled (submitted) courses by year level for read-only college monitoring.
+     * Groups controlled or lacking courses by year level with full course code, name, and curriculum tag.
      *
      * @param \Illuminate\Support\Collection<int, object> $catalog
      * @param \Illuminate\Support\Collection<int, mixed> $submittedIds
      * @return list<array{year: string, courses: list<string>}>
      */
-    private static function controlledCoursesByYear($catalog, $submittedIds): array
+    private static function detailedCoursesByYear($catalog, $submittedIds, bool $controlled): array
     {
         $byYear = [];
-        foreach ($catalog->filter(fn ($c) => $submittedIds->contains($c->id)) as $course) {
+        $filtered = $controlled
+            ? $catalog->filter(fn ($c) => $submittedIds->contains($c->id))
+            : $catalog->reject(fn ($c) => $submittedIds->contains($c->id));
+
+        foreach ($filtered as $course) {
             $year = trim((string) ($course->year_level ?? ''));
             $yearKey = $year !== '' ? $year : 'Unspecified';
             $code = trim((string) ($course->course_code ?? ''));
@@ -727,7 +735,10 @@ class SyllabiMonitoringHelper
 
         $order = array_flip(CourseTypeRules::allYearLevels());
         uksort($byYear, static function (string $a, string $b) use ($order): int {
-            return ($order[$a] ?? 99) <=> ($order[$b] ?? 99);
+            $oa = $order[$a] ?? ($a === 'Unspecified' ? 999 : 500);
+            $ob = $order[$b] ?? ($b === 'Unspecified' ? 999 : 500);
+
+            return $oa !== $ob ? ($oa <=> $ob) : strcasecmp($a, $b);
         });
 
         $groups = [];

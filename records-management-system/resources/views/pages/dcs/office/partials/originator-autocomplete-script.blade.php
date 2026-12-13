@@ -120,6 +120,38 @@
             list.hidden = false;
         }
 
+        function usedInSameCourse() {
+            const used = new Set();
+            const cid = String(input.dataset.ofiCourseId || '').trim();
+            if (cid) {
+                document.querySelectorAll('input[data-ofi-course-id="' + cid.replace(/"/g, '\\"') + '"]').forEach(function (other) {
+                    if (other === input) return;
+                    const val = String(other.value || '').trim().toLowerCase();
+                    if (!val) return;
+                    used.add(val);
+                    for (let i = 0; i < catalog.length; i++) {
+                        const low = catalog[i].toLowerCase();
+                        if (val === low || val.includes(low)) {
+                            used.add(low);
+                        }
+                    }
+                });
+            }
+            const existingRaw = input.dataset.ofiExistingOriginators || '';
+            if (existingRaw) {
+                try {
+                    const parsed = JSON.parse(existingRaw);
+                    if (Array.isArray(parsed)) {
+                        parsed.forEach(function (nm) {
+                            const low = String(nm || '').trim().toLowerCase();
+                            if (low) used.add(low);
+                        });
+                    }
+                } catch (_) {}
+            }
+            return used;
+        }
+
         function updateSuggestions() {
             if (suppressNextInput) return;
             const info = activeTokenInfo();
@@ -128,12 +160,13 @@
                 closeMenu();
                 return;
             }
+            const sameCourseUsed = usedInSameCourse();
             const starts = [];
             const contains = [];
             for (let i = 0; i < catalog.length; i++) {
                 const name = catalog[i];
                 const low = name.toLowerCase();
-                if (low === q || low === info.rawLower || info.existing.includes(low) || info.rawLower.includes(low)) continue;
+                if (low === q || low === info.rawLower || info.existing.includes(low) || info.rawLower.includes(low) || sameCourseUsed.has(low)) continue;
                 if (low.startsWith(q)) {
                     starts.push(name);
                 } else if (low.includes(q)) {

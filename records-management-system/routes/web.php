@@ -687,7 +687,12 @@ Route::middleware(['auth'])
     Route::post('/api/session/tab-closed', function (\Illuminate\Http\Request $request) {
         if ($user = Auth::user()) {
             $clientNavSeq = $request->input('nav_seq');
-            $serverNavSeq = (int) $request->session()->get('rms_nav_seq', 0);
+            $sessionId = (string) $request->session()->getId();
+            $navSeqCacheKey = $sessionId !== '' ? ('rms_nav_seq_' . $sessionId) : null;
+            $serverNavSeq = max(
+                (int) $request->session()->get('rms_nav_seq', 0),
+                $navSeqCacheKey !== null ? (int) \Illuminate\Support\Facades\Cache::get($navSeqCacheKey, 0) : 0
+            );
 
             // If the client sent a navigation sequence that no longer matches the
             // session's latest rendered page, a reload or in-app navigation already
@@ -697,6 +702,12 @@ Route::middleware(['auth'])
                     'status' => 'ignored',
                     'reason' => 'navigation_in_progress',
                 ]);
+            }
+
+            if ($navSeqCacheKey !== null) {
+                try {
+                    \Illuminate\Support\Facades\Cache::forget($navSeqCacheKey);
+                } catch (\Throwable) {}
             }
 
             $now = now();
@@ -1804,6 +1815,9 @@ Route::middleware(['auth'])
                 // Dashboard calendar reads for all full DCS users; mutations need Settings.
                 Route::get('/api/calendar/categories', fn () => CalendarHelper::categories());
                 Route::get('/api/calendar/events', fn () => CalendarHelper::events());
+
+                // Admin DCS Curriculum & Courses management (all colleges, including previous-year curricula)
+                Volt::route('/curricula', 'pages.dcs.office.courses')->name('curricula');
 
                 Route::middleware(['dcs.module:settings'])->group(function () {
                     Route::post('/api/calendar/categories', fn (Request $request) => CalendarHelper::storeCategory($request));

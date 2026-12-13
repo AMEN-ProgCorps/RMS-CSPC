@@ -522,6 +522,10 @@ All course types use college + program (per-program catalog).
                 origIn.type = 'text';
                 origIn.name = 'batchItems[' + idx + '][originatorName]';
                 origIn.required = true;
+                origIn.dataset.ofiCourseId = cid;
+                if (Array.isArray(existingOrigs) && existingOrigs.length > 0) {
+                    origIn.dataset.ofiExistingOriginators = JSON.stringify(existingOrigs);
+                }
                 origIn.placeholder = slotIdx > 0 ? 'Enter another faculty / originator' : 'Enter or select faculty / originator (separate with comma if shared)';
                 origIn.value = st.originator || '';
                 origIn.addEventListener('input', function () {

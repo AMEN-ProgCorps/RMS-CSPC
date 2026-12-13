@@ -3360,12 +3360,16 @@ class RegisterPersistHelper
             }
 
             $rowYear = self::normalizeSyllabiYearLevel($yearArr[$i] ?? null);
+            $matchedSettingsCourse = self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $rowYear);
+            if ($rowYear === null && $matchedSettingsCourse && ! empty($matchedSettingsCourse->year_level)) {
+                $rowYear = self::normalizeSyllabiYearLevel($matchedSettingsCourse->year_level);
+            }
             if ($rowYear === null && Schema::hasColumn('dcs_program_courses', 'year_level')) {
                 return back()->withInput()->with('error',
                     "{$courseLabel}: Year level is required.");
             }
 
-            if (! self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $rowYear)) {
+            if (! $matchedSettingsCourse) {
                 return back()->withInput()->with(
                     'error',
                     "\"{$courseLabel}\" is not a course name in Settings for the selected program(s), semester, and course type."
@@ -3830,7 +3834,9 @@ class RegisterPersistHelper
 
         $courseType = trim((string) $request->input('course_type', ''));
         $schoolYearId = (int) $request->input('school_year_id', 0);
+        $curriculumId = (int) $request->input('curriculum_id', 0);
         $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $hasCurriculum = Schema::hasColumn('dcs_program_courses', 'curriculum_id');
         $programIds = self::syllabiProgramIdsFromRequest($request);
         if ($rowProgramId > 0) {
             $programIds = [$rowProgramId];
@@ -3839,13 +3845,32 @@ class RegisterPersistHelper
             return null;
         }
 
-        $build = function (?string $year, bool $withType) use ($request, $courseName, $programIds, $courseType, $schoolYearId, $hasSchoolYear) {
+        $build = function (?string $year, bool $withType) use ($request, $courseName, $programIds, $courseType, $schoolYearId, $curriculumId, $hasSchoolYear, $hasCurriculum) {
             $query = DB::table('dcs_program_courses')
                 ->where('semester_id', $request->semester_id)
                 ->whereRaw('LOWER(TRIM(course_name)) = ?', [mb_strtolower($courseName)])
                 ->whereIn('program_id', $programIds);
 
-            if ($hasSchoolYear) {
+            if ($hasCurriculum) {
+                if ($curriculumId > 0) {
+                    $query->where('curriculum_id', $curriculumId);
+                } else {
+                    // Curriculum-versioned courses apply across school years; legacy courses require a matching school_year_id.
+                    $query->where(function ($scopeQ) use ($hasSchoolYear, $schoolYearId) {
+                        $scopeQ->where(function ($currQ) {
+                            $currQ->whereNotNull('curriculum_id')->where('curriculum_id', '>', 0);
+                        });
+                        if ($hasSchoolYear) {
+                            $scopeQ->orWhere(function ($syQ) use ($schoolYearId) {
+                                $syQ->whereNotNull('school_year_id');
+                                if ($schoolYearId > 0) {
+                                    $syQ->where('school_year_id', $schoolYearId);
+                                }
+                            });
+                        }
+                    });
+                }
+            } elseif ($hasSchoolYear) {
                 $query->whereNotNull('school_year_id');
                 if ($schoolYearId > 0) {
                     $query->where('school_year_id', $schoolYearId);

@@ -334,12 +334,21 @@ class UpdateUserOnlineStatus
 
         $isTopLevelDocCandidate = $this->isTopLevelDocumentCandidate($request);
         $previousNavSeq = null;
+        $navSeqCacheKey = null;
         if ($isTopLevelDocCandidate && $request->hasSession()) {
-            if (! $request->session()->has('rms_tab_session_key')) {
-                $request->session()->put('rms_tab_session_key', \Illuminate\Support\Str::random(16));
+            $sessionId = (string) $request->session()->getId();
+            $navSeqCacheKey = $sessionId !== '' ? ('rms_nav_seq_' . $sessionId) : null;
+            $previousNavSeq = $navSeqCacheKey !== null
+                ? (int) \Illuminate\Support\Facades\Cache::get($navSeqCacheKey, (int) $request->session()->get('rms_nav_seq', 0))
+                : (int) $request->session()->get('rms_nav_seq', 0);
+            $nextNavSeq = $previousNavSeq + 1;
+            $request->attributes->set('rms_nav_seq', $nextNavSeq);
+            $request->session()->put('rms_nav_seq', $nextNavSeq);
+            if ($navSeqCacheKey !== null) {
+                try {
+                    \Illuminate\Support\Facades\Cache::put($navSeqCacheKey, $nextNavSeq, now()->addHours(12));
+                } catch (\Throwable) {}
             }
-            $previousNavSeq = (int) $request->session()->get('rms_nav_seq', 0);
-            $request->session()->put('rms_nav_seq', $previousNavSeq + 1);
         }
 
         $response = $next($request);
@@ -353,6 +362,11 @@ class UpdateUserOnlineStatus
 
         if ($previousNavSeq !== null && ! $isHtmlDocument && $request->hasSession() && Auth::check()) {
             $request->session()->put('rms_nav_seq', $previousNavSeq);
+            if ($navSeqCacheKey !== null) {
+                try {
+                    \Illuminate\Support\Facades\Cache::put($navSeqCacheKey, $previousNavSeq, now()->addHours(12));
+                } catch (\Throwable) {}
+            }
         }
 
         if ($isHtmlDocument && $isTopLevelDocCandidate && Auth::check()) {

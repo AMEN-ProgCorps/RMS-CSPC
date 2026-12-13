@@ -206,7 +206,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             {{ $row->doc_title ?: 'Untitled DRF' }}
                                         </a>
                                     </td>
-                                    <td class="ofi-originator-cell"><x-dcs.originator-lines :name="data_get($row, 'originator_name', '')" /></td>
+                                    @php $origName = trim((string) data_get($row, 'originator_name', '')); @endphp
+                                    <td class="ofi-originator-cell">
+                                        <span class="ofi-originator-clamp" @if($origName !== '') title="{{ $origName }}" @endif><x-dcs.originator-lines :name="$origName" /></span>
+                                    </td>
                                     @if($isReviewer ?? false)
                                         <td>{{ $row->submitting_office ?? '—' }}</td>
                                         <td>{{ $row->submitter_name ?? '—' }}</td>

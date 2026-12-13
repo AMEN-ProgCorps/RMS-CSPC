@@ -536,6 +536,17 @@
                 ],
             ];
         }
+        // 6b. Admin DCS Curriculum & Courses
+        elseif (request()->routeIs('dcs.curricula')) {
+            $sectionTitle = 'Curriculum & Courses';
+            $tabs = [
+                [
+                    'label' => 'Curriculum & Courses',
+                    'url' => route('dcs.curricula'),
+                    'active' => true,
+                ],
+            ];
+        }
         // 6a. Random Check
         elseif (request()->routeIs('dcs.random-check*')) {
             $sectionTitle = 'Random Check';

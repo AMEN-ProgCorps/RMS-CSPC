@@ -380,6 +380,15 @@
                 </li>
             @endif
 
+            <li class="nav-item {{ request()->routeIs('dcs.curricula') ? 'active' : '' }}"
+                data-nav-guide="{{ $navGuides['Curriculum & Courses'] ?? 'Manage current and previous-year curriculum versions and courses across all colleges' }}">
+                <a href="{{ route('dcs.curricula', absolute: false) }}">
+                    <i class="fa-solid fa-graduation-cap"></i>
+                    <span>Curriculum &amp; Courses</span>
+                    <span class="tooltip">{{ $navGuides['Curriculum & Courses'] ?? 'All-college curricula & courses' }}</span>
+                </a>
+            </li>
+
         @endif
     </ul>
 

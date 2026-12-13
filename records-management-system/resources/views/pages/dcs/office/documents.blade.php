@@ -1,15 +1,17 @@
 {{--
-  DCS PAGE: Office document inventory
+  DCS PAGE: Office document inventory (Masterlist)
   FILE: resources/views/pages/dcs/office/documents.blade.php
-  DEBUG: OfficeIntakeHelper::officeDocument*
+  DEBUG: OfficeMasterlistHelper::paginateGrouped; OfficeIntakeHelper::officeDocument*
 --}}
 <?php
 
 /**
- * DCS file: Controlled documents already held by this office.
+ * DCS file: Controlled documents held by this office.
+ * Parents are the latest revision held by this office; superseded and obsolete revisions are collapsible children.
  */
 
 use App\Helpers\OfficeIntakeHelper;
+use App\Helpers\OfficeMasterlistHelper;
 use App\Helpers\RegisterQueryHelper;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
@@ -55,10 +57,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     /**
      * Selects type and populates the details panel.
-     *
-     * @param string $type
-     *
-     * @return void
      */
     public function selectType(string $type): void
     {
@@ -96,14 +94,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         $perPage = max(10, min(100, (int) $this->perPage));
         $page = max(1, (int) $this->getPage());
-        $rows = OfficeIntakeHelper::paginateOfficeDocuments(
+        $grouped = OfficeMasterlistHelper::paginateGrouped(
             $active,
             null,
-            'received',
             $perPage,
             $page,
             $this->search
         );
+        $rows = $grouped['paginator'];
         $activeCount = (int) $rows->total();
 
         return [
@@ -113,6 +111,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'activeType' => $active,
             'activeLabel' => $activeLabel,
             'activeCount' => $activeCount,
+            'totalRevisions' => (int) ($grouped['total_revisions'] ?? $activeCount),
+            'groupsWithChildren' => (int) ($grouped['groups_with_children'] ?? 0),
             'rows' => $rows,
             'search' => $this->search,
             'officeName' => auth()->user()?->details?->office?->office_name
@@ -128,8 +128,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div>
                 <h1>Masterlist</h1>
                 <p>
-                    Latest controlled documents your office has already received —
-                    <strong>{{ $officeName }}</strong>.
+                    Controlled documents received by <strong>{{ $officeName }}</strong> —
+                    latest revisions appear as parent rows with collapsible older revisions underneath.
                 </p>
             </div>
             @if(($pendingTotal ?? 0) > 0)
@@ -141,7 +141,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @endif
         </div>
-
 
         @unless(auth()->user()?->enableTopTabs() ?? true)
         <nav class="ofi-doc-nav" aria-label="Document types">
@@ -175,15 +174,70 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'placeholder' => 'Search by document no. or title…',
         ])
 
-        <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">
+        @php
+            $pageGroups = collect($rows->items());
+            $expandableKeys = $pageGroups
+                ->filter(fn ($g) => ! empty($g['has_revisions']))
+                ->pluck('rev_key')
+                ->values()
+                ->all();
+            $initialExpanded = [];
+            foreach ($pageGroups as $g) {
+                if (! empty($g['auto_expand']) && ! empty($g['rev_key'])) {
+                    $initialExpanded[$g['rev_key']] = true;
+                }
+            }
+            $tableStateKey = 'ml-grp-' . $activeType . '-' . $rows->currentPage() . '-' . md5(implode('|', $expandableKeys) . '|' . ($search ?? ''));
+        @endphp
+
+        <div
+            class="ofi-card ofi-list-card"
+            style="position:relative;"
+            wire:loading.class="is-loading"
+            wire:key="{{ $tableStateKey }}"
+            x-data="{
+                expandedRevs: @js($initialExpanded),
+                allRevKeys: @js($expandableKeys),
+                toggleRev(key) {
+                    this.expandedRevs[key] = !this.expandedRevs[key];
+                },
+                allExpanded() {
+                    if (!this.allRevKeys.length) return false;
+                    return this.allRevKeys.every(k => !!this.expandedRevs[k]);
+                },
+                toggleAllRevs() {
+                    const next = !this.allExpanded();
+                    const map = {};
+                    this.allRevKeys.forEach(k => { map[k] = next; });
+                    this.expandedRevs = map;
+                }
+            }"
+        >
             <div class="dcs-loading-overlay" wire:loading.flex wire:target="selectType,search,previousPage,nextPage,gotoPage">
                 <div class="dcs-loading-spinner" aria-hidden="true"></div>
                 <h4>Loading masterlist…</h4>
                 <p>Fetching received documents.</p>
             </div>
             <div class="ofi-doc-panel-head">
-                <h2>{{ $activeLabel }}</h2>
-                <span>{{ $activeCount }} {{ $activeCount === 1 ? 'document' : 'documents' }}</span>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <h2>{{ $activeLabel }}</h2>
+                    <span>
+                        {{ $activeCount }} {{ $activeCount === 1 ? 'document' : 'documents' }}
+                        @if($totalRevisions > $activeCount)
+                            <span class="ofi-ml-rev-summary">({{ $totalRevisions - $activeCount }} older {{ ($totalRevisions - $activeCount) === 1 ? 'revision' : 'revisions' }})</span>
+                        @endif
+                    </span>
+                </div>
+                @if(count($expandableKeys) > 0)
+                    <button
+                        type="button"
+                        class="ofi-ml-expand-all-btn"
+                        @click="toggleAllRevs()"
+                    >
+                        <i class="fa-solid" :class="allExpanded() ? 'fa-compress' : 'fa-expand'" aria-hidden="true"></i>
+                        <span x-text="allExpanded() ? 'Collapse all revisions' : 'Expand all revisions'">Expand all revisions</span>
+                    </button>
+                @endif
             </div>
 
             @if($activeCount < 1)
@@ -202,25 +256,97 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             @else
                 <div class="ofi-table-wrap ofi-list-table-wrap">
-                    <table class="ofi-table">
+                    <table class="ofi-table ofi-ml-table">
                         <thead>
                             <tr>
-                                <th style="width:160px;">Document No.</th>
-                                <th style="width:72px;">Rev.</th>
+                                <th style="width:92px;">Item No.</th>
+                                <th style="width:185px;">Document No.</th>
+                                <th style="width:80px;">Rev.</th>
                                 <th>Document Title</th>
+                                <th style="width:118px;text-align:center;">Status</th>
                                 <th style="width:140px;">Effectivity Date</th>
-                                <th style="width:100px;">Pages</th>
+                                <th style="width:92px;">Pages</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($rows as $row)
-                                <tr wire:key="masterlist-{{ (int) ($row['request_id'] ?? 0) }}-{{ $row['doc_no'] }}-{{ $row['rev_no'] }}">
-                                    <td class="ofi-nowrap"><span class="ofi-doc-no-code">{{ $row['doc_no'] !== '' ? $row['doc_no'] : '—' }}</span></td>
-                                    <td><span class="ofi-rev-badge">Rev {{ $row['rev_no'] }}</span></td>
-                                    <td class="ofi-title-cell">{{ $row['doc_title'] !== '' ? $row['doc_title'] : '—' }}</td>
-                                    <td class="ofi-nowrap">{{ $row['effectivity_date'] ?? '—' }}</td>
-                                    <td><span class="ofi-pages-pill">{{ ($row['pages'] ?? '') !== '' ? $row['pages'] : '—' }}</span></td>
+                            @foreach($rows as $group)
+                                @php
+                                    $parent = $group['parent'];
+                                    $children = $group['children'] ?? [];
+                                    $hasChildren = count($children) > 0;
+                                    $revKey = $group['rev_key'];
+                                    $pStatus = (string) ($parent['status'] ?? 'Latest');
+                                    $pStatusClass = strtolower($pStatus);
+                                @endphp
+                                <tr
+                                    class="ofi-ml-parent-row {{ $hasChildren ? 'has-children' : '' }}"
+                                    wire:key="masterlist-parent-{{ $revKey }}"
+                                >
+                                    <td class="ofi-ml-item-cell">
+                                        @if($hasChildren)
+                                            <button
+                                                type="button"
+                                                class="ofi-ml-expand-btn"
+                                                :class="{ 'is-expanded': !!expandedRevs['{{ $revKey }}'] }"
+                                                @click.stop="toggleRev('{{ $revKey }}')"
+                                                :aria-expanded="!!expandedRevs['{{ $revKey }}']"
+                                                title="Show or hide {{ count($children) }} older {{ count($children) === 1 ? 'revision' : 'revisions' }}"
+                                            >
+                                                <span x-text="expandedRevs['{{ $revKey }}'] ? '▼' : '▶'">▶</span>
+                                            </button>
+                                        @endif
+                                        <span class="ofi-ml-item-num">{{ (int) ($group['item_no'] ?? 0) }}</span>
+                                    </td>
+                                    <td class="ofi-nowrap">
+                                        <div class="ofi-ml-docno-wrap">
+                                            <span class="ofi-doc-no-code">{{ ($parent['doc_no'] ?? '') !== '' ? $parent['doc_no'] : '—' }}</span>
+                                            @if($hasChildren)
+                                                <button
+                                                    type="button"
+                                                    class="ofi-ml-history-pill"
+                                                    @click.stop="toggleRev('{{ $revKey }}')"
+                                                    title="Toggle {{ count($children) }} older {{ count($children) === 1 ? 'revision' : 'revisions' }}"
+                                                >
+                                                    +{{ count($children) }}
+                                                </button>
+                                            @endif
+                                        </div>
+                                    </td>
+                                    <td><span class="ofi-rev-badge">Rev {{ (int) ($parent['rev_no'] ?? 0) }}</span></td>
+                                    <td class="ofi-title-cell">{{ ($parent['doc_title'] ?? '') !== '' ? $parent['doc_title'] : '—' }}</td>
+                                    <td style="text-align:center;">
+                                        <span class="ofi-ml-status is-{{ $pStatusClass }}">{{ $pStatus }}</span>
+                                    </td>
+                                    <td class="ofi-nowrap">{{ $parent['effectivity_date'] ?? '—' }}</td>
+                                    <td><span class="ofi-pages-pill">{{ ($parent['pages'] ?? '') !== '' ? $parent['pages'] : '—' }}</span></td>
                                 </tr>
+
+                                @foreach($children as $ci => $child)
+                                    @php
+                                        $cStatus = (string) ($child['status'] ?? 'Obsolete');
+                                        $cStatusClass = strtolower($cStatus);
+                                    @endphp
+                                    <tr
+                                        class="ofi-ml-child-row"
+                                        wire:key="masterlist-child-{{ $revKey }}-{{ (int) ($child['request_id'] ?? 0) }}-{{ (int) ($child['ml_id'] ?? $ci) }}"
+                                        x-show="!!expandedRevs['{{ $revKey }}']"
+                                        x-cloak
+                                    >
+                                        <td class="ofi-ml-child-ind">
+                                            <span class="ofi-ml-tree-branch" aria-hidden="true">↳</span>
+                                        </td>
+                                        <td class="ofi-nowrap">
+                                            <span class="ofi-doc-no-code is-child">{{ ($child['doc_no'] ?? '') !== '' ? $child['doc_no'] : '—' }}</span>
+                                        </td>
+                                        <td><span class="ofi-rev-badge is-child">Rev {{ (int) ($child['rev_no'] ?? 0) }}</span></td>
+                                        <td class="ofi-title-cell is-child">{{ ($child['doc_title'] ?? '') !== '' ? $child['doc_title'] : '—' }}</td>
+                                        <td style="text-align:center;">
+                                            <span class="ofi-ml-status is-{{ $cStatusClass }}">{{ $cStatus }}</span>
+                                        </td>
+                                        <td class="ofi-nowrap">{{ $child['effectivity_date'] ?? '—' }}</td>
+                                        <td><span class="ofi-pages-pill">{{ ($child['pages'] ?? '') !== '' ? $child['pages'] : '—' }}</span></td>
+                                    </tr>
+                                @endforeach
                             @endforeach
                         </tbody>
                     </table>

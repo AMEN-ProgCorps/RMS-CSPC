@@ -24,6 +24,7 @@
     const proceedType = root.getAttribute('data-proceed-type') || type;
     const proceedId = root.getAttribute('data-proceed-id') || id;
     const check = root.querySelector('[data-ofi-received]');
+    const receiveWait = root.querySelector('[data-ofi-receive-wait]');
     const receiveMeta = root.querySelector('[data-ofi-receive-meta]');
     const unlockBlock = root.querySelector('[data-ofi-unlock-block]');
     const unlockReason = root.querySelector('[data-ofi-unlock-reason]');
@@ -181,7 +182,11 @@
         }
         if (notifyWait) notifyWait.hidden = !editUnlocked;
         if (notifyMeta && editUnlocked) notifyMeta.hidden = true;
-        if (check) check.disabled = !!editUnlocked;
+        if (check) {
+            check.disabled = !!editUnlocked || !printNotified;
+            check.title = !printNotified ? 'Notify the office in Step 1 first before confirming receipt.' : '';
+        }
+        if (receiveWait) receiveWait.hidden = !!editUnlocked || printNotified;
     }
 
     function syncProceed(received) {
@@ -229,6 +234,13 @@
         }
         const wait = panel.querySelector('[data-ofi-notify-wait]');
         if (wait) wait.hidden = true;
+        const recvCheck = panel.querySelector('[data-ofi-received]');
+        if (recvCheck && panel.getAttribute('data-edit-unlocked') !== '1') {
+            recvCheck.disabled = false;
+            recvCheck.title = '';
+        }
+        const recvWait = panel.querySelector('[data-ofi-receive-wait]');
+        if (recvWait) recvWait.hidden = true;
         const unlockReasonEl = panel.querySelector('[data-ofi-unlock-reason]');
         if (unlockReasonEl) unlockReasonEl.disabled = true;
         const unlockBtnEl = panel.querySelector('[data-ofi-unlock-btn]');
@@ -251,6 +263,11 @@
     function lockUnlockAfterPrintNotify() {
         printNotified = true;
         root.setAttribute('data-print-notified', '1');
+        if (check && !editUnlocked) {
+            check.disabled = false;
+            check.title = '';
+        }
+        if (receiveWait) receiveWait.hidden = true;
         if (unlockReason) unlockReason.disabled = true;
         if (unlockBtn) {
             unlockBtn.disabled = true;

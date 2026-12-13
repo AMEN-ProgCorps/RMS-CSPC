@@ -514,9 +514,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-request-step-num" aria-hidden="true">2</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-receive-check">
-                                <input type="checkbox" data-ofi-received @checked($panelReceived) @disabled($panelEditUnlocked || $panelNonOriginBlocked)>
+                                <input
+                                    type="checkbox"
+                                    data-ofi-received
+                                    @checked($panelReceived)
+                                    @disabled(! $panelNotified || $panelEditUnlocked || $panelNonOriginBlocked)
+                                    title="{{ ! $panelNotified ? 'Notify the office in Step 1 first before confirming receipt.' : '' }}"
+                                >
                                 <span>I have received the signed {{ $panelDisplayLabel }} and verified that the data matches this submission.</span>
                             </label>
+                            <p class="ofi-receive-meta" data-ofi-receive-wait @if($panelNotified || $panelEditUnlocked || $panelNonOriginBlocked) hidden @endif>
+                                Notify the office in Step 1 first before confirming receipt.
+                            </p>
                             <p class="ofi-receive-meta" data-ofi-receive-meta @if(! $panelReceived) hidden @endif>
                                 @if($panelReceived)
                                     {{ $panelDisplayLabel }} received

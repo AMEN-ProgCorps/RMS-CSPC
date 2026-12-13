@@ -15,9 +15,8 @@ new class extends Component {
     public function mount(): void
     {
         $this->idleTimeoutMinutes = $this->configuredIdleTimeoutMinutes();
-        $this->navSeq = (int) session('rms_nav_seq', 0);
+        $this->navSeq = (int) (request()->attributes->get('rms_nav_seq') ?? session('rms_nav_seq', 0));
         $this->userId = (int) (Auth::id() ?? 0);
-        $this->tabSessionKey = (string) session('rms_tab_session_key', '');
     }
 
     public function activeHeartbeat(): void
@@ -241,22 +240,16 @@ new class extends Component {
         (function () {
             const userId = {{ (int) $userId }};
             const navSeq = {{ (int) $navSeq }};
-            const tabSessionKey = @json($tabSessionKey ?: ('u_' . (int) $userId));
             const tabClosedUrl = '{{ url('/api/session/tab-closed') }}';
             const csrfToken = '{{ csrf_token() }}';
 
             if (!userId) return;
 
-            const NAV_SEQ_KEY = 'rms_latest_nav_seq_' + tabSessionKey;
-
-            // Track the latest navigation sequence for this session across tabs
-            window.__rmsCurrentNavSeq = Math.max(Number(window.__rmsCurrentNavSeq || 0), navSeq);
-            try {
-                const storedSeq = Number(localStorage.getItem(NAV_SEQ_KEY) || 0);
-                if (navSeq > storedSeq) {
-                    localStorage.setItem(NAV_SEQ_KEY, String(navSeq));
-                }
-            } catch (e) {}
+            // Track THIS tab's exact server-issued navigation sequence.
+            // Never read another tab's sequence from localStorage on pagehide —
+            // otherwise reloading (F5) or navigating in another tab would make a
+            // stale pagehide beacon impersonate the newest nav_seq and log out!
+            window.__rmsCurrentNavSeq = navSeq;
 
             // Bind tab-close lifecycle listeners once per browser window/tab
             if (window.__rmsTabCloseGuardBound) {
@@ -341,13 +334,7 @@ new class extends Component {
                 // Clear activity cookie immediately
                 document.cookie = 'rms_client_active=; path=/; max-age=0; SameSite=Lax';
 
-                let effectiveNavSeq = Number(window.__rmsCurrentNavSeq || navSeq || 0);
-                try {
-                    const storedSeq = Number(localStorage.getItem(NAV_SEQ_KEY) || 0);
-                    if (storedSeq > effectiveNavSeq) {
-                        effectiveNavSeq = storedSeq;
-                    }
-                } catch (e) {}
+                const effectiveNavSeq = Number(window.__rmsCurrentNavSeq || navSeq || 0);
 
                 const payload = new URLSearchParams();
                 payload.set('nav_seq', String(effectiveNavSeq));

@@ -2,6 +2,24 @@
 
 All notable updates, fixes, improvements, and changes across the Records Management System (RMS) are documented here.
 
+## [DCS v1.2.1] - 2026-12-14
+### Added
+- **Collapsible Parent–Child Revision History in Office Masterlist**: Upgraded the Office Intake **Masterlist** to match the Admin Database's parent–child family model—keeping complete distributed revision chains intact (latest revision as the parent row, superseded/obsolete revisions as collapsible child rows underneath), with **Item No.** and **Status** (`Latest`, `Superseded`, `Obsolete`) columns, `+N` revision pills, and an **Expand / Collapse all revisions** button.
+- **Previous-Year Curriculum Registration for Admin DCS**: Enabled Admin DCS to add and manage previous/phased-out curriculum versions and courses across all colleges in **Curriculum & Courses**, paired with a **Curriculum Version** selector and **Include previous / phased-out** toggle on Register and Edit Document.
+- **Tab-Close Session Termination**: Closing a browser tab now terminates the session so reopening with `Ctrl + Shift + T` redirects to the login screen instead of restoring the last authenticated page, while keeping normal reloads, navigation, and background Livewire polls unaffected.
+
+### Changed
+- **Instant Distribution & Retrieval Monitor**: Made **View Details** modals, **Document Type** pills, **Subtype** pills, **Status** filters, **Search**, and **Mark Distributed / Mark Retrieved** (single and batch) respond instantaneously with zero roundtrip delay; moved already-distributed offices automatically to the bottom so undistributed offices stay at the top; and memoized working-hours config to eliminate 498 redundant cache queries per load.
+- **Redesigned Syllabi & TOS/Rubrics Monitoring**: Required selecting **Academic Year** (sorted oldest to newest) and **Semester** first with **Curriculum Version** and **Course Type** defaulting to All; upgraded KPI cards, program compliance progress bars, and the tabbed **Courses Breakdown** drawer (`All | Syllabi | TOS / Rubrics`) with full course titles, code chips, and curriculum badges for both Controlled and Lacking courses.
+- **DRF/DCN Layout, Syllabi Headers & Review Guardrails**: Clamped long originator lists to 2 lines with ellipsis on DRF/DCN tables, unified the College/Program **All / Clear** toggle button, formatted Syllabi year-level headers as `1st Year, 1st Sem` / `2nd Year, 1st Sem`, and required Step 1 office notification before checking Step 2 physical receipt in Requests Review.
+
+### Fixed
+- **Same-Course Faculty Exclusion in Syllabi Batch Mode**: Hidden faculties already entered in Faculty #1 (or another slot / prior submission for the same course) from **Suggested Originators** in Faculty #2+ slots.
+- **Multi-Program Syllabi Merging, Source Unit & Validation**: Fixed multi-program (e.g., BSM + BSN) Syllabi/TOS requests merging into existing registrations/drafts (including single-program follow-ups), preserved faculty credentials containing commas (`, MNE`, `, MAN`), auto-prefilled the requestor's **Source Unit** on Masterlist, and resolved curriculum-versioned course and `4th Year` year-level validation errors.
+- **Draft-Linked DRF Banner & Additional Faculty Scope**: Prevented draft-linked DRFs from showing a premature `Registered` banner before saving/appraising, and included draft-linked DRFs when viewing **Allow additional faculty submission**.
+
+---
+
 ## [DCS v1.2.0] - 2026-12-09
 ### Added
 - **Admin-Approved Post-Registration Date-Only Edit**: Offices can now click **Request Date Edit** on already print-approved or registered DRFs and DCNs with an audit reason; requests appear directly in **Document Registration → Requests** with a `Date edit approval` status, an inline right-sidebar approval card alongside the Print Preview, live auto-unlock on the office page without refreshing, automatic syncing of the corrected DRF/DCN date to the linked registered record, and full ISO 9001:2015 audit logging.

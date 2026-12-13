@@ -21,6 +21,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $collegeId = '';
     public string $schoolYearId = '';
     public string $semesterId = '';
+    public string $curriculumId = '';
     public string $courseType = '';
 
     /**
@@ -78,6 +79,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $collegeId = $this->collegeId !== '' ? (int) $this->collegeId : null;
         $schoolYearId = $this->schoolYearId !== '' ? (int) $this->schoolYearId : null;
         $semesterId = $this->semesterId !== '' ? (int) $this->semesterId : null;
+        $curriculumId = $this->curriculumId !== '' ? (int) $this->curriculumId : null;
         $courseType = $this->courseType !== '' ? $this->courseType : null;
 
         if ($courseType && ! in_array($courseType, SyllabiMonitoringHelper::COURSE_TYPES, true)) {
@@ -95,13 +97,33 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ];
         });
 
+        $curricula = collect();
+        if ($collegeId && \Illuminate\Support\Facades\Schema::hasTable('dcs_program_curricula')) {
+            $curricula = DB::table('dcs_program_curricula as cur')
+                ->join('dcs_programs as p', 'p.id', '=', 'cur.program_id')
+                ->where('p.college_id', $collegeId)
+                ->whereNull('cur.deleted_at')
+                ->orderBy('p.program_code')
+                ->orderByRaw("CASE WHEN cur.status = 'active' THEN 0 ELSE 1 END")
+                ->orderByDesc('cur.effective_year')
+                ->get(['cur.id', 'cur.curriculum_name', 'cur.status']);
+            if ($curriculumId && ! $curricula->contains('id', $curriculumId)) {
+                $this->curriculumId = '';
+                $curriculumId = null;
+            }
+        } else {
+            $this->curriculumId = '';
+            $curriculumId = null;
+        }
+
         return [
             'colleges' => $lookups['colleges'],
             'schoolYears' => $lookups['schoolYears'],
             'semesters' => $lookups['semesters'],
+            'curricula' => $curricula,
             'courseTypes' => SyllabiMonitoringHelper::COURSE_TYPES,
             'contextYears' => $contextYears,
-            'report' => SyllabiMonitoringHelper::build($collegeId, $schoolYearId, $semesterId, null, null, $courseType),
+            'report' => SyllabiMonitoringHelper::build($collegeId, $schoolYearId, $semesterId, null, null, $courseType, $curriculumId),
         ];
     }
 }; ?>
@@ -163,6 +185,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <option value="" disabled @selected(empty($semesterId))>Select semester</option>
                     @foreach($semesters as $semester)
                         <option value="{{ $semester->id }}">{{ $semester->semester_name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="rpt-filter-group">
+                <label>Curriculum</label>
+                <select wire:model.live="curriculumId" @disabled($collegeId === '')>
+                    <option value="">All active curricula</option>
+                    @foreach($curricula as $cur)
+                        <option value="{{ $cur->id }}">{{ $cur->curriculum_name }}{{ $cur->status === 'phased_out' ? ' (Phased Out)' : '' }}</option>
                     @endforeach
                 </select>
             </div>

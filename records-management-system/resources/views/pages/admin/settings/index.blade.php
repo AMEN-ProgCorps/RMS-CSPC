@@ -3595,7 +3595,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     <div class="setting-item">
                         <div class="setting-details">
                             <span class="setting-title">Allow soft-delete (documents &amp; settings catalogs)</span>
-                            <span class="setting-desc">Controls whether DCS users can soft-delete items into the Admin Recycle Bin from <strong>Document Registration → Update</strong> (registered documents) and <strong>DCS → Settings</strong> (document types, originators, colleges, programs, courses, etc.). Default is off; when off, delete buttons are hidden and delete requests are blocked.</span>
+                            <span class="setting-desc">Controls whether DCS admins can soft-delete items into the Admin Recycle Bin from <strong>Document Registration → Update</strong> (registered documents) and <strong>Admin Console → Document Control System → DCS Settings</strong> (document types, originators, etc.). Default is off; when off, delete buttons are hidden and delete requests are blocked.</span>
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model.live="dcsDocumentDeleteEnabled">
@@ -3605,7 +3605,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
                     <div style="margin-top: 10px; font-size: 12px; color: #0369a1; background: #e0f2fe; padding: 10px 14px; border-radius: 8px; border-left: 4px solid #0284c7;">
                         <i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>
-                        Saves immediately when toggled. Refresh <strong>DCS → Update</strong> or <strong>DCS → Settings</strong> if delete icons do not appear yet.
+                        Saves immediately when toggled. Refresh <strong>DCS → Update</strong> or <strong>Admin Console → DCS Settings</strong> if delete icons do not appear yet.
                     </div>
                 </div>
             </div>

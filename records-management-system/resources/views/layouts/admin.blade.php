@@ -96,6 +96,9 @@
     <x-ui-viewport-scaler />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     @vite(['resources/css/dashboard.css', 'resources/css/notifications.css', 'resources/js/dashboard.js'])
+    @if(request()->routeIs('admin.dcs.settings*', 'admin.dcs.signatories*'))
+        @vite(['resources/css/dcs/settings.css'])
+    @endif
     @livewireStyles
     <title>CSPC - Admin Console</title>
     @stack('styles')

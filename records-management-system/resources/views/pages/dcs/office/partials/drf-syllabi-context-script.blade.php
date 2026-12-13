@@ -1333,6 +1333,42 @@ All course types use college + program (per-program catalog).
         const progIds = activeProgramIds();
         const semesterId = semesterSel ? String(semesterSel.value || '') : '';
         const schoolYearId = schoolYearSel ? String(schoolYearSel.value || '') : '';
+        const currSel = document.getElementById('ofiDrfCurriculumId');
+        const currWrap = document.getElementById('ofiDrfCurriculumWrap');
+        const includePhasedChk = document.getElementById('ofiDrfIncludePhasedOut');
+        const includePhased = !!(includePhasedChk && includePhasedChk.checked);
+
+        // Populate Curriculum Version dropdown from selected programs
+        if (currSel && currWrap) {
+            const prevCurr = String(currSel.value || '');
+            const currMap = catalog.curriculaByProgram || {};
+            const availCurricula = [];
+            progIds.forEach(function (pid) {
+                (currMap[pid] || []).forEach(function (cur) {
+                    if (!includePhased && cur.status === 'phased_out') return;
+                    availCurricula.push(cur);
+                });
+            });
+            if (availCurricula.length > 0) {
+                currWrap.hidden = false;
+                currWrap.classList.remove('is-ofi-hidden');
+                const opts = ['<option value="">' + (includePhased ? 'All curricula (incl. phased out)' : 'All active curricula') + '</option>'];
+                availCurricula.forEach(function (cur) {
+                    const tag = cur.status === 'phased_out' ? ' [Phased Out]' : (cur.is_default_for_new ? ' [Default]' : '');
+                    opts.push('<option value="' + String(cur.id) + '">' + escapeHtml(String(cur.curriculum_name || '') + tag) + '</option>');
+                });
+                currSel.innerHTML = opts.join('');
+                if (prevCurr && availCurricula.some(function (cur) { return String(cur.id) === prevCurr; })) {
+                    currSel.value = prevCurr;
+                }
+            } else {
+                currWrap.hidden = true;
+                currWrap.classList.add('is-ofi-hidden');
+                currSel.value = '';
+            }
+        }
+        const selectedCurrId = currSel ? String(currSel.value || '') : '';
+
         const combined = [];
         let matchedBeforeRegisteredFilter = 0;
         if (progIds.length && semesterId && schoolYearId) {
@@ -1348,6 +1384,12 @@ All course types use college + program (per-program catalog).
                     const year = String(c.year_level || '').trim();
                     const ct = String(c.course_type || '').trim();
                     if (year === '' || ct === '' || (type && ct !== type)) return false;
+                    const cCurr = Number(c.curriculum_id || 0);
+                    if (cCurr > 0) {
+                        if (!includePhased && String(c.curriculum_status || 'active') === 'phased_out') return false;
+                        if (selectedCurrId && String(cCurr) !== selectedCurrId) return false;
+                        return true;
+                    }
                     const cSy = c.school_year_id !== undefined && c.school_year_id !== null ? String(c.school_year_id) : '';
                     if (!cSy || cSy === '0' || cSy !== schoolYearId) return false;
                     return true;
@@ -1771,6 +1813,16 @@ All course types use college + program (per-program catalog).
         syncTitle();
     });
     if (schoolYearSel) schoolYearSel.addEventListener('change', function () {
+        rebuildCourses(false);
+        syncTitle();
+    });
+    const currFilterSel = document.getElementById('ofiDrfCurriculumId');
+    const includePhasedEl = document.getElementById('ofiDrfIncludePhasedOut');
+    if (currFilterSel) currFilterSel.addEventListener('change', function () {
+        rebuildCourses(false);
+        syncTitle();
+    });
+    if (includePhasedEl) includePhasedEl.addEventListener('change', function () {
         rebuildCourses(false);
         syncTitle();
     });

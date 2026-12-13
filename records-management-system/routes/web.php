@@ -769,7 +769,9 @@ Route::middleware(['auth'])
         Volt::route('/admin/rdp/brackets', 'pages.admin.rdp.brackets')->name('admin.rdp.brackets');
         Volt::route('/admin/rdp/remark-key-triggers', 'pages.admin.rdp.remark-key-triggers')->name('admin.rdp.remark-key-triggers');
 
-        Route::redirect('/admin/dcs', '/admin/dcs/form-templates')->name('admin.dcs.index');
+        Route::redirect('/admin/dcs', '/admin/dcs/settings')->name('admin.dcs.index');
+        Volt::route('/admin/dcs/settings', 'pages.dcs.settings.index')->name('admin.dcs.settings');
+        Volt::route('/admin/dcs/signatories', 'pages.dcs.settings.index')->name('admin.dcs.signatories');
         Volt::route('/admin/dcs/form-templates', 'pages.admin.dcs.form-templates')->name('admin.dcs.form-templates');
         Volt::route('/admin/dcs/audit-history', 'pages.admin.dcs.audit-history')->name('admin.dcs.audit-history');
         Volt::route('/admin/dcs/compliance-health', 'pages.admin.dcs.compliance-health')->name('admin.dcs.compliance-health');
@@ -1030,32 +1032,8 @@ Route::middleware(['auth'])
         };
 
         // Send / Intake Document to RDP
-        Route::post('/intake', function (\Illuminate\Http\Request $request) use ($ensureRdpApiAccess) {
-            $ensureRdpApiAccess();
-            $validated = $request->validate([
-                'source_subsystem'    => 'required|string|in:DTS,DCS,OTHER',
-                'document_code'       => 'required|string|max:100',
-                'document_title'      => 'required|string|max:255',
-                'description'         => 'nullable|string',
-                'origin_office'       => 'nullable|string|max:100',
-                'target_office'       => 'nullable|string|max:100',
-                'date_received'       => 'nullable|date',
-                'file_path'           => 'nullable|string',
-                'file_name'           => 'nullable|string',
-                'document_id_handler' => 'nullable|string',
-                'metadata'            => 'nullable|array',
-            ]);
-
-            // Only fully-completed DTS transactions may be imported into RDP.
-            if ($validated['source_subsystem'] === 'DTS'
-                && !\App\Services\DtsRdpIntakeService::isCompletedDts($validated['document_code'])) {
-                return response()->json([
-                    'success' => false,
-                    'error'   => "Only completed DTS transactions can be imported to RDP. Transaction '{$validated['document_code']}' has not been completed yet.",
-                ], 422);
-            }
-
-            return response()->json(\App\Services\RdpIntakeService::accept($validated));
+        Route::post('/intake', function (\Illuminate\Http\Request $request) {
+            return \App\Services\RdpIntakeService::handleIntakeRequest($request);
         })->name('rdp.api.intake');
 
         // Check Document Status in RDP
@@ -1122,7 +1100,7 @@ Route::middleware(['auth'])
 
     // Alias for legacy /rdp/intake/send route
     Route::post('/rdp/intake/send', function (\Illuminate\Http\Request $request) {
-        return app()->call(Route::getRoutes()->getByName('rdp.api.intake')->getAction()['uses'], ['request' => $request]);
+        return \App\Services\RdpIntakeService::handleIntakeRequest($request);
     })->middleware(['auth'])->name('rdp.intake.send');
 
     // DTS — Document Tracking System (requires can_access_dts or is_sadm)
@@ -1384,10 +1362,10 @@ Route::middleware(['auth'])
                     abort(404);
                 }
 
-                RegisterQueryHelper::assertCanAccessScanPath($path);
-
                 $path = \App\Services\DocumentStorageService::normalizeDcsScanPath($path);
                 abort_unless($path, 404);
+
+                RegisterQueryHelper::assertCanAccessScanPath($path);
                 $filename = \App\Services\DocumentStorageService::dcsDownloadFilename($downloadAs, $path);
                 $disposition = \App\Services\DocumentStorageService::dcsInlineDisposition($filename);
 
@@ -1437,6 +1415,8 @@ Route::middleware(['auth'])
             // Office intake (Admin DCS users + Client/Office Intake roles)
             Volt::route('/office/incoming', 'pages.dcs.office.incoming')->name('office.incoming');
             Volt::route('/office/documents', 'pages.dcs.office.documents')->name('office.documents');
+            Volt::route('/office/courses', 'pages.dcs.office.courses')->name('office.courses');
+            Volt::route('/office/monitoring/syllabi-tos', 'pages.dcs.office.syllabi-monitoring')->name('office.monitoring.syllabi-tos');
             // Office Intake has no Random Check page — old links go to Office home.
             Route::redirect('/office/random-checks', '/dcs', 301);
             Route::get('/office/random-checks/{id}', fn () => redirect()->route('dcs', absolute: false))
@@ -1764,7 +1744,7 @@ Route::middleware(['auth'])
                     Route::post('/api/calendar/events', fn (Request $request) => CalendarHelper::storeEvent($request));
                     Route::put('/api/calendar/events/{id}', fn (Request $request, int $id) => CalendarHelper::updateEvent($request, $id));
                     Route::delete('/api/calendar/events/{id}', fn (int $id) => CalendarHelper::destroyEvent($id));
-                    Volt::route('/settings', 'pages.dcs.settings.index')->name('settings.index');
+                    Route::get('/settings', fn () => redirect()->route('admin.dcs.settings'))->name('settings.index');
                 });
 
                 Route::middleware(['dcs.module:register'])->group(function () {

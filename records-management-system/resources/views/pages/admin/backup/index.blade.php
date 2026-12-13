@@ -392,9 +392,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 'color' => '#4f46e5',
                 'tables' => [
                     'dcs_doc_types', 'dcs_version_type', 'dcs_originators', 'dcs_colleges', 'dcs_programs',
+                    'dcs_program_curricula',
                     'dcs_semesters', 'dcs_school_years', 'dcs_year_levels', 'dcs_custom_stamps',
                     'dcs_faculties', 'dcs_faculty_colleges',
-                    'dcs_program_courses', 'dcs_program_course_faculties',
+                    'dcs_program_courses', 'dcs_course_equivalencies', 'dcs_program_course_faculties',
                     'dcs_checklist_types', 'dcs_checklist_version', 'dcs_approval_body',
                     'dcs_distribution_office_groups', 'dcs_distribution_office_group_items',
                     'dcs_signatory_templates', 'dcs_signatory_template_fields',

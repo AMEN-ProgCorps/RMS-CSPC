@@ -2221,6 +2221,14 @@ class RegisterPersistHelper
             $now = now();
             $userId = auth()->id();
 
+            // Serialize concurrent registrations of the same office intake.
+            $intakeLockError = OfficeIntakeHelper::lockAndAssertIntakeNotRegistered($request);
+            if ($intakeLockError !== null) {
+                DB::rollBack();
+
+                return self::draftErrorResponse($request, $intakeLockError);
+            }
+
             if ($mode === 'new' && ! $saveAsDraft && $request->boolean('insert_shift_confirmed')) {
                 $request->merge([
                     'insert_shift_doc_no' => trim((string) (
@@ -2300,6 +2308,24 @@ class RegisterPersistHelper
                 }
 
                 $drfOfficeIds = array_values(array_filter($request->input('drfSourceUnit', [])));
+                $drfNoNorm = trim((string) ($request->drfNo ?? ''));
+                if ($drfNoNorm !== '') {
+                    if (DB::connection()->getDriverName() === 'pgsql') {
+                        DB::statement('SELECT pg_advisory_xact_lock(41011, hashtext(?))', [mb_strtolower($drfNoNorm)]);
+                    }
+                    if (DocumentNumberSeriesHelper::formNumberTaken('drf', $drfNoNorm)) {
+                        DB::rollBack();
+                        foreach ($uploadedFiles as $file) {
+                            DocumentStorageService::deleteDcsScan($file);
+                        }
+
+                        return self::draftErrorResponse(
+                            $request,
+                            "DRF No. \"{$drfNoNorm}\" is already used by another registration. Please refresh the DRF number and try again.",
+                            422
+                        );
+                    }
+                }
 
                 $drfId = DB::table('dcs_document_request_form')->insertGetId(array_merge([
                     'request_id' => $requestId,
@@ -2341,6 +2367,24 @@ class RegisterPersistHelper
                 }
 
                 $dcnOfficeIds = array_values(array_filter($request->input('dcnSourceUnit', [])));
+                $dcnNoNorm = trim((string) ($request->dcnNumber ?? ''));
+                if ($dcnNoNorm !== '') {
+                    if (DB::connection()->getDriverName() === 'pgsql') {
+                        DB::statement('SELECT pg_advisory_xact_lock(41012, hashtext(?))', [mb_strtolower($dcnNoNorm)]);
+                    }
+                    if (DocumentNumberSeriesHelper::formNumberTaken('dcn', $dcnNoNorm)) {
+                        DB::rollBack();
+                        foreach ($uploadedFiles as $file) {
+                            DocumentStorageService::deleteDcsScan($file);
+                        }
+
+                        return self::draftErrorResponse(
+                            $request,
+                            "DCN No. \"{$dcnNoNorm}\" is already used by another registration. Please refresh the DCN number and try again.",
+                            422
+                        );
+                    }
+                }
 
                 $dcnRow = array_merge([
                     'request_id' => $requestId,
@@ -2881,6 +2925,18 @@ class RegisterPersistHelper
 
             return redirect()->route('dcs.register.edit', $requestId)
                 ->with('success', $successMessage);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            DB::rollBack();
+
+            foreach ($uploadedFiles as $file) {
+                DocumentStorageService::deleteDcsScan($file);
+            }
+
+            return self::draftErrorResponse(
+                $request,
+                'This DRF or DCN number was just used by another registration. Please refresh the form number and try again.',
+                422
+            );
         } catch (\Throwable $e) {
             DB::rollBack();
 
@@ -3877,7 +3933,7 @@ class RegisterPersistHelper
                 $rowProgramId = $legacy > 0 ? $legacy : null;
             }
 
-            $syllabiId = DB::table('dcs_syllabi')->insertGetId([
+            $syllabiInsert = [
                 'request_id' => $requestId,
                 'college_id' => $request->college_id,
                 'program_id' => $rowProgramId,
@@ -3891,7 +3947,13 @@ class RegisterPersistHelper
                 'time_received' => $timeReceived[$i] ?? null,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ];
+            if (Schema::hasColumn('dcs_syllabi', 'curriculum_id')) {
+                $syllabiInsert['curriculum_id'] = isset($course->curriculum_id) && (int) $course->curriculum_id > 0
+                    ? (int) $course->curriculum_id
+                    : null;
+            }
+            $syllabiId = DB::table('dcs_syllabi')->insertGetId($syllabiInsert);
 
             for ($c = 0; $c < $copies; $c++) {
                 $rowIdx = $i + $c;

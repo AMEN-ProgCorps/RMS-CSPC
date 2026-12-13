@@ -124,6 +124,19 @@ All course types require college + program (catalog is per program).
         </div>
     </div>
 
+    <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfCurriculumWrap" hidden style="margin-bottom:8px;">
+        <div class="ofi-year-level-head">
+            <label for="ofiDrfCurriculumId" style="margin:0;">Curriculum version</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.76rem;color:#475569;font-weight:500;cursor:pointer;margin:0;">
+                <input type="checkbox" id="ofiDrfIncludePhasedOut">
+                <span>Include phased-out curricula (irregular students)</span>
+            </label>
+        </div>
+        <select id="ofiDrfCurriculumId" name="curriculumId" style="max-width:360px;margin-top:6px;">
+            <option value="">All active curricula</option>
+        </select>
+    </div>
+
     <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfYearLevelWrap" hidden>
         <div class="ofi-year-level-head">
             <label style="margin:0;">Year level</label>

@@ -785,6 +785,16 @@
             $sectionTitle = 'Document Control System';
             $tabs = [
                 [
+                    'label' => 'Document Types',
+                    'url' => route('admin.dcs.settings'),
+                    'active' => request()->routeIs('admin.dcs.settings'),
+                ],
+                [
+                    'label' => 'Signatories',
+                    'url' => route('admin.dcs.signatories'),
+                    'active' => request()->routeIs('admin.dcs.signatories'),
+                ],
+                [
                     'label' => 'Form Templates',
                     'url' => route('admin.dcs.form-templates'),
                     'active' => request()->routeIs('admin.dcs.form-templates'),

@@ -62,6 +62,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $canAccessArchv = false;
     public bool $canAccessDcs = false;
     public bool $dcsCanOfficeIntake = false;
+    public bool $dcsCanManageCourses = false;
+    public bool $dcsCanViewSyllabiMonitoring = false;
     public bool $dcsCanAdmin = false;
     public bool $dcsCanRecycleBin = false;
     // Granular DCS Admin sub-clearances (enabled together when dcsCanAdmin turns on, individually tunable)
@@ -221,6 +223,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canAccessArchv = false;
         $this->canAccessDcs = false;
         $this->dcsCanOfficeIntake = false;
+        $this->dcsCanManageCourses = false;
+        $this->dcsCanViewSyllabiMonitoring = false;
         $this->dcsCanAdmin = false;
         $this->dcsCanRecycleBin = false;
         $this->canModifyDocflow = false;
@@ -319,6 +323,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canAccessArchv = (bool) $perms->can_access_rdp;
                 $this->canAccessDcs = (bool) $perms->can_access_dcs;
                 $this->dcsCanOfficeIntake = (bool) ($perms->dcs_can_office_intake ?? false);
+                $this->dcsCanManageCourses = (bool) ($perms->dcs_can_manage_courses ?? false);
+                $this->dcsCanViewSyllabiMonitoring = (bool) ($perms->dcs_can_view_syllabi_monitoring ?? false);
                 $this->dcsCanAdmin = $this->roleHasDcsAdminPages($perms);
                 $this->dcsCanRecycleBin = (bool) ($perms->dcs_can_recycle_bin ?? false);
                 $this->dcsCanRegister = (bool) ($perms->dcs_can_register ?? false);
@@ -859,8 +865,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->applyDcsClearanceExclusivity();
         \App\Services\DcsGovernanceService::ensureGranularClearanceColumns();
         $adminPages = $this->canAccessDcs && $this->dcsCanAdmin;
+        $officeIntakeOn = $this->canAccessDcs && $this->dcsCanOfficeIntake;
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_office_intake')) {
-            $perms->dcs_can_office_intake = $this->canAccessDcs && $this->dcsCanOfficeIntake;
+            $perms->dcs_can_office_intake = $officeIntakeOn;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_manage_courses')) {
+            $perms->dcs_can_manage_courses = $officeIntakeOn && $this->dcsCanManageCourses;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_view_syllabi_monitoring')) {
+            $perms->dcs_can_view_syllabi_monitoring = $officeIntakeOn && $this->dcsCanViewSyllabiMonitoring;
         }
         $perms->dcs_can_register = $adminPages && $this->dcsCanRegister;
         $perms->dcs_can_settings = $adminPages && $this->dcsCanSettings;
@@ -1003,6 +1016,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     {
         if (! $value) {
             $this->dcsCanOfficeIntake = false;
+            $this->dcsCanManageCourses = false;
+            $this->dcsCanViewSyllabiMonitoring = false;
             $this->dcsCanAdmin = false;
             $this->dcsCanRecycleBin = false;
             $this->canAccessDcsAdmin = false;
@@ -1026,6 +1041,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if ($value) {
             $this->dcsCanAdmin = false;
             $this->dcsCanRecycleBin = false;
+        } else {
+            $this->dcsCanManageCourses = false;
+            $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
 
@@ -1085,6 +1103,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if ($this->dcsCanOfficeIntake) {
             $this->dcsCanAdmin = false;
             $this->dcsCanRecycleBin = false;
+        } else {
+            $this->dcsCanManageCourses = false;
+            $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
 
@@ -2656,6 +2677,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                     </div>
                                 </div>
 
+                                @if($canAccessDcs && $dcsCanOfficeIntake)
+                                    <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px dashed #cbd5e1;">
+                                        <span class="permissions-section-title" style="font-size: 0.78rem; margin-bottom: 0.45rem; display: block;">
+                                            <i class="fa-solid fa-graduation-cap"></i> College-Only Office Intake Clearances
+                                        </span>
+                                        <p class="permission-toggle-desc" style="margin: 0 0 0.65rem;">
+                                            Applies automatically only to accounts whose office is linked to a College (e.g. College Deans &amp; College Records Custodians). Non-college offices never see these pages even if enabled on a shared role.
+                                        </p>
+                                        <div class="permissions-grid-layout">
+                                            <div class="permission-toggle-row">
+                                                <div class="permission-toggle-info">
+                                                    <span class="permission-toggle-title">Manage College Curricula &amp; Courses</span>
+                                                    <span class="permission-toggle-desc">Create curriculum versions, copy courses from old curricula, add/edit course names, phase out old curricula, and manage course equivalencies for their own college.</span>
+                                                </div>
+                                                <label class="switch">
+                                                    <input type="checkbox" wire:model.live="dcsCanManageCourses">
+                                                    <span class="slider"></span>
+                                                </label>
+                                            </div>
+                                            <div class="permission-toggle-row">
+                                                <div class="permission-toggle-info">
+                                                    <span class="permission-toggle-title">View College Syllabi &amp; TOS/Rubrics Monitoring</span>
+                                                    <span class="permission-toggle-desc">Read-only monitoring of controlled and lacking Syllabi &amp; TOS/Rubrics submissions scoped strictly to their own college.</span>
+                                                </div>
+                                                <label class="switch">
+                                                    <input type="checkbox" wire:model.live="dcsCanViewSyllabiMonitoring">
+                                                    <span class="slider"></span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                @endif
+
                                 @if($canAccessDcs && $dcsCanAdmin)
                                     <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px dashed #cbd5e1;">
                                         <span class="permissions-section-title" style="font-size: 0.82rem; margin-bottom: 0.5rem; display: block;"><i class="fa-solid fa-sliders"></i> Granular Document Controller Clearances</span>
@@ -3732,6 +3786,29 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model.live="dcsCanRecycleBin" {{ (!$canAccessDcs || $dcsCanOfficeIntake) ? 'disabled' : '' }}>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
+
+                        @if($canAccessDcs && $dcsCanOfficeIntake)
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Manage College Curricula &amp; Courses</span>
+                                    <span class="m-permission-desc">College offices only: manage curriculum versions, courses, and equivalencies for their own college.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model.live="dcsCanManageCourses">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">View College Syllabi &amp; TOS Monitoring</span>
+                                    <span class="m-permission-desc">College offices only: read-only view of controlled &amp; lacking Syllabi/TOS for their own college.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model.live="dcsCanViewSyllabiMonitoring">
                                     <span class="slider"></span>
                                 </label>
                             </div>

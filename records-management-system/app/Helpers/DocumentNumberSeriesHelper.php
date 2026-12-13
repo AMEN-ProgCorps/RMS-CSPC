@@ -1037,7 +1037,11 @@ class DocumentNumberSeriesHelper
                 ->whereNotNull('dcn_no')
                 ->whereRaw("TRIM(dcn_no) <> ''");
             if (Schema::hasColumn('dcs_document_change_notice', 'dcn_date')) {
-                $query->whereYear('dcn_date', $year);
+                $prefix = $year.'-%';
+                $query->where(function ($w) use ($year, $prefix) {
+                    $w->whereYear('dcn_date', $year)
+                        ->orWhereRaw('TRIM(dcn_no) LIKE ?', [$prefix]);
+                });
             }
             if ($excludeRequestId > 0) {
                 $query->where('request_id', '!=', $excludeRequestId);
@@ -1053,7 +1057,11 @@ class DocumentNumberSeriesHelper
             ->whereNotNull('drf_no')
             ->whereRaw("TRIM(drf_no) <> ''");
         if (Schema::hasColumn('dcs_document_request_form', 'drf_date')) {
-            $query->whereYear('drf_date', $year);
+            $prefix = $year.'-%';
+            $query->where(function ($w) use ($year, $prefix) {
+                $w->whereYear('drf_date', $year)
+                    ->orWhereRaw('TRIM(drf_no) LIKE ?', [$prefix]);
+            });
         }
         if ($excludeRequestId > 0) {
             $query->where('request_id', '!=', $excludeRequestId);
@@ -1065,7 +1073,7 @@ class DocumentNumberSeriesHelper
     /**
      * Helper used for form number taken.
      */
-    private static function formNumberTaken(string $kind, string $value, int $excludeRequestId): bool
+    public static function formNumberTaken(string $kind, string $value, int $excludeRequestId = 0): bool
     {
         $value = trim($value);
         if ($value === '') {

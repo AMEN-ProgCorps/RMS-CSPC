@@ -41,7 +41,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
         'flows',
         'dts',
         'rdp',
-        'dcs_settings',
+        'dcs_catalogs',
         'dcs',
         'chat',
         'logs'
@@ -385,10 +385,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 'color' => '#475569',
                 'tables' => ['rdp_record', 'rdp_record_series', 'rdp_record_series_brackets', 'rdp_record_series_type', 'rdp_recorded_value', 'rdp_frequence_use', 'rdp_restriction_type', 'rdp_utility_medium', 'rdp_time_value', 'rdp_volume_value', 'rdp_volume_conversion', 'rdp_document_record', 'rdp_duplication_section', 'rdp_grouped_record', 'rdp_grouped_record_series', 'rdp_pending_record', 'rdp_pending_record_series', 'rdp_pending_status', 'rdp_period_covered', 'rdp_retention_period', 'rdp_utility_manager', 'sys_folder_data', 'rdp_main_pending_id', 'rdp_remark_key_triggers', 'rdp_remarks_logic', 'rdp_location_suggestion'],
             ],
-            'dcs_settings' => [
-                'name' => 'DCS Settings & Catalogs (No Documents)',
-                'description' => 'Document types, version types, originators, colleges, programs, semesters, school years, year levels, faculties, courses, checklists, approval bodies, distribution groups, signatories, stamps, templates & calendar',
-                'icon' => 'fa-solid fa-gears',
+            'dcs_catalogs' => [
+                'name' => 'DCS Catalogs & Templates (No Documents)',
+                'description' => 'Document types, version types, originators, colleges, programs, curricula, semesters, school years, year levels, faculties, courses, checklists, approval bodies, distribution groups, signatories, stamps, form templates & calendar',
+                'icon' => 'fa-solid fa-layer-group',
                 'color' => '#4f46e5',
                 'tables' => [
                     'dcs_doc_types', 'dcs_version_type', 'dcs_originators', 'dcs_colleges', 'dcs_programs',
@@ -478,13 +478,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     }
 
     /**
-     * Selects only the DCS Settings & Catalogs category (excludes all DCS documents).
+     * Selects only the DCS Catalogs & Templates category (excludes all DCS documents).
      * @return void
      */
-    public function selectDcsSettingsOnly(): void
+    public function selectDcsCatalogsOnly(): void
     {
         $this->backupMode = 'selective';
-        $this->selectedBackupCategories = ['dcs_settings'];
+        $this->selectedBackupCategories = ['dcs_catalogs'];
     }
 
     /**
@@ -770,17 +770,33 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                         }
                     }
                 }
+                $dcsCatalogTableSet = array_flip(array_map('strtolower', $categoriesDef['dcs_catalogs']['tables'] ?? []));
+
+                // Ensure any new/unlisted DCS operational table in the database is included when DCS Documents & Operations is selected.
+                if (in_array('dcs', $this->selectedBackupCategories, true)) {
+                    foreach ($allDbTables as $dbTbl) {
+                        $lowerTbl = strtolower($dbTbl);
+                        if (str_starts_with($lowerTbl, 'dcs_') && !isset($dcsCatalogTableSet[$lowerTbl])) {
+                            $tablesToBackup[] = $dbTbl;
+                        }
+                    }
+                }
                 $tablesToBackup = array_unique(array_values($tablesToBackup));
 
-                // When backing up DCS Settings without DCS Documents, mark DCS document tables
-                // to be cleared on restore so reverting yields a clean DCS with settings only.
-                if (in_array('dcs_settings', $this->selectedBackupCategories, true)
-                    && !in_array('dcs', $this->selectedBackupCategories, true)
-                    && isset($categoriesDef['dcs']['tables'])) {
-                    foreach ($categoriesDef['dcs']['tables'] as $docTbl) {
+                // When backing up DCS Catalogs & Templates without DCS Documents, mark all DCS document/operational tables
+                // to be cleared on restore so reverting yields a clean DCS with catalogs & templates only.
+                if (in_array('dcs_catalogs', $this->selectedBackupCategories, true)
+                    && !in_array('dcs', $this->selectedBackupCategories, true)) {
+                    foreach (($categoriesDef['dcs']['tables'] ?? []) as $docTbl) {
                         $resolvedDocTbl = \App\Services\BackupService::resolveTargetTableName($docTbl);
                         if ($resolvedDocTbl && in_array($resolvedDocTbl, $allDbTables, true)) {
                             $clearTablesOnRestore[] = $resolvedDocTbl;
+                        }
+                    }
+                    foreach ($allDbTables as $dbTbl) {
+                        $lowerTbl = strtolower($dbTbl);
+                        if (str_starts_with($lowerTbl, 'dcs_') && !isset($dcsCatalogTableSet[$lowerTbl])) {
+                            $clearTablesOnRestore[] = $dbTbl;
                         }
                     }
                     $clearTablesOnRestore = array_values(array_unique($clearTablesOnRestore));
@@ -2347,7 +2363,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                             @endif
                         </div>
                         <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.4;">
-                            Choose specific data categories to back up (Users, Offices, Roles, Flows, DTS, Chatify, Logs).
+                            Choose specific data categories to back up (Users, Offices, Roles, Flows, DTS, RDP, DCS, Chatify, Logs).
                         </p>
                     </div>
                 </div>
@@ -2379,9 +2395,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
                             <span style="font-size: 13px; font-weight: 700; color: #334155;">Select Categories to Include:</span>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                <button type="button" wire:click="selectDcsSettingsOnly" style="background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
-                                    <i class="fa-solid fa-gears"></i>
-                                    DCS Settings Only
+                                <button type="button" wire:click="selectDcsCatalogsOnly" style="background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;">
+                                    <i class="fa-solid fa-layer-group"></i>
+                                    DCS Catalogs Only (No Docs)
                                 </button>
                                 <button type="button" wire:click="selectAllCategories" style="background: #e2e8f0; color: #334155; border: none; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">
                                     Select All

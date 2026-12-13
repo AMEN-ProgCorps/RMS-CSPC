@@ -1352,12 +1352,18 @@ All course types use college + program (per-program catalog).
             if (availCurricula.length > 0) {
                 currWrap.hidden = false;
                 currWrap.classList.remove('is-ofi-hidden');
-                const opts = ['<option value="">' + (includePhased ? 'All curricula (incl. phased out)' : 'All active curricula') + '</option>'];
+                currSel.innerHTML = '';
+                const allOpt = document.createElement('option');
+                allOpt.value = '';
+                allOpt.textContent = includePhased ? 'All curricula (incl. phased out)' : 'All active curricula';
+                currSel.appendChild(allOpt);
                 availCurricula.forEach(function (cur) {
                     const tag = cur.status === 'phased_out' ? ' [Phased Out]' : (cur.is_default_for_new ? ' [Default]' : '');
-                    opts.push('<option value="' + String(cur.id) + '">' + escapeHtml(String(cur.curriculum_name || '') + tag) + '</option>');
+                    const opt = document.createElement('option');
+                    opt.value = String(cur.id);
+                    opt.textContent = String(cur.curriculum_name || '') + tag;
+                    currSel.appendChild(opt);
                 });
-                currSel.innerHTML = opts.join('');
                 if (prevCurr && availCurricula.some(function (cur) { return String(cur.id) === prevCurr; })) {
                     currSel.value = prevCurr;
                 }

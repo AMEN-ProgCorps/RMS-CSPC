@@ -174,6 +174,7 @@ class BackupService
             'dcs_syllabi_monitoring_status' => 107,
             'dcs_office_intake_drf' => 108,
             'dcs_office_intake_dcn' => 109,
+            'dcs_office_intake_trails' => 110,
             'dcs_office_drf_batch_items' => 110,
             'dcs_office_drf_offices' => 110,
             'dcs_office_drf_distribute_offices' => 110,
@@ -398,14 +399,16 @@ class BackupService
 
         // Sort tables for deletion (highest priority number = child first).
         // Also clear any explicitly listed `clear_tables` (or excluded DCS document tables
-        // when restoring a selective DCS Settings-only backup).
+        // when restoring a selective DCS Catalogs-only backup).
         $extraClearTables = is_array($payload['clear_tables'] ?? null) ? $payload['clear_tables'] : [];
         $categoriesIncluded = array_map('strval', (array) ($payload['categories_included'] ?? []));
-        $hasDcsSettingsCategory = in_array('DCS Settings & Catalogs (No Documents)', $categoriesIncluded, true);
-        $hasDcsDocsCategory = in_array('DCS Documents & Operations', $categoriesIncluded, true);
+        $hasDcsCatalogsCategory = in_array('DCS Catalogs & Templates (No Documents)', $categoriesIncluded, true)
+            || in_array('DCS Settings & Catalogs (No Documents)', $categoriesIncluded, true);
+        $hasDcsDocsCategory = in_array('DCS Documents & Operations', $categoriesIncluded, true)
+            || in_array('Document Control System (DCS)', $categoriesIncluded, true);
         $isDcsSettingsWithoutDocs = ($payload['backup_mode'] ?? '') === 'selective'
             && (
-                ($hasDcsSettingsCategory && !$hasDcsDocsCategory)
+                ($hasDcsCatalogsCategory && !$hasDcsDocsCategory)
                 || (array_key_exists('dcs_doc_types', $tablesData) && !array_key_exists('dcs_document_requests', $tablesData))
             );
         if ($isDcsSettingsWithoutDocs) {

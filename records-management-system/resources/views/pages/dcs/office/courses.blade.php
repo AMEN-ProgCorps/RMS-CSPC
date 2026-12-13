@@ -57,8 +57,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public bool $showBulkModal = false;
     public string $bulkSemesterId = '';
     public string $bulkYearLevel = '';
-    public string $bulkCourseType = 'Major';
-    public string $bulkLines = '';
+    public array $bulkRows = [];
+    public string $bulkError = '';
+
+    // Bulk edit courses modal state
+    public bool $showBulkEditModal = false;
+    public string $bulkEditTitle = '';
+    public array $bulkEditRows = [];
+    public string $bulkEditError = '';
 
     // Equivalency form state
     public string $equivOldCurriculumId = '';
@@ -653,29 +659,79 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             ? $this->filterSemesterId
             : (string) (DB::table('dcs_semesters')->orderBy('id')->value('id') ?? '');
         $this->bulkYearLevel = $this->filterYearLevel !== '' ? $this->filterYearLevel : '1st Year';
-        $this->bulkCourseType = $this->filterCourseType !== '' ? $this->filterCourseType : 'Major';
-        $this->bulkLines = '';
+        $this->bulkRows = [
+            ['type' => 'Major', 'code' => '', 'name' => ''],
+        ];
+        $this->bulkError = '';
         $this->flashError = '';
         $this->showBulkModal = true;
     }
 
-    public function saveBulkCourses(): void
+    public function saveBulkCourses(?array $rows = null): void
     {
         $this->assertAuthorized();
         $this->assertOwnsProgram($this->selectedProgramId);
 
+        if (is_array($rows)) {
+            $this->bulkRows = array_values($rows);
+        }
+
         $semId = (int) $this->bulkSemesterId;
         $yl = trim($this->bulkYearLevel);
-        $ct = trim($this->bulkCourseType);
-        if ($this->selectedCurriculumId < 1 || $semId < 1 || $yl === '' || $ct === '') {
-            $this->flashError = 'Curriculum, Semester, Year Level, and Course Type are required.';
+        if ($this->selectedCurriculumId < 1 || $semId < 1 || $yl === '') {
+            $this->bulkError = 'Curriculum, Semester, and Year Level are required.';
 
             return;
         }
 
-        $lines = preg_split('/\r\n|\r|\n/', trim($this->bulkLines)) ?: [];
+        $allowedTypes = CourseTypeRules::ALL_TYPES;
+        $validItems = [];
+        $incompleteRows = [];
+
+        foreach ($this->bulkRows as $idx => $row) {
+            $ct = trim((string) ($row['type'] ?? 'Major'));
+            $code = trim((string) ($row['code'] ?? ''));
+            $name = trim((string) ($row['name'] ?? ''));
+
+            if ($code === '' && $name === '') {
+                continue; // ignore completely blank rows
+            }
+
+            if (! in_array($ct, $allowedTypes, true)) {
+                $ct = 'Major';
+            }
+
+            if ($code === '' || $name === '') {
+                $rowNum = $idx + 1;
+                $missing = $code === '' ? 'Course Code' : 'Course Name';
+                $incompleteRows[] = "Row #{$rowNum} (missing {$missing})";
+                continue;
+            }
+
+            $validItems[] = [
+                'type' => $ct,
+                'code' => $code,
+                'name' => $name,
+            ];
+        }
+
+        if ($incompleteRows !== []) {
+            $sample = implode(', ', array_slice($incompleteRows, 0, 4));
+            $more = count($incompleteRows) > 4 ? ' (+' . (count($incompleteRows) - 4) . ' more)' : '';
+            $this->bulkError = "Both Course Code and Course Name are required. Please complete: {$sample}{$more}.";
+
+            return;
+        }
+
+        if ($validItems === []) {
+            $this->bulkError = 'Enter at least one course with both a Course Code and Course Name.';
+
+            return;
+        }
+
         $added = 0;
         $skipped = 0;
+        $addedCounts = [];
         $now = now();
         $hasSy = Schema::hasColumn('dcs_program_courses', 'school_year_id');
         $activeSyId = ($hasSy && Schema::hasTable('dcs_school_years'))
@@ -683,26 +739,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 ?? DB::table('dcs_school_years')->orderByDesc('id')->value('id'))
             : null;
 
-        foreach ($lines as $raw) {
-            $line = trim($raw);
-            if ($line === '') {
-                continue;
-            }
-            $code = '';
-            $name = $line;
-            if (str_contains($line, '|')) {
-                [$cPart, $nPart] = array_pad(explode('|', $line, 2), 2, '');
-                $code = trim($cPart);
-                $name = trim($nPart);
-            } elseif (str_contains($line, "\t")) {
-                [$cPart, $nPart] = array_pad(explode("\t", $line, 2), 2, '');
-                $code = trim($cPart);
-                $name = trim($nPart);
-            }
-            if ($name === '') {
-                $skipped++;
-                continue;
-            }
+        foreach ($validItems as $item) {
+            $ct = $item['type'];
+            $code = $item['code'];
+            $name = $item['name'];
 
             $dupQ = DB::table('dcs_program_courses')
                 ->where('program_id', $this->selectedProgramId)
@@ -723,7 +763,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 'semester_id' => $semId,
                 'year_level' => $yl,
                 'course_type' => $ct,
-                'course_code' => $code !== '' ? $code : null,
+                'course_code' => $code,
                 'course_name' => $name,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -733,12 +773,196 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             }
             DB::table('dcs_program_courses')->insert($payload);
             $added++;
+            $addedCounts[$ct] = ($addedCounts[$ct] ?? 0) + 1;
+        }
+
+        $addedByType = [];
+        foreach (['Major', 'GE Courses', 'PE Courses', 'NSTP'] as $t) {
+            if (! empty($addedCounts[$t])) {
+                $addedByType[] = "{$addedCounts[$t]} {$t}";
+            }
         }
 
         $this->showBulkModal = false;
+        $this->bulkError = '';
         $this->flushCaches();
         $this->flashError = '';
-        $this->flashSuccess = "Added {$added} course(s)" . ($skipped > 0 ? " ({$skipped} duplicate/empty skipped)." : '.');
+        $breakdown = $addedByType !== [] ? ' (' . implode(', ', $addedByType) . ')' : '';
+        $this->flashSuccess = "Added {$added} course(s){$breakdown}" . ($skipped > 0 ? " — {$skipped} duplicate skipped." : '.');
+    }
+
+    public function openBulkEdit(?string $yearLevel = null, ?int $semesterId = null, ?string $groupLabel = null): void
+    {
+        $this->assertAuthorized();
+        $this->assertOwnsProgram($this->selectedProgramId);
+        if ($this->selectedCurriculumId < 1) {
+            $this->flashError = 'Select a curriculum version first.';
+
+            return;
+        }
+
+        $cQ = DB::table('dcs_program_courses as pc')
+            ->where('pc.program_id', $this->selectedProgramId)
+            ->where('pc.curriculum_id', $this->selectedCurriculumId);
+        SettingsRecycleHelper::applyNotDeleted($cQ, 'dcs_program_courses', 'pc');
+
+        if ($yearLevel !== null) {
+            $cQ->where('pc.year_level', $yearLevel);
+        } elseif ($this->filterYearLevel !== '') {
+            $cQ->where('pc.year_level', $this->filterYearLevel);
+        }
+
+        if ($semesterId !== null && $semesterId > 0) {
+            $cQ->where('pc.semester_id', $semesterId);
+        } elseif ($this->filterSemesterId !== '') {
+            $cQ->where('pc.semester_id', (int) $this->filterSemesterId);
+        }
+
+        if ($yearLevel === null && $semesterId === null) {
+            if ($this->filterCourseType !== '') {
+                $cQ->where('pc.course_type', $this->filterCourseType);
+            }
+            if (trim($this->searchCourse) !== '') {
+                $term = '%' . mb_strtolower(trim($this->searchCourse)) . '%';
+                $cQ->where(function ($q) use ($term) {
+                    $q->whereRaw('LOWER(pc.course_name) LIKE ?', [$term])
+                      ->orWhereRaw('LOWER(COALESCE(pc.course_code, \'\')) LIKE ?', [$term]);
+                });
+            }
+        }
+
+        $rows = $cQ
+            ->orderByRaw("CASE pc.year_level
+                WHEN '1st Year' THEN 1
+                WHEN '2nd Year' THEN 2
+                WHEN '3rd Year' THEN 3
+                WHEN '4th Year' THEN 4
+                WHEN '5th Year' THEN 5
+                ELSE 99 END")
+            ->orderBy('pc.semester_id')
+            ->orderBy('pc.course_type')
+            ->orderBy('pc.course_code')
+            ->orderBy('pc.course_name')
+            ->get(['pc.id', 'pc.year_level', 'pc.semester_id', 'pc.course_type', 'pc.course_code', 'pc.course_name']);
+
+        if ($rows->isEmpty()) {
+            $this->flashError = 'No courses to edit for the current selection.';
+
+            return;
+        }
+
+        $this->bulkEditRows = $rows->map(fn ($r) => [
+            'id' => (int) $r->id,
+            'year_level' => (string) ($r->year_level ?? '1st Year'),
+            'semester_id' => (string) ($r->semester_id ?? ''),
+            'type' => (string) ($r->course_type ?? 'Major'),
+            'code' => (string) ($r->course_code ?? ''),
+            'name' => (string) ($r->course_name ?? ''),
+        ])->values()->all();
+
+        $this->bulkEditTitle = $groupLabel ?: 'Bulk Edit Courses';
+        $this->bulkEditError = '';
+        $this->flashError = '';
+        $this->showBulkEditModal = true;
+    }
+
+    public function saveBulkEditCourses(array $rows): void
+    {
+        $this->assertAuthorized();
+        $this->assertOwnsProgram($this->selectedProgramId);
+
+        $this->bulkEditRows = array_values($rows);
+        if ($this->bulkEditRows === []) {
+            $this->showBulkEditModal = false;
+
+            return;
+        }
+
+        $allowedTypes = CourseTypeRules::ALL_TYPES;
+        $allowedYears = CourseTypeRules::allYearLevels();
+        $validSemIds = DB::table('dcs_semesters')->pluck('id')->map(fn ($v) => (int) $v)->all();
+
+        $ids = array_values(array_unique(array_filter(array_map(fn ($r) => (int) ($r['id'] ?? 0), $this->bulkEditRows))));
+        $existingMap = DB::table('dcs_program_courses')
+            ->where('program_id', $this->selectedProgramId)
+            ->where('curriculum_id', $this->selectedCurriculumId)
+            ->whereIn('id', $ids)
+            ->get(['id', 'year_level', 'semester_id', 'course_type', 'course_code', 'course_name'])
+            ->keyBy('id');
+
+        $errors = [];
+        $updates = [];
+
+        foreach ($this->bulkEditRows as $idx => $row) {
+            $id = (int) ($row['id'] ?? 0);
+            $orig = $existingMap->get($id);
+            if (! $orig) {
+                continue;
+            }
+
+            $yl = trim((string) ($row['year_level'] ?? ''));
+            $semId = (int) ($row['semester_id'] ?? 0);
+            $ct = trim((string) ($row['type'] ?? ''));
+            $code = trim((string) ($row['code'] ?? ''));
+            $name = trim((string) ($row['name'] ?? ''));
+
+            $rowNum = $idx + 1;
+            if (! in_array($yl, $allowedYears, true) || ! in_array($semId, $validSemIds, true) || ! in_array($ct, $allowedTypes, true)) {
+                $errors[] = "Row #{$rowNum} has invalid Year Level, Semester, or Course Type";
+                continue;
+            }
+            if ($code === '' || $name === '') {
+                $missing = $code === '' ? 'Course Code' : 'Course Name';
+                $errors[] = "Row #{$rowNum} (missing {$missing})";
+                continue;
+            }
+
+            $changed = (string) ($orig->year_level ?? '') !== $yl
+                || (int) ($orig->semester_id ?? 0) !== $semId
+                || (string) ($orig->course_type ?? '') !== $ct
+                || (string) ($orig->course_code ?? '') !== $code
+                || (string) ($orig->course_name ?? '') !== $name;
+
+            if ($changed) {
+                $updates[$id] = [
+                    'year_level' => $yl,
+                    'semester_id' => $semId,
+                    'course_type' => $ct,
+                    'course_code' => $code,
+                    'course_name' => $name,
+                ];
+            }
+        }
+
+        if ($errors !== []) {
+            $sample = implode(', ', array_slice($errors, 0, 4));
+            $more = count($errors) > 4 ? ' (+' . (count($errors) - 4) . ' more)' : '';
+            $this->bulkEditError = "Please fix before saving: {$sample}{$more}.";
+
+            return;
+        }
+
+        $now = now();
+        $updatedCount = 0;
+        DB::transaction(function () use ($updates, $now, &$updatedCount) {
+            foreach ($updates as $id => $payload) {
+                $payload['updated_at'] = $now;
+                DB::table('dcs_program_courses')
+                    ->where('id', $id)
+                    ->where('program_id', $this->selectedProgramId)
+                    ->where('curriculum_id', $this->selectedCurriculumId)
+                    ->update($payload);
+                $updatedCount++;
+            }
+        });
+
+        $this->showBulkEditModal = false;
+        $this->bulkEditError = '';
+        $this->flushCaches();
+        $this->flashError = '';
+        $this->flashSuccess = $updatedCount > 0
+            ? "Updated {$updatedCount} course(s)."
+            : 'No changes detected.';
     }
 
     public function addEquivalency(): void
@@ -941,10 +1165,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     }
 }; ?>
 
-<main class="ofi-cur-page">
+<div>
+<div class="ofi-page">
+<div class="ofi-inner ofi-inner-wide ofi-cur-shell">
     <header class="ofi-cur-hdr">
-        <div>
-            <div class="ofi-cur-crumb">Document Control System / Office Intake / <span>Curriculum &amp; Courses</span></div>
+        <div class="ofi-cur-hdr-main">
             <h1>Curriculum Versions &amp; Course Catalog</h1>
             <p class="ofi-cur-sub">
                 Scoped to <strong>{{ $collegeCode ? $collegeCode . ' — ' : '' }}{{ $collegeName }}</strong>.
@@ -1030,7 +1255,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
                 @if($curricula->isEmpty())
                     <div class="ofi-cur-inline-empty">
-                        No curriculum versions yet for this program. Click <strong>New Curriculum Version</strong> to create one.
+                        <div class="ofi-cur-empty-ico"><i class="fa-solid fa-layer-group"></i></div>
+                        <div class="ofi-cur-empty-title">No curriculum versions yet for this program</div>
+                        <p class="ofi-cur-empty-desc">Create your first curriculum version (e.g. <em>BSIT Curriculum 2026</em>) to start organizing courses by year level and semester.</p>
+                        <button type="button" class="ofi-cur-btn is-primary" wire:click="openCreateCurriculum">
+                            <i class="fa-solid fa-plus"></i> New Curriculum Version
+                        </button>
                     </div>
                 @else
                     <div class="ofi-cur-version-grid">
@@ -1099,6 +1329,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                             <p>Showing {{ $courses->count() }} course(s) in this curriculum version.</p>
                         </div>
                         <div class="ofi-cur-head-actions">
+                            @if($courses->isNotEmpty())
+                                <button type="button" class="ofi-cur-btn is-secondary" wire:click="openBulkEdit">
+                                    <i class="fa-solid fa-pen-to-square"></i> Bulk Edit
+                                </button>
+                            @endif
                             <button type="button" class="ofi-cur-btn is-secondary" wire:click="openBulkAdd">
                                 <i class="fa-solid fa-list-check"></i> Bulk Add Courses
                             </button>
@@ -1139,39 +1374,75 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <table class="ofi-cur-table">
                             <thead>
                                 <tr>
-                                    <th>Year Level</th>
-                                    <th>Semester</th>
-                                    <th>Course Type</th>
-                                    <th>Course Code</th>
+                                    <th style="width:140px;">Course Type</th>
+                                    <th style="width:170px;">Course Code</th>
                                     <th>Course Name</th>
                                     <th style="width:120px;text-align:right;">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                @forelse($courses as $c)
-                                    <tr wire:key="course-row-{{ $c->id }}">
-                                        <td><span class="ofi-cur-tag">{{ $c->year_level ?: '—' }}</span></td>
-                                        <td>{{ $c->semester_name ?: '—' }}</td>
-                                        <td>{{ $c->course_type ?: '—' }}</td>
-                                        <td class="ofi-cur-code">{{ $c->course_code ?: '—' }}</td>
-                                        <td><strong>{{ $c->course_name }}</strong></td>
-                                        <td style="text-align:right;white-space:nowrap;">
-                                            <button type="button" class="ofi-cur-mini-btn" wire:click="openEditCourse({{ (int) $c->id }})">
-                                                <i class="fa-solid fa-pen"></i>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                class="ofi-cur-mini-btn is-danger"
-                                                wire:click="deleteCourse({{ (int) $c->id }})"
-                                                wire:confirm="Remove this course? Courses already referenced by syllabi or DRFs cannot be deleted."
-                                            >
-                                                <i class="fa-solid fa-trash"></i>
-                                            </button>
+                                @php
+                                    $groupedCourses = $courses->groupBy(function ($c) {
+                                        return ($c->year_level ?: 'Unassigned') . '||' . ((int) ($c->semester_id ?? 0)) . '||' . ($c->semester_name ?: 'No Semester');
+                                    });
+                                @endphp
+                                @forelse($groupedCourses as $groupKey => $groupItems)
+                                    @php
+                                        [$gYear, $gSemId, $gSemName] = array_pad(explode('||', $groupKey, 3), 3, '');
+                                        $gLabel = trim($gYear . ', ' . $gSemName, ', ');
+                                    @endphp
+                                    <tr class="ofi-cur-group-row" wire:key="course-grp-{{ md5($groupKey) }}">
+                                        <td colspan="4">
+                                            <div class="ofi-cur-group-bar">
+                                                <div class="ofi-cur-group-left">
+                                                    <span class="ofi-cur-group-title">
+                                                        <i class="fa-solid fa-graduation-cap"></i>
+                                                        {{ $gLabel }}
+                                                    </span>
+                                                    <span class="ofi-cur-group-count">{{ $groupItems->count() }} {{ $groupItems->count() === 1 ? 'course' : 'courses' }}</span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    class="ofi-cur-group-edit-btn"
+                                                    wire:click="openBulkEdit({{ \Illuminate\Support\Js::from($gYear) }}, {{ (int) $gSemId }}, {{ \Illuminate\Support\Js::from('Bulk Edit — ' . $gLabel) }})"
+                                                >
+                                                    <i class="fa-solid fa-pen-to-square"></i> Bulk edit group
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
+                                    @foreach($groupItems as $c)
+                                        @php
+                                            $ctClass = match ($c->course_type ?? '') {
+                                                'Major' => 'is-major',
+                                                'GE Courses' => 'is-ge',
+                                                'PE Courses' => 'is-pe',
+                                                'NSTP' => 'is-nstp',
+                                                default => '',
+                                            };
+                                        @endphp
+                                        <tr wire:key="course-row-{{ $c->id }}">
+                                            <td><span class="ofi-cur-type-pill {{ $ctClass }}">{{ $c->course_type ?: '—' }}</span></td>
+                                            <td class="ofi-cur-code">{{ $c->course_code ?: '—' }}</td>
+                                            <td><strong>{{ $c->course_name }}</strong></td>
+                                            <td style="text-align:right;white-space:nowrap;">
+                                                <button type="button" class="ofi-cur-mini-btn" wire:click="openEditCourse({{ (int) $c->id }})">
+                                                    <i class="fa-solid fa-pen"></i>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="ofi-cur-mini-btn is-danger"
+                                                    wire:click="deleteCourse({{ (int) $c->id }})"
+                                                    wire:confirm="Remove this course? Courses already referenced by syllabi or DRFs cannot be deleted."
+                                                >
+                                                    <i class="fa-solid fa-trash"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    @endforeach
                                 @empty
                                     <tr>
-                                        <td colspan="6" class="ofi-cur-td-empty">
+                                        <td colspan="4" class="ofi-cur-td-empty">
                                             No courses found for this filter. Click <strong>Add Course</strong> or <strong>Bulk Add Courses</strong>.
                                         </td>
                                     </tr>
@@ -1280,6 +1551,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             </section>
         @endif
     @endif
+</div>
+</div>
 
     {{-- Modal: Create / Edit Curriculum Version --}}
     @if($showCurriculumModal)
@@ -1395,14 +1668,74 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
     {{-- Modal: Bulk Add Courses --}}
     @if($showBulkModal)
-        <div class="ofi-cur-modal-backdrop" wire:click.self="$set('showBulkModal', false)">
-            <div class="ofi-cur-modal">
+        @php
+            $bulkRowsSeed = $bulkRows ?: [
+                ['type' => 'Major', 'code' => '', 'name' => ''],
+            ];
+        @endphp
+        <div
+            class="ofi-cur-modal-backdrop"
+            wire:click.self="$set('showBulkModal', false)"
+            x-data="{
+                rows: @js($bulkRowsSeed),
+                addRow(type, focusNew = true) {
+                    this.rows.push({ type: type || 'Major', code: '', name: '' });
+                    if (focusNew) {
+                        this.$nextTick(() => {
+                            const wrap = this.$refs.bulkTableWrap;
+                            if (wrap) wrap.scrollTop = wrap.scrollHeight;
+                            const inputs = this.$el.querySelectorAll('.ofi-bulk-code-input');
+                            if (inputs.length) inputs[inputs.length - 1].focus();
+                        });
+                    }
+                },
+                removeRow(idx) {
+                    if (this.rows.length <= 1) {
+                        this.rows[0].code = '';
+                        this.rows[0].name = '';
+                        return;
+                    }
+                    this.rows.splice(idx, 1);
+                },
+                handlePaste(e, idx) {
+                    const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+                    if (!text.includes('\n') && !text.includes('\t')) return;
+                    e.preventDefault();
+                    const baseType = this.rows[idx]?.type || 'Major';
+                    const parsed = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
+                        const parts = line.includes('\t') ? line.split('\t') : (line.includes('|') ? line.split('|') : [line, '']);
+                        return { type: baseType, code: (parts[0] || '').trim(), name: (parts.slice(1).join(' ') || '').trim() };
+                    });
+                    if (!parsed.length) return;
+                    this.rows.splice(idx, 1, ...parsed);
+                },
+                readyCount() {
+                    return this.rows.filter(r => r.code.trim() !== '' && r.name.trim() !== '').length;
+                },
+                isPartial(r) {
+                    const hasCode = r.code.trim() !== '';
+                    const hasName = r.name.trim() !== '';
+                    return (hasCode && !hasName) || (!hasCode && hasName);
+                }
+            }"
+        >
+            <div class="ofi-cur-modal ofi-cur-modal-wide">
                 <div class="ofi-cur-modal-head">
-                    <h3>Bulk Add Courses</h3>
+                    <div>
+                        <h3>Bulk Add Courses</h3>
+                        <p class="ofi-cur-modal-sub">Add Major, GE, PE, and NSTP courses together in one save. Press <strong>Enter</strong> on Course Name to add another row.</p>
+                    </div>
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showBulkModal', false)">&times;</button>
                 </div>
                 <div class="ofi-cur-modal-body">
-                    <div class="ofi-cur-grid-3">
+                    @if($bulkError !== '')
+                        <div class="ofi-cur-alert is-err" style="margin-bottom:0;">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <span>{{ $bulkError }}</span>
+                        </div>
+                    @endif
+
+                    <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
                             <label>Semester <span class="ofi-req">*</span></label>
                             <select wire:model="bulkSemesterId" class="ofi-cur-select">
@@ -1419,112 +1752,326 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                 @endforeach
                             </select>
                         </div>
-                        <div class="ofi-cur-field">
-                            <label>Course Type <span class="ofi-req">*</span></label>
-                            <select wire:model="bulkCourseType" class="ofi-cur-select">
-                                @foreach($courseTypes as $ct)
-                                    <option value="{{ $ct }}">{{ $ct }}</option>
-                                @endforeach
-                            </select>
-                        </div>
                     </div>
-                    <div class="ofi-cur-field">
-                        <label>Courses (one per line: <code>CODE | Course Name</code> or just <code>Course Name</code>)</label>
-                        <textarea wire:model="bulkLines" class="ofi-cur-input" rows="7" placeholder="CCS 101 | Introduction to Computing&#10;CCS 102 | Computer Programming 1"></textarea>
+
+                    <div class="ofi-cur-bulk-table-wrap" x-ref="bulkTableWrap">
+                        <table class="ofi-cur-bulk-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:155px;">Course Type</th>
+                                    <th style="width:170px;">Course Code <span class="ofi-req">*</span></th>
+                                    <th>Course Name <span class="ofi-req">*</span></th>
+                                    <th style="width:42px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="(row, idx) in rows" :key="idx">
+                                    <tr :class="isPartial(row) ? 'is-row-warn' : ''">
+                                        <td>
+                                            <select x-model="row.type" class="ofi-cur-bulk-select" :class="'is-type-' + row.type.toLowerCase().replace(/\s+/g, '-')">
+                                                <option value="Major">Major</option>
+                                                <option value="GE Courses">GE Courses</option>
+                                                <option value="PE Courses">PE Courses</option>
+                                                <option value="NSTP">NSTP</option>
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <input
+                                                type="text"
+                                                x-model="row.code"
+                                                @paste="handlePaste($event, idx)"
+                                                class="ofi-cur-input ofi-bulk-code-input"
+                                                placeholder="e.g. CCS 101"
+                                            >
+                                        </td>
+                                        <td>
+                                            <input
+                                                type="text"
+                                                x-model="row.name"
+                                                @keydown.enter.prevent="addRow(row.type, true)"
+                                                class="ofi-cur-input"
+                                                placeholder="e.g. Introduction to Computing"
+                                            >
+                                        </td>
+                                        <td style="text-align:center;">
+                                            <button type="button" class="ofi-cur-bulk-rm" @click="removeRow(idx)" title="Remove row">
+                                                <i class="fa-solid fa-xmark"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="ofi-cur-bulk-addbar">
+                        <span class="ofi-cur-bulk-addlbl">Add row:</span>
+                        <button type="button" class="ofi-cur-bulk-addbtn is-major" @click="addRow('Major')"><i class="fa-solid fa-plus"></i> Major</button>
+                        <button type="button" class="ofi-cur-bulk-addbtn is-ge" @click="addRow('GE Courses')"><i class="fa-solid fa-plus"></i> GE Courses</button>
+                        <button type="button" class="ofi-cur-bulk-addbtn is-pe" @click="addRow('PE Courses')"><i class="fa-solid fa-plus"></i> PE Courses</button>
+                        <button type="button" class="ofi-cur-bulk-addbtn is-nstp" @click="addRow('NSTP')"><i class="fa-solid fa-plus"></i> NSTP</button>
                     </div>
                 </div>
-                <div class="ofi-cur-modal-foot">
-                    <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showBulkModal', false)">Cancel</button>
-                    <button type="button" class="ofi-cur-btn is-primary" wire:click="saveBulkCourses">
-                        <i class="fa-solid fa-check"></i> Add All
-                    </button>
+                <div class="ofi-cur-modal-foot ofi-cur-modal-foot-between">
+                    <span class="ofi-cur-bulk-summary">
+                        <strong x-text="readyCount()"></strong>
+                        <span x-text="readyCount() === 1 ? 'course ready to save' : 'courses ready to save'"></span>
+                        <span class="ofi-cur-bulk-subnote">(blank rows ignored)</span>
+                    </span>
+                    <div style="display:flex;gap:8px;">
+                        <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showBulkModal', false)">Cancel</button>
+                        <button type="button" class="ofi-cur-btn is-primary" @click="$wire.saveBulkCourses(rows)">
+                            <i class="fa-solid fa-check"></i> Add All Courses
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
     @endif
-</main>
+
+    {{-- Modal: Bulk Edit Courses --}}
+    @if($showBulkEditModal)
+        <div
+            class="ofi-cur-modal-backdrop"
+            wire:click.self="$set('showBulkEditModal', false)"
+            x-data="{
+                rows: @js($bulkEditRows),
+                originals: @js($bulkEditRows),
+                isChanged(idx) {
+                    const r = this.rows[idx];
+                    const o = this.originals[idx];
+                    if (!r || !o) return false;
+                    return r.year_level !== o.year_level
+                        || String(r.semester_id) !== String(o.semester_id)
+                        || r.type !== o.type
+                        || r.code.trim() !== o.code.trim()
+                        || r.name.trim() !== o.name.trim();
+                },
+                isInvalid(r) {
+                    return r.code.trim() === '' || r.name.trim() === '';
+                },
+                changedCount() {
+                    return this.rows.filter((_, idx) => this.isChanged(idx)).length;
+                }
+            }"
+        >
+            <div class="ofi-cur-modal ofi-cur-modal-xl">
+                <div class="ofi-cur-modal-head">
+                    <div>
+                        <h3>{{ $bulkEditTitle ?: 'Bulk Edit Courses' }}</h3>
+                        <p class="ofi-cur-modal-sub">Edit Year Level, Semester, Course Type, Course Code, and Course Name across all listed courses in one save.</p>
+                    </div>
+                    <button type="button" class="ofi-cur-modal-close" wire:click="$set('showBulkEditModal', false)">&times;</button>
+                </div>
+                <div class="ofi-cur-modal-body">
+                    @if($bulkEditError !== '')
+                        <div class="ofi-cur-alert is-err" style="margin-bottom:0;">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <span>{{ $bulkEditError }}</span>
+                        </div>
+                    @endif
+
+                    <div class="ofi-cur-bulk-table-wrap is-tall">
+                        <table class="ofi-cur-bulk-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:120px;">Year Level</th>
+                                    <th style="width:145px;">Semester</th>
+                                    <th style="width:140px;">Course Type</th>
+                                    <th style="width:145px;">Course Code <span class="ofi-req">*</span></th>
+                                    <th>Course Name <span class="ofi-req">*</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="(row, idx) in rows" :key="row.id">
+                                    <tr :class="isInvalid(row) ? 'is-row-warn' : (isChanged(idx) ? 'is-row-changed' : '')">
+                                        <td>
+                                            <select x-model="row.year_level" class="ofi-cur-select ofi-cur-compact-select">
+                                                @foreach($yearLevels as $yl)
+                                                    <option value="{{ $yl }}">{{ $yl }}</option>
+                                                @endforeach
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <select x-model="row.semester_id" class="ofi-cur-select ofi-cur-compact-select">
+                                                @foreach($semesters as $sem)
+                                                    <option value="{{ $sem->id }}">{{ $sem->semester_name }}</option>
+                                                @endforeach
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <select x-model="row.type" class="ofi-cur-bulk-select" :class="'is-type-' + row.type.toLowerCase().replace(/\s+/g, '-')">
+                                                <option value="Major">Major</option>
+                                                <option value="GE Courses">GE Courses</option>
+                                                <option value="PE Courses">PE Courses</option>
+                                                <option value="NSTP">NSTP</option>
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <input type="text" x-model="row.code" class="ofi-cur-input" placeholder="e.g. CCS 101">
+                                        </td>
+                                        <td>
+                                            <input type="text" x-model="row.name" class="ofi-cur-input" placeholder="Course name">
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="ofi-cur-modal-foot ofi-cur-modal-foot-between">
+                    <span class="ofi-cur-bulk-summary">
+                        <strong x-text="changedCount()"></strong>
+                        <span x-text="changedCount() === 1 ? 'course modified' : 'courses modified'"></span>
+                        <span class="ofi-cur-bulk-subnote">of {{ count($bulkEditRows) }} listed</span>
+                    </span>
+                    <div style="display:flex;gap:8px;">
+                        <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showBulkEditModal', false)">Cancel</button>
+                        <button type="button" class="ofi-cur-btn is-primary" @click="$wire.saveBulkEditCourses(rows)">
+                            <i class="fa-solid fa-check"></i> Save All Changes
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+</div>
 
 <style>
-.ofi-cur-page { padding: 24px 28px; max-width: 1320px; margin: 0 auto; font-family: inherit; }
-.ofi-cur-hdr { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
-.ofi-cur-crumb { font-size: 0.78rem; color: #64748b; margin-bottom: 4px; }
-.ofi-cur-crumb span { color: #0d2a7a; font-weight: 600; }
-.ofi-cur-hdr h1 { margin: 0; font-size: 1.45rem; color: #0f172a; font-weight: 700; }
-.ofi-cur-sub { margin: 4px 0 0; font-size: 0.85rem; color: #475569; }
-.ofi-cur-college-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #0d2a7a; font-weight: 700; font-size: 0.85rem; }
-.ofi-cur-alert { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 10px; font-size: 0.85rem; font-weight: 500; margin-bottom: 14px; }
+.ofi-cur-shell { padding-bottom: 64px; font-family: inherit; }
+.ofi-cur-hdr { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.ofi-cur-hdr-main { min-width: 0; flex: 1; }
+.ofi-cur-hdr h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.015em; color: #0f172a; font-weight: 700; line-height: 1.25; }
+.ofi-cur-sub { margin: 6px 0 0; font-size: 0.86rem; color: #475569; line-height: 1.5; max-width: 780px; }
+.ofi-cur-college-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 15px; border-radius: 999px; background: #eff6ff; border: 1px solid #bfdbfe; color: #0d2a7a; font-weight: 700; font-size: 0.84rem; box-shadow: 0 1px 2px rgba(13, 42, 122, 0.06); white-space: nowrap; }
+.ofi-cur-alert { display: flex; align-items: center; gap: 10px; padding: 12px 15px; border-radius: 10px; font-size: 0.85rem; font-weight: 500; margin-bottom: 16px; }
 .ofi-cur-alert.is-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
 .ofi-cur-alert.is-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-.ofi-cur-empty-card { background: #fff; border: 1px dashed #cbd5e1; border-radius: 14px; padding: 48px 24px; text-align: center; color: #475569; }
-.ofi-cur-empty-card i { font-size: 2rem; color: #94a3b8; margin-bottom: 10px; }
-.ofi-cur-prog-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.ofi-cur-prog-chip { display: flex; flex-direction: column; align-items: flex-start; padding: 10px 15px; border-radius: 10px; border: 1.5px solid #e2e8f0; background: #fff; cursor: pointer; transition: all 0.15s ease; text-align: left; }
-.ofi-cur-prog-chip:hover { border-color: #93c5fd; background: #f8fafc; }
-.ofi-cur-prog-chip.is-active { border-color: #0d2a7a; background: #eff6ff; box-shadow: 0 2px 6px rgba(13, 42, 122, 0.08); }
-.ofi-cur-prog-code { font-weight: 700; font-size: 0.9rem; color: #0f172a; }
+.ofi-cur-empty-card { background: #fff; border: 1px dashed #cbd5e1; border-radius: 14px; padding: 52px 24px; text-align: center; color: #475569; }
+.ofi-cur-empty-card i { font-size: 2.2rem; color: #94a3b8; margin-bottom: 12px; display: block; }
+.ofi-cur-prog-bar { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.ofi-cur-prog-chip { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 13px 16px; border-radius: 12px; border: 1.5px solid #e2e8f0; background: #fff; cursor: pointer; transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease, background 0.15s ease; text-align: left; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03); }
+.ofi-cur-prog-chip:hover { border-color: #93c5fd; background: #f8fafc; transform: translateY(-1px); box-shadow: 0 4px 10px rgba(13, 42, 122, 0.06); }
+.ofi-cur-prog-chip.is-active { border-color: #0d2a7a; background: linear-gradient(180deg, #eff6ff 0%, #ffffff 100%); box-shadow: 0 4px 12px rgba(13, 42, 122, 0.11); }
+.ofi-cur-prog-chip.is-active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3.5px; border-radius: 0 4px 4px 0; background: #0d2a7a; }
+.ofi-cur-prog-code { font-weight: 700; font-size: 0.94rem; color: #0f172a; letter-spacing: 0.01em; }
 .ofi-cur-prog-chip.is-active .ofi-cur-prog-code { color: #0d2a7a; }
-.ofi-cur-prog-name { font-size: 0.74rem; color: #64748b; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ofi-cur-subtabs { display: flex; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
-.ofi-cur-subtab { border: none; background: transparent; padding: 8px 14px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; color: #475569; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
-.ofi-cur-subtab.is-active { background: #0d2a7a; color: #fff; }
-.ofi-cur-badge { background: rgba(255,255,255,0.22); padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; }
+.ofi-cur-prog-name { font-size: 0.76rem; color: #64748b; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ofi-cur-subtabs { display: inline-flex; gap: 4px; margin-bottom: 18px; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 4px; border-radius: 11px; flex-wrap: wrap; }
+.ofi-cur-subtab { border: none; background: transparent; padding: 8px 15px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; color: #475569; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease; }
+.ofi-cur-subtab:hover:not(.is-active) { color: #0f172a; background: rgba(255, 255, 255, 0.7); }
+.ofi-cur-subtab.is-active { background: #0d2a7a; color: #fff; box-shadow: 0 2px 6px rgba(13, 42, 122, 0.22); }
+.ofi-cur-badge { background: rgba(255,255,255,0.22); padding: 1px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
 .ofi-cur-subtab:not(.is-active) .ofi-cur-badge { background: #e2e8f0; color: #334155; }
-.ofi-cur-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }
-.ofi-cur-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.ofi-cur-card-head h2 { margin: 0; font-size: 1.05rem; color: #0f172a; }
-.ofi-cur-card-head p { margin: 3px 0 0; font-size: 0.8rem; color: #64748b; }
+.ofi-cur-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px 22px; margin-bottom: 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); }
+.ofi-cur-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid #f1f5f9; }
+.ofi-cur-card-head h2 { margin: 0; font-size: 1.06rem; font-weight: 700; color: #0f172a; }
+.ofi-cur-card-head p { margin: 4px 0 0; font-size: 0.81rem; color: #64748b; }
 .ofi-cur-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.ofi-cur-version-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
-.ofi-cur-version-card { border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 13px 14px; cursor: pointer; background: #f8fafc; transition: all 0.15s ease; }
-.ofi-cur-version-card:hover { border-color: #93c5fd; background: #fff; }
-.ofi-cur-version-card.is-selected { border-color: #0d2a7a; background: #eff6ff; box-shadow: 0 2px 8px rgba(13, 42, 122, 0.08); }
+.ofi-cur-version-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.ofi-cur-version-card { border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; cursor: pointer; background: #f8fafc; transition: all 0.15s ease; display: flex; flex-direction: column; justify-content: space-between; }
+.ofi-cur-version-card:hover { border-color: #93c5fd; background: #fff; box-shadow: 0 4px 10px rgba(13, 42, 122, 0.06); }
+.ofi-cur-version-card.is-selected { border-color: #0d2a7a; background: #eff6ff; box-shadow: 0 4px 12px rgba(13, 42, 122, 0.1); }
 .ofi-cur-version-card.is-phased-out { opacity: 0.78; }
 .ofi-cur-version-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
-.ofi-cur-version-top strong { font-size: 0.92rem; color: #0f172a; }
+.ofi-cur-version-top strong { font-size: 0.94rem; color: #0f172a; }
 .ofi-cur-version-badges { display: flex; gap: 4px; flex-wrap: wrap; }
-.ofi-cur-pill { font-size: 0.68rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.ofi-cur-pill { font-size: 0.69rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .ofi-cur-pill.is-active { background: #dcfce7; color: #166534; }
 .ofi-cur-pill.is-muted { background: #e2e8f0; color: #475569; }
 .ofi-cur-pill.is-default { background: #dbeafe; color: #1d4ed8; }
-.ofi-cur-version-meta { font-size: 0.78rem; color: #64748b; display: flex; gap: 6px; margin-bottom: 10px; }
-.ofi-cur-version-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.ofi-cur-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
-.ofi-cur-btn.is-primary { background: #0d2a7a; color: #fff; }
-.ofi-cur-btn.is-primary:hover { background: #0a2161; }
-.ofi-cur-btn.is-secondary { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
-.ofi-cur-btn.is-secondary:hover { background: #e2e8f0; }
-.ofi-cur-mini-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; font-weight: 600; background: #fff; border: 1px solid #cbd5e1; color: #334155; cursor: pointer; }
-.ofi-cur-mini-btn:hover { background: #f1f5f9; }
+.ofi-cur-version-meta { font-size: 0.78rem; color: #64748b; display: flex; gap: 6px; margin-bottom: 12px; }
+.ofi-cur-version-actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed #dbe2ec; }
+.ofi-cur-btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 9px; font-size: 0.84rem; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease; }
+.ofi-cur-btn.is-primary { background: #0d2a7a; color: #fff; box-shadow: 0 2px 6px rgba(13, 42, 122, 0.2); }
+.ofi-cur-btn.is-primary:hover { background: #0a2161; box-shadow: 0 4px 10px rgba(13, 42, 122, 0.25); }
+.ofi-cur-btn.is-secondary { background: #fff; color: #1e293b; border-color: #cbd5e1; }
+.ofi-cur-btn.is-secondary:hover { background: #f8fafc; border-color: #94a3b8; }
+.ofi-cur-mini-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 7px; font-size: 0.74rem; font-weight: 600; background: #fff; border: 1px solid #cbd5e1; color: #334155; cursor: pointer; transition: all 0.12s ease; }
+.ofi-cur-mini-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
 .ofi-cur-mini-btn.is-danger { color: #b91c1c; border-color: #fecaca; }
-.ofi-cur-mini-btn.is-danger:hover { background: #fef2f2; }
-.ofi-cur-filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.ofi-cur-mini-btn.is-danger:hover { background: #fef2f2; border-color: #f87171; }
+.ofi-cur-filters { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 14px; }
 @media (max-width: 820px) { .ofi-cur-filters { grid-template-columns: 1fr 1fr; } }
-.ofi-cur-input, .ofi-cur-select { width: 100%; padding: 8px 11px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.85rem; color: #0f172a; background: #fff; }
-.ofi-cur-input:focus, .ofi-cur-select:focus { outline: none; border-color: #0d2a7a; }
-.ofi-cur-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+.ofi-cur-input, .ofi-cur-select { width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 9px; font-size: 0.85rem; color: #0f172a; background: #fff; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.ofi-cur-input:focus, .ofi-cur-select:focus { outline: none; border-color: #0d2a7a; box-shadow: 0 0 0 3px rgba(13, 42, 122, 0.1); }
+.ofi-cur-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 12px; }
 .ofi-cur-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.ofi-cur-table th { background: #f8fafc; text-align: left; padding: 10px 12px; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.03em; color: #475569; border-bottom: 1px solid #e2e8f0; }
-.ofi-cur-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; color: #1e293b; }
+.ofi-cur-table th { background: #f8fafc; text-align: left; padding: 11px 14px; font-size: 0.73rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; border-bottom: 1px solid #e2e8f0; }
+.ofi-cur-table td { padding: 11px 14px; border-bottom: 1px solid #f1f5f9; color: #1e293b; vertical-align: middle; }
+.ofi-cur-table tbody tr:last-child td { border-bottom: none; }
 .ofi-cur-table tbody tr:hover { background: #f8fafc; }
-.ofi-cur-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: #0d2a7a; }
-.ofi-cur-tag { display: inline-block; padding: 2px 8px; border-radius: 6px; background: #f1f5f9; font-size: 0.75rem; font-weight: 600; color: #334155; }
-.ofi-cur-td-empty, .ofi-cur-inline-empty { text-align: center; padding: 28px 16px; color: #64748b; font-size: 0.85rem; }
-.ofi-cur-equiv-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
+.ofi-cur-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #0d2a7a; font-size: 0.82rem; }
+.ofi-cur-tag { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #eff6ff; border: 1px solid #dbeafe; font-size: 0.74rem; font-weight: 700; color: #1d4ed8; white-space: nowrap; }
+.ofi-cur-td-empty { text-align: center; padding: 32px 16px; color: #64748b; font-size: 0.85rem; }
+.ofi-cur-inline-empty { text-align: center; padding: 34px 20px; border: 1.5px dashed #cbd5e1; border-radius: 12px; background: #f8fafc; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ofi-cur-empty-ico { width: 44px; height: 44px; border-radius: 12px; background: #eff6ff; color: #0d2a7a; display: inline-flex; align-items: center; justify-content: center; font-size: 1.15rem; margin-bottom: 2px; }
+.ofi-cur-empty-title { font-weight: 700; font-size: 0.95rem; color: #0f172a; }
+.ofi-cur-empty-desc { margin: 0 0 8px; font-size: 0.82rem; color: #64748b; max-width: 480px; line-height: 1.45; }
+.ofi-cur-equiv-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; }
 @media (max-width: 720px) { .ofi-cur-equiv-form { grid-template-columns: 1fr; } }
-.ofi-cur-field { display: flex; flex-direction: column; gap: 5px; }
-.ofi-cur-field label { font-size: 0.78rem; font-weight: 600; color: #334155; }
+.ofi-cur-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ofi-cur-field label { font-size: 0.78rem; font-weight: 600; color: #334155; line-height: 1.4; margin: 0; }
 .ofi-cur-help { font-size: 0.74rem; color: #64748b; }
 .ofi-cur-muted-sm { font-size: 0.74rem; color: #64748b; margin-top: 2px; }
-.ofi-cur-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: flex; align-items: center; justify-content: center; z-index: 1200; padding: 16px; }
-.ofi-cur-modal { width: 100%; max-width: 560px; background: #fff; border-radius: 14px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); overflow: hidden; }
-.ofi-cur-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #e2e8f0; }
-.ofi-cur-modal-head h3 { margin: 0; font-size: 1rem; color: #0f172a; }
-.ofi-cur-modal-close { border: none; background: transparent; font-size: 1.4rem; line-height: 1; color: #64748b; cursor: pointer; }
-.ofi-cur-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-.ofi-cur-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid #e2e8f0; background: #f8fafc; }
-.ofi-cur-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.ofi-cur-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.ofi-cur-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.56); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; z-index: 10050; padding: 20px; }
+.ofi-cur-modal, .ofi-cur-modal * { box-sizing: border-box; }
+.ofi-cur-modal { width: 100%; max-width: 560px; max-height: 90vh; display: flex; flex-direction: column; background: #fff; border-radius: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3); overflow: hidden; }
+.ofi-cur-modal.ofi-cur-modal-wide { max-width: 780px; }
+.ofi-cur-modal.ofi-cur-modal-xl { max-width: 1040px; }
+.ofi-cur-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
+.ofi-cur-modal-head h3 { margin: 0; font-size: 1.04rem; font-weight: 700; color: #0f172a; line-height: 1.3; }
+.ofi-cur-modal-sub { margin: 3px 0 0; font-size: 0.79rem; color: #64748b; line-height: 1.4; }
+.ofi-cur-modal-close { border: none; background: transparent; font-size: 1.45rem; line-height: 1; color: #64748b; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.ofi-cur-modal-close:hover { background: #f1f5f9; color: #0f172a; }
+.ofi-cur-modal-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.ofi-cur-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc; flex-shrink: 0; }
+.ofi-cur-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex-shrink: 0; }
+.ofi-cur-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; flex-shrink: 0; }
+@media (max-width: 640px) { .ofi-cur-grid-2, .ofi-cur-grid-3 { grid-template-columns: 1fr; } }
+.ofi-cur-modal-foot-between { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.ofi-cur-group-row td { background: #eff6ff !important; border-top: 1.5px solid #bfdbfe; border-bottom: 1px solid #dbeafe; padding: 9px 14px !important; }
+.ofi-cur-group-row:first-child td { border-top: none; }
+.ofi-cur-group-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ofi-cur-group-left { display: flex; align-items: center; gap: 10px; }
+.ofi-cur-group-title { font-weight: 700; font-size: 0.86rem; color: #0d2a7a; display: inline-flex; align-items: center; gap: 7px; }
+.ofi-cur-group-count { font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1e40af; }
+.ofi-cur-group-edit-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 7px; border: 1px solid #bfdbfe; background: #fff; color: #0d2a7a; font-size: 0.74rem; font-weight: 600; cursor: pointer; transition: all 0.12s ease; }
+.ofi-cur-group-edit-btn:hover { background: #0d2a7a; color: #fff; border-color: #0d2a7a; }
+.ofi-cur-type-pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.73rem; font-weight: 700; background: #f1f5f9; color: #334155; white-space: nowrap; }
+.ofi-cur-type-pill.is-major { background: #eff6ff; color: #1d4ed8; }
+.ofi-cur-type-pill.is-ge { background: #f0fdf4; color: #166534; }
+.ofi-cur-type-pill.is-pe { background: #fffbeb; color: #92400e; }
+.ofi-cur-type-pill.is-nstp { background: #faf5ff; color: #6b21a8; }
+.ofi-cur-bulk-table-wrap { border: 1px solid #e2e8f0; border-radius: 12px; max-height: 46vh; overflow-y: auto; overflow-x: auto; flex: 0 1 auto; }
+.ofi-cur-bulk-table-wrap.is-tall { max-height: 58vh; }
+.ofi-cur-bulk-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.ofi-cur-bulk-table th { position: sticky; top: 0; z-index: 2; background: #f8fafc; text-align: left; padding: 9px 10px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; border-bottom: 1px solid #e2e8f0; }
+.ofi-cur-bulk-table td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; background: #fff; }
+.ofi-cur-bulk-table tbody tr:last-child td { border-bottom: none; }
+.ofi-cur-bulk-table tbody tr.is-row-warn td { background: #fffbeb; }
+.ofi-cur-bulk-table tbody tr.is-row-changed td { background: #eff6ff; }
+.ofi-cur-bulk-table .ofi-cur-input { padding: 7px 10px; font-size: 0.83rem; }
+.ofi-cur-compact-select { padding: 7px 9px; font-size: 0.8rem; }
+.ofi-cur-bulk-select { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1.5px solid #cbd5e1; font-size: 0.8rem; font-weight: 700; cursor: pointer; background: #fff; color: #0f172a; }
+.ofi-cur-bulk-select.is-type-major { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.ofi-cur-bulk-select.is-type-ge-courses { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+.ofi-cur-bulk-select.is-type-pe-courses { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+.ofi-cur-bulk-select.is-type-nstp { background: #faf5ff; border-color: #e9d5ff; color: #6b21a8; }
+.ofi-cur-bulk-rm { width: 28px; height: 28px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.12s ease; }
+.ofi-cur-bulk-rm:hover { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
+.ofi-cur-bulk-addbar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ofi-cur-bulk-addlbl { font-size: 0.77rem; font-weight: 600; color: #64748b; margin-right: 2px; }
+.ofi-cur-bulk-addbtn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 8px; font-size: 0.76rem; font-weight: 700; border: 1px solid transparent; cursor: pointer; transition: filter 0.12s ease, transform 0.1s ease; }
+.ofi-cur-bulk-addbtn:hover { filter: brightness(0.96); transform: translateY(-1px); }
+.ofi-cur-bulk-addbtn.is-major { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.ofi-cur-bulk-addbtn.is-ge { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+.ofi-cur-bulk-addbtn.is-pe { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+.ofi-cur-bulk-addbtn.is-nstp { background: #faf5ff; border-color: #e9d5ff; color: #6b21a8; }
+.ofi-cur-bulk-summary { font-size: 0.81rem; color: #334155; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ofi-cur-bulk-summary strong { color: #0d2a7a; }
+.ofi-cur-bulk-subnote { font-size: 0.74rem; color: #94a3b8; }
 .ofi-cur-check { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: #1e293b; cursor: pointer; }
-.ofi-cur-warn-box { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.79rem; }
+.ofi-cur-warn-box { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border-radius: 9px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.8rem; line-height: 1.45; }
 .ofi-req { color: #dc2626; }
 </style>

@@ -623,7 +623,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         },
 
         visibleModalOffices() {
-            return this.modalOffices().filter(o => this.officeMatches(o));
+            const matched = this.modalOffices().filter(o => this.officeMatches(o));
+            return matched.slice().sort((a, b) => {
+                const da = a.distributed ? 1 : 0;
+                const db = b.distributed ? 1 : 0;
+                if (da !== db) return da - db;
+                return String(a.office_name || '').localeCompare(String(b.office_name || ''), undefined, { sensitivity: 'base' });
+            });
         },
 
         visibleSelectableIds() {

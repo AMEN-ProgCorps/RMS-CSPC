@@ -8,10 +8,16 @@ use Livewire\Volt\Component;
 
 new class extends Component {
     public int $idleTimeoutMinutes = 15;
+    public int $navSeq = 0;
+    public int $userId = 0;
+    public string $tabSessionKey = '';
 
     public function mount(): void
     {
         $this->idleTimeoutMinutes = $this->configuredIdleTimeoutMinutes();
+        $this->navSeq = (int) session('rms_nav_seq', 0);
+        $this->userId = (int) (Auth::id() ?? 0);
+        $this->tabSessionKey = (string) session('rms_tab_session_key', '');
     }
 
     public function activeHeartbeat(): void
@@ -230,6 +236,138 @@ new class extends Component {
             <button type="button" class="btn-stay" @click="stay()">Stay Logged In</button>
         </div>
     </div>
+
+    <script>
+        (function () {
+            const userId = {{ (int) $userId }};
+            const navSeq = {{ (int) $navSeq }};
+            const tabSessionKey = @json($tabSessionKey ?: ('u_' . (int) $userId));
+            const tabClosedUrl = '{{ url('/api/session/tab-closed') }}';
+            const csrfToken = '{{ csrf_token() }}';
+
+            if (!userId) return;
+
+            const NAV_SEQ_KEY = 'rms_latest_nav_seq_' + tabSessionKey;
+
+            // Track the latest navigation sequence for this session across tabs
+            window.__rmsCurrentNavSeq = Math.max(Number(window.__rmsCurrentNavSeq || 0), navSeq);
+            try {
+                const storedSeq = Number(localStorage.getItem(NAV_SEQ_KEY) || 0);
+                if (navSeq > storedSeq) {
+                    localStorage.setItem(NAV_SEQ_KEY, String(navSeq));
+                }
+            } catch (e) {}
+
+            // Bind tab-close lifecycle listeners once per browser window/tab
+            if (window.__rmsTabCloseGuardBound) {
+                return;
+            }
+            window.__rmsTabCloseGuardBound = true;
+
+            let isInternalNavigation = false;
+            let navResetTimer = null;
+            let beaconSent = false;
+
+            const markInternalNavigation = () => {
+                isInternalNavigation = true;
+                if (navResetTimer) clearTimeout(navResetTimer);
+                navResetTimer = setTimeout(() => {
+                    isInternalNavigation = false;
+                }, 1500);
+            };
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    beaconSent = false;
+                }
+            });
+
+            // Same-origin in-tab link clicks are navigation, not tab closure
+            // (bubble phase so preventDefault() from Livewire/Alpine/JS handlers is respected)
+            document.addEventListener('click', (event) => {
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                    return;
+                }
+                const anchor = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+                if (!anchor) return;
+                if (anchor.hasAttribute('wire:click') || anchor.hasAttribute('wire:click.prevent') || anchor.hasAttribute('wire:navigate')) {
+                    return;
+                }
+                const href = anchor.getAttribute('href') || '';
+                if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:') || href.startsWith('tel:')) {
+                    return;
+                }
+                const target = (anchor.getAttribute('target') || '').toLowerCase();
+                if (target && target !== '_self') return;
+                if (anchor.hasAttribute('download')) return;
+
+                try {
+                    const url = new URL(anchor.href, window.location.href);
+                    if (url.origin === window.location.origin) {
+                        markInternalNavigation();
+                    }
+                } catch (e) {}
+            }, false);
+
+            // Same-origin in-tab form submissions are navigation, not tab closure
+            document.addEventListener('submit', (event) => {
+                if (event.defaultPrevented) return;
+                const form = event.target;
+                if (!form || form.tagName !== 'FORM') return;
+                const target = (form.getAttribute('target') || '').toLowerCase();
+                if (target && target !== '_self') return;
+                try {
+                    const action = form.getAttribute('action') || window.location.href;
+                    const url = new URL(action, window.location.href);
+                    if (url.origin === window.location.origin) {
+                        markInternalNavigation();
+                    }
+                } catch (e) {}
+            }, false);
+
+            // Never show a bfcache-restored authenticated page without revalidating with the server
+            window.addEventListener('pageshow', (event) => {
+                if (event.persisted) {
+                    window.location.reload();
+                }
+            });
+
+            window.addEventListener('pagehide', (event) => {
+                if (event.persisted) return;
+                if (isInternalNavigation) return;
+                if (beaconSent) return;
+                beaconSent = true;
+
+                // Clear activity cookie immediately
+                document.cookie = 'rms_client_active=; path=/; max-age=0; SameSite=Lax';
+
+                let effectiveNavSeq = Number(window.__rmsCurrentNavSeq || navSeq || 0);
+                try {
+                    const storedSeq = Number(localStorage.getItem(NAV_SEQ_KEY) || 0);
+                    if (storedSeq > effectiveNavSeq) {
+                        effectiveNavSeq = storedSeq;
+                    }
+                } catch (e) {}
+
+                const payload = new URLSearchParams();
+                payload.set('nav_seq', String(effectiveNavSeq));
+                payload.set('_token', csrfToken);
+
+                if (navigator.sendBeacon) {
+                    navigator.sendBeacon(tabClosedUrl, payload);
+                } else {
+                    try {
+                        fetch(tabClosedUrl, {
+                            method: 'POST',
+                            body: payload,
+                            credentials: 'same-origin',
+                            keepalive: true,
+                        });
+                    } catch (e) {}
+                }
+            });
+        })();
+    </script>
 </div>
 
 <style>

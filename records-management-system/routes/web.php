@@ -684,17 +684,85 @@ Route::middleware(['auth'])
         return response()->json(['status' => 'active']);
     });
 
-    Route::post('/api/session/tab-closed', function () {
+    Route::post('/api/session/tab-closed', function (\Illuminate\Http\Request $request) {
         if ($user = Auth::user()) {
-            $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
-            \Illuminate\Support\Facades\DB::table($accDetailsTbl)
-                ->where('account_id', $user->id)
-                ->update([
-                    'last_online_time' => now(),
+            $clientNavSeq = $request->input('nav_seq');
+            $serverNavSeq = (int) $request->session()->get('rms_nav_seq', 0);
+
+            // If the client sent a navigation sequence that no longer matches the
+            // session's latest rendered page, a reload or in-app navigation already
+            // committed — ignore this stale pagehide beacon so the user stays signed in.
+            if ($clientNavSeq !== null && $clientNavSeq !== '' && (int) $clientNavSeq !== $serverNavSeq) {
+                return response()->json([
+                    'status' => 'ignored',
+                    'reason' => 'navigation_in_progress',
                 ]);
+            }
+
+            $now = now();
+            $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $secLogsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_security_logs') ? 'sys_security_logs' : 'security_logs';
+            $secStatusTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_security_status') ? 'sys_security_status' : 'security_status';
+
+            $statusId = 3;
+            try {
+                if (\Illuminate\Support\Facades\DB::table($secStatusTbl)->where('status_id', 8)->exists()) {
+                    $statusId = 8; // Session Timeout / Tab Closure
+                }
+            } catch (\Throwable) {}
+
+            try {
+                \Illuminate\Support\Facades\DB::table($secLogsTbl)->insert([
+                    'status'      => $statusId,
+                    'account'     => $user->id,
+                    'user_ipaddr' => \App\Helpers\NetworkHelper::getClientIp(),
+                    'time'        => $now,
+                ]);
+            } catch (\Throwable) {}
+
+            try {
+                \Illuminate\Support\Facades\DB::table($accDetailsTbl)
+                    ->where('account_id', $user->id)
+                    ->update([
+                        'is_currently_online' => false,
+                        'last_online_time'    => $now,
+                    ]);
+            } catch (\Throwable) {}
+
+            $sessionId = $request->session()->getId();
+            try {
+                if ($sessionId !== '' && \Illuminate\Support\Facades\Schema::hasTable('sessions')) {
+                    \Illuminate\Support\Facades\DB::table('sessions')->where('id', $sessionId)->delete();
+                }
+            } catch (\Throwable) {}
+
+            try {
+                $wsPushFile = is_file(public_path('chatify/core/WsPush.php'))
+                    ? public_path('chatify/core/WsPush.php')
+                    : public_path('messify/core/WsPush.php');
+                if (is_file($wsPushFile)) {
+                    require_once $wsPushFile;
+                    if (class_exists('WsPush')) {
+                        \WsPush::forceDisconnect((int) $user->id, 'logged_out');
+                    }
+                }
+            } catch (\Throwable) {}
+
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return response()->json([
+                'status' => 'closed',
+                'terminated' => true,
+            ])->withoutCookie('rms_client_active');
         }
-        return response()->json(['status' => 'closed']);
-    });
+
+        return response()->json([
+            'status' => 'closed',
+            'terminated' => false,
+        ]);
+    })->name('api.session.tab-closed');
 
     // Current subsystem activation token — polled by the session guard so every
     // open tab soft-refreshes shortly after an activate/deactivate action.

@@ -43,6 +43,12 @@ class UpdateUserOnlineStatus
             return $next($request);
         }
 
+        // Let the tab-closed termination beacon run directly without marking the user
+        // back online or advancing the page navigation sequence.
+        if ($request->is('api/session/tab-closed')) {
+            return $next($request);
+        }
+
         $tables = $this->getTableNames();
         $sysSettingsTbl = $tables['sys_system_settings'];
         $accDetailsTbl  = $tables['sys_account_details'];
@@ -326,7 +332,68 @@ class UpdateUserOnlineStatus
             } catch (\Throwable) {}
         }
 
-        return $next($request);
+        $isTopLevelDocCandidate = $this->isTopLevelDocumentCandidate($request);
+        $previousNavSeq = null;
+        if ($isTopLevelDocCandidate && $request->hasSession()) {
+            if (! $request->session()->has('rms_tab_session_key')) {
+                $request->session()->put('rms_tab_session_key', \Illuminate\Support\Str::random(16));
+            }
+            $previousNavSeq = (int) $request->session()->get('rms_nav_seq', 0);
+            $request->session()->put('rms_nav_seq', $previousNavSeq + 1);
+        }
+
+        $response = $next($request);
+
+        $contentType = (string) $response->headers->get('Content-Type', '');
+        $isHtmlDocument = $response->getStatusCode() >= 200
+            && $response->getStatusCode() < 300
+            && stripos($contentType, 'text/html') !== false
+            && ! ($response instanceof \Symfony\Component\HttpFoundation\BinaryFileResponse)
+            && ! ($response instanceof \Symfony\Component\HttpFoundation\StreamedResponse);
+
+        if ($previousNavSeq !== null && ! $isHtmlDocument && $request->hasSession() && Auth::check()) {
+            $request->session()->put('rms_nav_seq', $previousNavSeq);
+        }
+
+        if ($isHtmlDocument && $isTopLevelDocCandidate && Auth::check()) {
+            $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0, private');
+            $response->headers->set('Pragma', 'no-cache');
+            $response->headers->set('Expires', 'Sat, 01 Jan 2000 00:00:00 GMT');
+        }
+
+        return $response;
+    }
+
+    /**
+     * Determine whether the incoming request is a top-level browser HTML document
+     * navigation (as opposed to AJAX, Livewire XHR/navigate, prewarm, API, or iframe).
+     */
+    protected function isTopLevelDocumentCandidate(Request $request): bool
+    {
+        if (! $request->isMethod('GET')) {
+            return false;
+        }
+
+        if ($request->ajax()
+            || $request->wantsJson()
+            || $request->expectsJson()
+            || $request->header('X-Livewire')
+            || $request->header('X-Livewire-Navigate')
+            || $request->header('X-RMS-Prewarm')
+            || $request->header('X-Requested-With') === 'XMLHttpRequest') {
+            return false;
+        }
+
+        $secFetchDest = strtolower((string) $request->headers->get('Sec-Fetch-Dest', ''));
+        if ($secFetchDest !== '' && $secFetchDest !== 'document') {
+            return false;
+        }
+
+        if ($request->is('api/*', 'chat/unread-count', 'open-chat', 'chatify*', 'messify*', 'livewire*')) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

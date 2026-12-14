@@ -47,7 +47,58 @@ Once the containers are running, the following services are available:
 | **Adminer** | [http://localhost:8088](http://localhost:8088) | Database management interface (Port `8088`). |
 | **Vite Dev Server** | [http://localhost:5173](http://localhost:5173) | Hot Module Replacement (HMR) for frontend assets (Port `5173`). |
 | **PostgreSQL Database** | `localhost:5432` | PostgreSQL Database server (Port `5432`). |
-| **Chatify WebSocket** | `ws://localhost/ws` | Real-time chat & notifications (proxied via port `80`). |
+| **Chatify WebSocket** | `ws://localhost:8164/ws` | Real-time chat & notifications (`rms_websocket` bound to `127.0.0.1:8080`, also proxied via `rms_app` on port `8164`). |
+
+---
+
+## 🔌 Chatify WebSocket Production Setup (HTTPS / Reverse Proxy)
+
+When deploying behind an HTTPS domain (e.g., `https://records.cspc.edu.ph`), **keep the internal Docker URLs unchanged** in `docker-compose.yml` and `.env.docker`:
+- `PHP_APP_BASE_URL="http://app"` (internal `rms_websocket` → `rms_app` communication)
+- `WS_INTERNAL_PUSH_URL=http://websocket:8080/internal/push` (internal `rms_app` → `rms_websocket` push)
+- The Chatify frontend (`public/chatify/assets/js/app-part1.js`) automatically connects to `wss://<current-host>/ws` when served over HTTPS.
+
+### Upstream Reverse Proxy Configuration
+
+Because Docker's `rms_app` listens on HTTP (`127.0.0.1:8164`) and `rms_websocket` binds to `127.0.0.1:8080`, the **host/outer reverse proxy** (or Cloudflare Tunnel) handling HTTPS must forward the `/ws` path with WebSocket `Upgrade` headers. Otherwise, `/ws` returns `404 Not Found` and clients fall back to repeated reconnect/polling loops.
+
+#### Option 1: Host Nginx
+Add inside the `server { ... }` block for your domain (pointing to `127.0.0.1:8080` directly, or `127.0.0.1:8164` via `rms_app`):
+```nginx
+location ^~ /ws {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 86400s;
+    proxy_send_timeout 86400s;
+}
+```
+Reload Nginx after editing:
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+#### Option 2: Host Apache
+Enable `proxy_wstunnel` and add to `<VirtualHost *:443>`:
+```apache
+ProxyPass /ws ws://127.0.0.1:8080/ws
+ProxyPassReverse /ws ws://127.0.0.1:8080/ws
+```
+
+#### Cloudflare (if enabled)
+- Ensure **Network → WebSockets** is turned **ON** in the Cloudflare dashboard.
+- If using Cloudflare Tunnel (`cloudflared`), route `/ws` to `http://127.0.0.1:8080` (or `http://127.0.0.1:8164`).
+
+### Verify the WebSocket Handshake
+Run from a terminal to confirm the proxy upgrades `/ws` properly (expected status: `HTTP/1.1 101 Switching Protocols`):
+```bash
+curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" https://records.cspc.edu.ph/ws
+```
 
 ---
 

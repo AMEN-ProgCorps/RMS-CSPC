@@ -34,6 +34,8 @@ class EnforceDcsIntakeAllowlist
         'dcs.dashboard',
         'dcs.office.incoming',
         'dcs.office.documents',
+        'dcs.office.courses',
+        'dcs.office.monitoring.syllabi-tos',
         'dcs.office.drf.index',
         'dcs.office.drf.create',
         'dcs.office.drf.show',

@@ -13,6 +13,46 @@ use Illuminate\Support\Facades\DB;
 class RdpIntakeService
 {
     /**
+     * Handles POST /rdp/api/intake and legacy /rdp/intake/send without closure lookups.
+     */
+    public static function handleIntakeRequest(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $perms = auth()->user()?->permissions;
+        $allowed = $perms && (
+            $perms->is_sadm
+            || $perms->can_access_rdp
+            || $perms->can_access_dts
+            || $perms->can_access_dcs
+        );
+        abort_unless($allowed, 403, 'Insufficient subsystem clearance for RDP API.');
+
+        $validated = $request->validate([
+            'source_subsystem'    => 'required|string|in:DTS,DCS,OTHER',
+            'document_code'       => 'required|string|max:100',
+            'document_title'      => 'required|string|max:255',
+            'description'         => 'nullable|string',
+            'origin_office'       => 'nullable|string|max:100',
+            'target_office'       => 'nullable|string|max:100',
+            'date_received'       => 'nullable|date',
+            'file_path'           => 'nullable|string',
+            'file_name'           => 'nullable|string',
+            'document_id_handler' => 'nullable|string',
+            'metadata'            => 'nullable|array',
+        ]);
+
+        // Only fully-completed DTS transactions may be imported into RDP.
+        if ($validated['source_subsystem'] === 'DTS'
+            && ! DtsRdpIntakeService::isCompletedDts($validated['document_code'])) {
+            return response()->json([
+                'success' => false,
+                'error'   => "Only completed DTS transactions can be imported to RDP. Transaction '{$validated['document_code']}' has not been completed yet.",
+            ], 422);
+        }
+
+        return response()->json(self::accept($validated));
+    }
+
+    /**
      * Stable intake code for a DCS registration.
      * Empty masterlist numbers use DCS-REQ-{id} so offices can still appraise.
      */

@@ -21,7 +21,10 @@
                 window.RMS_NOTIF_TOGGLE_KEY = notifToggleKey;
                 var messifyToggleKey = localStorage.getItem('rms-messify-toggle-key') || '{{ auth()->user()?->messifyToggleKey() ?? "" }}';
                 window.RMS_MESSIFY_TOGGLE_KEY = messifyToggleKey;
-                var followScrollEnabled = {{ \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled') ? 'false' : "(localStorage.getItem('rms-follow-scroll-enabled') !== null ? localStorage.getItem('rms-follow-scroll-enabled') === 'true' : " . (auth()->user()?->followScrollEnabled() ? 'true' : 'false') . ')' }};
+                var followScrollEnabled = {{ \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled') ? 'false' : 'true' }}
+                    && (localStorage.getItem('rms-follow-scroll-enabled') !== null
+                        ? localStorage.getItem('rms-follow-scroll-enabled') === 'true'
+                        : {{ auth()->user()?->followScrollEnabled() ? 'true' : 'false' }});
                 window.RMS_FOLLOW_SCROLL_ENABLED = followScrollEnabled;
                 var followScrollSide = localStorage.getItem('rms-follow-scroll-side') !== null
                     ? localStorage.getItem('rms-follow-scroll-side') === 'true'

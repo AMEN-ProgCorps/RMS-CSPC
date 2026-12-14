@@ -2221,6 +2221,14 @@ class RegisterPersistHelper
             $now = now();
             $userId = auth()->id();
 
+            // Serialize concurrent registrations of the same office intake.
+            $intakeLockError = OfficeIntakeHelper::lockAndAssertIntakeNotRegistered($request);
+            if ($intakeLockError !== null) {
+                DB::rollBack();
+
+                return self::draftErrorResponse($request, $intakeLockError);
+            }
+
             if ($mode === 'new' && ! $saveAsDraft && $request->boolean('insert_shift_confirmed')) {
                 $request->merge([
                     'insert_shift_doc_no' => trim((string) (
@@ -2300,6 +2308,24 @@ class RegisterPersistHelper
                 }
 
                 $drfOfficeIds = array_values(array_filter($request->input('drfSourceUnit', [])));
+                $drfNoNorm = trim((string) ($request->drfNo ?? ''));
+                if ($drfNoNorm !== '') {
+                    if (DB::connection()->getDriverName() === 'pgsql') {
+                        DB::statement('SELECT pg_advisory_xact_lock(41011, hashtext(?))', [mb_strtolower($drfNoNorm)]);
+                    }
+                    if (DocumentNumberSeriesHelper::formNumberTaken('drf', $drfNoNorm)) {
+                        DB::rollBack();
+                        foreach ($uploadedFiles as $file) {
+                            DocumentStorageService::deleteDcsScan($file);
+                        }
+
+                        return self::draftErrorResponse(
+                            $request,
+                            "DRF No. \"{$drfNoNorm}\" is already used by another registration. Please refresh the DRF number and try again.",
+                            422
+                        );
+                    }
+                }
 
                 $drfId = DB::table('dcs_document_request_form')->insertGetId(array_merge([
                     'request_id' => $requestId,
@@ -2341,6 +2367,24 @@ class RegisterPersistHelper
                 }
 
                 $dcnOfficeIds = array_values(array_filter($request->input('dcnSourceUnit', [])));
+                $dcnNoNorm = trim((string) ($request->dcnNumber ?? ''));
+                if ($dcnNoNorm !== '') {
+                    if (DB::connection()->getDriverName() === 'pgsql') {
+                        DB::statement('SELECT pg_advisory_xact_lock(41012, hashtext(?))', [mb_strtolower($dcnNoNorm)]);
+                    }
+                    if (DocumentNumberSeriesHelper::formNumberTaken('dcn', $dcnNoNorm)) {
+                        DB::rollBack();
+                        foreach ($uploadedFiles as $file) {
+                            DocumentStorageService::deleteDcsScan($file);
+                        }
+
+                        return self::draftErrorResponse(
+                            $request,
+                            "DCN No. \"{$dcnNoNorm}\" is already used by another registration. Please refresh the DCN number and try again.",
+                            422
+                        );
+                    }
+                }
 
                 $dcnRow = array_merge([
                     'request_id' => $requestId,
@@ -2881,6 +2925,18 @@ class RegisterPersistHelper
 
             return redirect()->route('dcs.register.edit', $requestId)
                 ->with('success', $successMessage);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            DB::rollBack();
+
+            foreach ($uploadedFiles as $file) {
+                DocumentStorageService::deleteDcsScan($file);
+            }
+
+            return self::draftErrorResponse(
+                $request,
+                'This DRF or DCN number was just used by another registration. Please refresh the form number and try again.',
+                422
+            );
         } catch (\Throwable $e) {
             DB::rollBack();
 
@@ -3304,12 +3360,16 @@ class RegisterPersistHelper
             }
 
             $rowYear = self::normalizeSyllabiYearLevel($yearArr[$i] ?? null);
+            $matchedSettingsCourse = self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $rowYear);
+            if ($rowYear === null && $matchedSettingsCourse && ! empty($matchedSettingsCourse->year_level)) {
+                $rowYear = self::normalizeSyllabiYearLevel($matchedSettingsCourse->year_level);
+            }
             if ($rowYear === null && Schema::hasColumn('dcs_program_courses', 'year_level')) {
                 return back()->withInput()->with('error',
                     "{$courseLabel}: Year level is required.");
             }
 
-            if (! self::settingsCourseForSyllabiRow($request, trim((string) $courseName), $rowYear)) {
+            if (! $matchedSettingsCourse) {
                 return back()->withInput()->with(
                     'error',
                     "\"{$courseLabel}\" is not a course name in Settings for the selected program(s), semester, and course type."
@@ -3774,7 +3834,9 @@ class RegisterPersistHelper
 
         $courseType = trim((string) $request->input('course_type', ''));
         $schoolYearId = (int) $request->input('school_year_id', 0);
+        $curriculumId = (int) $request->input('curriculum_id', 0);
         $hasSchoolYear = Schema::hasColumn('dcs_program_courses', 'school_year_id');
+        $hasCurriculum = Schema::hasColumn('dcs_program_courses', 'curriculum_id');
         $programIds = self::syllabiProgramIdsFromRequest($request);
         if ($rowProgramId > 0) {
             $programIds = [$rowProgramId];
@@ -3783,13 +3845,32 @@ class RegisterPersistHelper
             return null;
         }
 
-        $build = function (?string $year, bool $withType) use ($request, $courseName, $programIds, $courseType, $schoolYearId, $hasSchoolYear) {
+        $build = function (?string $year, bool $withType) use ($request, $courseName, $programIds, $courseType, $schoolYearId, $curriculumId, $hasSchoolYear, $hasCurriculum) {
             $query = DB::table('dcs_program_courses')
                 ->where('semester_id', $request->semester_id)
                 ->whereRaw('LOWER(TRIM(course_name)) = ?', [mb_strtolower($courseName)])
                 ->whereIn('program_id', $programIds);
 
-            if ($hasSchoolYear) {
+            if ($hasCurriculum) {
+                if ($curriculumId > 0) {
+                    $query->where('curriculum_id', $curriculumId);
+                } else {
+                    // Curriculum-versioned courses apply across school years; legacy courses require a matching school_year_id.
+                    $query->where(function ($scopeQ) use ($hasSchoolYear, $schoolYearId) {
+                        $scopeQ->where(function ($currQ) {
+                            $currQ->whereNotNull('curriculum_id')->where('curriculum_id', '>', 0);
+                        });
+                        if ($hasSchoolYear) {
+                            $scopeQ->orWhere(function ($syQ) use ($schoolYearId) {
+                                $syQ->whereNotNull('school_year_id');
+                                if ($schoolYearId > 0) {
+                                    $syQ->where('school_year_id', $schoolYearId);
+                                }
+                            });
+                        }
+                    });
+                }
+            } elseif ($hasSchoolYear) {
                 $query->whereNotNull('school_year_id');
                 if ($schoolYearId > 0) {
                     $query->where('school_year_id', $schoolYearId);
@@ -3877,7 +3958,7 @@ class RegisterPersistHelper
                 $rowProgramId = $legacy > 0 ? $legacy : null;
             }
 
-            $syllabiId = DB::table('dcs_syllabi')->insertGetId([
+            $syllabiInsert = [
                 'request_id' => $requestId,
                 'college_id' => $request->college_id,
                 'program_id' => $rowProgramId,
@@ -3891,7 +3972,13 @@ class RegisterPersistHelper
                 'time_received' => $timeReceived[$i] ?? null,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ];
+            if (Schema::hasColumn('dcs_syllabi', 'curriculum_id')) {
+                $syllabiInsert['curriculum_id'] = isset($course->curriculum_id) && (int) $course->curriculum_id > 0
+                    ? (int) $course->curriculum_id
+                    : null;
+            }
+            $syllabiId = DB::table('dcs_syllabi')->insertGetId($syllabiInsert);
 
             for ($c = 0; $c < $copies; $c++) {
                 $rowIdx = $i + $c;

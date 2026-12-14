@@ -1,5 +1,5 @@
 {{--
-  DCS PAGE: Distribution & Retrieval monitor
+  DCS PAGE: Distribution & Retrieval monitor (Instant Client-Side Filters & Modal)
   FILE: resources/views/pages/dcs/monitoring/distribution-retrieval.blade.php
   DEBUG: DistributionRetrievalMonitorHelper::monitor
 --}}
@@ -7,11 +7,9 @@
 
 /**
  * DCS file: Distribution and Retrieval Command Center.
- * Two dedicated views:
- *   - Distribution: tracks 3-working-day multi-batch handover & 3-working-day office receipt deadlines.
- *   - Retrieval: tracks obsolete/previous revision copies pending return from offices.
- * Opening any document shows a unified modal for its latest revision (Rev N) containing BOTH
- * distribution and (when revised) old-copy retrieval synced directly with Registration Edit.
+ * Loads all active & completed families in a single query; document type, subtype, status,
+ * search, and View Details modal all run instantaneously in Alpine.js with zero roundtrip delay.
+ * Mutations (Mark Distributed / Mark Retrieved) call Livewire and live-sync the board in place.
  */
 
 use App\Helpers\DistributionRetrievalMonitorHelper;
@@ -36,8 +34,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     #[Url]
     public string $subtype = '';
 
-    public ?int $openId = null;
-
     public string $actionDate = '';
 
     private const ALLOWED_STATUSES = [
@@ -57,45 +53,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $this->status = 'all';
         }
         $this->actionDate = Carbon::now('Asia/Manila')->format('Y-m-d');
-    }
-
-    public function setType(string $typeName): void
-    {
-        $this->type = trim($typeName);
-        $this->subtype = '';
-        $this->openId = null;
-    }
-
-    public function setSubtype(string $subName): void
-    {
-        $this->subtype = trim($subName);
-        $this->openId = null;
-    }
-
-    public function updatedQ(): void
-    {
-        $this->openId = null;
-    }
-
-    public function updatedStatus(): void
-    {
-        if (! in_array($this->status, self::ALLOWED_STATUSES, true)) {
-            $this->status = 'all';
-        }
-        $this->openId = null;
-    }
-
-    public function showRevision(int $requestId): void
-    {
-        $this->openId = $requestId > 0 ? $requestId : null;
-        if ($this->actionDate === '') {
-            $this->actionDate = Carbon::now('Asia/Manila')->format('Y-m-d');
-        }
-    }
-
-    public function closeRevision(): void
-    {
-        $this->openId = null;
     }
 
     /**
@@ -135,8 +92,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 
     /**
-     * Batch-marks selected offices' old copies as Retrieved across BOTH Rev N (Registration Edit)
-     * and the older revision(s) so Registration Edit's Document Retrieval reflects it immediately.
+     * Batch-marks selected offices' old copies as Retrieved across BOTH Rev N and older revision(s).
      *
      * @param  list<int>  $oldRequestIds
      * @param  list<int>  $officeIds
@@ -188,201 +144,613 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function with(): array
     {
         try {
-            $grouped = $this->grouped();
+            $monitor = DistributionRetrievalMonitorHelper::monitor('', 'all', true);
         } catch (\Throwable $e) {
-            $diagnosed = ErrorDiagnosis::from($e);
-
-            return $this->emptyBoard($diagnosed);
+            return [
+                'boardCards' => [],
+                'boardRevisionSig' => 'err',
+                'loadError' => ErrorDiagnosis::from($e),
+            ];
         }
 
-        $openCard = null;
-        if ($this->openId) {
-            foreach ($grouped['allCards'] as $card) {
-                if ((int) ($card['lead']['request_id'] ?? 0) === (int) $this->openId) {
-                    $openCard = $card;
-                    break;
-                }
-                foreach ($card['revisions'] as $revision) {
-                    if ((int) ($revision['request_id'] ?? 0) === (int) $this->openId) {
-                        $openCard = $card;
-                        break 2;
-                    }
-                }
-            }
-        }
-        if ($openCard === null) {
-            $this->openId = null;
-        }
-
-        return [
-            'summary' => $grouped['summary'],
-            'groups' => $grouped['groups'],
-            'typeOptions' => $grouped['typeOptions'],
-            'subtypeOptions' => $grouped['subtypeOptions'],
-            'totalActiveInView' => $grouped['totalActiveInView'],
-            'distDocCount' => $grouped['distDocCount'],
-            'retDocCount' => $grouped['retDocCount'],
-            'openCard' => $openCard,
-            'loadError' => null,
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private function emptyBoard(ErrorDiagnosis $diagnosed): array
-    {
-        $this->openId = null;
-
-        return [
-            'summary' => [
-                'documents' => 0,
-                'pending_distribution' => 0,
-                'awaiting_receipt' => 0,
-                'overdue_receipt' => 0,
-                'overdue_distribution_docs' => 0,
-                'previous_out' => 0,
-                'received' => 0,
-                'retrieved' => 0,
-                'completed_documents' => 0,
-            ],
-            'groups' => [],
-            'typeOptions' => [],
-            'subtypeOptions' => [],
-            'totalActiveInView' => 0,
-            'distDocCount' => 0,
-            'retDocCount' => 0,
-            'openCard' => null,
-            'loadError' => $diagnosed,
-        ];
-    }
-
-    private function grouped(): array
-    {
-        $isCompletedView = $this->status === 'completed';
-
-        $monitor = DistributionRetrievalMonitorHelper::monitor(
-            $this->q,
-            $this->status,
-            $isCompletedView
-        );
-
-        $allCards = [];
-        foreach ($monitor['families'] as $family) {
+        $cards = [];
+        foreach ($monitor['families'] ?? [] as $family) {
             if (empty($family['revisions'])) {
                 continue;
             }
             $lead = $family['revisions'][0];
-            $allCards[] = [
-                'lead' => $lead,
-                'revisions' => $family['revisions'],
+            $offices = $lead['unified_offices'] ?? ($lead['offices'] ?? []);
+
+            $searchParts = [
+                (string) ($lead['doc_no'] ?? ''),
+                (string) ($lead['doc_title'] ?? ''),
+                (string) ($lead['doc_type_name'] ?? ''),
+                (string) ($lead['sub_type_name'] ?? ''),
+                (string) ($lead['keywords'] ?? ''),
+            ];
+            $slimOffices = [];
+            foreach ($offices as $o) {
+                $oName = (string) ($o['office_name'] ?? '');
+                $oCode = (string) ($o['office_code'] ?? '');
+                $searchParts[] = $oName;
+                $searchParts[] = $oCode;
+                $inDist = ! array_key_exists('in_lead_dist', $o) || ! empty($o['in_lead_dist']);
+                $isDist = $inDist && ! empty($o['distributed']);
+                $isRecv = $inDist && ! empty($o['received']);
+                $distDay = (int) ($o['dist_day'] ?? 0);
+                $isDistOverdue = ! empty($o['dist_overdue']) || ($isDist && $distDay > 3);
+                $slimOffices[] = [
+                    'office_id' => (int) ($o['office_id'] ?? 0),
+                    'office_name' => $oName,
+                    'office_code' => $oCode,
+                    'copies' => (int) ($o['copies'] ?? 1),
+                    'in_lead_dist' => $inDist,
+                    'distributed' => $isDist,
+                    'dist_day' => $distDay,
+                    'dist_overdue' => $isDistOverdue,
+                    'dist_overdue_days' => (int) ($o['dist_overdue_days'] ?? ($distDay > 3 ? ($distDay - 3) : 0)),
+                    'distributed_date' => (string) ($o['distributed_date'] ?? ''),
+                    'distributed_by' => (string) ($o['distributed_by'] ?? ''),
+                    'received' => $isRecv,
+                    'received_at' => (string) ($o['received_at'] ?? ''),
+                    'received_by' => (string) ($o['received_by'] ?? ''),
+                    'receipt_overdue' => ! empty($o['receipt_overdue']),
+                    'old_copy' => (string) ($o['old_copy'] ?? 'none'),
+                    'old_copy_request_ids' => array_values(array_map('intval', $o['old_copy_request_ids'] ?? ($lead['old_request_ids'] ?? []))),
+                    'old_copy_retrieved_on' => (string) ($o['old_copy_retrieved_on'] ?? ''),
+                    'old_copy_retrieved_by' => (string) ($o['old_copy_retrieved_by'] ?? ''),
+                ];
+            }
+
+            $cards[] = [
                 'is_completed' => ! empty($family['is_completed']),
                 'old_copy_total' => (int) ($family['old_copy_total'] ?? 0),
                 'old_copy_retrieved' => (int) ($family['old_copy_retrieved'] ?? 0),
                 'old_copy_pending' => (int) ($family['old_copy_pending'] ?? 0),
+                'search_blob' => mb_strtolower(implode(' ', array_filter($searchParts))),
+                'lead' => [
+                    'request_id' => (int) ($lead['request_id'] ?? 0),
+                    'doc_no' => (string) ($lead['doc_no'] ?? ''),
+                    'doc_title' => (string) ($lead['doc_title'] ?? ''),
+                    'revise_no' => (int) ($lead['revise_no'] ?? 0),
+                    'doc_type_name' => trim((string) ($lead['doc_type_name'] ?? '')) ?: 'Unclassified',
+                    'sub_type_name' => trim((string) ($lead['sub_type_name'] ?? '')),
+                    'total_offices' => (int) ($lead['total_offices'] ?? 0),
+                    'distributed_count' => (int) ($lead['distributed_count'] ?? 0),
+                    'distributed_pct' => (int) ($lead['distributed_pct'] ?? 0),
+                    'pending_distribution_count' => (int) ($lead['pending_distribution_count'] ?? 0),
+                    'received_count' => (int) ($lead['received_count'] ?? 0),
+                    'received_pct' => (int) ($lead['received_pct'] ?? 0),
+                    'awaiting_receipt_count' => (int) ($lead['awaiting_receipt_count'] ?? 0),
+                    'overdue_receipt_count' => (int) ($lead['overdue_receipt_count'] ?? 0),
+                    'dist_window' => [
+                        'label' => (string) ($lead['dist_window']['label'] ?? ''),
+                        'tone' => (string) ($lead['dist_window']['tone'] ?? 'muted'),
+                        'overdue' => ! empty($lead['dist_window']['overdue']),
+                        'due_date' => (string) ($lead['dist_window']['due_date'] ?? ''),
+                    ],
+                    'day_counts' => [
+                        'day1' => (int) ($lead['day_counts']['day1'] ?? 0),
+                        'day2' => (int) ($lead['day_counts']['day2'] ?? 0),
+                        'day3' => (int) ($lead['day_counts']['day3'] ?? 0),
+                        'day4plus' => (int) ($lead['day_counts']['day4plus'] ?? 0),
+                        'pending' => (int) ($lead['day_counts']['pending'] ?? 0),
+                    ],
+                    'first_dist_date' => (string) ($lead['first_dist_date'] ?? ''),
+                    'old_request_ids' => array_values(array_map('intval', $lead['old_request_ids'] ?? [])),
+                    'old_copy_total' => (int) ($lead['old_copy_total'] ?? 0),
+                    'old_copy_retrieved' => (int) ($lead['old_copy_retrieved'] ?? 0),
+                    'old_copy_pending' => (int) ($lead['old_copy_pending'] ?? 0),
+                    'unified_offices' => $slimOffices,
+                ],
             ];
         }
 
-        $activeCards = $allCards;
-
-        $buckets = [];
-        foreach ($activeCards as $card) {
-            $name = trim((string) ($card['lead']['doc_type_name'] ?? ''));
-            $buckets[$name !== '' ? $name : 'Unclassified'][] = $card;
+        $sigParts = [];
+        foreach ($cards as $c) {
+            $l = $c['lead'];
+            $sigParts[] = $l['request_id'] . ':' . $l['distributed_count'] . ':' . $l['received_count'] . ':' . $c['old_copy_retrieved'];
         }
 
-        $preferred = ['Internal', 'Internal Forms', 'External', 'Forms', 'Logbooks'];
-        $names = array_keys($buckets);
-        usort($names, function ($a, $b) use ($preferred) {
-            $ia = array_search($a, $preferred, true);
-            $ib = array_search($b, $preferred, true);
-            $ia = $ia === false ? 100 : $ia;
-            $ib = $ib === false ? 100 : $ib;
-            if ($ia !== $ib) {
-                return $ia <=> $ib;
-            }
-
-            return strcasecmp($a, $b);
-        });
-
-        $typeOptions = [];
-        $allGroups = [];
-        foreach ($names as $name) {
-            $groupCards = $buckets[$name];
-            usort($groupCards, function ($a, $b) {
-                $overA = (! empty($a['lead']['dist_window']['overdue']) || (int) ($a['lead']['overdue_receipt_count'] ?? 0) > 0) ? 0 : 1;
-                $overB = (! empty($b['lead']['dist_window']['overdue']) || (int) ($b['lead']['overdue_receipt_count'] ?? 0) > 0) ? 0 : 1;
-                if ($overA !== $overB) {
-                    return $overA <=> $overB;
-                }
-
-                return strnatcasecmp((string) $a['lead']['doc_no'], (string) $b['lead']['doc_no']);
-            });
-            $typeOptions[] = ['name' => $name, 'count' => count($groupCards)];
-            $allGroups[] = ['name' => $name, 'rows' => $groupCards];
-        }
-
-        $groups = $allGroups;
-        $selectedType = trim($this->type);
-        if ($selectedType !== '') {
-            $groups = array_values(array_filter(
-                $allGroups,
-                fn (array $group) => strcasecmp($group['name'], $selectedType) === 0
-            ));
-            if ($groups === []) {
-                $this->type = '';
-                $this->subtype = '';
-                $groups = $allGroups;
-            }
-        }
-
-        $subtypeCounts = [];
-        foreach ($groups as $g) {
-            foreach ($g['rows'] as $c) {
-                $st = trim((string) ($c['lead']['sub_type_name'] ?? ''));
-                if ($st !== '') {
-                    $subtypeCounts[$st] = ($subtypeCounts[$st] ?? 0) + 1;
-                }
-            }
-        }
-        ksort($subtypeCounts, SORT_NATURAL | SORT_FLAG_CASE);
-        $subtypeOptions = [];
-        foreach ($subtypeCounts as $stName => $stCount) {
-            $subtypeOptions[] = ['name' => $stName, 'count' => $stCount];
-        }
-
-        $selectedSubtype = trim($this->subtype);
-        if ($selectedSubtype !== '') {
-            $filteredGroups = [];
-            foreach ($groups as $g) {
-                $matched = array_values(array_filter(
-                    $g['rows'],
-                    fn (array $c) => strcasecmp(trim((string) ($c['lead']['sub_type_name'] ?? '')), $selectedSubtype) === 0
-                ));
-                if ($matched !== []) {
-                    $g['rows'] = $matched;
-                    $filteredGroups[] = $g;
-                }
-            }
-            if ($filteredGroups !== []) {
-                $groups = $filteredGroups;
-            } else {
-                $this->subtype = '';
-            }
+        $authUser = auth()->user();
+        $authDetails = $authUser?->details;
+        $currentUserName = trim(trim((string) ($authDetails?->first_name ?? '')) . ' ' . trim((string) ($authDetails?->last_name ?? '')));
+        if ($currentUserName === '') {
+            $currentUserName = (string) ($authUser?->name ?? '');
         }
 
         return [
-            'summary' => $monitor['summary'],
-            'groups' => $groups,
-            'typeOptions' => $typeOptions,
-            'subtypeOptions' => $subtypeOptions,
-            'totalActiveInView' => count($activeCards),
-            'distDocCount' => count($activeCards),
-            'retDocCount' => 0,
-            'allCards' => $allCards,
+            'boardCards' => $cards,
+            'boardRevisionSig' => md5(implode('|', $sigParts)),
+            'currentUserName' => $currentUserName,
+            'workingHoursRestricted' => \App\Services\DcsWorkingHoursService::isRestrictedNow(),
+            'loadError' => null,
         ];
     }
 }; ?>
 
-<div class="rpt-page" @if(empty($openCard)) wire:poll.4s.visible @endif>
+<div
+    class="rpt-page"
+    wire:poll.8s.visible
+    x-data="{
+        cards: [],
+        lastSig: '',
+        type: @js($type),
+        subtype: @js($subtype),
+        status: @js($status),
+        q: @js($q),
+        openId: null,
+        modalFilter: 'all',
+        selected: [],
+        actionDate: @js($actionDate ?: now('Asia/Manila')->format('Y-m-d')),
+        currentUserName: @js($currentUserName ?? ''),
+        workingHoursRestricted: @js(! empty($workingHoursRestricted)),
+        pendingSaves: 0,
+        busy: false,
+        preferredTypes: ['Internal', 'Internal Forms', 'External', 'Forms', 'Logbooks'],
+
+        init() {
+            this.syncFromPayload(@js($boardRevisionSig));
+        },
+
+        syncFromPayload(newSig) {
+            if (this.pendingSaves > 0) return;
+            if (newSig === this.lastSig && this.cards.length > 0) return;
+            const el = this.$refs.payload;
+            if (!el) return;
+            try {
+                const parsed = JSON.parse(el.textContent || '[]');
+                this.cards = Array.isArray(parsed) ? parsed : [];
+                this.lastSig = newSig;
+                if (this.openId !== null) {
+                    const valid = new Set(this.visibleSelectableIds());
+                    this.selected = this.selected.filter(id => valid.has(id));
+                }
+            } catch (_) {}
+        },
+
+        formatShortDate(ymd) {
+            const raw = String(ymd || '').trim();
+            const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return raw;
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const mi = parseInt(m[2], 10) - 1;
+            const d = parseInt(m[3], 10);
+            return (months[mi] || m[2]) + ' ' + d + ', ' + m[1];
+        },
+
+        applyOptimisticDistributed(card, officeIds) {
+            if (!card || !Array.isArray(officeIds) || !officeIds.length) return;
+            const idSet = new Set(officeIds.map(Number));
+            const lead = card.lead;
+            const dateLabel = this.formatShortDate(this.actionDate);
+            const isFirstBatch = Number(lead.distributed_count || 0) === 0;
+            let added = 0;
+            (lead.unified_offices || []).forEach(o => {
+                if (idSet.has(Number(o.office_id)) && !o.distributed) {
+                    o.distributed = true;
+                    o.distributed_date = dateLabel;
+                    o.distributed_by = this.currentUserName || o.distributed_by || '';
+                    const dayNum = isFirstBatch ? 1 : (o.dist_overdue ? Math.max(4, Number(o.dist_overdue_days || 0) + 3) : Math.max(1, Number(o.dist_day || 1)));
+                    o.dist_day = dayNum;
+                    o.dist_overdue = dayNum > 3;
+                    added++;
+                }
+            });
+            if (added > 0) {
+                lead.distributed_count = Number(lead.distributed_count || 0) + added;
+                lead.pending_distribution_count = Math.max(0, Number(lead.total_offices || 0) - lead.distributed_count);
+                lead.awaiting_receipt_count = Math.max(0, lead.distributed_count - Number(lead.received_count || 0));
+                lead.distributed_pct = Number(lead.total_offices || 0) > 0
+                    ? Math.min(100, Math.round((lead.distributed_count / lead.total_offices) * 100))
+                    : 0;
+                if (!lead.first_dist_date) {
+                    lead.first_dist_date = dateLabel;
+                }
+                const dc = { day1: 0, day2: 0, day3: 0, day4plus: 0, pending: 0 };
+                (lead.unified_offices || []).forEach(o => {
+                    if (!o.distributed) dc.pending++;
+                    else if (Number(o.dist_day) === 1) dc.day1++;
+                    else if (Number(o.dist_day) === 2) dc.day2++;
+                    else if (Number(o.dist_day) === 3) dc.day3++;
+                    else dc.day4plus++;
+                });
+                lead.day_counts = dc;
+            }
+        },
+
+        applyOptimisticRetrieved(card, officeIds) {
+            if (!card || !Array.isArray(officeIds) || !officeIds.length) return;
+            const idSet = new Set(officeIds.map(Number));
+            const lead = card.lead;
+            const dateLabel = this.formatShortDate(this.actionDate);
+            let added = 0;
+            (lead.unified_offices || []).forEach(o => {
+                if (idSet.has(Number(o.office_id)) && o.old_copy === 'pending') {
+                    o.old_copy = 'retrieved';
+                    o.old_copy_retrieved_on = dateLabel;
+                    o.old_copy_retrieved_by = this.currentUserName || o.old_copy_retrieved_by || '';
+                    added++;
+                }
+            });
+            if (added > 0) {
+                lead.old_copy_retrieved = Number(lead.old_copy_retrieved || 0) + added;
+                lead.old_copy_pending = Math.max(0, Number(lead.old_copy_pending || 0) - added);
+                card.old_copy_retrieved = lead.old_copy_retrieved;
+                card.old_copy_pending = lead.old_copy_pending;
+                const leadDone = Number(lead.total_offices || 0) > 0
+                    && Number(lead.distributed_count || 0) >= Number(lead.total_offices || 0)
+                    && Number(lead.received_count || 0) >= Number(lead.total_offices || 0);
+                card.is_completed = leadDone && card.old_copy_pending === 0;
+            }
+        },
+
+        syncUrl() {
+            try {
+                const url = new URL(window.location.href);
+                const setOrDel = (k, v, defVal) => {
+                    const s = String(v || '').trim();
+                    if (s === '' || s === defVal) url.searchParams.delete(k);
+                    else url.searchParams.set(k, s);
+                };
+                setOrDel('type', this.type, '');
+                setOrDel('subtype', this.subtype, '');
+                setOrDel('status', this.status, 'all');
+                setOrDel('q', this.q, '');
+                window.history.replaceState({}, '', url.toString());
+            } catch (_) {}
+        },
+
+        setType(name) {
+            this.type = String(name || '').trim();
+            this.subtype = '';
+            this.syncUrl();
+        },
+
+        setSubtype(name) {
+            this.subtype = String(name || '').trim();
+            this.syncUrl();
+        },
+
+        onStatusChange() {
+            this.subtype = '';
+            this.syncUrl();
+        },
+
+        progressTone(pct) {
+            const n = Number(pct || 0);
+            if (n >= 100) return 'pct-100';
+            if (n >= 75) return 'pct-high';
+            if (n >= 40) return 'pct-mid';
+            if (n > 0) return 'pct-low';
+            return 'pct-0';
+        },
+
+        searchMatches(card) {
+            const needle = String(this.q || '').trim().toLowerCase();
+            if (!needle) return true;
+            return String(card.search_blob || '').includes(needle);
+        },
+
+        summary() {
+            const s = {
+                documents: 0,
+                completed_documents: 0,
+                pending_distribution: 0,
+                overdue_distribution_docs: 0,
+                awaiting_receipt: 0,
+                previous_out: 0,
+                retrieved: 0,
+            };
+            const isCompView = this.status === 'completed';
+            for (let i = 0; i < this.cards.length; i++) {
+                const c = this.cards[i];
+                if (c.is_completed) s.completed_documents++;
+                if (!isCompView && c.is_completed) continue;
+                if (!this.searchMatches(c)) continue;
+                const l = c.lead;
+                s.documents++;
+                s.pending_distribution += Number(l.pending_distribution_count || 0);
+                if (l.dist_window && l.dist_window.overdue) s.overdue_distribution_docs++;
+                s.awaiting_receipt += Number(l.awaiting_receipt_count || 0);
+                s.previous_out += Number(c.old_copy_pending || 0);
+                s.retrieved += Number(c.old_copy_retrieved || 0);
+            }
+            return s;
+        },
+
+        statusFilteredCards() {
+            const st = String(this.status || 'all').toLowerCase();
+            const out = [];
+            for (let i = 0; i < this.cards.length; i++) {
+                const c = this.cards[i];
+                if (st === 'completed') {
+                    if (!c.is_completed) continue;
+                } else {
+                    if (c.is_completed) continue;
+                }
+                if (!this.searchMatches(c)) continue;
+                const l = c.lead;
+                let ok = true;
+                if (st === 'pending_distribution') ok = Number(l.pending_distribution_count || 0) > 0;
+                else if (st === 'overdue_distribution') ok = !!(l.dist_window && l.dist_window.overdue);
+                else if (st === 'awaiting') ok = Number(l.awaiting_receipt_count || 0) > 0;
+                else if (st === 'overdue_receipt') ok = Number(l.overdue_receipt_count || 0) > 0;
+                else if (st === 'previous_out') ok = Number(c.old_copy_pending || 0) > 0;
+                if (ok) out.push(c);
+            }
+            return out;
+        },
+
+        groupedByType() {
+            const list = this.statusFilteredCards();
+            const buckets = {};
+            for (let i = 0; i < list.length; i++) {
+                const c = list[i];
+                const nm = String(c.lead.doc_type_name || '').trim() || 'Unclassified';
+                if (!buckets[nm]) buckets[nm] = [];
+                buckets[nm].push(c);
+            }
+            const names = Object.keys(buckets).sort((a, b) => {
+                const ia = this.preferredTypes.indexOf(a);
+                const ib = this.preferredTypes.indexOf(b);
+                const ra = ia === -1 ? 100 : ia;
+                const rb = ib === -1 ? 100 : ib;
+                if (ra !== rb) return ra - rb;
+                return a.localeCompare(b, undefined, { sensitivity: 'base' });
+            });
+            return names.map(name => {
+                const rows = buckets[name].slice().sort((a, b) => {
+                    const oa = ((a.lead.dist_window && a.lead.dist_window.overdue) || Number(a.lead.overdue_receipt_count || 0) > 0) ? 0 : 1;
+                    const ob = ((b.lead.dist_window && b.lead.dist_window.overdue) || Number(b.lead.overdue_receipt_count || 0) > 0) ? 0 : 1;
+                    if (oa !== ob) return oa - ob;
+                    return String(a.lead.doc_no || '').localeCompare(String(b.lead.doc_no || ''), undefined, { numeric: true, sensitivity: 'base' });
+                });
+                return { name, rows };
+            });
+        },
+
+        typeOptions() {
+            return this.groupedByType().map(g => ({ name: g.name, count: g.rows.length }));
+        },
+
+        totalActiveInView() {
+            return this.statusFilteredCards().length;
+        },
+
+        typeFilteredGroups() {
+            const all = this.groupedByType();
+            const sel = String(this.type || '').trim().toLowerCase();
+            if (!sel) return all;
+            const matched = all.filter(g => g.name.toLowerCase() === sel);
+            return matched.length ? matched : all;
+        },
+
+        subtypeOptions() {
+            const counts = {};
+            this.typeFilteredGroups().forEach(g => {
+                g.rows.forEach(c => {
+                    const st = String(c.lead.sub_type_name || '').trim();
+                    if (st) counts[st] = (counts[st] || 0) + 1;
+                });
+            });
+            return Object.keys(counts)
+                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+                .map(name => ({ name, count: counts[name] }));
+        },
+
+        visibleGroups() {
+            const groups = this.typeFilteredGroups();
+            const selSub = String(this.subtype || '').trim().toLowerCase();
+            if (!selSub) return groups;
+            const out = [];
+            groups.forEach(g => {
+                const matched = g.rows.filter(c => String(c.lead.sub_type_name || '').trim().toLowerCase() === selSub);
+                if (matched.length) out.push({ name: g.name, rows: matched });
+            });
+            return out.length ? out : groups;
+        },
+
+        /* ── Instant Modal Controls ── */
+        openModal(requestId) {
+            this.openId = Number(requestId) || null;
+            this.modalFilter = 'all';
+            this.selected = [];
+        },
+
+        closeModal() {
+            this.openId = null;
+            this.selected = [];
+        },
+
+        openCard() {
+            if (!this.openId) return null;
+            const id = Number(this.openId);
+            for (let i = 0; i < this.cards.length; i++) {
+                if (Number(this.cards[i].lead.request_id) === id) return this.cards[i];
+            }
+            return null;
+        },
+
+        modalOffices() {
+            const c = this.openCard();
+            return c && Array.isArray(c.lead.unified_offices) ? c.lead.unified_offices : [];
+        },
+
+        modalHasOldCopies() {
+            const c = this.openCard();
+            return c ? Number(c.lead.old_copy_total || 0) > 0 : false;
+        },
+
+        modalPendingCount() {
+            const hasOld = this.modalHasOldCopies();
+            let cnt = 0;
+            this.modalOffices().forEach(o => {
+                if (!o.distributed || (hasOld && o.old_copy === 'pending')) cnt++;
+            });
+            return cnt;
+        },
+
+        modalOldRetPct() {
+            const c = this.openCard();
+            if (!c) return 0;
+            const tot = Number(c.lead.old_copy_total || 0);
+            const ret = Number(c.lead.old_copy_retrieved || 0);
+            return tot > 0 ? Math.round((ret / tot) * 100) : 0;
+        },
+
+        setModalFilter(f) {
+            this.modalFilter = f;
+            this.selected = [];
+        },
+
+        officeMatches(o) {
+            if (this.modalFilter === 'all') return true;
+            if (this.modalFilter === 'pending') return !o.distributed || o.old_copy === 'pending';
+            if (this.modalFilter === 'day1') return Number(o.dist_day) === 1;
+            if (this.modalFilter === 'day2') return Number(o.dist_day) === 2;
+            if (this.modalFilter === 'day3') return Number(o.dist_day) === 3;
+            if (this.modalFilter === 'day4plus') return Number(o.dist_day) >= 4;
+            if (this.modalFilter === 'overdue_receipt') return !!o.receipt_overdue && !o.received;
+            if (this.modalFilter === 'received') return !!o.received;
+            if (this.modalFilter === 'retrieved') return o.old_copy === 'retrieved';
+            return true;
+        },
+
+        officeSelectable(o) {
+            if (this.modalFilter === 'retrieved') return false;
+            return !o.distributed || o.old_copy === 'pending';
+        },
+
+        visibleModalOffices() {
+            const matched = this.modalOffices().filter(o => this.officeMatches(o));
+            return matched.slice().sort((a, b) => {
+                const da = a.distributed ? 1 : 0;
+                const db = b.distributed ? 1 : 0;
+                if (da !== db) return da - db;
+                return String(a.office_name || '').localeCompare(String(b.office_name || ''), undefined, { sensitivity: 'base' });
+            });
+        },
+
+        visibleSelectableIds() {
+            return this.visibleModalOffices().filter(o => this.officeSelectable(o)).map(o => Number(o.office_id));
+        },
+
+        selectedDistIds() {
+            if (!this.selected.length || this.modalFilter === 'retrieved') return [];
+            const sel = new Set(this.selected);
+            return this.visibleModalOffices()
+                .filter(o => sel.has(Number(o.office_id)) && !o.distributed)
+                .map(o => Number(o.office_id));
+        },
+
+        selectedRetIds() {
+            if (!this.selected.length || this.modalFilter === 'retrieved') return [];
+            const sel = new Set(this.selected);
+            return this.visibleModalOffices()
+                .filter(o => sel.has(Number(o.office_id)) && o.old_copy === 'pending')
+                .map(o => Number(o.office_id));
+        },
+
+        allVisibleSelected() {
+            const ids = this.visibleSelectableIds();
+            return ids.length > 0 && ids.every(id => this.selected.includes(id));
+        },
+
+        toggleAllVisible() {
+            const ids = this.visibleSelectableIds();
+            if (this.allVisibleSelected()) {
+                this.selected = this.selected.filter(id => !ids.includes(id));
+            } else {
+                this.selected = Array.from(new Set([...this.selected, ...ids]));
+            }
+        },
+
+        toggleOne(id) {
+            id = Number(id);
+            if (this.selected.includes(id)) {
+                this.selected = this.selected.filter(x => x !== id);
+            } else {
+                this.selected = [...this.selected, id];
+            }
+        },
+
+        submitDistBatch() {
+            const c = this.openCard();
+            const ids = this.selectedDistIds();
+            if (!c || !ids.length) return;
+            this.selected = this.selected.filter(id => !ids.includes(id));
+            if (!this.workingHoursRestricted) {
+                this.applyOptimisticDistributed(c, ids);
+            }
+            this.pendingSaves++;
+            $wire.markDistributedBatch(Number(c.lead.request_id), ids, this.actionDate)
+                .finally(() => {
+                    this.pendingSaves = Math.max(0, this.pendingSaves - 1);
+                    if (this.pendingSaves === 0) {
+                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                    }
+                });
+        },
+
+        submitRetBatch() {
+            const c = this.openCard();
+            const ids = this.selectedRetIds();
+            if (!c || !ids.length) return;
+            this.selected = this.selected.filter(id => !ids.includes(id));
+            if (!this.workingHoursRestricted) {
+                this.applyOptimisticRetrieved(c, ids);
+            }
+            this.pendingSaves++;
+            $wire.markRetrievedBatch(Number(c.lead.request_id), c.lead.old_request_ids || [], ids, this.actionDate)
+                .finally(() => {
+                    this.pendingSaves = Math.max(0, this.pendingSaves - 1);
+                    if (this.pendingSaves === 0) {
+                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                    }
+                });
+        },
+
+        markOneDistributed(officeId) {
+            const c = this.openCard();
+            if (!c) return;
+            officeId = Number(officeId);
+            this.selected = this.selected.filter(id => id !== officeId);
+            if (!this.workingHoursRestricted) {
+                this.applyOptimisticDistributed(c, [officeId]);
+            }
+            this.pendingSaves++;
+            $wire.markDistributedBatch(Number(c.lead.request_id), [officeId], this.actionDate)
+                .finally(() => {
+                    this.pendingSaves = Math.max(0, this.pendingSaves - 1);
+                    if (this.pendingSaves === 0) {
+                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                    }
+                });
+        },
+
+        markOneRetrieved(officeId, reqIds) {
+            const c = this.openCard();
+            if (!c) return;
+            officeId = Number(officeId);
+            this.selected = this.selected.filter(id => id !== officeId);
+            if (!this.workingHoursRestricted) {
+                this.applyOptimisticRetrieved(c, [officeId]);
+            }
+            this.pendingSaves++;
+            $wire.markRetrievedBatch(Number(c.lead.request_id), Array.isArray(reqIds) && reqIds.length ? reqIds : (c.lead.old_request_ids || []), [officeId], this.actionDate)
+                .finally(() => {
+                    this.pendingSaves = Math.max(0, this.pendingSaves - 1);
+                    if (this.pendingSaves === 0) {
+                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                    }
+                });
+        }
+    }"
+    x-effect="$nextTick(() => syncFromPayload(@js($boardRevisionSig)))"
+    @keydown.escape.window="if (openId !== null) closeModal()"
+>
+    <script type="application/json" x-ref="payload">{!! json_encode($boardCards, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) !!}</script>
     <header class="rpt-hdr">
         <div class="rpt-hdr-copy">
             <div class="rpt-crumb">Document Control System / Monitoring / <span>Distribution &amp; Retrieval</span></div>
@@ -397,10 +765,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Active Documents</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val">{{ (int) ($summary['documents'] ?? 0) }}</span>
-                    @if((int) ($summary['completed_documents'] ?? 0) > 0)
-                        <span class="mon-kpi-pct">{{ (int) $summary['completed_documents'] }} completed</span>
-                    @endif
+                    <span class="mon-kpi-val" x-text="summary().documents">0</span>
+                    <template x-if="summary().completed_documents > 0">
+                        <span class="mon-kpi-pct" x-text="summary().completed_documents + ' completed'"></span>
+                    </template>
                 </div>
                 <span class="mon-kpi-sub">Clears automatically once all offices receive &amp; return old copies</span>
             </div>
@@ -411,10 +779,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Pending Distribution</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val">{{ (int) ($summary['pending_distribution'] ?? 0) }}</span>
-                    @if((int) ($summary['overdue_distribution_docs'] ?? 0) > 0)
-                        <span class="drt-kpi-alert">{{ (int) $summary['overdue_distribution_docs'] }} overdue</span>
-                    @endif
+                    <span class="mon-kpi-val" x-text="summary().pending_distribution">0</span>
+                    <template x-if="summary().overdue_distribution_docs > 0">
+                        <span class="drt-kpi-alert" x-text="summary().overdue_distribution_docs + ' overdue'"></span>
+                    </template>
                 </div>
                 <span class="mon-kpi-sub">3 working days allowed starting from 1st batch handover</span>
             </div>
@@ -425,7 +793,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Awaiting Office Receipt</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val">{{ (int) ($summary['awaiting_receipt'] ?? 0) }}</span>
+                    <span class="mon-kpi-val" x-text="summary().awaiting_receipt">0</span>
                 </div>
                 <span class="mon-kpi-sub">Distributed copies waiting for office receipt confirmation</span>
             </div>
@@ -436,78 +804,84 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Old Copies to Retrieve</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val">{{ (int) ($summary['previous_out'] ?? 0) }}</span>
-                    @if((int) ($summary['retrieved'] ?? 0) > 0)
-                        <span class="mon-kpi-pct">{{ (int) $summary['retrieved'] }} returned</span>
-                    @endif
+                    <span class="mon-kpi-val" x-text="summary().previous_out">0</span>
+                    <template x-if="summary().retrieved > 0">
+                        <span class="mon-kpi-pct" x-text="summary().retrieved + ' returned'"></span>
+                    </template>
                 </div>
                 <span class="mon-kpi-sub">Obsolete copies from revised documents pending return</span>
             </div>
         </div>
     </div>
 
-    {{-- Inline Document Type + Subtype Pills & Status/Search Bar --}}
+    {{-- Instant Document Type + Subtype Pills & Status/Search Bar --}}
     <section class="rpt-inline-filters drt-filters">
-        @if(! empty($typeOptions))
+        <template x-if="typeOptions().length > 0">
             <div class="drt-inline-nav">
                 <div class="drt-type-pills" role="tablist" aria-label="Document types">
                     <button
                         type="button"
-                        class="drt-type-pill {{ $type === '' ? 'is-active' : '' }}"
-                        wire:click="setType('')"
+                        class="drt-type-pill"
+                        :class="{ 'is-active': type === '' }"
+                        @click="setType('')"
                     >
-                        All Types <span class="drt-pill-cnt">{{ (int) $totalActiveInView }}</span>
+                        All Types <span class="drt-pill-cnt" x-text="totalActiveInView()"></span>
                     </button>
-                    @foreach($typeOptions as $option)
+                    <template x-for="option in typeOptions()" :key="option.name">
                         <button
                             type="button"
-                            class="drt-type-pill {{ strcasecmp($type, $option['name']) === 0 ? 'is-active' : '' }}"
-                            wire:click="setType(@js($option['name']))"
+                            class="drt-type-pill"
+                            :class="{ 'is-active': type.toLowerCase() === option.name.toLowerCase() }"
+                            @click="setType(option.name)"
                         >
-                            {{ $option['name'] }} <span class="drt-pill-cnt">{{ (int) $option['count'] }}</span>
+                            <span x-text="option.name"></span>
+                            <span class="drt-pill-cnt" x-text="option.count"></span>
                         </button>
-                    @endforeach
+                    </template>
                 </div>
 
-                @if(! empty($subtypeOptions))
+                <template x-if="subtypeOptions().length > 0">
                     <div class="drt-subtype-pills" role="tablist" aria-label="Document subtypes">
                         <span class="drt-sub-label">Subtype:</span>
                         <button
                             type="button"
-                            class="drt-subtype-pill {{ $subtype === '' ? 'is-active' : '' }}"
-                            wire:click="setSubtype('')"
+                            class="drt-subtype-pill"
+                            :class="{ 'is-active': subtype === '' }"
+                            @click="setSubtype('')"
                         >
                             All
                         </button>
-                        @foreach($subtypeOptions as $subOpt)
+                        <template x-for="subOpt in subtypeOptions()" :key="subOpt.name">
                             <button
                                 type="button"
-                                class="drt-subtype-pill {{ strcasecmp($subtype, $subOpt['name']) === 0 ? 'is-active' : '' }}"
-                                wire:click="setSubtype(@js($subOpt['name']))"
+                                class="drt-subtype-pill"
+                                :class="{ 'is-active': subtype.toLowerCase() === subOpt.name.toLowerCase() }"
+                                @click="setSubtype(subOpt.name)"
                             >
-                                {{ $subOpt['name'] }} <span class="drt-pill-cnt">{{ (int) $subOpt['count'] }}</span>
+                                <span x-text="subOpt.name"></span>
+                                <span class="drt-pill-cnt" x-text="subOpt.count"></span>
                             </button>
-                        @endforeach
+                        </template>
                     </div>
-                @endif
+                </template>
             </div>
-        @endif
+        </template>
 
         <div class="rpt-inline-filters-grid drt-filters-grid-2">
             <div class="rpt-filter-group">
                 <label for="drtStatus">Status</label>
-                <select id="drtStatus" wire:model.live="status">
+                <select id="drtStatus" x-model="status" @change="onStatusChange()">
                     <option value="all">All Active</option>
                     <option value="pending_distribution">For Distribution</option>
                     <option value="overdue_distribution">Overdue Distribution (&gt; 3 Working Days)</option>
                     <option value="awaiting">Waiting Office Receipt</option>
                     <option value="previous_out">For Retrieval (Old Copies)</option>
-                    <option value="completed">Completed ({{ (int) ($summary['completed_documents'] ?? 0) }})</option>
+                    <option value="completed" x-text="'Completed (' + summary().completed_documents + ')'">Completed</option>
                 </select>
             </div>
             <div class="rpt-filter-group">
                 <label for="drtSearch">Search</label>
-                <input id="drtSearch" type="search" wire:model.live.debounce.300ms="q" placeholder="Document no., title, keywords, or office">
+                <input id="drtSearch" type="search" x-model="q" @input="syncUrl()" placeholder="Document no., title, keywords, or office">
             </div>
         </div>
     </section>
@@ -522,12 +896,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     @endif
 
-    @forelse($groups as $group)
+    <template x-for="group in visibleGroups()" :key="group.name">
         <section class="rpt-results">
             <div class="rpt-results-head">
                 <div class="rpt-results-meta">
-                    <h3>{{ $group['name'] }}</h3>
-                    <span class="rpt-results-count">{{ count($group['rows']) }} {{ count($group['rows']) === 1 ? 'document' : 'documents' }}</span>
+                    <h3 x-text="group.name"></h3>
+                    <span class="rpt-results-count" x-text="group.rows.length + (group.rows.length === 1 ? ' document' : ' documents')"></span>
                 </div>
             </div>
             <div class="rpt-table-scroll">
@@ -551,103 +925,373 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach($group['rows'] as $card)
-                            @php
-                                $rev = $card['lead'];
-                                $total = (int) ($rev['total_offices'] ?? 0);
-                                $distCnt = (int) ($rev['distributed_count'] ?? 0);
-                                $distPct = (int) ($rev['distributed_pct'] ?? 0);
-                                $recvCnt = (int) ($rev['received_count'] ?? 0);
-                                $recvPct = (int) ($rev['received_pct'] ?? 0);
-                                $overRecv = (int) ($rev['overdue_receipt_count'] ?? 0);
-                                $win = $rev['dist_window'] ?? ['label' => '', 'tone' => 'muted', 'overdue' => false];
-                                $isDone = ! empty($card['is_completed']);
-                                $oldTotal = (int) ($card['old_copy_total'] ?? 0);
-                                $oldRet = (int) ($card['old_copy_retrieved'] ?? 0);
-                                $oldPend = (int) ($card['old_copy_pending'] ?? 0);
-                            @endphp
-                            <tr class="drt-doc {{ $isDone ? 'is-completed-row' : '' }}">
+                        <template x-for="card in group.rows" :key="card.lead.request_id">
+                            <tr class="drt-doc" :class="{ 'is-completed-row': card.is_completed }">
                                 <td class="drt-clip">
-                                    <strong>{{ $rev['doc_no'] }}</strong>
+                                    <strong x-text="card.lead.doc_no"></strong>
                                 </td>
                                 <td class="drt-title">
                                     <div class="drt-title-wrap">
-                                        <span class="drt-title-text">{{ $rev['doc_title'] !== '' ? $rev['doc_title'] : 'Untitled' }}</span>
-                                        @if($isDone || $oldTotal > 0)
+                                        <span class="drt-title-text" x-text="card.lead.doc_title !== '' ? card.lead.doc_title : 'Untitled'"></span>
+                                        <template x-if="card.is_completed || card.old_copy_total > 0">
                                             <div class="drt-title-meta">
-                                                @if($oldTotal > 0 && $oldPend > 0)
-                                                    <span class="drt-pill is-warn">{{ $oldRet }}/{{ $oldTotal }} old copies retrieved · {{ $oldPend }} pending</span>
-                                                @elseif($oldTotal > 0)
-                                                    <span class="drt-pill is-ok">{{ $oldRet }}/{{ $oldTotal }} old copies retrieved</span>
-                                                @endif
-                                                @if($isDone)
+                                                <template x-if="card.old_copy_total > 0 && card.old_copy_pending > 0">
+                                                    <span class="drt-pill is-warn" x-text="card.old_copy_retrieved + '/' + card.old_copy_total + ' old copies retrieved · ' + card.old_copy_pending + ' pending'"></span>
+                                                </template>
+                                                <template x-if="card.old_copy_total > 0 && card.old_copy_pending === 0">
+                                                    <span class="drt-pill is-ok" x-text="card.old_copy_retrieved + '/' + card.old_copy_total + ' old copies retrieved'"></span>
+                                                </template>
+                                                <template x-if="card.is_completed">
                                                     <span class="drt-pill is-ok">Completed</span>
-                                                @endif
+                                                </template>
                                             </div>
-                                        @endif
+                                        </template>
                                     </div>
                                 </td>
-                                <td><span class="drt-rev-chip">Rev {{ (int) $rev['revise_no'] }}</span></td>
+                                <td><span class="drt-rev-chip" x-text="'Rev ' + card.lead.revise_no"></span></td>
                                 <td>
-                                    @php
-                                        $distTone = \App\Helpers\DistributionRetrievalMonitorHelper::progressTone($distPct);
-                                        $recvTone = \App\Helpers\DistributionRetrievalMonitorHelper::progressTone($recvPct);
-                                    @endphp
                                     <div class="drt-prog-cell">
                                         <div class="drt-prog-top">
-                                            <span class="drt-prog-frac">{{ $distCnt }}/{{ $total }}</span>
-                                            <span class="drt-prog-pct">{{ $distPct }}%</span>
+                                            <span class="drt-prog-frac" x-text="card.lead.distributed_count + '/' + card.lead.total_offices"></span>
+                                            <span class="drt-prog-pct" x-text="card.lead.distributed_pct + '%'"></span>
                                         </div>
-                                        <div class="drt-prog-bar {{ $distPct === 0 ? 'is-empty' : '' }}">
-                                            <span class="is-{{ $distTone }}" style="width: {{ $distPct === 0 ? 100 : $distPct }}%"></span>
+                                        <div class="drt-prog-bar" :class="{ 'is-empty': card.lead.distributed_pct === 0 }">
+                                            <span :class="'is-' + progressTone(card.lead.distributed_pct)" :style="'width:' + (card.lead.distributed_pct === 0 ? 100 : card.lead.distributed_pct) + '%'"></span>
                                         </div>
-                                        <span class="drt-pill is-{{ $win['tone'] ?? 'muted' }}">{{ $win['label'] ?? '' }}</span>
+                                        <span class="drt-pill" :class="'is-' + (card.lead.dist_window.tone || 'muted')" x-text="card.lead.dist_window.label || ''"></span>
                                     </div>
                                 </td>
                                 <td>
                                     <div class="drt-prog-cell">
                                         <div class="drt-prog-top">
-                                            <span class="drt-prog-frac">{{ $recvCnt }}/{{ $total }}</span>
-                                            <span class="drt-prog-pct">{{ $recvPct }}%</span>
+                                            <span class="drt-prog-frac" x-text="card.lead.received_count + '/' + card.lead.total_offices"></span>
+                                            <span class="drt-prog-pct" x-text="card.lead.received_pct + '%'"></span>
                                         </div>
-                                        <div class="drt-prog-bar {{ $recvPct === 0 ? 'is-empty' : '' }}">
-                                            <span class="is-{{ $recvTone }}" style="width: {{ $recvPct === 0 ? 100 : $recvPct }}%"></span>
+                                        <div class="drt-prog-bar" :class="{ 'is-empty': card.lead.received_pct === 0 }">
+                                            <span :class="'is-' + progressTone(card.lead.received_pct)" :style="'width:' + (card.lead.received_pct === 0 ? 100 : card.lead.received_pct) + '%'"></span>
                                         </div>
-                                        @if($recvCnt >= $total && $total > 0)
+                                        <template x-if="card.lead.received_count >= card.lead.total_offices && card.lead.total_offices > 0">
                                             <span class="drt-pill is-ok">All received</span>
-                                        @elseif($distCnt > $recvCnt)
-                                            <span class="drt-pill is-info">{{ $distCnt - $recvCnt }} waiting receipt</span>
-                                        @else
+                                        </template>
+                                        <template x-if="!(card.lead.received_count >= card.lead.total_offices && card.lead.total_offices > 0) && card.lead.distributed_count > card.lead.received_count">
+                                            <span class="drt-pill is-info" x-text="(card.lead.distributed_count - card.lead.received_count) + ' waiting receipt'"></span>
+                                        </template>
+                                        <template x-if="!(card.lead.received_count >= card.lead.total_offices && card.lead.total_offices > 0) && !(card.lead.distributed_count > card.lead.received_count)">
                                             <span class="drt-pill is-muted">Waiting handover</span>
-                                        @endif
+                                        </template>
                                     </div>
                                 </td>
                                 <td class="drt-act-cell">
-                                    <button type="button" class="drt-offices-btn is-primary" wire:click="showRevision({{ (int) $rev['request_id'] }})">
+                                    <button type="button" class="drt-offices-btn is-primary" @click="openModal(card.lead.request_id)">
                                         View Details
                                     </button>
                                 </td>
                             </tr>
-                        @endforeach
+                        </template>
                     </tbody>
                 </table>
             </div>
         </section>
-    @empty
-        <section class="rpt-results drt-empty">
-            <p>
-                @if($status === 'all' && trim($q) === '')
-                    All distributed documents have been received by their offices and all old copies retrieved.
-                @else
-                    No documents match this filter.
-                @endif
-            </p>
-        </section>
-    @endforelse
+    </template>
 
-    {{-- Unified Rev N Distribution & Retrieval Modal --}}
-    @include('pages.dcs.monitoring._drt-modal', [
-        'openCard' => $openCard,
-        'actionDate' => $actionDate,
-    ])
+    <template x-if="visibleGroups().length === 0">
+        <section class="rpt-results drt-empty">
+            <p x-text="(status === 'all' && String(q || '').trim() === '') ? 'All distributed documents have been received by their offices and all old copies retrieved.' : 'No documents match this filter.'"></p>
+        </section>
+    </template>
+
+    {{-- Instant Unified Rev N Distribution & Retrieval Modal --}}
+    <template x-teleport="body">
+        <div
+            class="drt-modal"
+            x-show="openCard() !== null"
+            x-cloak
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="drtModalTitle"
+        >
+            <div class="drt-modal-backdrop" @click="closeModal()" aria-hidden="true"></div>
+            <template x-if="openCard() !== null">
+                <div class="drt-modal-dialog drt-modal-wide drt-modal-fixed">
+                    <header class="drt-modal-hdr">
+                        <div class="drt-modal-hdr-left">
+                            <div class="drt-modal-title-row">
+                                <h2 id="drtModalTitle" x-text="openCard().lead.doc_no"></h2>
+                                <span class="drt-rev-chip" x-text="'Rev ' + openCard().lead.revise_no"></span>
+                                <span class="drt-pill" :class="'is-' + (openCard().lead.dist_window.tone || 'muted')" x-text="openCard().lead.dist_window.label || ''"></span>
+                                <template x-if="modalHasOldCopies() && openCard().lead.old_copy_pending > 0">
+                                    <span class="drt-pill is-warn" x-text="openCard().lead.old_copy_pending + ' old ' + (openCard().lead.old_copy_pending === 1 ? 'copy' : 'copies') + ' to retrieve'"></span>
+                                </template>
+                            </div>
+                            <p x-text="openCard().lead.doc_title !== '' ? openCard().lead.doc_title : 'Untitled'"></p>
+                        </div>
+                        <button type="button" class="drt-modal-close-btn" @click="closeModal()" aria-label="Close modal">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                        </button>
+                    </header>
+
+                    {{-- Unified Progress Summary --}}
+                    <div class="drt-modal-summary">
+                        <div class="drt-modal-stat">
+                            <div class="drt-prog-top">
+                                <span x-text="'Distributed (Rev ' + openCard().lead.revise_no + ')'"></span>
+                                <strong x-text="openCard().lead.distributed_count + '/' + openCard().lead.total_offices + ' (' + openCard().lead.distributed_pct + '%)'"></strong>
+                            </div>
+                            <div class="drt-prog-bar" :class="{ 'is-empty': openCard().lead.distributed_pct === 0 }">
+                                <span :class="'is-' + progressTone(openCard().lead.distributed_pct)" :style="'width:' + (openCard().lead.distributed_pct === 0 ? 100 : openCard().lead.distributed_pct) + '%'"></span>
+                            </div>
+                            <small x-text="openCard().lead.first_dist_date ? ('Day 1 started ' + openCard().lead.first_dist_date + (openCard().lead.dist_window.due_date ? ' · 3-day target: ' + openCard().lead.dist_window.due_date : '')) : 'Day 1 starts when you distribute the first batch'"></small>
+                        </div>
+
+                        <div class="drt-modal-stat">
+                            <div class="drt-prog-top">
+                                <span>Received by Offices</span>
+                                <strong x-text="openCard().lead.received_count + '/' + openCard().lead.total_offices + ' (' + openCard().lead.received_pct + '%)'"></strong>
+                            </div>
+                            <div class="drt-prog-bar" :class="{ 'is-empty': openCard().lead.received_pct === 0 }">
+                                <span :class="'is-' + progressTone(openCard().lead.received_pct)" :style="'width:' + (openCard().lead.received_pct === 0 ? 100 : openCard().lead.received_pct) + '%'"></span>
+                            </div>
+                            <small x-text="(openCard().lead.received_count >= openCard().lead.total_offices && openCard().lead.total_offices > 0) ? 'All offices confirmed receipt' : 'Waiting for offices to confirm receipt in Office Intake'"></small>
+                        </div>
+
+                        <template x-if="modalHasOldCopies()">
+                            <div class="drt-modal-stat">
+                                <div class="drt-prog-top">
+                                    <span>Old Copies Retrieved</span>
+                                    <strong x-text="openCard().lead.old_copy_retrieved + '/' + openCard().lead.old_copy_total + ' (' + modalOldRetPct() + '%)'"></strong>
+                                </div>
+                                <div class="drt-prog-bar" :class="{ 'is-empty': modalOldRetPct() === 0 }">
+                                    <span :class="'is-' + progressTone(modalOldRetPct())" :style="'width:' + (modalOldRetPct() === 0 ? 100 : modalOldRetPct()) + '%'"></span>
+                                </div>
+                                <small x-text="openCard().lead.old_copy_pending === 0 ? 'All previous copies returned — synced with Registration' : (openCard().lead.old_copy_pending + ' pending return — updates Rev ' + openCard().lead.revise_no + ' Registration Retrieval automatically')"></small>
+                            </div>
+                        </template>
+                    </div>
+
+                    {{-- Filter Pills + Instant Batch Action Toolbar --}}
+                    <div class="drt-checklist-bar">
+                        <div class="drt-filter-pills">
+                            <button type="button" :class="{ 'is-active': modalFilter === 'all' }" @click="setModalFilter('all')" x-text="'All (' + modalOffices().length + ')'"></button>
+                            <button type="button" :class="{ 'is-active': modalFilter === 'pending' }" @click="setModalFilter('pending')" x-text="'Pending (' + modalPendingCount() + ')'"></button>
+                            <template x-if="openCard().lead.day_counts.day1 > 0">
+                                <button type="button" :class="{ 'is-active': modalFilter === 'day1' }" @click="setModalFilter('day1')" x-text="'Day 1 (' + openCard().lead.day_counts.day1 + ')'"></button>
+                            </template>
+                            <template x-if="openCard().lead.day_counts.day2 > 0">
+                                <button type="button" :class="{ 'is-active': modalFilter === 'day2' }" @click="setModalFilter('day2')" x-text="'Day 2 (' + openCard().lead.day_counts.day2 + ')'"></button>
+                            </template>
+                            <template x-if="openCard().lead.day_counts.day3 > 0">
+                                <button type="button" :class="{ 'is-active': modalFilter === 'day3' }" @click="setModalFilter('day3')" x-text="'Day 3 (' + openCard().lead.day_counts.day3 + ')'"></button>
+                            </template>
+                            <template x-if="openCard().lead.day_counts.day4plus > 0">
+                                <button type="button" :class="{ 'is-active': modalFilter === 'day4plus' }" @click="setModalFilter('day4plus')" x-text="'Day 4+ (' + openCard().lead.day_counts.day4plus + ')'"></button>
+                            </template>
+                            <button type="button" :class="{ 'is-active': modalFilter === 'received' }" @click="setModalFilter('received')" x-text="'Received (' + openCard().lead.received_count + ')'"></button>
+                            <template x-if="modalHasOldCopies() && openCard().lead.old_copy_retrieved > 0">
+                                <button type="button" :class="{ 'is-active': modalFilter === 'retrieved' }" @click="setModalFilter('retrieved')" x-text="'Retrieved (' + openCard().lead.old_copy_retrieved + ')'"></button>
+                            </template>
+                        </div>
+
+                        <div class="drt-batch-controls">
+                            <input type="date" class="drt-date-input" x-model="actionDate" aria-label="Action date">
+                            <button
+                                type="button"
+                                class="drt-batch-btn"
+                                :disabled="busy || selectedDistIds().length === 0"
+                                @click="submitDistBatch()"
+                            >
+                                Mark Distributed (<span x-text="selectedDistIds().length"></span>)
+                            </button>
+                            <template x-if="modalHasOldCopies()">
+                                <button
+                                    type="button"
+                                    class="drt-batch-btn is-warn"
+                                    :disabled="busy || selectedRetIds().length === 0"
+                                    @click="submitRetBatch()"
+                                >
+                                    Mark Retrieved (<span x-text="selectedRetIds().length"></span>)
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    {{-- Unified Office Checklist Table --}}
+                    <div class="drt-modal-table drt-modal-table-flex">
+                        <table class="rpt-table drt-office-board drt-office-board-v2">
+                            <thead>
+                                <tr>
+                                    <th class="drt-col-chk">
+                                        <span
+                                            class="drt-chk-done-hdr"
+                                            x-show="visibleSelectableIds().length === 0 && visibleModalOffices().length > 0"
+                                            x-cloak
+                                            title="All visible offices completed"
+                                        >✓</span>
+                                        <input
+                                            type="checkbox"
+                                            x-show="visibleSelectableIds().length > 0 || visibleModalOffices().length === 0"
+                                            :checked="allVisibleSelected()"
+                                            :disabled="visibleSelectableIds().length === 0"
+                                            @change="toggleAllVisible()"
+                                            title="Select all pending visible offices"
+                                        >
+                                    </th>
+                                    <th class="drt-th-center">Office</th>
+                                    <th class="drt-th-center" style="width: 4.8rem;">Copies</th>
+                                    <th class="drt-th-center" style="width: 14rem;">Distributed</th>
+                                    <th class="drt-th-center" style="width: 15rem;">Office Receipt</th>
+                                    <template x-if="modalHasOldCopies()">
+                                        <th class="drt-th-center" style="width: 13rem;">Retrieval (Old Copy)</th>
+                                    </template>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="office in visibleModalOffices()" :key="office.office_id">
+                                    <tr
+                                        @click="if (officeSelectable(office)) toggleOne(office.office_id)"
+                                        :class="{
+                                            'is-selectable-row': officeSelectable(office),
+                                            'is-selected-row': selected.includes(office.office_id) && officeSelectable(office)
+                                        }"
+                                    >
+                                        <td class="drt-col-chk" @click.stop>
+                                            <input
+                                                type="checkbox"
+                                                x-show="officeSelectable(office)"
+                                                :checked="selected.includes(office.office_id)"
+                                                @change="toggleOne(office.office_id)"
+                                            >
+                                            <span
+                                                class="drt-chk-done"
+                                                x-show="!officeSelectable(office)"
+                                                x-cloak
+                                                title="Completed"
+                                            >✓</span>
+                                        </td>
+                                        <td class="drt-td-left">
+                                            <div class="drt-office-name" x-text="office.office_name"></div>
+                                            <template x-if="office.office_code !== ''">
+                                                <span class="rpt-na" x-text="office.office_code"></span>
+                                            </template>
+                                        </td>
+                                        <td x-text="office.copies"></td>
+
+                                        <td @click.stop>
+                                            <template x-if="office.distributed">
+                                                <div class="drt-cell-stack">
+                                                    <span
+                                                        class="drt-pill"
+                                                        :class="office.dist_overdue ? 'is-danger' : 'is-blue'"
+                                                        x-text="office.dist_overdue ? ('Overdue · Day ' + Math.max(4, office.dist_day) + ' · ' + (office.distributed_date || 'Distributed')) : ('Day ' + Math.max(1, office.dist_day) + ' · ' + (office.distributed_date || 'Distributed'))"
+                                                    ></span>
+                                                    <template x-if="office.distributed_by !== ''">
+                                                        <span class="drt-meta-sub" x-text="'by ' + office.distributed_by"></span>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                            <template x-if="!office.distributed">
+                                                <div class="drt-cell-stack">
+                                                    <template x-if="office.dist_overdue">
+                                                        <span class="drt-pill is-danger" x-text="'Overdue · ' + office.dist_overdue_days + ' working ' + (office.dist_overdue_days === 1 ? 'day' : 'days')"></span>
+                                                    </template>
+                                                    <template x-if="!office.dist_overdue">
+                                                        <span class="drt-pill is-muted">Pending</span>
+                                                    </template>
+                                                    <button
+                                                        type="button"
+                                                        class="drt-btn-inline"
+                                                        :disabled="busy"
+                                                        @click="markOneDistributed(office.office_id)"
+                                                    >
+                                                        <i class="fa-solid fa-check" aria-hidden="true"></i> Mark Distributed
+                                                    </button>
+                                                </div>
+                                            </template>
+                                        </td>
+
+                                        <td>
+                                            <template x-if="office.received">
+                                                <div class="drt-cell-stack">
+                                                    <span class="drt-pill is-ok">Received</span>
+                                                    <template x-if="office.received_at !== ''">
+                                                        <span class="drt-meta-sub" x-text="office.received_at"></span>
+                                                    </template>
+                                                    <template x-if="office.received_by !== ''">
+                                                        <span class="drt-meta-sub" x-text="'by ' + office.received_by"></span>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                            <template x-if="!office.received && office.distributed">
+                                                <div class="drt-cell-stack">
+                                                    <span class="drt-pill is-info">Waiting receipt</span>
+                                                </div>
+                                            </template>
+                                            <template x-if="!office.received && !office.distributed">
+                                                <span class="drt-meta-sub">Not handed over yet</span>
+                                            </template>
+                                        </td>
+
+                                        <template x-if="modalHasOldCopies()">
+                                            <td @click.stop>
+                                                <template x-if="office.old_copy === 'pending'">
+                                                    <div class="drt-cell-stack">
+                                                        <span class="drt-pill is-warn">Pending return</span>
+                                                        <button
+                                                            type="button"
+                                                            class="drt-btn-inline is-warn"
+                                                            :disabled="busy"
+                                                            @click="markOneRetrieved(office.office_id, office.old_copy_request_ids)"
+                                                        >
+                                                            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Mark Retrieved
+                                                        </button>
+                                                    </div>
+                                                </template>
+                                                <template x-if="office.old_copy === 'retrieved'">
+                                                    <div class="drt-cell-stack">
+                                                        <span class="drt-pill is-ok">Retrieved</span>
+                                                        <template x-if="office.old_copy_retrieved_on !== ''">
+                                                            <span class="drt-meta-sub" x-text="office.old_copy_retrieved_on"></span>
+                                                        </template>
+                                                        <template x-if="office.old_copy_retrieved_by !== ''">
+                                                            <span class="drt-meta-sub" x-text="'by ' + office.old_copy_retrieved_by"></span>
+                                                        </template>
+                                                    </div>
+                                                </template>
+                                                <template x-if="office.old_copy !== 'pending' && office.old_copy !== 'retrieved'">
+                                                    <span class="drt-meta-sub">None</span>
+                                                </template>
+                                            </td>
+                                        </template>
+                                    </tr>
+                                </template>
+
+                                <template x-if="modalOffices().length === 0">
+                                    <tr>
+                                        <td :colspan="modalHasOldCopies() ? 6 : 5" class="drt-modal-empty-td">
+                                            <div class="drt-modal-empty">
+                                                <i class="fa-regular fa-building" aria-hidden="true"></i>
+                                                <strong>No offices assigned</strong>
+                                                <span>This document does not have any receiving offices listed yet.</span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+
+                                <template x-if="modalOffices().length > 0 && visibleModalOffices().length === 0">
+                                    <tr>
+                                        <td :colspan="modalHasOldCopies() ? 6 : 5" class="drt-modal-empty-td">
+                                            <div class="drt-modal-empty">
+                                                <i class="fa-regular fa-circle-check" aria-hidden="true"></i>
+                                                <strong>No offices in this view</strong>
+                                                <span>Switch to another filter tab above to view the remaining offices.</span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </template>
 </div>

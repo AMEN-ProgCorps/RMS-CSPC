@@ -258,9 +258,9 @@ class OfficeIntakeHelper
         $statuses = [];
         foreach ($query->get($select) as $row) {
             $rowId = (int) $row->id;
-            $isReg = ($hasRegAtCol && ! empty($row->rfio_registered_at))
-                || ($hasRegIdCol && (int) ($row->registered_request_id ?? 0) > 0)
-                || self::isIntakeRegistered($type, $rowId);
+            // Draft-linked registrations (is_draft = true) are NOT registered yet —
+            // delegate to isIntakeRegistered() which enforces intakeRegistrationMeta rules.
+            $isReg = self::isIntakeRegistered($type, $rowId);
             $nonOriginSt = $hasNonOriginCol ? strtolower(trim((string) ($row->non_origin_approval_status ?? ''))) : '';
             $isEditUnlocked = $hasEditCol && ! empty($row->edit_unlocked_at);
             $isPrintNotified = $hasPrintCol && ! empty($row->rfio_print_notified_at);
@@ -1916,8 +1916,80 @@ class OfficeIntakeHelper
         );
 
         $requestId = (int) ($duplicate->request_id ?? 0);
+        if ($requestId > 0) {
+            return $requestId;
+        }
 
-        return $requestId > 0 ? $requestId : null;
+        // Also match an active draft registration for the same college + course type + semester + S/Y
+        // (including multi-program drafts when a follow-up request covers a subset/single program).
+        $currentDrfId = (int) ($drf->id ?? 0);
+        if (self::hasTableCached('dcs_syllabi') && self::hasTableCached('dcs_document_requests')) {
+            $draftQ = DB::table('dcs_syllabi as s')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+                ->where('s.college_id', $collegeId)
+                ->where('s.semester_id', $semesterId)
+                ->where(function ($syQ) use ($schoolYearId) {
+                    $syQ->where('s.school_year_id', $schoolYearId)
+                        ->orWhere(function ($nullSy) use ($schoolYearId) {
+                            $nullSy->whereNull('s.school_year_id')
+                                ->whereExists(function ($drfSub) use ($schoolYearId) {
+                                    $drfSub->select(DB::raw(1))
+                                        ->from('dcs_office_intake_drf as ofi_d')
+                                        ->whereColumn('ofi_d.registered_request_id', 's.request_id')
+                                        ->where('ofi_d.school_year_id', $schoolYearId);
+                                });
+                        });
+                });
+            if ($subTypeId > 0) {
+                $draftQ->where('dr.sub_type_id', $subTypeId);
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $draftQ->whereNull('dr.deleted_at');
+            }
+            if (self::hasColumnCached('dcs_program_courses', 'course_type')) {
+                $draftQ->join('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+                    ->where('pc.course_type', $courseType);
+            }
+            $draftMatch = $draftQ->orderByDesc('s.request_id')->value('s.request_id');
+            if ((int) $draftMatch > 0) {
+                return (int) $draftMatch;
+            }
+        }
+
+        // Fallback: another DRF in the same college/semester/S/Y/sub-type/course-type that already
+        // proceeded to registration (even if its draft has not saved syllabi rows yet).
+        if (
+            self::hasTableCached(self::DRF_TABLE)
+            && self::hasColumnCached(self::DRF_TABLE, 'registered_request_id')
+            && self::hasTableCached('dcs_document_requests')
+        ) {
+            $peerQ = DB::table(self::DRF_TABLE . ' as peer')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'peer.registered_request_id')
+                ->where('peer.college_id', $collegeId)
+                ->where('peer.semester_id', $semesterId)
+                ->where('peer.school_year_id', $schoolYearId)
+                ->where('peer.registered_request_id', '>', 0);
+            if ($currentDrfId > 0) {
+                $peerQ->where('peer.id', '!=', $currentDrfId);
+            }
+            if ($subTypeId > 0 && self::hasColumnCached(self::DRF_TABLE, 'sub_type_id')) {
+                $peerQ->where('peer.sub_type_id', $subTypeId);
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $peerQ->whereNull('dr.deleted_at');
+            }
+            foreach ($peerQ->orderByDesc('peer.registered_request_id')->get(['peer.*']) as $peerRow) {
+                $peerCtx = self::officeDrfSyllabiContextFromRow($peerRow);
+                if (trim((string) ($peerCtx['course_type'] ?? '')) === $courseType) {
+                    $peerReqId = (int) ($peerRow->registered_request_id ?? 0);
+                    if ($peerReqId > 0) {
+                        return $peerReqId;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -4432,8 +4504,18 @@ class OfficeIntakeHelper
             $query->whereNull('rfio_registered_at');
         }
         if (self::hasColumnCached($table, 'registered_request_id')) {
-            $query->where(function ($inner) {
-                $inner->whereNull('registered_request_id')->orWhere('registered_request_id', 0);
+            $supportsDrafts = self::hasTableCached('dcs_document_requests') && RegisterQueryHelper::supportsDrafts();
+            $query->where(function ($inner) use ($table, $supportsDrafts) {
+                $inner->whereNull($table . '.registered_request_id')
+                    ->orWhere($table . '.registered_request_id', 0);
+                if ($supportsDrafts) {
+                    $inner->orWhereExists(function ($draftSub) use ($table) {
+                        $draftSub->select(DB::raw(1))
+                            ->from('dcs_document_requests as ofi_open_dr')
+                            ->whereColumn('ofi_open_dr.id', $table . '.registered_request_id')
+                            ->where('ofi_open_dr.is_draft', true);
+                    });
+                }
             });
         }
         if ($table === 'dcs_office_intake_dcn' && self::hasColumnCached($table, 'non_origin_approval_status')) {
@@ -4574,7 +4656,9 @@ class OfficeIntakeHelper
     {
         $rawToken = trim((string) $request->input('submissionToken', ''));
         if ($rawToken === '' || strlen($rawToken) > 64 || ! preg_match('/^[A-Za-z0-9\-_]+$/', $rawToken)) {
-            return $callback();
+            // Fail closed: every create form renders a token, so a missing/invalid one
+            // means a stale page or a scripted client. Never create without idempotency.
+            return back()->withInput()->withErrors(['submissionToken' => 'Your form session expired. Please review the form and submit again.']);
         }
 
         $userId = (int) auth()->id();
@@ -4594,12 +4678,12 @@ class OfficeIntakeHelper
             return $resp;
         }
 
-        $lock = null;
+        $lock = Cache::lock($lockKey, 60);
         try {
-            $lock = Cache::lock($lockKey, 20);
             $lock->block(8);
-        } catch (\Throwable) {
-            $lock = null;
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            // Fail closed: the first submit is still running. Never run the create twice.
+            return back()->withInput()->withErrors(['submissionToken' => 'Your previous submit is still processing. Please wait a moment, then check your list before submitting again.']);
         }
 
         try {
@@ -4617,51 +4701,111 @@ class OfficeIntakeHelper
             }
 
             /** @var RedirectResponse $response */
-            $response = $callback();
+            try {
+                $response = $callback();
+            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+                // DB-level guard (see add_office_intake_unique_guards migration) caught a duplicate.
+                throw ValidationException::withMessages([
+                    $scope === 'dcn' ? 'finderDocumentNo' : 'drfTitle' => 'This '.strtoupper($scope)
+                        .' was already submitted and is still waiting to be registered. Please check your list.',
+                ]);
+            }
 
             $targetUrl = $response->getTargetUrl();
             $successMsg = session()->get('success');
-            if ($targetUrl !== '' && is_string($successMsg) && $successMsg !== '') {
+            $hasErrors = session()->has('errors') || session()->has('error');
+            if ($targetUrl !== '' && ! $hasErrors) {
                 try {
                     Cache::put($doneKey, [
                         'url' => $targetUrl,
-                        'success' => $successMsg,
+                        'success' => is_string($successMsg) ? $successMsg : '',
                         'locked' => (bool) session()->get('locked', false),
                     ], 300);
-                } catch (\Throwable) {
-                    // Best-effort cache write.
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('DCS intake idempotency cache write failed', ['error' => $e->getMessage()]);
                 }
             }
 
             return $response;
         } finally {
-            if ($lock !== null) {
-                try {
-                    $lock->release();
-                } catch (\Throwable) {
-                    // Ignore if lock already expired.
-                }
+            try {
+                $lock->release();
+            } catch (\Throwable) {
+                // Ignore if lock already expired.
             }
         }
     }
 
     /**
-     * Serializes concurrent intake inserts for the same user inside a PostgreSQL transaction
-     * so two simultaneous requests cannot both pass duplicate checks before either commits.
+     * Serializes concurrent intake inserts on the BUSINESS KEY (not the user) inside a
+     * PostgreSQL transaction, so two different users submitting the same DRF/DCN cannot
+     * both pass the duplicate checks before either commits. Keys are sorted to avoid deadlocks.
+     *
+     * @param  array<int, string>  $keys
      */
-    private static function acquirePgUserIntakeXactLock(string $scope, int $userId): void
+    private static function acquireIntakeXactLocks(string $scope, array $keys): void
     {
-        if ($userId < 1) {
+        $keys = array_values(array_unique(array_filter(array_map(
+            static fn ($k) => mb_strtolower(trim((string) $k)),
+            $keys
+        ), static fn ($k) => $k !== '' && $k !== '|')));
+        if ($keys === [] || DB::connection()->getDriverName() !== 'pgsql') {
             return;
         }
-        try {
-            if (DB::connection()->getDriverName() === 'pgsql') {
-                $namespace = $scope === 'dcn' ? 41002 : 41001;
-                DB::statement('SELECT pg_advisory_xact_lock(?, ?)', [$namespace, $userId]);
-            }
-        } catch (\Throwable) {
-            // Non-fatal fallback if driver does not support advisory locks.
+        sort($keys);
+        $namespace = $scope === 'dcn' ? 41002 : 41001;
+        foreach ($keys as $key) {
+            // Errors propagate: silently losing the lock would re-open the race.
+            DB::statement('SELECT pg_advisory_xact_lock(?, hashtext(?))', [$namespace, $key]);
         }
+    }
+
+    /**
+     * Rejects a syllabi batch when any selected course is already in another open DRF.
+     *
+     * @param  array<int, int>  $courseIds
+     */
+    private static function assertNoOpenDrfForCourses(array $courseIds): void
+    {
+        $courseIds = array_values(array_filter(array_map('intval', $courseIds), static fn ($v) => $v > 0));
+        if ($courseIds === [] || ! self::hasTableCached('dcs_office_drf_batch_items')) {
+            return;
+        }
+        $openIds = self::openIntakeScope('dcs_office_intake_drf')->select('id');
+        $existing = DB::table('dcs_office_drf_batch_items')
+            ->whereIn('course_id', $courseIds)
+            ->whereIn('office_intake_drf_id', $openIds)
+            ->orderBy('office_intake_drf_id')
+            ->first(['office_intake_drf_id', 'course_id']);
+        if (! $existing) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'drfTitle' => 'One of the selected courses is already in a DRF that is still waiting to be registered. Open DRF #'
+                .(int) $existing->office_intake_drf_id.'.',
+        ]);
+    }
+
+    /**
+     * Lock key for a single DRF: normalized title + originator.
+     */
+    private static function drfLockKey(string $title, string $originator): string
+    {
+        return 'drf:'.mb_strtolower(trim($title)).'|'.mb_strtolower(trim($originator));
+    }
+
+    /**
+     * Lock key for a DCN: source masterlist id when known, else document no / title.
+     */
+    private static function dcnLockKey(int $masterlistId, string $docNo, string $title): string
+    {
+        if ($masterlistId > 0) {
+            return 'ml:'.$masterlistId;
+        }
+        $docNo = trim($docNo);
+
+        return $docNo !== '' ? 'no:'.$docNo : 'title:'.trim($title);
     }
 
     public static function storeDrf(Request $request): RedirectResponse
@@ -4704,8 +4848,8 @@ class OfficeIntakeHelper
 
         $data = $request->validate([
             'drfDate' => 'required|date',
-            'drfTitle' => $isBatchRequest ? 'nullable|string' : 'required|string',
-            'originatorName' => $isBatchRequest ? 'nullable|string' : 'required|string',
+            'drfTitle' => $isBatchRequest ? 'nullable|string|max:1000' : 'required|string|max:1000',
+            'originatorName' => $isBatchRequest ? 'nullable|string|max:1000' : 'required|string|max:1000',
             'docTypeKind' => 'required|in:internal,external,forms,logbooks',
             'docTypeId' => 'nullable|integer',
             'subTypeId' => 'nullable|integer',
@@ -4738,6 +4882,7 @@ class OfficeIntakeHelper
             'approvedByDesignation' => 'required|string|max:255',
             'from_dcn' => 'nullable|integer',
             'drfMode' => 'nullable|in:recurring',
+            'allowAdditionalFaculty' => 'nullable|boolean',
             'confirmDataCorrect' => 'accepted',
         ], [
             'distributeToOffice.required' => 'Please select at least one office in Distribute Document To.',
@@ -4766,7 +4911,12 @@ class OfficeIntakeHelper
                 ]);
             }
             if (self::hasTableCached('dcs_doc_types')) {
-                $hasSubs = DB::table('dcs_doc_types')->where('parent_id', (int) $data['docTypeId'])->exists();
+                $subCheckQ = DB::table('dcs_doc_types')->where('parent_id', (int) $data['docTypeId']);
+                SettingsRecycleHelper::applyNotDeleted($subCheckQ, 'dcs_doc_types');
+                if (self::hasColumnCached('dcs_doc_types', 'is_active')) {
+                    $subCheckQ->where('is_active', true);
+                }
+                $hasSubs = $subCheckQ->exists();
                 if ($hasSubs && empty($data['subTypeId'])) {
                     throw ValidationException::withMessages([
                         'subTypeId' => 'Select a sub-type for this internal document type.',
@@ -4961,12 +5111,6 @@ class OfficeIntakeHelper
         // while printing/previewing renders each course as its own DRF (2-up per long bond).
         if ($isBatchRequest && ! empty($syllabiCtx['is_syllabi']) && ! empty($data['batchItems']) && is_array($data['batchItems'])) {
             $batchItems = array_values($data['batchItems']);
-            foreach ($batchItems as $bItem) {
-                self::assertNoOpenDuplicateDrf(
-                    (string) ($bItem['drfTitle'] ?? ''),
-                    (string) ($bItem['originatorName'] ?? '')
-                );
-            }
 
             $officeIds = [self::lockedDepartmentOfficeId()];
             $userId = (int) auth()->id();
@@ -5019,7 +5163,17 @@ class OfficeIntakeHelper
                 $previousMasterlistId,
                 $previousRequestId
             ) {
-                self::acquirePgUserIntakeXactLock('drf', $userId);
+                $batchLockKeys = [];
+                foreach ($itemsByCollege as $g) {
+                    foreach ($g['items'] as $bi) {
+                        $cidLock = (int) ($bi['course_id'] ?? 0);
+                        if ($cidLock > 0) {
+                            $batchLockKeys[] = 'course:'.$cidLock;
+                        }
+                        $batchLockKeys[] = self::drfLockKey((string) ($bi['drfTitle'] ?? ''), (string) ($bi['originatorName'] ?? ''));
+                    }
+                }
+                self::acquireIntakeXactLocks('drf', $batchLockKeys);
                 $created = [];
                 foreach ($itemsByCollege as $grp) {
                     $grpItems = $grp['items'];
@@ -5031,18 +5185,22 @@ class OfficeIntakeHelper
                         : $firstTitle;
                     $allOriginators = [];
                     foreach ($grpItems as $bItem) {
-                        $joined = RegisterPersistHelper::joinedOriginatorNames($bItem['originatorName'] ?? '');
-                        if ($joined !== '') {
-                            foreach (preg_split('/\s*,\s*/', $joined) ?: [] as $part) {
-                                $part = trim((string) $part);
-                                if ($part !== '' && ! in_array($part, $allOriginators, true)) {
-                                    $allOriginators[] = $part;
-                                }
+                        foreach (RegisterPersistHelper::parseOriginatorNameList($bItem['originatorName'] ?? '') as $part) {
+                            $part = trim((string) $part);
+                            if ($part !== '' && ! in_array($part, $allOriginators, true)) {
+                                $allOriginators[] = $part;
                             }
                         }
                     }
                     $combinedOriginator = implode(', ', $allOriginators);
                     self::assertNoOpenDuplicateDrf($summaryTitle, $combinedOriginator);
+                    foreach ($grpItems as $bItemChk) {
+                        self::assertNoOpenDuplicateDrf(
+                            (string) ($bItemChk['drfTitle'] ?? ''),
+                            (string) ($bItemChk['originatorName'] ?? '')
+                        );
+                    }
+                    self::assertNoOpenDrfForCourses(array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $grpItems));
                     $sharedDesc = trim((string) ($data['descriptionReason'] ?? ''));
                     $summaryDesc = $sharedDesc !== '' ? $sharedDesc : trim((string) ($firstItem['descriptionReason'] ?? ''));
                     $grpItems = array_map(static function (array $bItem) use ($summaryDesc): array {
@@ -5190,11 +5348,6 @@ class OfficeIntakeHelper
                 ->with('locked', true);
         }
 
-        self::assertNoOpenDuplicateDrf(
-            (string) ($data['drfTitle'] ?? ''),
-            (string) ($data['originatorName'] ?? '')
-        );
-
         // Source unit / department is always the signed-in office (same as DCN) — not client-editable.
         $officeIds = [self::lockedDepartmentOfficeId()];
 
@@ -5215,7 +5368,11 @@ class OfficeIntakeHelper
             $previousRequestId,
             $syllabiCtx
         ) {
-                self::acquirePgUserIntakeXactLock('drf', $userId);
+                self::acquireIntakeXactLocks('drf', array_filter([
+                    self::drfLockKey((string) ($data['drfTitle'] ?? ''), (string) ($data['originatorName'] ?? '')),
+                    $sourceDcnId > 0 ? 'srcdcn:'.$sourceDcnId : null,
+                    $isRecurring && $previousDocNo !== '' ? 'recur:'.$previousDocNo : null,
+                ]));
                 if ($sourceDcnId > 0) {
                     self::assertOfficeDcnCanCreateDrf($sourceDcnId);
                 }
@@ -5648,16 +5805,16 @@ class OfficeIntakeHelper
         $data = $request->validate([
             'finderDocumentNo' => 'nullable|string|max:150',
             'finderMasterlistId' => 'nullable|integer|min:0',
-            'finderCurrentTitle' => 'required|string',
-            'finderOriginator' => 'nullable|string',
+            'finderCurrentTitle' => 'required|string|max:1000',
+            'finderOriginator' => 'nullable|string|max:1000',
             'documentNoMode' => 'nullable|in:keep,new',
             'newDocumentNo' => 'nullable|string|max:150',
             'documentNo' => 'nullable|string|max:150',
-            'documentTitle' => 'required|string',
+            'documentTitle' => 'required|string|max:1000',
             'changeFrom' => 'required|string|max:5000',
             'changeTo' => 'required|string|max:5000',
             'dcnJustification' => 'required|string|max:5000',
-            'originatorName' => 'required|string',
+            'originatorName' => 'required|string|max:1000',
             'departmentDate' => 'required|date',
             'reviewedByName' => 'required|array|min:1|max:9',
             'reviewedByName.*' => 'required|string|max:255',
@@ -5678,17 +5835,6 @@ class OfficeIntakeHelper
         $docTitle = $resolved['document_title'];
         $previousDocNo = $resolved['previous_document_no'];
         $sourceMasterlistId = (int) ($resolved['masterlist_id'] ?? 0);
-        self::assertNoOpenDuplicateDcn(
-            $previousDocNo,
-            trim((string) $request->input('finderCurrentTitle', '')),
-            $docTitle,
-            [
-                trim((string) $request->input('finderOriginator', '')),
-                trim((string) ($data['originatorName'] ?? '')),
-            ],
-            null,
-            $sourceMasterlistId > 0 ? $sourceMasterlistId : null
-        );
         $openRecurDrf = self::findOpenDuplicateRecurringDrf(
             $previousDocNo,
             trim((string) $request->input('finderCurrentTitle', ''))
@@ -5705,97 +5851,95 @@ class OfficeIntakeHelper
         $userId = (int) auth()->id();
         $now = now();
 
-        try {
-            $expectsDrf = $request->boolean('alsoCreateDrf');
-            self::ensureNonOriginApprovalColumns();
-            $currentOfficeIdForCheck = RegisterQueryHelper::currentOfficeId();
-            $origSourceOffices = self::originalSourceOfficesForMasterlist($sourceMasterlistId);
-            $isNonOriginating = $origSourceOffices['ids'] !== []
-                && $currentOfficeIdForCheck
-                && ! in_array((int) $currentOfficeIdForCheck, $origSourceOffices['ids'], true);
-            $originalOfficeNames = $origSourceOffices['names'] !== []
-                ? mb_substr(implode(', ', $origSourceOffices['names']), 0, 500)
-                : null;
+        $expectsDrf = $request->boolean('alsoCreateDrf');
+        self::ensureNonOriginApprovalColumns();
+        $currentOfficeIdForCheck = RegisterQueryHelper::currentOfficeId();
+        $origSourceOffices = self::originalSourceOfficesForMasterlist($sourceMasterlistId);
+        $isNonOriginating = $origSourceOffices['ids'] !== []
+            && $currentOfficeIdForCheck
+            && ! in_array((int) $currentOfficeIdForCheck, $origSourceOffices['ids'], true);
+        $originalOfficeNames = $origSourceOffices['names'] !== []
+            ? mb_substr(implode(', ', $origSourceOffices['names']), 0, 500)
+            : null;
 
-            $id = DB::transaction(function () use ($request, $data, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $isNonOriginating, $originalOfficeNames, $reviewers, $approvals, $userId, $now, $expectsDrf) {
-                self::acquirePgUserIntakeXactLock('dcn', $userId);
-                self::assertNoOpenDuplicateDcn(
-                    $previousDocNo,
-                    trim((string) $request->input('finderCurrentTitle', '')),
-                    $docTitle,
-                    [
-                        trim((string) $request->input('finderOriginator', '')),
-                        trim((string) ($data['originatorName'] ?? '')),
-                    ],
-                    null,
-                    $sourceMasterlistId > 0 ? $sourceMasterlistId : null
-                );
-                $row = [
-                    'dcn_no' => null,
-                    'dcn_date' => now()->toDateString(),
-                    'created_by' => $userId,
+        $id = DB::transaction(function () use ($request, $data, $docNo, $docTitle, $previousDocNo, $sourceMasterlistId, $isNonOriginating, $originalOfficeNames, $reviewers, $approvals, $userId, $now, $expectsDrf) {
+            self::acquireIntakeXactLocks('dcn', [
+                self::dcnLockKey($sourceMasterlistId, $previousDocNo, $docTitle),
+            ]);
+            self::assertNoOpenDuplicateDcn(
+                $previousDocNo,
+                trim((string) $request->input('finderCurrentTitle', '')),
+                $docTitle,
+                [
+                    trim((string) $request->input('finderOriginator', '')),
+                    trim((string) ($data['originatorName'] ?? '')),
+                ],
+                null,
+                $sourceMasterlistId > 0 ? $sourceMasterlistId : null
+            );
+            $row = [
+                'dcn_no' => null,
+                'dcn_date' => now('Asia/Manila')->toDateString(),
+                'created_by' => $userId,
+                'created_at' => $now,
+                'updated_at' => $now,
+                'brief_purpose' => $data['dcnJustification'],
+                'document_no' => $docNo !== '' ? $docNo : null,
+                'document_title' => $docTitle !== '' ? $docTitle : null,
+                'change_from' => trim((string) ($data['changeFrom'] ?? '')) ?: null,
+                'change_to' => trim((string) ($data['changeTo'] ?? '')) ?: null,
+                'department_on' => $data['departmentDate'] ?? null,
+            ];
+            if (self::hasColumnCached('dcs_office_intake_dcn', 'previous_document_no')) {
+                $row['previous_document_no'] = $previousDocNo !== '' ? $previousDocNo : null;
+            }
+            if (self::hasColumnCached('dcs_office_intake_dcn', 'expects_drf')) {
+                $row['expects_drf'] = $expectsDrf;
+            }
+            if (self::hasColumnCached('dcs_office_intake_dcn', 'originator_name')) {
+                $row['originator_name'] = RegisterPersistHelper::joinedOriginatorNames($data['originatorName'] ?? null) ?: null;
+            }
+            if ($sourceMasterlistId > 0 && self::hasColumnCached('dcs_office_intake_dcn', 'source_masterlist_id')) {
+                $row['source_masterlist_id'] = $sourceMasterlistId;
+            }
+            if ($isNonOriginating && ! \App\Services\DcsGovernanceService::isNonOriginDcnAllowed()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'document_no' => 'Non-originating office DCN revisions are currently disabled by Admin Console policy.',
+                ]);
+            }
+            if ($isNonOriginating && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+                $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
+                    ? 'pending'
+                    : 'approved';
+            }
+            if ($originalOfficeNames !== null && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')) {
+                $row['original_office_names'] = $originalOfficeNames;
+            }
+
+            if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
+                \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
+                if (self::hasColumnCached('dcs_office_intake_dcn', 'visible_to_rfiu_at')) {
+                    $row['visible_to_rfiu_at'] = \App\Services\DcsWorkingHoursService::nextWorkingOpenAt();
+                }
+            }
+            $dcnId = DB::table('dcs_office_intake_dcn')->insertGetId($row);
+            self::syncIntakeOriginators('dcs_office_dcn_originators', 'office_intake_dcn_id', $dcnId, $data['originatorName'] ?? null);
+
+            self::syncDcnReviewers($dcnId, $reviewers);
+            self::syncDcnApprovals($dcnId, $approvals);
+
+            $currentOfficeId = RegisterQueryHelper::currentOfficeId();
+            if ($currentOfficeId) {
+                DB::table('dcs_office_dcn_offices')->insert([
+                    'office_intake_dcn_id' => $dcnId,
+                    'office_id' => $currentOfficeId,
                     'created_at' => $now,
                     'updated_at' => $now,
-                    'brief_purpose' => $data['dcnJustification'],
-                    'document_no' => $docNo !== '' ? $docNo : null,
-                    'document_title' => $docTitle !== '' ? $docTitle : null,
-                    'change_from' => trim((string) ($data['changeFrom'] ?? '')) ?: null,
-                    'change_to' => trim((string) ($data['changeTo'] ?? '')) ?: null,
-                    'department_on' => $data['departmentDate'] ?? null,
-                ];
-                if (self::hasColumnCached('dcs_office_intake_dcn', 'previous_document_no')) {
-                    $row['previous_document_no'] = $previousDocNo !== '' ? $previousDocNo : null;
-                }
-                if (self::hasColumnCached('dcs_office_intake_dcn', 'expects_drf')) {
-                    $row['expects_drf'] = $expectsDrf;
-                }
-                if (self::hasColumnCached('dcs_office_intake_dcn', 'originator_name')) {
-                    $row['originator_name'] = RegisterPersistHelper::joinedOriginatorNames($data['originatorName'] ?? null) ?: null;
-                }
-                if ($sourceMasterlistId > 0 && self::hasColumnCached('dcs_office_intake_dcn', 'source_masterlist_id')) {
-                    $row['source_masterlist_id'] = $sourceMasterlistId;
-                }
-                if ($isNonOriginating && ! \App\Services\DcsGovernanceService::isNonOriginDcnAllowed()) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
-                        'document_no' => 'Non-originating office DCN revisions are currently disabled by Admin Console policy.',
-                    ]);
-                }
-                if ($isNonOriginating && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
-                    $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
-                        ? 'pending'
-                        : 'approved';
-                }
-                if ($originalOfficeNames !== null && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')) {
-                    $row['original_office_names'] = $originalOfficeNames;
-                }
+                ]);
+            }
 
-                if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
-                    \App\Services\DcsWorkingHoursService::ensureVisibilityColumns();
-                    if (self::hasColumnCached('dcs_office_intake_dcn', 'visible_to_rfiu_at')) {
-                        $row['visible_to_rfiu_at'] = \App\Services\DcsWorkingHoursService::nextWorkingOpenAt();
-                    }
-                }
-                $dcnId = DB::table('dcs_office_intake_dcn')->insertGetId($row);
-                self::syncIntakeOriginators('dcs_office_dcn_originators', 'office_intake_dcn_id', $dcnId, $data['originatorName'] ?? null);
-
-                self::syncDcnReviewers($dcnId, $reviewers);
-                self::syncDcnApprovals($dcnId, $approvals);
-
-                $currentOfficeId = RegisterQueryHelper::currentOfficeId();
-                if ($currentOfficeId) {
-                    DB::table('dcs_office_dcn_offices')->insert([
-                        'office_intake_dcn_id' => $dcnId,
-                        'office_id' => $currentOfficeId,
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-                }
-
-                return $dcnId;
-            });
-        } catch (\Throwable $e) {
-            throw $e;
-        }
+            return $dcnId;
+        });
 
         RegisterPersistHelper::logAdminChange(
             'Created office DCN'
@@ -5869,8 +6013,8 @@ class OfficeIntakeHelper
 
         $data = $request->validate([
             'drfDate' => 'required|date',
-            'drfTitle' => 'required|string',
-            'originatorName' => 'required|string',
+            'drfTitle' => 'required|string|max:1000',
+            'originatorName' => 'required|string|max:1000',
             'docTypeKind' => 'nullable|in:internal,external,forms,logbooks',
             'docTypeId' => 'nullable|integer',
             'subTypeId' => 'nullable|integer',
@@ -6097,16 +6241,16 @@ class OfficeIntakeHelper
 
         $data = $request->validate([
             'finderDocumentNo' => 'nullable|string|max:150',
-            'finderCurrentTitle' => 'nullable|string',
-            'finderOriginator' => 'nullable|string',
+            'finderCurrentTitle' => 'nullable|string|max:1000',
+            'finderOriginator' => 'nullable|string|max:1000',
             'documentNoMode' => 'nullable|in:keep,new',
             'newDocumentNo' => 'nullable|string|max:150',
             'documentNo' => 'nullable|string|max:150',
-            'documentTitle' => 'required|string',
+            'documentTitle' => 'required|string|max:1000',
             'changeFrom' => 'required|string|max:5000',
             'changeTo' => 'required|string|max:5000',
             'dcnJustification' => 'required|string|max:5000',
-            'originatorName' => 'required|string',
+            'originatorName' => 'required|string|max:1000',
             'departmentDate' => 'required|date',
             'reviewedByName' => 'required|array|min:1|max:9',
             'reviewedByName.*' => 'required|string|max:255',
@@ -8381,6 +8525,209 @@ class OfficeIntakeHelper
         return in_array($schoolYearId, $registered[$key] ?? [], true);
     }
 
+    /**
+     * Map of "collegeId:programId:semesterId:courseId:subTypeId:schoolYearId"
+     * to list of existing originator names (from open office DRFs & registered syllabi).
+     *
+     * @return array<string, list<string>>
+     */
+    public static function officeDrfSyllabiExistingOriginatorsByCourse(?int $exceptDrfId = null): array
+    {
+        $map = [];
+        try {
+            $pushOrig = static function (array &$target, $collegeId, $programId, $semesterId, $courseId, $subTypeId, $schoolYearId, ?string $originator): void {
+            $c = (int) $collegeId;
+            $p = (int) $programId;
+            $sem = (int) $semesterId;
+            $cid = (int) $courseId;
+            $sub = (int) $subTypeId;
+            $sy = (int) $schoolYearId;
+            if ($c < 1 || $p < 0 || $sem < 1 || $cid < 1 || $sub < 1 || $sy < 1) {
+                return;
+            }
+            $orig = trim((string) $originator);
+            if ($orig === '') {
+                $orig = 'Existing submission';
+            }
+            $key = $c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
+            if (! isset($target[$key])) {
+                $target[$key] = [];
+            }
+            $lower = mb_strtolower($orig);
+            foreach ($target[$key] as $existing) {
+                if (mb_strtolower($existing) === $lower) {
+                    return;
+                }
+            }
+            $target[$key][] = $orig;
+        };
+
+        // 1. Open office DRF intake (single + batch items)
+        if (
+            self::hasTableCached('dcs_office_intake_drf')
+            && self::hasColumnCached('dcs_office_intake_drf', 'course_id')
+            && self::hasColumnCached('dcs_office_intake_drf', 'school_year_id')
+        ) {
+            $intakeQ = self::openIntakeScope('dcs_office_intake_drf')
+                ->whereNotNull('college_id')
+                ->whereNotNull('semester_id')
+                ->whereNotNull('school_year_id');
+            $hasSubTypeCol = self::hasColumnCached('dcs_office_intake_drf', 'sub_type_id');
+            if ($hasSubTypeCol) {
+                $intakeQ->whereNotNull('sub_type_id');
+            }
+            if ($exceptDrfId !== null && $exceptDrfId > 0) {
+                $intakeQ->where('id', '!=', $exceptDrfId);
+            }
+            $drfCols = ['id', 'college_id', 'program_id', 'semester_id', 'course_id', 'school_year_id'];
+            if ($hasSubTypeCol) {
+                $drfCols[] = 'sub_type_id';
+            }
+            $hasDrfOrigCol = self::hasColumnCached('dcs_office_intake_drf', 'originator_name');
+            if ($hasDrfOrigCol) {
+                $drfCols[] = 'originator_name';
+            }
+            $drfRows = $intakeQ->get($drfCols);
+
+            $drfIds = $drfRows->pluck('id')->map(fn ($v) => (int) $v)->all();
+            $drfOrigMap = [];
+            if ($drfIds !== [] && self::hasTableCached('dcs_office_drf_originators') && self::hasTableCached('dcs_originators')) {
+                $oRows = DB::table('dcs_office_drf_originators as j')
+                    ->join('dcs_originators as og', 'og.id', '=', 'j.originator_id')
+                    ->whereIn('j.office_intake_drf_id', $drfIds)
+                    ->orderBy('j.id')
+                    ->get(['j.office_intake_drf_id', 'og.originator_name']);
+                foreach ($oRows as $oRow) {
+                    $did = (int) $oRow->office_intake_drf_id;
+                    $nm = trim((string) ($oRow->originator_name ?? ''));
+                    if ($nm !== '') {
+                        $drfOrigMap[$did][] = $nm;
+                    }
+                }
+            }
+
+            $batchByDrf = [];
+            if ($drfIds !== [] && self::hasTableCached('dcs_office_drf_batch_items')) {
+                $bRows = DB::table('dcs_office_drf_batch_items')
+                    ->whereIn('office_intake_drf_id', $drfIds)
+                    ->get(['office_intake_drf_id', 'course_id', 'originator_name']);
+                foreach ($bRows as $bRow) {
+                    $batchByDrf[(int) $bRow->office_intake_drf_id][] = $bRow;
+                }
+            }
+
+            $allCids = [];
+            foreach ($drfRows as $r) {
+                if (! empty($r->course_id)) {
+                    $allCids[(int) $r->course_id] = (int) $r->course_id;
+                }
+                foreach ($batchByDrf[(int) $r->id] ?? [] as $bi) {
+                    if (! empty($bi->course_id)) {
+                        $allCids[(int) $bi->course_id] = (int) $bi->course_id;
+                    }
+                }
+            }
+            $courseProgMap = ($allCids !== [] && self::hasTableCached('dcs_program_courses'))
+                ? DB::table('dcs_program_courses')->whereIn('id', array_values($allCids))->pluck('program_id', 'id')->map(fn ($v) => (int) $v)->all()
+                : [];
+
+            foreach ($drfRows as $r) {
+                $did = (int) $r->id;
+                $drfFallbackOrig = ! empty($drfOrigMap[$did])
+                    ? implode(', ', $drfOrigMap[$did])
+                    : ($hasDrfOrigCol ? trim((string) ($r->originator_name ?? '')) : '');
+                $subTypeVal = $hasSubTypeCol ? ($r->sub_type_id ?? 0) : 0;
+                $items = $batchByDrf[$did] ?? [];
+                if ($items !== []) {
+                    foreach ($items as $bi) {
+                        $cid = (int) ($bi->course_id ?? 0);
+                        $pid = $courseProgMap[$cid] ?? (int) ($r->program_id ?? 0);
+                        $orig = trim((string) ($bi->originator_name ?? '')) ?: $drfFallbackOrig;
+                        $pushOrig($map, $r->college_id, $pid, $r->semester_id, $cid, $subTypeVal, $r->school_year_id, $orig);
+                    }
+                } elseif (! empty($r->course_id)) {
+                    $cid = (int) $r->course_id;
+                    $pid = $courseProgMap[$cid] ?? (int) ($r->program_id ?? 0);
+                    $pushOrig($map, $r->college_id, $pid, $r->semester_id, $cid, $subTypeVal, $r->school_year_id, $drfFallbackOrig);
+                }
+            }
+        }
+
+        // 2. Registered syllabi in dcs_syllabi
+        if (self::hasTableCached('dcs_syllabi') && self::hasTableCached('dcs_document_requests')) {
+            $regQ = DB::table('dcs_syllabi as s')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
+                ->leftJoin(
+                    DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
+                    'ml.request_id',
+                    '=',
+                    's.request_id'
+                )
+                ->where('s.is_available', true)
+                ->whereNotNull('s.course_id')
+                ->whereNotNull('s.school_year_id')
+                ->whereNotNull('dr.sub_type_id');
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $regQ->whereNull('dr.deleted_at');
+            }
+            if (RegisterQueryHelper::supportsDrafts()) {
+                $regQ->where(function ($w) {
+                    $w->where('dr.is_draft', false)->orWhereNull('dr.is_draft');
+                });
+            }
+            $regQ->where(function ($w) {
+                $w->whereNull('ml.revision_status')
+                    ->orWhereRaw("LOWER(TRIM(ml.revision_status)) NOT IN ('obsolete', 'archived', 'superseded')");
+            });
+
+            $regCols = ['s.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
+            $hasDrOrig = self::hasColumnCached('dcs_document_requests', 'originator_name');
+            if ($hasDrOrig) {
+                $regCols[] = 'dr.originator_name';
+            }
+            $regRows = $regQ->get($regCols);
+
+            $reqOrigMap = [];
+            $reqIds = $regRows->pluck('request_id')->unique()->filter()->values()->all();
+            if ($reqIds !== [] && self::hasTableCached('dcs_request_originators')) {
+                if (self::hasColumnCached('dcs_request_originators', 'originator_id') && self::hasTableCached('dcs_originators')) {
+                    $oRows = DB::table('dcs_request_originators as j')
+                        ->join('dcs_originators as og', 'og.id', '=', 'j.originator_id')
+                        ->whereIn('j.request_id', $reqIds)
+                        ->orderBy('j.id')
+                        ->get(['j.request_id', 'og.originator_name']);
+                } elseif (self::hasColumnCached('dcs_request_originators', 'originator_name')) {
+                    $oRows = DB::table('dcs_request_originators')
+                        ->whereIn('request_id', $reqIds)
+                        ->orderBy('id')
+                        ->get(['request_id', 'originator_name']);
+                } else {
+                    $oRows = collect();
+                }
+                foreach ($oRows as $oRow) {
+                    $rid = (int) $oRow->request_id;
+                    $nm = trim((string) ($oRow->originator_name ?? ''));
+                    if ($nm !== '') {
+                        $reqOrigMap[$rid][] = $nm;
+                    }
+                }
+            }
+
+            foreach ($regRows as $row) {
+                $rid = (int) ($row->request_id ?? 0);
+                $orig = ! empty($reqOrigMap[$rid])
+                    ? implode(', ', $reqOrigMap[$rid])
+                    : ($hasDrOrig ? trim((string) ($row->originator_name ?? '')) : '');
+                $pushOrig($map, $row->college_id, $row->program_id, $row->semester_id, $row->course_id, $row->sub_type_id, $row->school_year_id, $orig);
+            }
+        }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
+        return $map;
+    }
+
     private static function drfBatchCoursesPath(): string
     {
         $dir = storage_path('app/private');
@@ -8549,6 +8896,15 @@ class OfficeIntakeHelper
         if (self::hasTableCached('dcs_office_drf_batch_items')) {
             DB::table('dcs_office_drf_batch_items')->where('office_intake_drf_id', $drfId)->delete();
             if (count($clean) > 1) {
+                // Allow multiple faculty rows for the same course_id inside one batch DRF.
+                $uniqueCids = array_unique(array_column($clean, 'course_id'));
+                if (count($uniqueCids) < count($clean)) {
+                    try {
+                        DB::statement('ALTER TABLE dcs_office_drf_batch_items DROP CONSTRAINT IF EXISTS dcs_drf_batch_items_drf_course_uq');
+                    } catch (\Throwable) {
+                        // ignore if already dropped or unsupported driver
+                    }
+                }
                 $now = now();
                 foreach ($clean as $idx => $row) {
                     DB::table('dcs_office_drf_batch_items')->insert([
@@ -8861,6 +9217,7 @@ class OfficeIntakeHelper
     {
         $full = RegisterQueryHelper::jsCatalog();
         $hasCourseSchoolYear = self::hasColumnCached('dcs_program_courses', 'school_year_id');
+        $hasCourseCurriculum = self::hasColumnCached('dcs_program_courses', 'curriculum_id');
         $courses = [];
         foreach (($full['coursesByProgramSemester'] ?? []) as $key => $rows) {
             $filtered = [];
@@ -8868,6 +9225,11 @@ class OfficeIntakeHelper
                 $year = trim((string) ($row['year_level'] ?? ''));
                 $type = trim((string) ($row['course_type'] ?? ''));
                 if ($year === '' || $type === '') {
+                    continue;
+                }
+                $currId = (int) ($row['curriculum_id'] ?? 0);
+                if ($hasCourseCurriculum && $currId > 0) {
+                    $filtered[] = $row;
                     continue;
                 }
                 if ($hasCourseSchoolYear && (int) ($row['school_year_id'] ?? 0) < 1) {
@@ -8919,6 +9281,7 @@ class OfficeIntakeHelper
             'requestingOfficeName' => $reqOfficeName,
             'colleges' => $full['colleges'] ?? [],
             'programsByCollege' => $full['programsByCollege'] ?? [],
+            'curriculaByProgram' => $full['curriculaByProgram'] ?? [],
             'coursesByProgramSemester' => $courses,
             'coursesBySharedSemester' => $shared,
             'semesters' => $full['semesters'] ?? [],
@@ -8926,6 +9289,7 @@ class OfficeIntakeHelper
             'schoolYears' => self::officeDrfActiveSchoolYears($exceptDrfId),
             'takenSchoolYearsByCourse' => self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId),
             'registeredSchoolYearsByCourse' => self::officeDrfSyllabiRegisteredSchoolYearsByCourse(),
+            'existingOriginatorsByCourse' => self::officeDrfSyllabiExistingOriginatorsByCourse($exceptDrfId),
             'registeredContexts' => self::officeDrfRegisteredSyllabiContexts(),
         ];
     }
@@ -9238,11 +9602,15 @@ class OfficeIntakeHelper
         $courseCols = ['id', 'program_id', 'semester_id', 'course_name'];
         $hasCourseSy = self::hasColumnCached('dcs_program_courses', 'school_year_id');
         $hasCourseType = self::hasColumnCached('dcs_program_courses', 'course_type');
+        $hasCourseCurr = self::hasColumnCached('dcs_program_courses', 'curriculum_id');
         if ($hasCourseSy) {
             $courseCols[] = 'school_year_id';
         }
         if ($hasCourseType) {
             $courseCols[] = 'course_type';
+        }
+        if ($hasCourseCurr) {
+            $courseCols[] = 'curriculum_id';
         }
         $matchedCourses = DB::table('dcs_program_courses')
             ->whereIn('id', $courseIds)
@@ -9258,7 +9626,8 @@ class OfficeIntakeHelper
             ) {
                 throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not match the selected program(s) and semester.']);
             }
-            if ($hasCourseSy) {
+            $courseCurrId = $hasCourseCurr ? (int) ($course->curriculum_id ?? 0) : 0;
+            if ($hasCourseSy && $courseCurrId < 1) {
                 $courseSy = (int) ($course->school_year_id ?? 0);
                 if ($courseSy < 1 || $courseSy !== $schoolYearId) {
                     throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not belong to the selected school year.']);
@@ -9273,26 +9642,58 @@ class OfficeIntakeHelper
             throw ValidationException::withMessages(['schoolYearId' => 'Select a valid school year.']);
         }
 
+        $allowAdditionalFaculty = ! empty($data['allowAdditionalFaculty']);
+        $isBatchSubmission = strtolower(trim((string) ($data['syllabiMode'] ?? 'single'))) === 'batch'
+            && ! empty($data['batchItems'])
+            && is_array($data['batchItems']);
+
+        // Build per-course submitted originator lists (supports multiple faculty cards for the same course in Batch mode)
+        $submittedOriginatorsByCourse = [];
+        if ($isBatchSubmission) {
+            foreach ($data['batchItems'] as $bItem) {
+                $bCid = (int) ($bItem['course_id'] ?? 0);
+                $bOrig = trim((string) ($bItem['originatorName'] ?? ''));
+                if ($bCid > 0) {
+                    $submittedOriginatorsByCourse[$bCid][] = $bOrig;
+                }
+            }
+            // Prevent duplicate identical originator for the same course within the same batch
+            foreach ($submittedOriginatorsByCourse as $bCid => $origList) {
+                $seen = [];
+                foreach ($origList as $oStr) {
+                    $norm = mb_strtolower(trim((string) preg_replace('/\s+/', ' ', $oStr)));
+                    if ($norm !== '' && isset($seen[$norm])) {
+                        $cLabel = trim((string) ($matchedCourses->get($bCid)->course_name ?? 'This course'));
+                        throw ValidationException::withMessages([
+                            'batchItems' => "Duplicate faculty \"{$oStr}\" for {$cLabel} in the same batch. Enter a different faculty originator for each separate DRF.",
+                        ]);
+                    }
+                    $seen[$norm] = true;
+                }
+            }
+        } else {
+            $singleOrig = trim((string) ($data['originatorName'] ?? ''));
+            foreach ($courseIds as $cid) {
+                $submittedOriginatorsByCourse[$cid] = [$singleOrig];
+            }
+        }
+
+        $existingOriginatorsMap = $allowAdditionalFaculty
+            ? self::officeDrfSyllabiExistingOriginatorsByCourse($exceptDrfId)
+            : [];
+
         foreach ($courseIds as $cid) {
             $courseProgramId = (int) ($matchedCourses->get($cid)->program_id ?? $programId);
             $courseCollegeId = (int) ($matchedPrograms->get($courseProgramId)->college_id ?? $collegeId);
-            if (self::officeDrfSyllabiCourseSchoolYearRegistered(
+            $isReg = self::officeDrfSyllabiCourseSchoolYearRegistered(
                 $courseCollegeId,
                 $courseProgramId,
                 $semesterId,
                 $cid,
                 $schoolYearId,
                 $subTypeId
-            )) {
-                $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
-                $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
-                $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
-                throw ValidationException::withMessages([
-                    'courseId' => trim($courseName) . ' is already registered for ' . $subLabel
-                        . ' (S/Y ' . ($sy !== '' ? $sy : 'that school year') . ') and cannot be requested again.',
-                ]);
-            }
-            if (self::officeDrfSyllabiCourseSchoolYearTaken(
+            );
+            $isTaken = self::officeDrfSyllabiCourseSchoolYearTaken(
                 $courseCollegeId,
                 $courseProgramId,
                 $semesterId,
@@ -9300,22 +9701,57 @@ class OfficeIntakeHelper
                 $schoolYearId,
                 $exceptDrfId,
                 $subTypeId
-            )) {
+            );
+
+            if ($allowAdditionalFaculty && ($isReg || $isTaken)) {
+                $origKey = $courseCollegeId . ':' . $courseProgramId . ':' . $semesterId . ':' . $cid . ':' . $subTypeId . ':' . $schoolYearId;
+                $existingList = $existingOriginatorsMap[$origKey] ?? [];
+                $existingNorms = array_map(
+                    fn ($o) => mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $o))),
+                    $existingList
+                );
+                foreach ($submittedOriginatorsByCourse[$cid] ?? [] as $subOrig) {
+                    $subNorm = mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $subOrig)));
+                    if ($subNorm !== '' && in_array($subNorm, $existingNorms, true)) {
+                        $courseName = trim((string) ($matchedCourses->get($cid)->course_name ?? 'This course'));
+                        throw ValidationException::withMessages([
+                            'originatorName' => "{$courseName} already has a submission by \"{$subOrig}\" for this school year. Enter a different faculty originator for an additional submission.",
+                        ]);
+                    }
+                }
+                continue;
+            }
+
+            if ($isReg) {
+                $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
+                $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
+                $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
+                throw ValidationException::withMessages([
+                    'courseId' => trim($courseName) . ' is already registered for ' . $subLabel
+                        . ' (S/Y ' . ($sy !== '' ? $sy : 'that school year') . '). Enable "Allow additional faculty submission" to submit for another faculty.',
+                ]);
+            }
+            if ($isTaken) {
                 $sy = (string) (DB::table('dcs_school_years')->where('id', $schoolYearId)->value('school_year') ?? '');
                 $courseName = (string) ($matchedCourses->get($cid)->course_name ?? 'This course');
                 $subLabel = trim((string) (DB::table('dcs_doc_types')->where('id', $subTypeId)->value('doc_type_name') ?? 'this document type'));
                 throw ValidationException::withMessages([
                     'schoolYearId' => trim($courseName) . ' already has an open office ' . $subLabel
                         . ' request for S/Y ' . ($sy !== '' ? $sy : 'that school year')
-                        . '. Finish or cancel that request first, or choose another school year.',
+                        . '. Enable "Allow additional faculty submission" if submitting for another faculty.',
                 ]);
             }
         }
+
+        $primaryCurriculumId = $hasCourseCurr
+            ? ((int) ($matchedCourses->get($courseId)->curriculum_id ?? 0) ?: null)
+            : null;
 
         return [
             'college_id' => $collegeId,
             'program_id' => $programId,
             'program_ids' => $programIds,
+            'curriculum_id' => $primaryCurriculumId,
             'course_id' => $courseId,
             'course_ids' => $courseIds,
             'semester_id' => $semesterId,
@@ -9329,11 +9765,11 @@ class OfficeIntakeHelper
      *
      * DEBUG: wrong rows visible → check this scope/filter.
      * @param  array<string, mixed>  $row
-     * @param  array{college_id:?int,program_id:?int,course_id:?int,semester_id:?int,school_year_id:?int}  $ctx
+     * @param  array{college_id:?int,program_id:?int,curriculum_id?:?int,course_id:?int,semester_id:?int,school_year_id:?int}  $ctx
      */
     public static function applyOfficeDrfSyllabiColumns(array &$row, array $ctx): void
     {
-        foreach (['college_id', 'program_id', 'course_id', 'semester_id', 'school_year_id'] as $col) {
+        foreach (['college_id', 'program_id', 'curriculum_id', 'course_id', 'semester_id', 'school_year_id'] as $col) {
             if (self::hasColumnCached('dcs_office_intake_drf', $col)) {
                 $row[$col] = ! empty($ctx[$col]) ? (int) $ctx[$col] : null;
             }
@@ -9497,8 +9933,8 @@ class OfficeIntakeHelper
             if ($name === '') {
                 continue;
             }
-            // Junction may join multiple originators with ", ".
-            foreach (preg_split('/\s*,\s*/', $name) ?: [] as $part) {
+            // Junction may join multiple originators with ", "; preserve extensions/credentials.
+            foreach (RegisterPersistHelper::parseOriginatorNameList($name) as $part) {
                 $part = trim((string) $part);
                 if ($part === '') {
                     continue;
@@ -10804,83 +11240,85 @@ class OfficeIntakeHelper
         self::assertNonOriginApprovedIfNeeded($type, $id, $record);
         abort_if(self::isIntakeRegistered($type, $id), 422, 'This office intake is already registered.');
 
-        // Fresh column read — avoid stale model attributes blocking Proceed.
         $table = $type === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
-        $receivedAt = self::hasColumnCached($table, 'rfio_received_at')
-            ? DB::table($table)->where('id', $id)->value('rfio_received_at')
-            : ($record->rfio_received_at ?? null);
-        $printNotifiedAt = self::hasColumnCached($table, 'rfio_print_notified_at')
-            ? DB::table($table)->where('id', $id)->value('rfio_print_notified_at')
-            : ($record->rfio_print_notified_at ?? null);
+        $target = DB::transaction(function () use ($type, $id, $table): array {
+            $lockedRow = DB::table($table)->where('id', $id)->lockForUpdate()->first();
+            abort_unless($lockedRow, 404);
+            abort_if(self::isIntakeRegistered($type, $id), 422, 'This office intake is already registered.');
 
-        $editUnlockedAt = self::hasColumnCached($table, 'edit_unlocked_at')
-            ? DB::table($table)->where('id', $id)->value('edit_unlocked_at')
-            : ($record->edit_unlocked_at ?? null);
-        abort_if(
-            ! empty($editUnlockedAt),
-            422,
-            'Wait for the submitting office to edit and resubmit this form before registration.'
-        );
-        abort_if(empty($receivedAt), 422, 'Confirm receipt of the signed '.strtoupper($type).' first to unlock registration.');
-        abort_if(empty($printNotifiedAt), 422, 'Notify the submitting office that this form is correct before registration.');
-        if ($type === 'dcn') {
-            $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
-            if ($linkedDrfId) {
-                $linkedDrf = self::findOfficeDrf($linkedDrfId);
-                abort_if(! $linkedDrf, 422, 'Linked Document Request Form not found.');
-                abort_if(! empty($linkedDrf->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Request Form before registration.');
-                if (empty($linkedDrf->rfio_received_at) && self::hasColumnCached('dcs_office_intake_drf', 'rfio_received_at')) {
-                    DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
-                        'rfio_received_at' => $receivedAt,
-                        'rfio_received_by' => $record->rfio_received_by ?? (auth()->id() ?: null),
-                        'updated_at' => now(),
-                    ]);
-                }
-                if (empty($linkedDrf->rfio_print_notified_at) && self::hasColumnCached('dcs_office_intake_drf', 'rfio_print_notified_at')) {
-                    DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
-                        'rfio_print_notified_at' => $printNotifiedAt,
-                        'rfio_print_notified_by' => $record->rfio_print_notified_by ?? (auth()->id() ?: null),
-                        'updated_at' => now(),
-                    ]);
-                }
-            }
-        } else {
-            $linkedDcnId = self::findSourceDcnIdForOfficeDrf($id);
-            if ($linkedDcnId) {
-                $linkedDcn = self::findOfficeDcn($linkedDcnId);
-                abort_if(! $linkedDcn, 422, 'Linked Document Change Notice not found.');
-                abort_if(! empty($linkedDcn->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Change Notice before registration.');
-                if (empty($linkedDcn->rfio_received_at) && self::hasColumnCached('dcs_office_intake_dcn', 'rfio_received_at')) {
-                    DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
-                        'rfio_received_at' => $receivedAt,
-                        'rfio_received_by' => $record->rfio_received_by ?? (auth()->id() ?: null),
-                        'updated_at' => now(),
-                    ]);
-                }
-                if (empty($linkedDcn->rfio_print_notified_at) && self::hasColumnCached('dcs_office_intake_dcn', 'rfio_print_notified_at')) {
-                    DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
-                        'rfio_print_notified_at' => $printNotifiedAt,
-                        'rfio_print_notified_by' => $record->rfio_print_notified_by ?? (auth()->id() ?: null),
-                        'updated_at' => now(),
-                    ]);
-                }
-            }
-        }
+            $receivedAt = $lockedRow->rfio_received_at ?? null;
+            $printNotifiedAt = $lockedRow->rfio_print_notified_at ?? null;
+            $editUnlockedAt = $lockedRow->edit_unlocked_at ?? null;
 
-        $target = self::registrationTarget($type, $id);
-        self::claimOfficeIntake($type, $id);
-        self::recordIntakeTrail($type, $id, 'proceeded_to_registration');
-        if ($target['intakeType'] !== $type || (int) $target['intakeId'] !== $id) {
-            self::claimOfficeIntake($target['intakeType'], (int) $target['intakeId']);
-            self::recordIntakeTrail($target['intakeType'], (int) $target['intakeId'], 'proceeded_to_registration');
-        }
-        if ($type === 'dcn') {
-            $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
-            if ($linkedDrfId) {
-                self::claimOfficeIntake('drf', $linkedDrfId);
-                self::recordIntakeTrail('drf', $linkedDrfId, 'proceeded_to_registration');
+            abort_if(
+                ! empty($editUnlockedAt),
+                422,
+                'Wait for the submitting office to edit and resubmit this form before registration.'
+            );
+            abort_if(empty($receivedAt), 422, 'Confirm receipt of the signed '.strtoupper($type).' first to unlock registration.');
+            abort_if(empty($printNotifiedAt), 422, 'Notify the submitting office that this form is correct before registration.');
+
+            if ($type === 'dcn') {
+                $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
+                if ($linkedDrfId) {
+                    $linkedDrf = DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->lockForUpdate()->first();
+                    abort_if(! $linkedDrf, 422, 'Linked Document Request Form not found.');
+                    abort_if(! empty($linkedDrf->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Request Form before registration.');
+                    if (empty($linkedDrf->rfio_received_at) && self::hasColumnCached('dcs_office_intake_drf', 'rfio_received_at')) {
+                        DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
+                            'rfio_received_at' => $receivedAt,
+                            'rfio_received_by' => $lockedRow->rfio_received_by ?? (auth()->id() ?: null),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                    if (empty($linkedDrf->rfio_print_notified_at) && self::hasColumnCached('dcs_office_intake_drf', 'rfio_print_notified_at')) {
+                        DB::table('dcs_office_intake_drf')->where('id', $linkedDrfId)->update([
+                            'rfio_print_notified_at' => $printNotifiedAt,
+                            'rfio_print_notified_by' => $lockedRow->rfio_print_notified_by ?? (auth()->id() ?: null),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                }
+            } else {
+                $linkedDcnId = self::findSourceDcnIdForOfficeDrf($id);
+                if ($linkedDcnId) {
+                    $linkedDcn = DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->lockForUpdate()->first();
+                    abort_if(! $linkedDcn, 422, 'Linked Document Change Notice not found.');
+                    abort_if(! empty($linkedDcn->edit_unlocked_at), 422, 'Wait for the submitting office to edit and resubmit the linked Document Change Notice before registration.');
+                    if (empty($linkedDcn->rfio_received_at) && self::hasColumnCached('dcs_office_intake_dcn', 'rfio_received_at')) {
+                        DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
+                            'rfio_received_at' => $receivedAt,
+                            'rfio_received_by' => $lockedRow->rfio_received_by ?? (auth()->id() ?: null),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                    if (empty($linkedDcn->rfio_print_notified_at) && self::hasColumnCached('dcs_office_intake_dcn', 'rfio_print_notified_at')) {
+                        DB::table('dcs_office_intake_dcn')->where('id', $linkedDcnId)->update([
+                            'rfio_print_notified_at' => $printNotifiedAt,
+                            'rfio_print_notified_by' => $lockedRow->rfio_print_notified_by ?? (auth()->id() ?: null),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                }
             }
-        }
+
+            $target = self::registrationTarget($type, $id);
+            self::claimOfficeIntake($type, $id);
+            self::recordIntakeTrail($type, $id, 'proceeded_to_registration');
+            if ($target['intakeType'] !== $type || (int) $target['intakeId'] !== $id) {
+                self::claimOfficeIntake($target['intakeType'], (int) $target['intakeId']);
+                self::recordIntakeTrail($target['intakeType'], (int) $target['intakeId'], 'proceeded_to_registration');
+            }
+            if ($type === 'dcn') {
+                $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
+                if ($linkedDrfId) {
+                    self::claimOfficeIntake('drf', $linkedDrfId);
+                    self::recordIntakeTrail('drf', $linkedDrfId, 'proceeded_to_registration');
+                }
+            }
+
+            return $target;
+        });
 
         session([
             'dcs_office_intake_pending' => [
@@ -11115,8 +11553,18 @@ class OfficeIntakeHelper
             $query->whereNull('rfio_registered_at');
         }
         if (self::hasColumnCached($table, 'registered_request_id')) {
-            $query->where(function ($inner) {
-                $inner->whereNull('registered_request_id')->orWhere('registered_request_id', 0);
+            $supportsDrafts = self::hasTableCached('dcs_document_requests') && RegisterQueryHelper::supportsDrafts();
+            $query->where(function ($inner) use ($table, $supportsDrafts) {
+                $inner->whereNull($table . '.registered_request_id')
+                    ->orWhere($table . '.registered_request_id', 0);
+                if ($supportsDrafts) {
+                    $inner->orWhereExists(function ($draftSub) use ($table) {
+                        $draftSub->select(DB::raw(1))
+                            ->from('dcs_document_requests as ofi_open_dr')
+                            ->whereColumn('ofi_open_dr.id', $table . '.registered_request_id')
+                            ->where('ofi_open_dr.is_draft', true);
+                    });
+                }
             });
         }
 
@@ -11374,6 +11822,46 @@ class OfficeIntakeHelper
     }
 
     /**
+     * Called inside the register save transaction. Locks the office intake row being
+     * registered (SELECT ... FOR UPDATE) and returns an error message when another admin
+     * already registered it, so two concurrent saves cannot create two register records.
+     */
+    public static function lockAndAssertIntakeNotRegistered(\Illuminate\Http\Request $request): ?string
+    {
+        $pending = self::pendingRegisterIntake($request);
+        $explicit = self::explicitRegisterIntake($request);
+        if (! $pending || ! $explicit
+            || $explicit['type'] !== $pending['type']
+            || (int) $explicit['id'] !== (int) $pending['id']
+            || ! in_array($pending['type'], ['drf', 'dcn'], true)
+            || (int) $pending['id'] < 1) {
+            return null;
+        }
+
+        $table = $pending['type'] === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+        if (! self::hasTableCached($table)) {
+            return null;
+        }
+        $row = DB::table($table)->where('id', (int) $pending['id'])->lockForUpdate()->first();
+        if (! $row) {
+            return null;
+        }
+        $label = strtoupper($pending['type']);
+        if (! empty($row->rfio_registered_at)) {
+            return "This office {$label} was already registered by another admin. Refresh the intake list.";
+        }
+        $regId = (int) ($row->registered_request_id ?? 0);
+        if ($regId > 0 && self::hasTableCached('dcs_document_requests')) {
+            $reg = DB::table('dcs_document_requests')->where('id', $regId)->first();
+            if ($reg && empty($reg->is_draft)) {
+                return "This office {$label} was already registered by another admin. Refresh the intake list.";
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Link office intake → draft/registration request without notifying the office.
      * Used when RFIU saves a draft from Proceed to Registration.
      */
@@ -11394,7 +11882,7 @@ class OfficeIntakeHelper
             $update['rfio_claimed_at'] = now();
         }
         DB::table($table)->where('id', $intakeId)->update($update);
-        self::recordIntakeTrail($type, $intakeId, 'registered', $docNo !== '' ? "Registered as {$docNo}" : null);
+        self::recordIntakeTrail($type, $intakeId, 'registered', null);
 
         $pairId = $type === 'dcn'
             ? self::findLinkedDrfIdForOfficeDcn($intakeId)
@@ -11463,7 +11951,7 @@ class OfficeIntakeHelper
             $update['edit_unlock_reason'] = null;
         }
         DB::table($table)->where('id', $intakeId)->update($update);
-        self::recordIntakeTrail($type, $intakeId, 'registered', $docNo !== '' ? "Registered as {$docNo}" : null);
+        self::recordIntakeTrail($type, $intakeId, 'registered', null);
 
         self::ensureIntakeOfficeOnMasterlistSources($type, $intakeId, $requestId, $record);
 
@@ -12473,6 +12961,13 @@ class OfficeIntakeHelper
             422,
             'Wait for the submitting office to edit and resubmit this form before confirming receipt.'
         );
+        if (self::hasColumnCached($table, 'rfio_print_notified_at')) {
+            abort_if(
+                empty($record->rfio_print_notified_at),
+                422,
+                'Notify the submitting office in Step 1 before confirming receipt.'
+            );
+        }
 
         if (! self::hasColumnCached($table, 'rfio_received_at')) {
             abort(422, 'Received tracking is not available yet. Please run migrations.');
@@ -12481,16 +12976,47 @@ class OfficeIntakeHelper
         $now = now();
         $userId = (int) auth()->id();
 
-        $wasNew = empty($record->rfio_received_at);
-        if ($wasNew) {
-            DB::table($table)->where('id', $id)->update([
-                'rfio_received_at' => $now,
-                'rfio_received_by' => $userId > 0 ? $userId : null,
-                'updated_at' => $now,
-            ]);
-            self::recordIntakeTrail($type, $id, 'received');
-            $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
+        $wasNew = DB::transaction(function () use ($type, $id, $table, $now, $userId): bool {
+            $locked = DB::table($table)->where('id', $id)->lockForUpdate()->first();
+            abort_unless($locked, 404);
+            abort_if(
+                ! empty($locked->edit_unlocked_at),
+                422,
+                'Wait for the submitting office to edit and resubmit this form before confirming receipt.'
+            );
 
+            $isNew = empty($locked->rfio_received_at);
+            if ($isNew) {
+                DB::table($table)->where('id', $id)->update([
+                    'rfio_received_at' => $now,
+                    'rfio_received_by' => $userId > 0 ? $userId : null,
+                    'updated_at' => $now,
+                ]);
+                self::recordIntakeTrail($type, $id, 'received');
+            }
+
+            // Paired DCN + DRF: mark the linked peer received inside the same transaction so they cannot diverge.
+            $peerType = $type === 'dcn' ? 'drf' : 'dcn';
+            $peerTable = $peerType === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+            $peerId = $type === 'dcn'
+                ? self::findLinkedDrfIdForOfficeDcn($id)
+                : self::findSourceDcnIdForOfficeDrf($id);
+            if ($peerId && self::hasTableCached($peerTable) && self::hasColumnCached($peerTable, 'rfio_received_at')) {
+                $peer = DB::table($peerTable)->where('id', $peerId)->lockForUpdate()->first();
+                if ($peer && empty($peer->rfio_received_at) && empty($peer->edit_unlocked_at)) {
+                    DB::table($peerTable)->where('id', $peerId)->update([
+                        'rfio_received_at' => $locked->rfio_received_at ?? $now,
+                        'rfio_received_by' => $locked->rfio_received_by ?? ($userId > 0 ? $userId : null),
+                        'updated_at' => $now,
+                    ]);
+                }
+            }
+
+            return $isNew;
+        });
+
+        $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
+        if ($wasNew && $record) {
             $receivedLabel = self::formatIntakeLogLabel($type, $id, $record);
             RegisterPersistHelper::logAdminChange(
                 'Received signed office ' . strtoupper($type)
@@ -12503,23 +13029,6 @@ class OfficeIntakeHelper
                 null,
                 ['intake_type' => $type, 'intake_id' => $id]
             );
-        }
-
-        // Paired DCN + DRF: always mark the linked peer received too so 1 action covers both.
-        $peerType = $type === 'dcn' ? 'drf' : 'dcn';
-        $peerTable = $peerType === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
-        $peerId = $type === 'dcn'
-            ? self::findLinkedDrfIdForOfficeDcn($id)
-            : self::findSourceDcnIdForOfficeDrf($id);
-        if ($peerId && self::hasTableCached($peerTable) && self::hasColumnCached($peerTable, 'rfio_received_at')) {
-            $peer = $peerType === 'dcn' ? self::findOfficeDcn($peerId) : self::findOfficeDrf($peerId);
-            if ($peer && empty($peer->rfio_received_at) && empty($peer->edit_unlocked_at)) {
-                DB::table($peerTable)->where('id', $peerId)->update([
-                    'rfio_received_at' => $record->rfio_received_at ?? $now,
-                    'rfio_received_by' => $record->rfio_received_by ?? ($userId > 0 ? $userId : null),
-                    'updated_at' => $now,
-                ]);
-            }
         }
 
         $state = self::intakeReceivedState($record);
@@ -12698,13 +13207,23 @@ class OfficeIntakeHelper
                 $batchIds = self::drfBatchCourseIds((int) ($drf->id ?? 0), $drf);
                 $batchItems = self::drfBatchItems((int) ($drf->id ?? 0), $drf);
                 $courseOriginators = [];
+                $courseOriginatorCopies = [];
                 foreach ($batchItems as $bItem) {
                     $bCid = (int) ($bItem['course_id'] ?? 0);
                     $bOrig = trim((string) ($bItem['originatorName'] ?? ''));
                     if ($bCid > 0 && $bOrig !== '') {
                         $parts = RegisterPersistHelper::parseSyllabiFacultyNames($bOrig);
                         if ($parts !== []) {
-                            $courseOriginators[(string) $bCid] = $parts;
+                            $cidKey = (string) $bCid;
+                            $courseOriginatorCopies[$cidKey][] = $parts;
+                            if (! isset($courseOriginators[$cidKey])) {
+                                $courseOriginators[$cidKey] = [];
+                            }
+                            foreach ($parts as $pName) {
+                                if (! in_array($pName, $courseOriginators[$cidKey], true)) {
+                                    $courseOriginators[$cidKey][] = $pName;
+                                }
+                            }
                         }
                     }
                 }
@@ -12746,6 +13265,7 @@ class OfficeIntakeHelper
                     'course_id' => $syllabi['course_id'],
                     'course_ids' => $batchIds,
                     'course_originators' => $courseOriginators,
+                    'course_originator_copies' => $courseOriginatorCopies,
                     'originator_names' => RegisterPersistHelper::parseSyllabiFacultyNames((string) ($drf->originator_name ?? '')),
                     'course_name' => $syllabi['course'],
                     'semester_id' => $syllabi['semester_id'],
@@ -13600,11 +14120,11 @@ class OfficeIntakeHelper
             }
         });
 
-        // Received masterlist is the current copy this office holds, not earlier revisions.
-        // A copy with a pending DCS appraisal stays on Incoming until that office creates the record.
+        // Received masterlist keeps all revisions this office has received & appraised (latest as parent, superseded/obsolete as collapsible children).
+        // A newly incoming copy with a pending DCS appraisal stays on Incoming until that office creates the record, without removing the older copy from Masterlist.
         if ($receiptFilter === 'received') {
-            RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
             if ($keepAwaitingAppraisal) {
+                RegisterQueryHelper::applyLatestRevisionStatus($query, 'ml');
                 self::onlyPendingAppraisal($query, $officeId);
             } else {
                 self::excludePendingAppraisal($query, $officeId);
@@ -14044,7 +14564,7 @@ class OfficeIntakeHelper
     /**
      * Filtered masterlist query for one office + receipt/type tab (before distinct).
      */
-    private static function officeDocumentsFilteredQuery(
+    public static function officeDocumentsFilteredQuery(
         string $groupKey,
         int $officeId,
         string $receiptFilter
@@ -14786,7 +15306,7 @@ class OfficeIntakeHelper
             'isControlled' => $isControlledOrPrinted,
             'currentDateYmd' => $currentDateYmd,
             'canRequest' => ! $isReviewer && $isControlledOrPrinted && ! in_array($status, ['pending', 'approved'], true),
-            'canReview' => $isReviewer && $status === 'pending',
+            'canReview' => self::canReviewDateEdit($record),
             'canApply' => $status === 'approved',
             'reason' => trim((string) ($record->date_edit_reason ?? '')),
             'requestedDateYmd' => $requestedDateYmd,
@@ -14875,11 +15395,52 @@ class OfficeIntakeHelper
     }
 
     /**
+     * Whether the current user may approve/reject the date edit request on $record:
+     * DCS admins only, never the requester, and only while the request is pending.
+     */
+    public static function canReviewDateEdit(object $record): bool
+    {
+        $perms = auth()->user()?->permissions;
+        $isDcsAdmin = ! empty($perms?->is_sadm)
+            || (RegisterQueryHelper::canBrowseAllOfficeIntake() && RegisterQueryHelper::hasDcsAdminAccess());
+        if (! $isDcsAdmin) {
+            return false;
+        }
+        $requestedBy = (int) ($record->date_edit_requested_by ?? 0);
+        if ($requestedBy > 0 && $requestedBy === (int) auth()->id()) {
+            return false;
+        }
+
+        return strtolower(trim((string) ($record->date_edit_status ?? ''))) === 'pending';
+    }
+
+    private static function assertCanReviewDateEdit(object $record): void
+    {
+        $perms = auth()->user()?->permissions;
+        abort_unless(
+            ! empty($perms?->is_sadm)
+                || (RegisterQueryHelper::canBrowseAllOfficeIntake() && RegisterQueryHelper::hasDcsAdminAccess()),
+            403,
+            'Only DCS Admins can review date edit requests.'
+        );
+        $requestedBy = (int) ($record->date_edit_requested_by ?? 0);
+        abort_if(
+            $requestedBy > 0 && $requestedBy === (int) auth()->id(),
+            403,
+            'You cannot approve or reject your own date edit request.'
+        );
+        abort_unless(
+            strtolower(trim((string) ($record->date_edit_status ?? ''))) === 'pending',
+            422,
+            'This date edit request is no longer pending.'
+        );
+    }
+
+    /**
      * DCS Admin / RFIU approves a post-registration date-only edit request.
      */
     public static function approveDateEdit(\Illuminate\Http\Request $request, string $type, int $id)
     {
-        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $table = $type === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
@@ -14887,6 +15448,7 @@ class OfficeIntakeHelper
 
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
         abort_unless($record, 404);
+        self::assertCanReviewDateEdit($record);
 
         $note = trim(preg_replace('/\s+/u', ' ', strip_tags((string) $request->input('note', ''))) ?? '');
         $now = now();
@@ -14927,7 +15489,6 @@ class OfficeIntakeHelper
      */
     public static function rejectDateEdit(\Illuminate\Http\Request $request, string $type, int $id)
     {
-        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $table = $type === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
@@ -14935,6 +15496,7 @@ class OfficeIntakeHelper
 
         $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
         abort_unless($record, 404);
+        self::assertCanReviewDateEdit($record);
 
         $validated = $request->validate([
             'note' => 'required|string|min:5|max:1000',

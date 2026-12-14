@@ -386,6 +386,30 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
     flex-shrink: 0;
 }
 
+.ofi-batch-curr {
+    font-size: 0.67rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.ofi-batch-curr.is-default {
+    color: #1d4ed8;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+}
+.ofi-batch-curr.is-old {
+    color: #334155;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+}
+.ofi-batch-curr.is-phased {
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+
 .ofi-batch-taken {
     font-size: 0.68rem;
     font-weight: 700;
@@ -394,6 +418,113 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
     padding: 2px 7px;
     border-radius: 999px;
     flex-shrink: 0;
+}
+
+.ofi-batch-existing {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #0369a1;
+    background: #e0f2fe;
+    border: 1px solid #bae6fd;
+    padding: 2px 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ofi-add-faculty-bar {
+    margin: 6px 0 10px;
+    padding: 9px 13px;
+    border-radius: 9px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+.ofi-add-faculty-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.8rem;
+    color: #1e293b;
+    cursor: pointer;
+    margin: 0;
+    line-height: 1.4;
+}
+.ofi-add-faculty-toggle input[type="checkbox"] {
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+.ofi-add-faculty-sub {
+    color: #64748b;
+    font-weight: 400;
+}
+.ofi-batch-faculty-num {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #ede9fe;
+    color: #6d28d9;
+    flex-shrink: 0;
+}
+.ofi-batch-add-faculty-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.12s ease;
+}
+.ofi-batch-add-faculty-btn:hover {
+    background: #1d4ed8;
+    border-color: #1d4ed8;
+    color: #fff;
+}
+.ofi-batch-rm-faculty-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.ofi-batch-rm-faculty-btn:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+}
+.ofi-batch-drf-card.is-extra-faculty {
+    border-left: 3px solid #7c3aed;
+}
+.ofi-batch-existing-banner {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 10px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    color: #0c4a6e;
+    font-size: 0.76rem;
+    line-height: 1.4;
 }
 
 .ofi-batch-empty {
@@ -4453,6 +4584,15 @@ body.ofi-modal-open {
 .ofi-list-table-wrap .ofi-intake-list-table .ofi-originator-cell {
     white-space: normal;
     word-break: break-word;
+    line-height: 1.35;
+}
+.ofi-originator-clamp {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
     line-height: 1.35;
 }
 .ofi-list-table-wrap .ofi-intake-list-table .ofi-actions-col {
@@ -8696,5 +8836,219 @@ body.ofi-modal-open {
 }
 [data-theme="dark"] .ofi-dcn-change-sub,
 [data-theme="dark"] .ofi-dcn-change-empty {
+    color: #94a3b8;
+}
+
+
+/* ── Office Masterlist: Collapsible Parent / Child Revision Rows & Status Badges ── */
+.ofi-ml-rev-summary {
+    color: rgba(255, 255, 255, 0.84) !important;
+    font-weight: 500;
+    font-size: 0.85em;
+    margin-left: 4px;
+}
+.ofi-doc-panel-head .ofi-ml-expand-all-btn,
+.ofi-ml-expand-all-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff !important;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ofi-doc-panel-head .ofi-ml-expand-all-btn span,
+.ofi-doc-panel-head .ofi-ml-expand-all-btn i,
+.ofi-ml-expand-all-btn span,
+.ofi-ml-expand-all-btn i {
+    color: #ffffff !important;
+    opacity: 1 !important;
+}
+.ofi-doc-panel-head .ofi-ml-expand-all-btn:hover,
+.ofi-ml-expand-all-btn:hover {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #0f3b82 !important;
+}
+.ofi-doc-panel-head .ofi-ml-expand-all-btn:hover span,
+.ofi-doc-panel-head .ofi-ml-expand-all-btn:hover i,
+.ofi-ml-expand-all-btn:hover span,
+.ofi-ml-expand-all-btn:hover i {
+    color: #0f3b82 !important;
+}
+.ofi-ml-item-cell {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.ofi-ml-item-num {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+}
+.ofi-ml-expand-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    margin-right: 4px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #1e40af;
+    font-size: 0.65rem;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ofi-ml-expand-btn:hover,
+.ofi-ml-expand-btn.is-expanded {
+    background: #dbeafe;
+    border-color: #60a5fa;
+    color: #1d4ed8;
+}
+.ofi-ml-docno-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.ofi-ml-history-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 0.7rem;
+    font-weight: 700;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 0.14s ease;
+}
+.ofi-ml-history-pill:hover {
+    background: #dbeafe;
+}
+.ofi-ml-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}
+.ofi-ml-status.is-latest {
+    background: var(--dcs-status-latest-bg, #dcfce7);
+    color: var(--dcs-status-latest, #15803d);
+}
+.ofi-ml-status.is-superseded {
+    background: var(--dcs-status-superseded-bg, #fef3c7);
+    color: var(--dcs-status-superseded, #b45309);
+}
+.ofi-ml-status.is-obsolete {
+    background: var(--dcs-status-obsolete-bg, #fee2e2);
+    color: var(--dcs-status-obsolete, #b91c1c);
+}
+.ofi-ml-status.is-archived {
+    background: #f1f5f9;
+    color: #475569;
+}
+.ofi-table tbody tr.ofi-ml-child-row > td {
+    background: #f8fafc;
+    color: #475569;
+    border-top-color: #e2e8f0;
+    font-size: 0.86rem;
+}
+.ofi-table tbody tr.ofi-ml-child-row > td:first-child {
+    box-shadow: inset 3px 0 0 #94a3b8;
+}
+.ofi-table tbody tr.ofi-ml-child-row:hover > td {
+    background: #f1f5f9;
+}
+.ofi-ml-child-ind {
+    text-align: right;
+    padding-right: 10px !important;
+}
+.ofi-ml-tree-branch {
+    color: #94a3b8;
+    font-weight: 700;
+    font-size: 0.9rem;
+}
+.ofi-doc-no-code.is-child {
+    opacity: 0.88;
+}
+.ofi-rev-badge.is-child {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+.ofi-title-cell.is-child {
+    color: #475569;
+}
+
+/* Dark mode */
+[data-theme="dark"] .ofi-doc-panel-head .ofi-ml-expand-all-btn,
+[data-theme="dark"] .ofi-ml-expand-all-btn {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.32);
+    color: #ffffff !important;
+}
+[data-theme="dark"] .ofi-doc-panel-head .ofi-ml-expand-all-btn:hover,
+[data-theme="dark"] .ofi-ml-expand-all-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.5);
+    color: #ffffff !important;
+}
+[data-theme="dark"] .ofi-doc-panel-head .ofi-ml-expand-all-btn:hover span,
+[data-theme="dark"] .ofi-doc-panel-head .ofi-ml-expand-all-btn:hover i,
+[data-theme="dark"] .ofi-ml-expand-all-btn:hover span,
+[data-theme="dark"] .ofi-ml-expand-all-btn:hover i {
+    color: #ffffff !important;
+}
+[data-theme="dark"] .ofi-ml-expand-btn {
+    background: #1e293b;
+    border-color: #475569;
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-ml-expand-btn:hover,
+[data-theme="dark"] .ofi-ml-expand-btn.is-expanded {
+    background: rgba(59, 130, 246, 0.25);
+    border-color: #60a5fa;
+    color: #bfdbfe;
+}
+[data-theme="dark"] .ofi-ml-history-pill {
+    background: rgba(59, 130, 246, 0.2);
+    border-color: rgba(96, 165, 250, 0.4);
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-table tbody tr.ofi-ml-child-row > td {
+    background: rgba(15, 23, 42, 0.65);
+    color: #94a3b8;
+    border-top-color: #1e293b;
+}
+[data-theme="dark"] .ofi-table tbody tr.ofi-ml-child-row > td:first-child {
+    box-shadow: inset 3px 0 0 #475569;
+}
+[data-theme="dark"] .ofi-table tbody tr.ofi-ml-child-row:hover > td {
+    background: rgba(30, 41, 59, 0.72);
+}
+[data-theme="dark"] .ofi-rev-badge.is-child {
+    background: #1e293b;
+    border-color: #334155;
+    color: #94a3b8;
+}
+[data-theme="dark"] .ofi-title-cell.is-child {
     color: #94a3b8;
 }

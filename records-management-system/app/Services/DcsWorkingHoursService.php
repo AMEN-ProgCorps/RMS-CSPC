@@ -22,6 +22,9 @@ class DcsWorkingHoursService
 
     private const CACHE_KEY = 'sys_setting:dcs_working_hours_config:v3';
 
+    /** @var array{enabled: bool, start: string, end: string, days: string, active_days: list<int>}|null */
+    private static ?array $configMemo = null;
+
     /** @var array<int, string> */
     private const DAY_SHORT = [
         1 => 'Mon',
@@ -84,8 +87,12 @@ class DcsWorkingHoursService
      */
     public static function config(): array
     {
+        if (self::$configMemo !== null) {
+            return self::$configMemo;
+        }
+
         try {
-            return Cache::remember(self::CACHE_KEY, 120, function (): array {
+            return self::$configMemo = Cache::remember(self::CACHE_KEY, 120, function (): array {
                 if (! Schema::hasTable('sys_system_settings')) {
                     return [
                         'enabled' => false,
@@ -137,6 +144,7 @@ class DcsWorkingHoursService
 
     public static function clearCache(): void
     {
+        self::$configMemo = null;
         try {
             Cache::forget(self::CACHE_KEY);
             Cache::forget('sys_setting:dcs_working_hours_config');

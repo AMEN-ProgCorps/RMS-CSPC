@@ -449,6 +449,36 @@ class ErrorTicketRecorder
     }
 
     /**
+     * If the PHP file recorded on an automated crash ticket has been modified after
+     * the ticket's last_seen_at timestamp, do not keep blocking navigation to that page.
+     */
+    private static function isTicketStaleAfterCodeChange(ErrorTicket $ticket): bool
+    {
+        $file = trim((string) ($ticket->file ?? ''));
+        if ($file === '' || ! $ticket->last_seen_at) {
+            return false;
+        }
+
+        $candidates = [$file];
+        if (! str_starts_with($file, '/')) {
+            $candidates[] = base_path($file);
+        } elseif (str_starts_with($file, '/var/www/html/')) {
+            $candidates[] = base_path(substr($file, strlen('/var/www/html/')));
+        }
+
+        foreach ($candidates as $path) {
+            if (is_file($path)) {
+                $mtime = @filemtime($path);
+                if (is_int($mtime) && $mtime > $ticket->last_seen_at->getTimestamp()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Normalizes a URL path for circuit-breaker matching.
      */
     public static function normalizeGuardPath(?string $path): ?string
@@ -592,13 +622,16 @@ class ErrorTicketRecorder
                 $tickets = ErrorTicket::query()
                     ->whereIn('source', [ErrorTicket::SOURCE_AUTO, ErrorTicket::SOURCE_USER_AUTO])
                     ->whereIn('status', [ErrorTicket::STATUS_OPEN, ErrorTicket::STATUS_IN_PROGRESS])
-                    ->select('id', 'ticket_number', 'url', 'title', 'subsystem', 'kind', 'http_status', 'reference', 'context', 'last_seen_at')
+                    ->select('id', 'ticket_number', 'url', 'title', 'subsystem', 'kind', 'http_status', 'reference', 'file', 'context', 'last_seen_at')
                     ->get();
 
                 $pages = [];
                 $modals = [];
 
                 foreach ($tickets as $t) {
+                    if (self::isTicketStaleAfterCodeChange($t)) {
+                        continue;
+                    }
                     if ($t->url && self::shouldGuardPage($t)) {
                         $path = parse_url($t->url, PHP_URL_PATH);
                         if ($path && $path !== '/' && !str_contains($path, '/api/')) {

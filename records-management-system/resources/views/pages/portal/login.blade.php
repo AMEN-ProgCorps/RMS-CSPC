@@ -148,6 +148,16 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Login')] class extends Compone
 
 @push('scripts')
 <script>
+    // Clean up any leftover tab-registry keys from prior sessions
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith('rms_open_tabs_') || k.startsWith('rms_latest_nav_seq_'))) {
+                localStorage.removeItem(k);
+            }
+        }
+    } catch (e) {}
+
     // ==========================================
     // 1. PREVENT PINCH ZOOM & DOUBLE-TAP ZOOM
     // ==========================================

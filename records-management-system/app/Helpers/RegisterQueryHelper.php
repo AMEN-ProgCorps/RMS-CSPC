@@ -1191,10 +1191,15 @@ class RegisterQueryHelper
      */
     public static function parentDocTypes()
     {
-        return DB::table('dcs_doc_types')
+        $q = DB::table('dcs_doc_types')
             ->whereNull('parent_id')
-            ->orderBy('id')
-            ->get(['id', 'doc_type_name']);
+            ->orderBy('id');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_doc_types');
+        if (self::hasColumnCached('dcs_doc_types', 'is_active')) {
+            $q->where('is_active', true);
+        }
+
+        return $q->get(['id', 'doc_type_name']);
     }
 
     /**
@@ -1504,6 +1509,135 @@ class RegisterQueryHelper
     }
 
     /**
+     * Resolves the DCS College linked to the authenticated user's office (via dcs_colleges.office_id,
+     * with automatic fallback matching by college_code or normalized college_name).
+     * Non-college offices return null.
+     */
+    public static function currentCollege(): ?object
+    {
+        static $memo = [];
+        $officeId = self::currentOfficeId();
+        if (! $officeId || ! self::hasTableCached('dcs_colleges')) {
+            return null;
+        }
+        if (array_key_exists($officeId, $memo)) {
+            return $memo[$officeId];
+        }
+
+        $hasOfficeIdCol = self::hasColumnCached('dcs_colleges', 'office_id');
+        if ($hasOfficeIdCol) {
+            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
+            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
+            if ($direct) {
+                return $memo[$officeId] = $direct;
+            }
+        }
+
+        // Fallback: match the user's office_code or normalized office_name (& <-> and) against dcs_colleges.
+        $office = auth()->user()?->details?->office;
+        $officeCode = strtoupper(trim((string) ($office->office_code ?? '')));
+        $officeName = trim((string) ($office->office_name ?? ''));
+        if ($officeCode === '' && $officeName === '') {
+            $officeTable = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+            if (self::hasTableCached($officeTable)) {
+                $oRow = DB::table($officeTable)->where('id', $officeId)->first(['office_code', 'office_name']);
+                $officeCode = strtoupper(trim((string) ($oRow->office_code ?? '')));
+                $officeName = trim((string) ($oRow->office_name ?? ''));
+            }
+        }
+
+        $normalize = static function (string $s): string {
+            $s = mb_strtolower(trim($s));
+            $s = str_replace('&', ' and ', $s);
+            $s = (string) preg_replace('/[^a-z0-9]+/u', ' ', $s);
+
+            return trim($s);
+        };
+        $normOfficeName = $normalize($officeName);
+
+        if ($officeCode !== '' || $normOfficeName !== '') {
+            $allQ = DB::table('dcs_colleges');
+            SettingsRecycleHelper::applyNotDeleted($allQ, 'dcs_colleges');
+            $cols = $hasOfficeIdCol ? ['id', 'office_id', 'college_code', 'college_name'] : ['id', 'college_code', 'college_name'];
+            foreach ($allQ->get($cols) as $col) {
+                $cCode = strtoupper(trim((string) ($col->college_code ?? '')));
+                $cNorm = $normalize((string) ($col->college_name ?? ''));
+                $matched = ($officeCode !== '' && $cCode !== '' && $cCode === $officeCode)
+                    || ($normOfficeName !== '' && $cNorm !== '' && $cNorm === $normOfficeName);
+                if ($matched) {
+                    if ($hasOfficeIdCol && empty($col->office_id)) {
+                        try {
+                            DB::table('dcs_colleges')->where('id', (int) $col->id)->update(['office_id' => $officeId]);
+                            $col->office_id = $officeId;
+                        } catch (\Throwable) {
+                            // non-fatal
+                        }
+                    }
+
+                    return $memo[$officeId] = $col;
+                }
+            }
+        }
+
+        return $memo[$officeId] = null;
+    }
+
+    /**
+     * Whether the current Office Intake user can manage curricula & courses for their own college.
+     * Requires: Office Intake + dcs_can_manage_courses clearance + user's office mapped in dcs_colleges.
+     */
+    public static function canManageCollegeCourses(): bool
+    {
+        if (! self::canAccessOfficeIntake()) {
+            return false;
+        }
+        if (self::currentCollege() === null) {
+            return false;
+        }
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm)) {
+            return true;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_manage_courses')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_manage_courses);
+    }
+
+    /**
+     * Whether the current Office Intake user can view read-only Syllabi & TOS/Rubrics monitoring for their college.
+     * Requires: Office Intake + dcs_can_view_syllabi_monitoring clearance + user's office mapped in dcs_colleges.
+     */
+    public static function canViewCollegeSyllabiMonitoring(): bool
+    {
+        if (! self::canAccessOfficeIntake()) {
+            return false;
+        }
+        if (self::currentCollege() === null) {
+            return false;
+        }
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm)) {
+            return true;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_view_syllabi_monitoring')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_view_syllabi_monitoring);
+    }
+
+    /**
      * Tells whether the user is a full Admin DCS user (not office-only).
      *
      * DEBUG: wrongly treated as office-only → isLimitedDcsUser vs this.
@@ -1593,11 +1727,7 @@ class RegisterQueryHelper
         }
 
         if ($module === 'recycle_bin') {
-            if (empty($perms->dcs_can_recycle_bin)) {
-                return false;
-            }
-
-            return self::isFullDcsUser() || ! empty($perms->is_sadm);
+            return self::canAccessAdminRecycleBin();
         }
 
         if (! empty($perms->is_sadm)) {
@@ -2175,31 +2305,24 @@ class RegisterQueryHelper
     }
 
     /**
-     * HEAD Admin of DCS — Recycle Bin clearance (dcs_can_recycle_bin).
-     * Not Super Admin: Super Admin is system-wide (users, etc.) and does not own this role by default.
+     * Legacy alias — now unified with Admin Console Recycle Bin clearance (Super Admin or can_access_recycle_bin).
      *
      * DEBUG: unexpected allow/deny → check this predicate.
      */
     public static function isDocumentControlHead(): bool
     {
-        return self::canAccessDcsModule('recycle_bin');
+        return self::canAccessAdminRecycleBin();
     }
 
     /**
-     * Permanent delete from Recycle Bin — HEAD Admin of DCS, Super Admin, or Admin Recycle Bin access.
+     * Permanent delete from Recycle Bin — Super Admin or Admin Recycle Bin access.
      * Soft-delete still available to regular DCS admins; Delete forever needs the secret code in Admin Recycle Bin.
      *
      * DEBUG: unexpected allow/deny → check this predicate.
      */
     public static function canPermanentlyDeleteDcsDocuments(): bool
     {
-        if (self::isDocumentControlHead()) {
-            return true;
-        }
-
-        $perms = auth()->user()?->permissions;
-
-        return (bool) ($perms && ($perms->is_sadm || ! empty($perms->can_access_recycle_bin)));
+        return self::canAccessAdminRecycleBin();
     }
 
     /**
@@ -10741,6 +10864,9 @@ class RegisterQueryHelper
 
         $docTypesQ = DB::table('dcs_doc_types')->orderBy('id');
         SettingsRecycleHelper::applyNotDeleted($docTypesQ, 'dcs_doc_types');
+        if (self::hasColumnCached('dcs_doc_types', 'is_active')) {
+            $docTypesQ->where('is_active', true);
+        }
         $docTypeCols = ['id', 'parent_id', 'doc_type_name'];
         if (self::hasColumnCached('dcs_doc_types', 'allows_revision')) {
             $docTypeCols[] = 'allows_revision';
@@ -10799,12 +10925,48 @@ class RegisterQueryHelper
         if ($hasCourseSchoolYear) {
             $courseColumns[] = 'school_year_id';
         }
+        $hasCourseCurriculum = self::hasColumnCached('dcs_program_courses', 'curriculum_id');
+        if ($hasCourseCurriculum) {
+            $courseColumns[] = 'curriculum_id';
+        }
+
+        $curriculaByProgram = [];
+        $curriculumMetaById = [];
+        if (self::hasTableCached('dcs_program_curricula')) {
+            $currQ = DB::table('dcs_program_curricula')
+                ->whereNull('deleted_at')
+                ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
+                ->orderByDesc('is_default_for_new')
+                ->orderByDesc('effective_year')
+                ->orderByDesc('id');
+            foreach ($currQ->get(['id', 'program_id', 'curriculum_name', 'effective_year', 'status', 'is_default_for_new']) as $cur) {
+                $row = [
+                    'id' => (int) $cur->id,
+                    'program_id' => (int) $cur->program_id,
+                    'curriculum_name' => (string) $cur->curriculum_name,
+                    'effective_year' => $cur->effective_year !== null ? (int) $cur->effective_year : null,
+                    'status' => (string) ($cur->status ?: 'active'),
+                    'is_default_for_new' => (bool) ($cur->is_default_for_new ?? false),
+                ];
+                $curriculaByProgram[(int) $cur->program_id][] = $row;
+                $curriculumMetaById[(int) $cur->id] = $row;
+            }
+        }
 
         $coursesByProgramSemester = [];
         // Shared institutional catalog is retired; keep empty map for older JS readers.
         $coursesBySharedSemester = [];
         $coursesQ = DB::table('dcs_program_courses')->whereNotNull('program_id');
-        if ($hasCourseSchoolYear) {
+        if ($hasCourseCurriculum) {
+            $coursesQ->where(function ($q) use ($hasCourseSchoolYear) {
+                $q->whereNotNull('curriculum_id')->where('curriculum_id', '>', 0);
+                if ($hasCourseSchoolYear) {
+                    $q->orWhere(function ($q2) {
+                        $q2->whereNotNull('school_year_id')->where('school_year_id', '>', 0);
+                    });
+                }
+            });
+        } elseif ($hasCourseSchoolYear) {
             $coursesQ->whereNotNull('school_year_id')
                 ->where('school_year_id', '>', 0);
         }
@@ -10831,9 +10993,14 @@ class RegisterQueryHelper
         $coursesQ->orderBy('course_name')->orderBy('id');
         SettingsRecycleHelper::applyNotDeleted($coursesQ, 'dcs_program_courses');
         foreach ($coursesQ->get($courseColumns) as $c) {
+            $currId = $hasCourseCurriculum ? (int) ($c->curriculum_id ?? 0) : 0;
+            $currMeta = $currId > 0 ? ($curriculumMetaById[$currId] ?? null) : null;
             $payload = [
                 'id' => $c->id,
                 'program_id' => (int) $c->program_id,
+                'curriculum_id' => $currId,
+                'curriculum_name' => $currMeta['curriculum_name'] ?? '',
+                'curriculum_status' => $currMeta['status'] ?? 'active',
                 'course_name' => $c->course_name,
                 'course_code' => $c->course_code ?? '',
                 'year_level' => $c->year_level ?? '',
@@ -10891,16 +11058,62 @@ class RegisterQueryHelper
                 ])
                 ->values()
                 ->all(),
-            'originators' => self::hasTableCached('dcs_originators')
-                ? tap(DB::table('dcs_originators')->orderBy('originator_name'), fn ($q) => SettingsRecycleHelper::applyNotDeleted($q, 'dcs_originators'))
-                    ->get(['id', 'originator_name'])
-                    ->map(fn ($o) => [
-                        'originator_id' => $o->id,
-                        'originator_name' => $o->originator_name,
-                    ])
-                    ->values()
-                    ->all()
-                : [],
+            'originators' => (function () {
+                $seen = [];
+                $list = [];
+                $push = static function (?string $raw, int $id = 0) use (&$seen, &$list): void {
+                    $name = trim((string) $raw);
+                    if ($name === '') {
+                        return;
+                    }
+                    $key = mb_strtolower($name);
+                    if (isset($seen[$key])) {
+                        return;
+                    }
+                    $seen[$key] = true;
+                    $list[] = [
+                        'originator_id' => $id,
+                        'originator_name' => $name,
+                    ];
+                };
+
+                // Pull originators actually used in Masterlist registrations first
+                if (self::hasTableCached('dcs_masterlist_originators') && self::hasTableCached('dcs_originators')) {
+                    $usedRows = DB::table('dcs_masterlist_originators as mo')
+                        ->join('dcs_originators as og', 'og.id', '=', 'mo.originator_id')
+                        ->when(self::hasColumnCached('dcs_originators', 'deleted_at'), fn ($q) => $q->whereNull('og.deleted_at'))
+                        ->distinct()
+                        ->orderBy('og.originator_name')
+                        ->get(['og.id', 'og.originator_name']);
+                    foreach ($usedRows as $o) {
+                        $push($o->originator_name, (int) $o->id);
+                    }
+                }
+                if (self::hasTableCached('dcs_masterlist_registration') && self::hasColumnCached('dcs_masterlist_registration', 'originator_name')) {
+                    $mlNames = DB::table('dcs_masterlist_registration')
+                        ->whereNotNull('originator_name')
+                        ->where('originator_name', '!=', '')
+                        ->distinct()
+                        ->pluck('originator_name');
+                    foreach ($mlNames as $n) {
+                        foreach (preg_split('/\s*,\s*/', (string) $n) ?: [] as $part) {
+                            $push($part, 0);
+                        }
+                    }
+                }
+                // Include any remaining non-deleted catalog originators as suggestions
+                if (self::hasTableCached('dcs_originators')) {
+                    $catQ = DB::table('dcs_originators')->orderBy('originator_name');
+                    SettingsRecycleHelper::applyNotDeleted($catQ, 'dcs_originators');
+                    foreach ($catQ->get(['id', 'originator_name']) as $o) {
+                        $push($o->originator_name, (int) $o->id);
+                    }
+                }
+
+                usort($list, static fn ($a, $b) => strcasecmp($a['originator_name'], $b['originator_name']));
+
+                return $list;
+            })(),
             'checklistsByVersion' => $checklistsByVersion,
             'colleges' => tap(DB::table('dcs_colleges')->orderBy('college_name'), fn ($q) => SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges'))
                 ->get(array_values(array_filter([
@@ -10932,6 +11145,7 @@ class RegisterQueryHelper
                 ->values()
                 ->all(),
             'programsByCollege' => $programsByCollege,
+            'curriculaByProgram' => $curriculaByProgram,
             'coursesByProgramSemester' => $coursesByProgramSemester,
             'coursesBySharedSemester' => $coursesBySharedSemester,
             'faculties' => (function () {

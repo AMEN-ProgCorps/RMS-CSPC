@@ -274,6 +274,7 @@ class OfficeDcnDocNoDrfTest extends TestCase
     private function validDcnPayload(string $docNo, string $docTitle, bool $alsoCreateDrf = false): array
     {
         $payload = [
+            'submissionToken' => \Illuminate\Support\Str::uuid()->toString(),
             'finderDocumentNo' => $docNo,
             'finderCurrentTitle' => $docTitle,
             'finderOriginator' => 'Registered Originator',
@@ -440,6 +441,7 @@ class OfficeDcnDocNoDrfTest extends TestCase
     private function validDrfPayload(string $title): array
     {
         return [
+            'submissionToken' => \Illuminate\Support\Str::uuid()->toString(),
             'drfDate' => now()->toDateString(),
             'drfTitle' => $title,
             'originatorName' => 'DRF Originator',

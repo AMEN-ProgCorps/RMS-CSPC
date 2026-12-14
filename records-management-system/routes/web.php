@@ -684,17 +684,96 @@ Route::middleware(['auth'])
         return response()->json(['status' => 'active']);
     });
 
-    Route::post('/api/session/tab-closed', function () {
+    Route::post('/api/session/tab-closed', function (\Illuminate\Http\Request $request) {
         if ($user = Auth::user()) {
-            $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
-            \Illuminate\Support\Facades\DB::table($accDetailsTbl)
-                ->where('account_id', $user->id)
-                ->update([
-                    'last_online_time' => now(),
+            $clientNavSeq = $request->input('nav_seq');
+            $sessionId = (string) $request->session()->getId();
+            $navSeqCacheKey = $sessionId !== '' ? ('rms_nav_seq_' . $sessionId) : null;
+            $serverNavSeq = max(
+                (int) $request->session()->get('rms_nav_seq', 0),
+                $navSeqCacheKey !== null ? (int) \Illuminate\Support\Facades\Cache::get($navSeqCacheKey, 0) : 0
+            );
+
+            // If the client sent a navigation sequence that no longer matches the
+            // session's latest rendered page, a reload or in-app navigation already
+            // committed — ignore this stale pagehide beacon so the user stays signed in.
+            if ($clientNavSeq !== null && $clientNavSeq !== '' && (int) $clientNavSeq !== $serverNavSeq) {
+                return response()->json([
+                    'status' => 'ignored',
+                    'reason' => 'navigation_in_progress',
                 ]);
+            }
+
+            if ($navSeqCacheKey !== null) {
+                try {
+                    \Illuminate\Support\Facades\Cache::forget($navSeqCacheKey);
+                } catch (\Throwable) {}
+            }
+
+            $now = now();
+            $accDetailsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $secLogsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_security_logs') ? 'sys_security_logs' : 'security_logs';
+            $secStatusTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_security_status') ? 'sys_security_status' : 'security_status';
+
+            $statusId = 3;
+            try {
+                if (\Illuminate\Support\Facades\DB::table($secStatusTbl)->where('status_id', 8)->exists()) {
+                    $statusId = 8; // Session Timeout / Tab Closure
+                }
+            } catch (\Throwable) {}
+
+            try {
+                \Illuminate\Support\Facades\DB::table($secLogsTbl)->insert([
+                    'status'      => $statusId,
+                    'account'     => $user->id,
+                    'user_ipaddr' => \App\Helpers\NetworkHelper::getClientIp(),
+                    'time'        => $now,
+                ]);
+            } catch (\Throwable) {}
+
+            try {
+                \Illuminate\Support\Facades\DB::table($accDetailsTbl)
+                    ->where('account_id', $user->id)
+                    ->update([
+                        'is_currently_online' => false,
+                        'last_online_time'    => $now,
+                    ]);
+            } catch (\Throwable) {}
+
+            $sessionId = $request->session()->getId();
+            try {
+                if ($sessionId !== '' && \Illuminate\Support\Facades\Schema::hasTable('sessions')) {
+                    \Illuminate\Support\Facades\DB::table('sessions')->where('id', $sessionId)->delete();
+                }
+            } catch (\Throwable) {}
+
+            try {
+                $wsPushFile = is_file(public_path('chatify/core/WsPush.php'))
+                    ? public_path('chatify/core/WsPush.php')
+                    : public_path('messify/core/WsPush.php');
+                if (is_file($wsPushFile)) {
+                    require_once $wsPushFile;
+                    if (class_exists('WsPush')) {
+                        \WsPush::forceDisconnect((int) $user->id, 'logged_out');
+                    }
+                }
+            } catch (\Throwable) {}
+
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return response()->json([
+                'status' => 'closed',
+                'terminated' => true,
+            ])->withoutCookie('rms_client_active');
         }
-        return response()->json(['status' => 'closed']);
-    });
+
+        return response()->json([
+            'status' => 'closed',
+            'terminated' => false,
+        ]);
+    })->name('api.session.tab-closed');
 
     // Current subsystem activation token — polled by the session guard so every
     // open tab soft-refreshes shortly after an activate/deactivate action.
@@ -769,7 +848,9 @@ Route::middleware(['auth'])
         Volt::route('/admin/rdp/brackets', 'pages.admin.rdp.brackets')->name('admin.rdp.brackets');
         Volt::route('/admin/rdp/remark-key-triggers', 'pages.admin.rdp.remark-key-triggers')->name('admin.rdp.remark-key-triggers');
 
-        Route::redirect('/admin/dcs', '/admin/dcs/form-templates')->name('admin.dcs.index');
+        Route::redirect('/admin/dcs', '/admin/dcs/settings')->name('admin.dcs.index');
+        Volt::route('/admin/dcs/settings', 'pages.dcs.settings.index')->name('admin.dcs.settings');
+        Volt::route('/admin/dcs/signatories', 'pages.dcs.settings.index')->name('admin.dcs.signatories');
         Volt::route('/admin/dcs/form-templates', 'pages.admin.dcs.form-templates')->name('admin.dcs.form-templates');
         Volt::route('/admin/dcs/audit-history', 'pages.admin.dcs.audit-history')->name('admin.dcs.audit-history');
         Volt::route('/admin/dcs/compliance-health', 'pages.admin.dcs.compliance-health')->name('admin.dcs.compliance-health');
@@ -1030,32 +1111,8 @@ Route::middleware(['auth'])
         };
 
         // Send / Intake Document to RDP
-        Route::post('/intake', function (\Illuminate\Http\Request $request) use ($ensureRdpApiAccess) {
-            $ensureRdpApiAccess();
-            $validated = $request->validate([
-                'source_subsystem'    => 'required|string|in:DTS,DCS,OTHER',
-                'document_code'       => 'required|string|max:100',
-                'document_title'      => 'required|string|max:255',
-                'description'         => 'nullable|string',
-                'origin_office'       => 'nullable|string|max:100',
-                'target_office'       => 'nullable|string|max:100',
-                'date_received'       => 'nullable|date',
-                'file_path'           => 'nullable|string',
-                'file_name'           => 'nullable|string',
-                'document_id_handler' => 'nullable|string',
-                'metadata'            => 'nullable|array',
-            ]);
-
-            // Only fully-completed DTS transactions may be imported into RDP.
-            if ($validated['source_subsystem'] === 'DTS'
-                && !\App\Services\DtsRdpIntakeService::isCompletedDts($validated['document_code'])) {
-                return response()->json([
-                    'success' => false,
-                    'error'   => "Only completed DTS transactions can be imported to RDP. Transaction '{$validated['document_code']}' has not been completed yet.",
-                ], 422);
-            }
-
-            return response()->json(\App\Services\RdpIntakeService::accept($validated));
+        Route::post('/intake', function (\Illuminate\Http\Request $request) {
+            return \App\Services\RdpIntakeService::handleIntakeRequest($request);
         })->name('rdp.api.intake');
 
         // Check Document Status in RDP
@@ -1122,7 +1179,7 @@ Route::middleware(['auth'])
 
     // Alias for legacy /rdp/intake/send route
     Route::post('/rdp/intake/send', function (\Illuminate\Http\Request $request) {
-        return app()->call(Route::getRoutes()->getByName('rdp.api.intake')->getAction()['uses'], ['request' => $request]);
+        return \App\Services\RdpIntakeService::handleIntakeRequest($request);
     })->middleware(['auth'])->name('rdp.intake.send');
 
     // DTS — Document Tracking System (requires can_access_dts or is_sadm)
@@ -1384,10 +1441,10 @@ Route::middleware(['auth'])
                     abort(404);
                 }
 
-                RegisterQueryHelper::assertCanAccessScanPath($path);
-
                 $path = \App\Services\DocumentStorageService::normalizeDcsScanPath($path);
                 abort_unless($path, 404);
+
+                RegisterQueryHelper::assertCanAccessScanPath($path);
                 $filename = \App\Services\DocumentStorageService::dcsDownloadFilename($downloadAs, $path);
                 $disposition = \App\Services\DocumentStorageService::dcsInlineDisposition($filename);
 
@@ -1437,6 +1494,8 @@ Route::middleware(['auth'])
             // Office intake (Admin DCS users + Client/Office Intake roles)
             Volt::route('/office/incoming', 'pages.dcs.office.incoming')->name('office.incoming');
             Volt::route('/office/documents', 'pages.dcs.office.documents')->name('office.documents');
+            Volt::route('/office/courses', 'pages.dcs.office.courses')->name('office.courses');
+            Volt::route('/office/monitoring/syllabi-tos', 'pages.dcs.office.syllabi-monitoring')->name('office.monitoring.syllabi-tos');
             // Office Intake has no Random Check page — old links go to Office home.
             Route::redirect('/office/random-checks', '/dcs', 301);
             Route::get('/office/random-checks/{id}', fn () => redirect()->route('dcs', absolute: false))
@@ -1757,6 +1816,9 @@ Route::middleware(['auth'])
                 Route::get('/api/calendar/categories', fn () => CalendarHelper::categories());
                 Route::get('/api/calendar/events', fn () => CalendarHelper::events());
 
+                // Admin DCS Curriculum & Courses management (all colleges, including previous-year curricula)
+                Volt::route('/curricula', 'pages.dcs.office.courses')->name('curricula');
+
                 Route::middleware(['dcs.module:settings'])->group(function () {
                     Route::post('/api/calendar/categories', fn (Request $request) => CalendarHelper::storeCategory($request));
                     Route::put('/api/calendar/categories/{id}', fn (Request $request, int $id) => CalendarHelper::updateCategory($request, $id));
@@ -1764,7 +1826,7 @@ Route::middleware(['auth'])
                     Route::post('/api/calendar/events', fn (Request $request) => CalendarHelper::storeEvent($request));
                     Route::put('/api/calendar/events/{id}', fn (Request $request, int $id) => CalendarHelper::updateEvent($request, $id));
                     Route::delete('/api/calendar/events/{id}', fn (int $id) => CalendarHelper::destroyEvent($id));
-                    Volt::route('/settings', 'pages.dcs.settings.index')->name('settings.index');
+                    Route::get('/settings', fn () => redirect()->route('admin.dcs.settings'))->name('settings.index');
                 });
 
                 Route::middleware(['dcs.module:register'])->group(function () {

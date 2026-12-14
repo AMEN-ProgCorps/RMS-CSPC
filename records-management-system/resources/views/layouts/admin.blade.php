@@ -20,7 +20,10 @@
             window.RMS_NOTIF_TOGGLE_KEY = notifToggleKey;
             var messifyToggleKey = localStorage.getItem('rms-messify-toggle-key') || '{{ auth()->user()?->messifyToggleKey() ?? "" }}';
             window.RMS_MESSIFY_TOGGLE_KEY = messifyToggleKey;
-            var followScrollEnabled = {{ \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled') ? 'false' : "(localStorage.getItem('rms-follow-scroll-enabled') !== null ? localStorage.getItem('rms-follow-scroll-enabled') === 'true' : " . (auth()->user()?->followScrollEnabled() ? 'true' : 'false') . ')' }};
+            var followScrollEnabled = {{ \App\Helpers\UserPreferenceDefaultHelper::isFeatureDisabled('follow_scroll_enabled') ? 'false' : 'true' }}
+                && (localStorage.getItem('rms-follow-scroll-enabled') !== null
+                    ? localStorage.getItem('rms-follow-scroll-enabled') === 'true'
+                    : {{ auth()->user()?->followScrollEnabled() ? 'true' : 'false' }});
             window.RMS_FOLLOW_SCROLL_ENABLED = followScrollEnabled;
             var followScrollSide = localStorage.getItem('rms-follow-scroll-side') !== null
                 ? localStorage.getItem('rms-follow-scroll-side') === 'true'
@@ -96,6 +99,9 @@
     <x-ui-viewport-scaler />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     @vite(['resources/css/dashboard.css', 'resources/css/notifications.css', 'resources/js/dashboard.js'])
+    @if(request()->routeIs('admin.dcs.settings*', 'admin.dcs.signatories*'))
+        @vite(['resources/css/dcs/settings.css'])
+    @endif
     @livewireStyles
     <title>CSPC - Admin Console</title>
     @stack('styles')

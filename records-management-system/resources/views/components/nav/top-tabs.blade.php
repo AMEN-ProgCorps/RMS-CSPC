@@ -536,6 +536,17 @@
                 ],
             ];
         }
+        // 6b. Admin DCS Curriculum & Courses
+        elseif (request()->routeIs('dcs.curricula')) {
+            $sectionTitle = 'Curriculum & Courses';
+            $tabs = [
+                [
+                    'label' => 'Curriculum & Courses',
+                    'url' => route('dcs.curricula'),
+                    'active' => true,
+                ],
+            ];
+        }
         // 6a. Random Check
         elseif (request()->routeIs('dcs.random-check*')) {
             $sectionTitle = 'Random Check';
@@ -784,6 +795,16 @@
         elseif (request()->routeIs('admin.dcs.*')) {
             $sectionTitle = 'Document Control System';
             $tabs = [
+                [
+                    'label' => 'Document Types',
+                    'url' => route('admin.dcs.settings'),
+                    'active' => request()->routeIs('admin.dcs.settings'),
+                ],
+                [
+                    'label' => 'Signatories',
+                    'url' => route('admin.dcs.signatories'),
+                    'active' => request()->routeIs('admin.dcs.signatories'),
+                ],
                 [
                     'label' => 'Form Templates',
                     'url' => route('admin.dcs.form-templates'),

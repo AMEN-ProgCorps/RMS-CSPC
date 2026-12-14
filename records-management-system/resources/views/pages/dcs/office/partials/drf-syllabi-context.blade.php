@@ -124,12 +124,35 @@ All course types require college + program (catalog is per program).
         </div>
     </div>
 
+    <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfCurriculumWrap" hidden style="margin-bottom:8px;">
+        <div class="ofi-year-level-head">
+            <label for="ofiDrfCurriculumId" style="margin:0;">Curriculum version</label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.76rem;color:#475569;font-weight:500;cursor:pointer;margin:0;">
+                <input type="checkbox" id="ofiDrfIncludePhasedOut">
+                <span>Include phased-out curricula (irregular students)</span>
+            </label>
+        </div>
+        <select id="ofiDrfCurriculumId" name="curriculumId" style="max-width:360px;margin-top:6px;">
+            <option value="">All active curricula</option>
+        </select>
+    </div>
+
     <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfYearLevelWrap" hidden>
         <div class="ofi-year-level-head">
             <label style="margin:0;">Year level</label>
             <span class="ofi-year-level-hint">Filter courses by year level (e.g. select 1st &amp; 2nd Year now, then request 3rd &amp; 4th Year later)</span>
         </div>
         <div class="ofi-year-level-pills" id="ofiDrfYearLevelPicker"></div>
+    </div>
+
+    <div class="ofi-add-faculty-bar" id="ofiDrfAddFacultyWrap">
+        <label class="ofi-add-faculty-toggle">
+            <input type="checkbox" id="ofiDrfAllowAdditionalFaculty" name="allowAdditionalFaculty" value="1" @checked(old('allowAdditionalFaculty'))>
+            <span>
+                <strong>Allow additional faculty submission</strong>
+                <span class="ofi-add-faculty-sub">— show already requested or registered courses so another faculty (or a late submission) can submit a separate syllabus for the same course.</span>
+            </span>
+        </label>
     </div>
 
     <div class="ofi-batch-courses{{ $sylOldMode === 'batch' ? '' : ' is-ofi-hidden' }}" id="ofiDrfBatchCoursesWrap" @if($sylOldMode !== 'batch') hidden @endif>

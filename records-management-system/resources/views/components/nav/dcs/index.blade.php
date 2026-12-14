@@ -64,6 +64,8 @@
                     : \App\Helpers\OfficeIntakeHelper::officeDocumentGroups(null, false, 'received');
                 $incomingCount = \App\Helpers\OfficeIntakeHelper::officeIncomingAttentionTotal();
                 $activeDocType = request()->query('type', 'all');
+                $canManageCollegeCourses = \App\Helpers\RegisterQueryHelper::canManageCollegeCourses();
+                $canViewCollegeSyllabiMon = \App\Helpers\RegisterQueryHelper::canViewCollegeSyllabiMonitoring();
             @endphp
             <li class="nav-item {{ request()->routeIs('dcs.office.incoming') ? 'active' : '' }}"
                 data-nav-guide="{{ $navGuides['Incoming'] ?? 'Receive distributed controlled documents and finish office appraisal' }}">
@@ -137,6 +139,26 @@
                             @endforeach
                         </ul>
                     </details>
+                </li>
+            @endif
+            @if($canManageCollegeCourses)
+                <li class="nav-item {{ request()->routeIs('dcs.office.courses') ? 'active' : '' }}"
+                    data-nav-guide="{{ $navGuides['Curriculum & Courses'] ?? 'Manage curriculum versions, course names, and course equivalencies for your college' }}">
+                    <a href="{{ route('dcs.office.courses', absolute: false) }}">
+                        <i class="fa-solid fa-graduation-cap"></i>
+                        <span>Curriculum &amp; Courses</span>
+                        <span class="tooltip">{{ $navGuides['Curriculum & Courses'] ?? 'College curricula & courses' }}</span>
+                    </a>
+                </li>
+            @endif
+            @if($canViewCollegeSyllabiMon)
+                <li class="nav-item {{ request()->routeIs('dcs.office.monitoring.syllabi-tos') ? 'active' : '' }}"
+                    data-nav-guide="{{ $navGuides['Syllabi & TOS Monitoring'] ?? 'Read-only monitoring of controlled and lacking Syllabi & TOS/Rubrics for your college' }}">
+                    <a href="{{ route('dcs.office.monitoring.syllabi-tos', absolute: false) }}">
+                        <i class="fa-solid fa-chart-column"></i>
+                        <span>Syllabi &amp; TOS</span>
+                        <span class="tooltip">{{ $navGuides['Syllabi & TOS Monitoring'] ?? 'College Syllabi & TOS monitoring' }}</span>
+                    </a>
                 </li>
             @endif
         @endif
@@ -358,16 +380,14 @@
                 </li>
             @endif
 
-            @if($canSettings)
-                <li data-page="settings" class="nav-item {{ request()->routeIs('dcs.settings.*') ? 'active' : '' }}"
-                    data-nav-guide="{{ $navGuides['Settings'] ?? 'Maintain document types, signatories, originators, and related catalogs' }}">
-                    <a href="{{ route('dcs.settings.index', absolute: false) }}">
-                        <i class="fa-solid fa-gear"></i>
-                        <span>Settings</span>
-                        <span class="tooltip">{{ $navGuides['Settings'] ?? 'DCS catalog settings' }}</span>
-                    </a>
-                </li>
-            @endif
+            <li class="nav-item {{ request()->routeIs('dcs.curricula') ? 'active' : '' }}"
+                data-nav-guide="{{ $navGuides['Curriculum & Courses'] ?? 'Manage current and previous-year curriculum versions and courses across all colleges' }}">
+                <a href="{{ route('dcs.curricula', absolute: false) }}">
+                    <i class="fa-solid fa-graduation-cap"></i>
+                    <span>Curriculum &amp; Courses</span>
+                    <span class="tooltip">{{ $navGuides['Curriculum & Courses'] ?? 'All-college curricula & courses' }}</span>
+                </a>
+            </li>
 
         @endif
     </ul>

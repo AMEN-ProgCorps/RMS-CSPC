@@ -15,6 +15,9 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    /** One idempotency token per page load (stable across Livewire re-renders). */
+    public string $submissionToken = '';
+
     /**
      * Initializes component state, authorization gates, and default configurations.
      * @return void
@@ -22,6 +25,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function mount(): void
     {
         OfficeIntakeHelper::assertCanAccessIntake();
+        $this->submissionToken = (string) (old('submissionToken') ?: \Illuminate\Support\Str::uuid()->toString());
     }
 
     /**
@@ -61,7 +65,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
         <form method="POST" action="{{ route('dcs.office.dcn.store', absolute: false) }}" id="ofiDcnForm">
             @csrf
-            <input type="hidden" name="submissionToken" value="{{ \Illuminate\Support\Str::uuid()->toString() }}">
+            <input type="hidden" name="submissionToken" value="{{ $submissionToken }}">
             @include('pages.dcs.office.partials.dcn-docno-fields', [
                 'initialDocNo' => old('documentNo', ''),
                 'initialDocTitle' => old('documentTitle', ''),

@@ -9,9 +9,11 @@
     $defaultSubsystemsRoute = route('admin.subsystems.manage');
     $defaultDtsRoute = route('admin.dts.transaction-flows');
     $defaultRdpRoute = route('admin.rdp.conversions');
-    $defaultDcsRoute = \Illuminate\Support\Facades\Route::has('admin.dcs.form-templates')
-        ? route('admin.dcs.form-templates')
-        : url('/admin/dcs/form-templates');
+    $defaultDcsRoute = \Illuminate\Support\Facades\Route::has('admin.dcs.settings')
+        ? route('admin.dcs.settings')
+        : (\Illuminate\Support\Facades\Route::has('admin.dcs.form-templates')
+            ? route('admin.dcs.form-templates')
+            : url('/admin/dcs/form-templates'));
     $defaultServerSettingsRoute = route('admin.server-settings.current');
 @endphp
 
@@ -279,7 +281,9 @@
         @endif
     </div>
     <div class="functions-container">
-        <div class="function-button {{ request()->routeIs('admin.dcs.form-templates') ? 'force-active' : '' }}" onclick="proccedto('{{ $defaultDcsRoute }}')">Form Templates</div>
+        <div class="function-button {{ request()->routeIs('admin.dcs.settings') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.settings') }}')">Document Types</div>
+        <div class="function-button {{ request()->routeIs('admin.dcs.signatories') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.signatories') }}')">Signatories</div>
+        <div class="function-button {{ request()->routeIs('admin.dcs.form-templates') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.form-templates') }}')">Form Templates</div>
         <div class="function-button {{ request()->routeIs('admin.dcs.audit-history') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.audit-history') }}')">Audit &amp; Edit History</div>
         <div class="function-button {{ request()->routeIs('admin.dcs.compliance-health') ? 'force-active' : '' }}" onclick="proccedto('{{ route('admin.dcs.compliance-health') }}')">ISO &amp; Storage Health</div>
     </div>

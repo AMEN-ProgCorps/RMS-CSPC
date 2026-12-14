@@ -119,7 +119,7 @@ class SyllabiMonitoringHelper
     /**
      * Builds the Syllabi/TOS monitoring grid for the Monitoring screen.
      */
-    public static function build(?int $collegeId, ?int $schoolYearId, ?int $semesterId, ?string $deadline, ?string $yearLevel = null, ?string $courseType = null): array
+    public static function build(?int $collegeId, ?int $schoolYearId, ?int $semesterId, ?string $deadline, ?string $yearLevel = null, ?string $courseType = null, ?int $curriculumId = null): array
     {
         $empty = [
             'ready' => false,
@@ -170,32 +170,56 @@ class SyllabiMonitoringHelper
             ->orderBy('program_code')
             ->get(['id', 'program_code', 'program_name']);
 
-        $courseColumns = ['id', 'program_id', 'course_name'];
+        $hasCurriculum = Schema::hasColumn('dcs_program_courses', 'curriculum_id') && Schema::hasTable('dcs_program_curricula');
+        $courseColumns = ['pc.id', 'pc.program_id', 'pc.course_name'];
         if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
-            $courseColumns[] = 'course_code';
+            $courseColumns[] = 'pc.course_code';
         }
         if ($hasYearLevel) {
-            $courseColumns[] = 'year_level';
+            $courseColumns[] = 'pc.year_level';
         }
         if ($hasCourseType) {
-            $courseColumns[] = 'course_type';
+            $courseColumns[] = 'pc.course_type';
+        }
+        if ($hasCurriculum) {
+            $courseColumns[] = 'pc.curriculum_id';
+            $courseColumns[] = 'cur.curriculum_name';
         }
         $ids = $programs->pluck('id')->all() ?: [0];
-        $coursesQ = DB::table('dcs_program_courses')
-            ->where('semester_id', $semesterId)
-            ->whereIn('program_id', $ids);
-        SettingsRecycleHelper::applyNotDeleted($coursesQ, 'dcs_program_courses');
-        if (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
-            $coursesQ->where('school_year_id', $schoolYearId);
+        $coursesQ = DB::table('dcs_program_courses as pc')
+            ->where('pc.semester_id', $semesterId)
+            ->whereIn('pc.program_id', $ids);
+        SettingsRecycleHelper::applyNotDeleted($coursesQ, 'dcs_program_courses', 'pc');
+        if ($hasCurriculum) {
+            $coursesQ->leftJoin('dcs_program_curricula as cur', 'cur.id', '=', 'pc.curriculum_id');
+            if ($curriculumId !== null && $curriculumId > 0) {
+                $coursesQ->where('pc.curriculum_id', $curriculumId);
+            } else {
+                $coursesQ->where(function ($q) use ($schoolYearId) {
+                    $q->where(function ($qActive) {
+                        $qActive->whereNotNull('pc.curriculum_id')
+                            ->where('cur.status', 'active')
+                            ->whereNull('cur.deleted_at');
+                    });
+                    if (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+                        $q->orWhere(function ($qLegacy) use ($schoolYearId) {
+                            $qLegacy->whereNull('pc.curriculum_id')
+                                ->where('pc.school_year_id', $schoolYearId);
+                        });
+                    }
+                });
+            }
+        } elseif (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+            $coursesQ->where('pc.school_year_id', $schoolYearId);
         }
         if ($hasYearLevel && $yearLevel) {
-            $coursesQ->where('year_level', $yearLevel);
+            $coursesQ->where('pc.year_level', $yearLevel);
         }
         if ($hasCourseType && $courseType) {
-            $coursesQ->where('course_type', $courseType);
+            $coursesQ->where('pc.course_type', $courseType);
         }
         if ($hasYearLevel) {
-            $coursesQ->orderByRaw("CASE year_level
+            $coursesQ->orderByRaw("CASE pc.year_level
                 WHEN '1st Year' THEN 1
                 WHEN '2nd Year' THEN 2
                 WHEN '3rd Year' THEN 3
@@ -204,9 +228,45 @@ class SyllabiMonitoringHelper
                 ELSE 99 END");
         }
         if (Schema::hasColumn('dcs_program_courses', 'course_code')) {
-            $coursesQ->orderBy('course_code');
+            $coursesQ->orderBy('pc.course_code');
         }
-        $courses = $coursesQ->orderBy('course_name')->orderBy('id')->get($courseColumns);
+        $courses = $coursesQ->orderBy('pc.course_name')->orderBy('pc.id')->get($courseColumns);
+
+        // Cohort-based curriculum progression when viewing "All active curricula":
+        // Each year level only counts courses from the active curriculum serving that cohort in this S/Y.
+        if ($hasCurriculum && ($curriculumId === null || $curriculumId <= 0) && $hasYearLevel) {
+            $syStartYear = CurriculumCohortHelper::parseSchoolYearStart((string) ($schoolYear->school_year ?? ''));
+            if ($syStartYear !== null) {
+                $activeCurriculaByProg = [];
+                $curRows = DB::table('dcs_program_curricula')
+                    ->whereIn('program_id', $ids)
+                    ->where('status', 'active')
+                    ->whereNull('deleted_at')
+                    ->get(['id', 'program_id', 'effective_year', 'status']);
+                foreach ($curRows as $cr) {
+                    $activeCurriculaByProg[(int) $cr->program_id][] = [
+                        'id' => (int) $cr->id,
+                        'effective_year' => $cr->effective_year !== null ? (int) $cr->effective_year : null,
+                        'status' => (string) ($cr->status ?: 'active'),
+                    ];
+                }
+                $courses = $courses->filter(function ($c) use ($activeCurriculaByProg, $syStartYear) {
+                    $cCurrId = (int) ($c->curriculum_id ?? 0);
+                    if ($cCurrId < 1) {
+                        return true;
+                    }
+                    $pid = (int) ($c->program_id ?? 0);
+                    $progCurrs = $activeCurriculaByProg[$pid] ?? [];
+                    $resolved = CurriculumCohortHelper::resolveCurriculumForYearLevel(
+                        $progCurrs,
+                        $syStartYear,
+                        (string) ($c->year_level ?? '')
+                    );
+
+                    return $resolved === null || $resolved === $cCurrId;
+                })->values();
+            }
+        }
 
         $coursesByProgram = $courses->groupBy(fn ($c) => $c->program_id === null ? 0 : (int) $c->program_id);
 
@@ -245,6 +305,8 @@ class SyllabiMonitoringHelper
             $syllabiLacking = max(0, $target - $syllabiActual);
             $lackingNames = self::lackingCourseLabels($catalog, $syllabiActualIds);
             $lackingGroups = self::lackingCoursesByYear($catalog, $syllabiActualIds);
+            $syllabiLackingDetailedGroups = self::detailedCoursesByYear($catalog, $syllabiActualIds, false);
+            $syllabiControlledGroups = self::detailedCoursesByYear($catalog, $syllabiActualIds, true);
 
             $tosTarget = $target;
             $tosActual = $tosActualIds->intersect($catalogIds)->count();
@@ -277,6 +339,8 @@ class SyllabiMonitoringHelper
             $tosLacking = max(0, $tosTarget - $tosActual);
             $tosLackingNames = self::lackingCourseLabels($catalog, $tosActualIds);
             $tosLackingGroups = self::lackingCoursesByYear($catalog, $tosActualIds);
+            $tosLackingDetailedGroups = self::detailedCoursesByYear($catalog, $tosActualIds, false);
+            $tosControlledGroups = self::detailedCoursesByYear($catalog, $tosActualIds, true);
             $tosDrfLackingNames = self::lackingCourseLabels($catalog, $tosDrfCourseIds);
             $tosDrfLackingGroups = self::lackingCoursesByYear($catalog, $tosDrfCourseIds);
 
@@ -295,6 +359,10 @@ class SyllabiMonitoringHelper
                 'syllabi_lacking' => $syllabiLacking,
                 'syllabi_lacking_names' => $lackingNames,
                 'syllabi_lacking_groups' => $lackingGroups,
+                'syllabi_lacking_detailed_groups' => $syllabiLackingDetailedGroups,
+                'syllabi_controlled_groups' => $syllabiControlledGroups,
+                'tos_controlled_groups' => $tosControlledGroups,
+                'tos_lacking_detailed_groups' => $tosLackingDetailedGroups,
                 'submission_dates' => self::uniqueDates($syllabiSubs, 'date_received'),
                 'effectivity_date' => self::uniqueDates($syllabiSubs, 'effectivity_date'),
                 'released_date' => self::uniqueDates($syllabiSubs, 'released_date'),
@@ -633,6 +701,52 @@ class SyllabiMonitoringHelper
             ->map(fn ($c) => self::courseLabel($c))
             ->values()
             ->all();
+    }
+
+    /**
+     * Groups controlled or lacking courses by year level with full course code, name, and curriculum tag.
+     *
+     * @param \Illuminate\Support\Collection<int, object> $catalog
+     * @param \Illuminate\Support\Collection<int, mixed> $submittedIds
+     * @return list<array{year: string, courses: list<string>}>
+     */
+    private static function detailedCoursesByYear($catalog, $submittedIds, bool $controlled): array
+    {
+        $byYear = [];
+        $filtered = $controlled
+            ? $catalog->filter(fn ($c) => $submittedIds->contains($c->id))
+            : $catalog->reject(fn ($c) => $submittedIds->contains($c->id));
+
+        foreach ($filtered as $course) {
+            $year = trim((string) ($course->year_level ?? ''));
+            $yearKey = $year !== '' ? $year : 'Unspecified';
+            $code = trim((string) ($course->course_code ?? ''));
+            $name = trim((string) ($course->course_name ?? ''));
+            $curr = trim((string) ($course->curriculum_name ?? ''));
+            $label = $code !== '' && $name !== '' ? ($code . ' — ' . $name) : ($code !== '' ? $code : $name);
+            if ($label === '') {
+                continue;
+            }
+            if ($curr !== '') {
+                $label .= ' [' . $curr . ']';
+            }
+            $byYear[$yearKey][] = $label;
+        }
+
+        $order = array_flip(CourseTypeRules::allYearLevels());
+        uksort($byYear, static function (string $a, string $b) use ($order): int {
+            $oa = $order[$a] ?? ($a === 'Unspecified' ? 999 : 500);
+            $ob = $order[$b] ?? ($b === 'Unspecified' ? 999 : 500);
+
+            return $oa !== $ob ? ($oa <=> $ob) : strcasecmp($a, $b);
+        });
+
+        $groups = [];
+        foreach ($byYear as $year => $courses) {
+            $groups[] = ['year' => $year, 'courses' => $courses];
+        }
+
+        return $groups;
     }
 
     /**

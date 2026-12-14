@@ -7,46 +7,38 @@
 /* DCS file: DCS settings catalogs. */
 @import './tokens.css';
 
-*,
-*::before,
-*::after {
-    margin: 0;
-    padding: 0;
+#dcsSettingsRoot,
+#dcsSettingsRoot *,
+#dcsSettingsRoot *::before,
+#dcsSettingsRoot *::after {
     box-sizing: border-box;
 }
 
-html {
-    font-size: clamp(0.9375rem, 0.9rem + 0.1875vw, 1rem);
-    -webkit-text-size-adjust: 100%;
-    scroll-behavior: smooth;
-}
-
-body {
-    font-family: var(--dcs-font);
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
-    background-color: var(--set-bg);
-    overflow-x: hidden;
-    margin: 0;
-    -webkit-font-smoothing: antialiased;
-}
-
-/* ─── Main Container ─── */
+/* ─── Main Container (flows inside Admin Console #article-container below top tabs) ─── */
 .settings-main {
-    position: fixed;
-    top: var(--header-height);
-    left: var(--sidebar-width);
-    right: 0;
-    bottom: 0;
-    padding: var(--dcs-page-pad);
+    position: relative;
+    width: 100%;
+    padding: clamp(16px, 1.8vw, 24px);
     /* Extra bottom space so last rows / Add actions clear the floating chat FABs. */
     padding-bottom: max(96px, calc(var(--dcs-page-pad-y, 28px) + 72px));
-    background-color: var(--set-bg);
-    overflow-y: auto;
+    background-color: transparent;
+    font-family: var(--dcs-font);
     overflow-x: hidden;
-    transition: left var(--dcs-ease), padding var(--dcs-ease);
+}
+
+.settings-admin-shell {
+    background: var(--set-surface, #ffffff);
+    border: 1px solid var(--set-border, #e2e8f0);
+    border-radius: 14px;
+    padding: clamp(18px, 2vw, 26px);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.settings-header-sub {
+    margin: 4px 0 0;
+    font-size: 0.84rem;
+    color: var(--set-muted, #64748b);
+    font-weight: 400;
 }
 
 .settings-main::-webkit-scrollbar { width: 6px; }
@@ -60,31 +52,30 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    margin-bottom: 24px;
+    margin-bottom: 18px;
     flex-wrap: wrap;
     gap: 12px;
 }
 
-.settings-breadcrumb {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .settings-header h1 {
-    font-size: var(--dcs-title-size);
+    font-size: 1.35rem;
     font-weight: 800;
     color: var(--set-text);
     letter-spacing: -0.02em;
     line-height: 1.2;
+    margin: 0;
 }
 
-/* ─── Tabs ─── */
+/* ─── Segmented Tabs (visually distinct from Admin Console top tabs) ─── */
 .settings-tabs {
-    display: flex;
+    display: inline-flex;
     gap: 4px;
-    border-bottom: 1px solid var(--set-border);
-    margin-bottom: clamp(16px, 2vw, 24px);
+    padding: 4px;
+    background: var(--set-bg, #f1f5f9);
+    border: 1px solid var(--set-border, #e2e8f0);
+    border-radius: 10px;
+    margin-bottom: clamp(16px, 2vw, 22px);
+    max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -100,22 +91,108 @@ body {
 .tab-btn {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 12px 14px;
+    gap: 7px;
+    padding: 8px 15px;
     border: none;
+    border-radius: 7px;
     background: transparent;
-    /* Soft black in light; token flips for dark */
-    color: var(--set-tab-inactive, #2d2d2d);
-    font-size: 0.82rem;
+    color: var(--set-tab-inactive, #475569);
+    font-size: 0.83rem;
     font-weight: 600;
     cursor: pointer;
-    border-bottom: 2px solid transparent;
-    transition: all 0.2s ease;
+    transition: all 0.16s ease;
     white-space: nowrap;
     flex-shrink: 0;
     scroll-snap-align: start;
     -webkit-tap-highlight-color: transparent;
-    min-height: 44px;
+    min-height: 36px;
+}
+
+.tab-btn:hover:not(.active) {
+    color: var(--set-text, #0f172a);
+    background: rgba(255, 255, 255, 0.65);
+}
+
+.tab-btn.active {
+    background: #ffffff;
+    color: var(--dcs-accent, #043899);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+/* ─── Document Type Activate / Deactivate Controls ─── */
+.dt-status-filters {
+    display: inline-flex;
+    gap: 4px;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+}
+.dt-filter-chip {
+    border: none;
+    background: transparent;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+}
+.dt-filter-chip.is-active {
+    background: #ffffff;
+    color: var(--dcs-accent, #043899);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.dt-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    margin-left: 8px;
+    letter-spacing: 0.02em;
+}
+.dt-status-pill.is-active {
+    background: #dcfce7;
+    color: #166534;
+}
+.dt-status-pill.is-inactive {
+    background: #e2e8f0;
+    color: #475569;
+}
+.dt-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.15s ease;
+    margin-right: 4px;
+}
+.dt-toggle-btn.is-deactivate {
+    background: #fff7ed;
+    color: #9a3412;
+    border-color: #fed7aa;
+}
+.dt-toggle-btn.is-deactivate:hover {
+    background: #ffedd5;
+}
+.dt-toggle-btn.is-activate {
+    background: #ecfdf5;
+    color: #065f46;
+    border-color: #a7f3d0;
+}
+.dt-toggle-btn.is-activate:hover {
+    background: #d1fae5;
+}
+.doctype-group.is-inactive > .doctype-parent-row,
+.doctype-sub-row.is-inactive {
+    opacity: 0.72;
 }
 
 .tab-btn i {

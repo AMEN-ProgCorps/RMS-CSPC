@@ -17,8 +17,42 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 use Livewire\WithFileUploads;
 
-new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class extends Component {
     use WithFileUploads;
+
+    public bool $signatoriesOnlyMode = false;
+    public string $docTypeStatusFilter = 'all'; // all | active | inactive
+
+    public function mount(): void
+    {
+        $perms = auth()->user()?->permissions;
+        $allowed = ($perms?->is_sadm ?? false)
+            || ($perms?->can_access_dcs_admin ?? false)
+            || \App\Helpers\RegisterQueryHelper::canAccessDcsModule('settings');
+        abort_unless($allowed, 403, 'You do not have permission to access DCS Settings.');
+
+        $this->signatoriesOnlyMode = request()->routeIs('admin.dcs.signatories*');
+        if ($this->signatoriesOnlyMode) {
+            $this->loadSignatoryTemplateFields();
+        }
+    }
+
+    public function toggleDocTypeActive(int $id): void
+    {
+        if (! Schema::hasTable('dcs_doc_types') || ! Schema::hasColumn('dcs_doc_types', 'is_active')) {
+            return;
+        }
+        $row = DB::table('dcs_doc_types')->where('id', $id)->first(['id', 'doc_type_name', 'is_active']);
+        if (! $row) {
+            return;
+        }
+        $next = ! (bool) ($row->is_active ?? true);
+        DB::table('dcs_doc_types')->where('id', $id)->update(['is_active' => $next]);
+        if (method_exists(OfficeIntakeHelper::class, 'bumpOfficeInventoryCache')) {
+            OfficeIntakeHelper::bumpOfficeInventoryCache();
+        }
+        $this->dispatch('toast', message: ($next ? 'Activated "' : 'Deactivated "') . $row->doc_type_name . '".', type: 'success');
+    }
 
     public string $modalKind = '';
     public ?int $editingId = null;
@@ -4761,9 +4795,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $needsSignatories = ! $modalLite || str_starts_with($this->modalKind, 'signatory:');
         $needsCourses = true;
 
+        $hasDocTypeActive = Schema::hasColumn('dcs_doc_types', 'is_active');
         $docTypeParentsQ = DB::table('dcs_doc_types')->whereNull('parent_id')->orderBy('doc_type_name');
         \App\Helpers\SettingsRecycleHelper::applyNotDeleted($docTypeParentsQ, 'dcs_doc_types');
-        $docTypeParentCols = ['id', 'doc_type_name', 'parent_id'];
+        $docTypeParentCols = $hasDocTypeActive
+            ? ['id', 'doc_type_name', 'parent_id', 'is_active']
+            : ['id', 'doc_type_name', 'parent_id'];
         $docTypeParents = $docTypeParentsQ->get($docTypeParentCols);
 
         $docTypeSubsQ = DB::table('dcs_doc_types')->whereNotNull('parent_id')->orderBy('doc_type_name');
@@ -5180,28 +5217,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return Boolean(this.sigDirty && String($wire.sigParentTypeId || '').trim() !== '');
         },
         init() {
-            const legacySyllabi = {
-                faculties: 'faculties',
-                colleges: 'colleges',
-                programs: 'colleges', // Programs now live under Colleges
-                semesters: 'semesters',
-                yearlevels: 'yearlevels',
-                schoolyears: 'schoolyears',
-                coursenames: 'coursenames',
-            };
-            const allowed = ['doctypes', 'signatories', 'originators', 'syllabi'];
-            const allowedSections = Object.values(legacySyllabi);
-            if (legacySyllabi[this.tab]) {
-                this.syllabiSection = legacySyllabi[this.tab];
-                this.tab = 'syllabi';
+            const sigOnly = @json($signatoriesOnlyMode);
+            if (sigOnly) {
+                this.tab = 'signatories';
+                document.documentElement.removeAttribute('data-dcs-settings-boot-tab');
+                document.documentElement.removeAttribute('data-dcs-settings-boot-section');
+                $wire.loadSignatoryTemplateFields();
+            } else {
+                this.tab = 'doctypes';
+                sessionStorage.setItem('settingsActiveTab', 'doctypes');
+                document.documentElement.removeAttribute('data-dcs-settings-boot-tab');
+                document.documentElement.removeAttribute('data-dcs-settings-boot-section');
             }
-            if (!allowed.includes(this.tab)) this.tab = 'doctypes';
-            if (!allowedSections.includes(this.syllabiSection)) this.syllabiSection = 'colleges';
-            sessionStorage.setItem('settingsActiveTab', this.tab);
-            sessionStorage.setItem('settingsSyllabiSection', this.syllabiSection);
-            document.documentElement.removeAttribute('data-dcs-settings-boot-tab');
-            document.documentElement.removeAttribute('data-dcs-settings-boot-section');
-            if (this.tab === 'signatories') $wire.loadSignatoryTemplateFields();
 
             window.addEventListener('sig-clean', () => {
                 this.sigDirty = false;
@@ -5324,51 +5351,79 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 >
 <script>
 (function () {
-    const legacy = { faculties: 'faculties', colleges: 'colleges', programs: 'colleges', semesters: 'semesters', yearlevels: 'yearlevels', schoolyears: 'schoolyears', coursenames: 'coursenames' };
-    const allowed = ['doctypes', 'signatories', 'originators', 'syllabi'];
-    const allowedSec = ['faculties', 'colleges', 'semesters', 'yearlevels', 'schoolyears', 'coursenames'];
-    const qs = new URLSearchParams(window.location.search);
-    let t = qs.get('tab') || sessionStorage.getItem('settingsActiveTab') || 'doctypes';
-    let s = qs.get('section') || sessionStorage.getItem('settingsSyllabiSection') || 'colleges';
-    if (legacy[t]) { s = legacy[t]; t = 'syllabi'; }
-    if (!allowed.includes(t)) t = 'doctypes';
-    if (!allowedSec.includes(s)) s = 'colleges';
-    document.documentElement.setAttribute('data-dcs-settings-boot-tab', t);
-    document.documentElement.setAttribute('data-dcs-settings-boot-section', s);
+    const sigOnly = @json($signatoriesOnlyMode);
+    document.documentElement.setAttribute('data-dcs-settings-boot-tab', sigOnly ? 'signatories' : 'doctypes');
 })();
 </script>
 <main class="settings-main">
-    <div class="settings-header">
-        <div class="settings-header-left">
-            <div class="settings-breadcrumb">Document Control System / <span>Settings</span></div>
-            <h1>Settings</h1>
+    <div class="settings-admin-shell">
+        <div class="settings-header">
+            <div class="settings-header-left">
+                @if($signatoriesOnlyMode)
+                    <h1>Signatories</h1>
+                    <p class="settings-header-sub">Assign prepared, reviewed, and approved signatory templates per document type, cluster, college, or office.</p>
+                @else
+                    <h1>Document Types</h1>
+                    <p class="settings-header-sub">Add, edit, activate, or deactivate controlled document types and sub-types used in DCS registration and office intake.</p>
+                @endif
+            </div>
         </div>
-    </div>
-
-    <div class="settings-tabs">
-        @foreach ([
-            'doctypes' => ['fa-tags', 'Document Types'],
-            'signatories' => ['fa-signature', 'Signatories'],
-            'originators' => ['fa-user-pen', 'Originators'],
-            'syllabi' => ['fa-book-open', 'Syllabi'],
-        ] as $key => $meta)
-            <button type="button" class="tab-btn" :class="tab === '{{ $key }}' && 'active'" @click="setTab('{{ $key }}')">
-                <i class="fa-solid {{ $meta[0] }}"></i> {{ $meta[1] }}
-            </button>
-        @endforeach
-    </div>
 
     <section class="tab-panel" data-tab-panel="doctypes" wire:key="settings-tab-doctypes" x-show="tab === 'doctypes'">
         <div class="panel-toolbar">
-            <span class="panel-subtitle">Top-level types and their sub-types</span>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span class="panel-subtitle">Top-level types and their sub-types</span>
+                <div class="dt-status-filters" role="group" aria-label="Filter by status">
+                    <button type="button" class="dt-filter-chip {{ $docTypeStatusFilter === 'all' ? 'is-active' : '' }}" wire:click="$set('docTypeStatusFilter', 'all')">All</button>
+                    <button type="button" class="dt-filter-chip {{ $docTypeStatusFilter === 'active' ? 'is-active' : '' }}" wire:click="$set('docTypeStatusFilter', 'active')">Active</button>
+                    <button type="button" class="dt-filter-chip {{ $docTypeStatusFilter === 'inactive' ? 'is-active' : '' }}" wire:click="$set('docTypeStatusFilter', 'inactive')">Inactive</button>
+                </div>
+            </div>
             <button type="button" class="btn-primary" wire:click="openDocType()"><i class="fa-solid fa-plus"></i> Add Document Type</button>
         </div>
+        @php
+            $filteredParents = $docTypeParents->filter(function ($type) use ($docTypeStatusFilter, $docTypeSubs) {
+                $isAct = (bool) ($type->is_active ?? true);
+                if ($docTypeStatusFilter === 'all') {
+                    return true;
+                }
+                if ($docTypeStatusFilter === 'active') {
+                    return $isAct;
+                }
+                $hasInactiveSub = ($docTypeSubs[(string) $type->id] ?? collect())
+                    ->contains(fn ($s) => ! (bool) ($s->is_active ?? true));
+                return ! $isAct || $hasInactiveSub;
+            });
+        @endphp
         <div class="doctype-list">
-            @forelse($docTypeParents as $type)
-                <div class="doctype-group" wire:key="dt-{{ $type->id }}" data-id="{{ $type->id }}">
+            @forelse($filteredParents as $type)
+                @php
+                    $parentActive = (bool) ($type->is_active ?? true);
+                    $subsForParent = ($docTypeSubs[(string) $type->id] ?? collect())->filter(function ($sub) use ($docTypeStatusFilter) {
+                        $sAct = (bool) ($sub->is_active ?? true);
+                        return $docTypeStatusFilter === 'all'
+                            || ($docTypeStatusFilter === 'active' && $sAct)
+                            || ($docTypeStatusFilter === 'inactive' && ! $sAct);
+                    });
+                @endphp
+                <div class="doctype-group {{ $parentActive ? '' : 'is-inactive' }}" wire:key="dt-{{ $type->id }}" data-id="{{ $type->id }}">
                     <div class="doctype-parent-row">
-                        <div class="doctype-name"><i class="fa-solid fa-folder"></i><span>{{ $type->doc_type_name }}</span></div>
+                        <div class="doctype-name">
+                            <i class="fa-solid fa-folder"></i>
+                            <span>{{ $type->doc_type_name }}</span>
+                            <span class="dt-status-pill {{ $parentActive ? 'is-active' : 'is-inactive' }}">
+                                {{ $parentActive ? 'Active' : 'Inactive' }}
+                            </span>
+                        </div>
                         <div class="row-actions">
+                            <button
+                                type="button"
+                                class="dt-toggle-btn {{ $parentActive ? 'is-deactivate' : 'is-activate' }}"
+                                wire:click="toggleDocTypeActive({{ $type->id }})"
+                            >
+                                <i class="fa-solid {{ $parentActive ? 'fa-ban' : 'fa-circle-check' }}"></i>
+                                {{ $parentActive ? 'Deactivate' : 'Activate' }}
+                            </button>
                             <button type="button" class="icon-btn" title="Add sub-type" wire:click="openSubType({{ $type->id }})"><i class="fa-solid fa-plus"></i></button>
                             <button type="button" class="icon-btn" title="Edit" wire:click="openDocType({{ $type->id }})"><i class="fa-solid fa-pen"></i></button>
                             @if(!empty($canSoftDelete))
@@ -5376,12 +5431,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @endif
                         </div>
                     </div>
-                    @if(($docTypeSubs[(string) $type->id] ?? collect())->count())
+                    @if($subsForParent->count())
                         <div class="doctype-subtypes">
-                            @foreach($docTypeSubs[(string) $type->id] as $sub)
-                                <div class="doctype-sub-row" wire:key="dts-{{ $sub->id }}" data-id="{{ $sub->id }}">
-                                    <div class="doctype-name"><i class="fa-solid fa-turn-up fa-rotate-90"></i><span>{{ $sub->doc_type_name }}</span></div>
+                            @foreach($subsForParent as $sub)
+                                @php $subActive = (bool) ($sub->is_active ?? true); @endphp
+                                <div class="doctype-sub-row {{ $subActive ? '' : 'is-inactive' }}" wire:key="dts-{{ $sub->id }}" data-id="{{ $sub->id }}">
+                                    <div class="doctype-name">
+                                        <i class="fa-solid fa-turn-up fa-rotate-90"></i>
+                                        <span>{{ $sub->doc_type_name }}</span>
+                                        <span class="dt-status-pill {{ $subActive ? 'is-active' : 'is-inactive' }}">
+                                            {{ $subActive ? 'Active' : 'Inactive' }}
+                                        </span>
+                                    </div>
                                     <div class="row-actions">
+                                        <button
+                                            type="button"
+                                            class="dt-toggle-btn {{ $subActive ? 'is-deactivate' : 'is-activate' }}"
+                                            wire:click="toggleDocTypeActive({{ $sub->id }})"
+                                        >
+                                            <i class="fa-solid {{ $subActive ? 'fa-ban' : 'fa-circle-check' }}"></i>
+                                            {{ $subActive ? 'Deactivate' : 'Activate' }}
+                                        </button>
                                         <button type="button" class="icon-btn" title="Edit" wire:click="openDocType({{ $sub->id }})"><i class="fa-solid fa-pen"></i></button>
                                         @if(!empty($canSoftDelete))
                                         <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('docType', {{ $sub->id }}, 'Delete Document Type', 'This document type will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
@@ -5393,7 +5463,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endif
                 </div>
             @empty
-                <div class="empty-state"><i class="fa-solid fa-tags"></i><span>No document types yet. Add one to get started.</span></div>
+                <div class="empty-state"><i class="fa-solid fa-tags"></i><span>No document types match this filter.</span></div>
             @endforelse
         </div>
     </section>
@@ -6236,628 +6306,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    <section class="tab-panel" data-tab-panel="syllabi" wire:key="settings-tab-syllabi" x-show="tab === 'syllabi'">
-        <div class="panel-toolbar">
-            <div>
-                <h2 class="sig-panel-title">Syllabi catalog</h2>
-                <p class="panel-subtitle">Everything used by Syllabi / TOS-Rubrics registration — colleges (with their programs), terms, courses, and faculty — in one place.</p>
-            </div>
-        </div>
-        <div class="settings-subtabs" role="tablist" aria-label="Syllabi settings sections">
-            @foreach ([
-                'colleges' => ['fa-graduation-cap', 'Colleges'],
-                'semesters' => ['fa-calendar-week', 'Semesters'],
-                'yearlevels' => ['fa-layer-group', 'Year Levels'],
-                'schoolyears' => ['fa-calendar-days', 'School Years'],
-                'coursenames' => ['fa-list-check', 'Course Names'],
-                'faculties' => ['fa-chalkboard-user', 'Faculty'],
-            ] as $key => $meta)
-                <button
-                    type="button"
-                    class="settings-subtab"
-                    role="tab"
-                    :aria-selected="syllabiSection === '{{ $key }}'"
-                    :class="syllabiSection === '{{ $key }}' && 'active'"
-                    @click="setSyllabiSection('{{ $key }}')"
-                >
-                    <i class="fa-solid {{ $meta[0] }}"></i> {{ $meta[1] }}
-                </button>
-            @endforeach
-        </div>
-
-        <div class="syllabi-section" data-syllabi-section="faculties" wire:key="settings-syllabi-faculties" x-show="syllabiSection === 'faculties'">
-        @php
-            $facultyCountsByCollege = [];
-            $facultyIdsByCollege = ['all' => []];
-            foreach ($faculties as $facItem) {
-                $fidInt = (int) $facItem->id;
-                $facultyIdsByCollege['all'][] = $fidInt;
-                foreach (($facItem->college_ids ?? []) as $cid) {
-                    $k = (string) $cid;
-                    $facultyCountsByCollege[$k] = ($facultyCountsByCollege[$k] ?? 0) + 1;
-                    $facultyIdsByCollege[$k][] = $fidInt;
-                }
-            }
-            $facultyCollegeNames = [];
-            foreach ($colleges as $colItem) {
-                $facultyCollegeNames[(string) $colItem->id] = trim((string) ($colItem->college_name ?? '')) ?: trim((string) ($colItem->college_code ?? ''));
-            }
-        @endphp
-        <div x-data="{
-            collegeFilter: 'all',
-            selectedIds: [],
-            counts: @js($facultyCountsByCollege),
-            idsByCollege: @js($facultyIdsByCollege),
-            collegeNames: @js($facultyCollegeNames),
-            visibleFacultyIds() {
-                return this.idsByCollege[this.collegeFilter] || [];
-            },
-            isSelected(id) {
-                return this.selectedIds.includes(Number(id));
-            },
-            toggleRow(id) {
-                id = Number(id);
-                if (this.selectedIds.includes(id)) {
-                    this.selectedIds = this.selectedIds.filter(x => x !== id);
-                } else {
-                    this.selectedIds = [...this.selectedIds, id];
-                }
-            },
-            allVisibleSelected() {
-                const vis = this.visibleFacultyIds();
-                if (vis.length === 0) return false;
-                return vis.every(id => this.selectedIds.includes(Number(id)));
-            },
-            toggleAllVisible() {
-                const vis = this.visibleFacultyIds().map(Number);
-                if (vis.length === 0) return;
-                if (this.allVisibleSelected()) {
-                    this.selectedIds = this.selectedIds.filter(id => !vis.includes(id));
-                } else {
-                    const merged = new Set([...this.selectedIds, ...vis]);
-                    this.selectedIds = Array.from(merged);
-                }
-            }
-        }" @dcs-faculties-cleared.window="selectedIds = []">
-        <p class="panel-subtitle st-section-intro">One faculty record can belong to several colleges (part-timers)</p>
-        <div class="st-sticky-controls">
-            <div class="st-sticky-controls-row">
-                @if($colleges->isNotEmpty())
-                    <div class="st-college-filters" role="group" aria-label="Filter faculties by college">
-                        <button type="button" class="st-college-chip" :class="{ 'is-active': collegeFilter === 'all' }" @click="collegeFilter = 'all'">All</button>
-                        @foreach($colleges as $college)
-                            @php
-                                $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
-                            @endphp
-                            <button
-                                type="button"
-                                class="st-college-chip"
-                                title="{{ $college->college_name }}"
-                                :class="{ 'is-active': collegeFilter === '{{ $college->id }}' }"
-                                @click="collegeFilter = '{{ $college->id }}'"
-                            >{{ $chipLabel }}</button>
-                        @endforeach
-                    </div>
-                @else
-                    <span></span>
-                @endif
-                <div class="panel-actions">
-                    <template x-if="selectedIds.length > 0">
-                        <button type="button" class="btn-secondary" @click="$wire.openSelectedFacultiesBulk(selectedIds)"><i class="fa-solid fa-pen-to-square"></i> Edit selected (<span x-text="selectedIds.length"></span>)</button>
-                    </template>
-                    @if(!empty($canSoftDelete))
-                    <template x-if="selectedIds.length > 0">
-                        <button type="button" class="btn-secondary" @click="$wire.confirmDestroySelectedFaculties(selectedIds)"><i class="fa-solid fa-trash"></i> Delete selected</button>
-                    </template>
-                    @endif
-                    <button type="button" class="btn-secondary" @click="$wire.openImportFaculties(collegeFilter)"><i class="fa-solid fa-file-csv"></i> Import CSV</button>
-                    <button type="button" class="btn-primary" wire:click="openFaculty()"><i class="fa-solid fa-plus"></i> Add Faculty</button>
-                </div>
-            </div>
-        </div>
-        <div class="table-wrap">
-            <table class="settings-table">
-                <thead>
-                    <tr>
-                        <th style="width:40px;">
-                            <input
-                                type="checkbox"
-                                title="Select all"
-                                :checked="allVisibleSelected()"
-                                :disabled="visibleFacultyIds().length === 0"
-                                @change="toggleAllVisible()"
-                            >
-                        </th>
-                        <th>Colleges</th>
-                        <th>Faculty Name</th>
-                        <th style="width:140px;">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse($faculties as $fac)
-                        @php
-                            $facCollegeKeys = array_map('strval', $fac->college_ids ?? []);
-                        @endphp
-                        <tr
-                            wire:key="fc-{{ $fac->id }}"
-                            data-id="{{ $fac->id }}"
-                            class="st-course-data"
-                            :class="{ 'is-selected': isSelected({{ (int) $fac->id }}) }"
-                            x-show="collegeFilter === 'all' || {{ json_encode(array_values($facCollegeKeys)) }}.includes(collegeFilter)"
-                            @click="if (!$event.target.closest('button, a, input, label, select')) toggleRow({{ (int) $fac->id }})"
-                        >
-                            <td>
-                                <input type="checkbox" :checked="isSelected({{ (int) $fac->id }})" @change="toggleRow({{ (int) $fac->id }})">
-                            </td>
-                            <td data-label="Colleges">{{ $fac->college_label }}</td>
-                            <td data-label="Faculty">{{ $fac->faculty_name }}</td>
-                            <td>
-                                <div class="row-actions">
-                                    <button type="button" class="icon-btn" title="Edit" wire:click="openFaculty({{ $fac->id }})"><i class="fa-solid fa-pen"></i></button>
-                                    @if(!empty($canSoftDelete))
-                                    <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('faculty', {{ $fac->id }}, 'Delete Faculty', 'This faculty will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                    @endif
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="4" class="empty-cell">
-                                <i class="fa-solid fa-user-slash" aria-hidden="true" style="margin-right:6px;opacity:0.65;"></i>
-                                No faculty records yet. Click <strong>Add Faculty</strong> or <strong>Import CSV</strong> to add one.
-                            </td>
-                        </tr>
-                    @endforelse
-                    @if($faculties->isNotEmpty())
-                        <tr x-show="collegeFilter !== 'all' && !(counts[collegeFilter] > 0)" x-cloak>
-                            <td colspan="4" class="empty-cell">
-                                <i class="fa-solid fa-user-slash" aria-hidden="true" style="margin-right:6px;opacity:0.65;"></i>
-                                No faculty assigned to <strong x-text="collegeNames[collegeFilter] || 'this college'"></strong> yet.
-                            </td>
-                        </tr>
-                    @endif
-                </tbody>
-            </table>
-        </div>
-        </div>
-        </div>
-
-        <div
-            class="syllabi-section"
-            data-syllabi-section="colleges"
-            wire:key="settings-syllabi-colleges-{{ $collegeDetailId ?? 0 }}"
-            x-show="syllabiSection === 'colleges'"
-            x-data="{
-                openId: {{ $collegeDetailId ? (int) $collegeDetailId : 'null' }},
-                isOpen(id) { return Number(this.openId) === Number(id); },
-                toggleCollege(id) {
-                    id = Number(id);
-                    // Local-only toggle — avoid Livewire remorph fighting the dropdown.
-                    this.openId = this.isOpen(id) ? null : id;
-                }
-            }"
-        >
-            <div class="panel-toolbar">
-                <span class="panel-subtitle">Add a college (office or name), then click the college name to show its programs.</span>
-                <button type="button" class="btn-primary" @click="openCollegeModal()"><i class="fa-solid fa-plus"></i> Add College</button>
-            </div>
-            <div class="table-wrap">
-                <table class="settings-table st-college-accordion">
-                    <thead><tr><th>College Name</th><th>Office</th><th style="width:100px;">Programs</th><th style="width:140px;">Actions</th></tr></thead>
-                    <tbody>
-                        @forelse($colleges as $college)
-                            @php
-                                $collegePrograms = $programsByCollege[(string) $college->id] ?? collect();
-                                $progCount = $collegePrograms->count();
-                                $cid = (int) $college->id;
-                            @endphp
-                            <tr
-                                wire:key="cl-{{ $cid }}"
-                                data-id="{{ $cid }}"
-                                class="st-college-row"
-                                :class="{ 'is-open': isOpen({{ $cid }}) }"
-                            >
-                                <td data-label="College">
-                                    <button
-                                        type="button"
-                                        class="st-college-link"
-                                        :aria-expanded="isOpen({{ $cid }}) ? 'true' : 'false'"
-                                        @click="toggleCollege({{ $cid }})"
-                                    >
-                                        <i
-                                            class="fa-solid st-college-caret"
-                                            :class="isOpen({{ $cid }}) ? 'fa-chevron-down' : 'fa-chevron-right'"
-                                            aria-hidden="true"
-                                        ></i>
-                                        <span>{{ $college->college_name }}</span>
-                                    </button>
-                                </td>
-                                <td data-label="Office">
-                                    @if($college->office_code || $college->office_name)
-                                        {{ $college->office_code ? $college->office_code : '' }}{{ $college->office_code && $college->office_name ? ' — ' : '' }}{{ $college->office_name }}
-                                    @else
-                                        —
-                                    @endif
-                                </td>
-                                <td data-label="Programs">{{ $progCount }}</td>
-                                <td>
-                                    <div class="row-actions">
-                                        <button type="button" class="icon-btn" title="Edit college" @click="openCollegeModal({{ $cid }})"><i class="fa-solid fa-pen"></i></button>
-                                        @if(!empty($canSoftDelete))
-                                        <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('college', {{ $cid }}, 'Delete College', 'This college will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                        @endif
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr
-                                wire:key="cl-programs-{{ $cid }}"
-                                class="st-college-programs-row"
-                                :class="{ 'is-visible': isOpen({{ $cid }}) }"
-                            >
-                                <td colspan="4">
-                                    <div class="st-college-programs-panel">
-                                        <div class="st-college-programs-head">
-                                            <span class="st-college-programs-label">
-                                                <i class="fa-solid fa-book-open" aria-hidden="true"></i>
-                                                Programs
-                                                <span class="program-count">({{ $progCount }})</span>
-                                            </span>
-                                            <button
-                                                type="button"
-                                                class="btn-primary st-add-program-btn"
-                                                @click="openId = {{ $cid }}"
-                                                wire:click="openProgramForCollege({{ $cid }})"
-                                            ><i class="fa-solid fa-plus"></i> Add Program</button>
-                                        </div>
-                                        <table class="settings-table st-nested-programs">
-                                            <thead><tr><th>Program Name</th><th style="width:120px;">Code</th><th style="width:120px;">Actions</th></tr></thead>
-                                            <tbody>
-                                                @forelse($collegePrograms as $prog)
-                                                    <tr wire:key="pg-{{ $prog->id }}" data-id="{{ $prog->id }}">
-                                                        <td data-label="Program" class="st-program-name-cell">{{ $prog->program_name }}</td>
-                                                        <td data-label="Code" class="st-program-code-cell">{{ $prog->program_code ?? '—' }}</td>
-                                                        <td class="st-program-actions-cell">
-                                                            <div class="row-actions">
-                                                                <button type="button" class="icon-btn" title="Edit" wire:click="openProgram({{ $prog->id }})"><i class="fa-solid fa-pen"></i></button>
-                                                                @if(!empty($canSoftDelete))
-                                                                <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('program', {{ $prog->id }}, 'Delete Program', 'This program will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                                                @endif
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                @empty
-                                                    <tr><td colspan="3" class="empty-cell">No programs yet. Click Add Program.</td></tr>
-                                                @endforelse
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="4" class="empty-cell">No colleges yet.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <div class="syllabi-section" data-syllabi-section="semesters" wire:key="settings-syllabi-semesters" x-show="syllabiSection === 'semesters'">
-        <div class="panel-toolbar">
-            <span class="panel-subtitle">Academic semesters</span>
-            <button type="button" class="btn-primary" wire:click="openSemester()"><i class="fa-solid fa-plus"></i> Add Semester</button>
-        </div>
-        <div class="table-wrap">
-            <table class="settings-table">
-                <thead><tr><th>Semester Name</th><th style="width:140px;">Actions</th></tr></thead>
-                <tbody>
-                    @forelse($semesters as $sem)
-                        <tr wire:key="sm-{{ $sem->id }}" data-id="{{ $sem->id }}">
-                            <td data-label="Semester">{{ $sem->semester_name }}</td>
-                            <td>
-                                <div class="row-actions">
-                                    <button type="button" class="icon-btn" title="Edit" wire:click="openSemester({{ $sem->id }})"><i class="fa-solid fa-pen"></i></button>
-                                    @if(!empty($canSoftDelete))
-                                    <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('semester', {{ $sem->id }}, 'Delete Semester', 'This semester will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                    @endif
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="2" class="empty-cell">No semesters yet.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-        </div>
-
-        <div class="syllabi-section" data-syllabi-section="yearlevels" wire:key="settings-syllabi-yearlevels" x-show="syllabiSection === 'yearlevels'">
-        <div class="panel-toolbar">
-            <span class="panel-subtitle">Year levels available when adding courses and registering Syllabi / TOS (global, by college, or by program)</span>
-            <button type="button" class="btn-primary" wire:click="openYearLevel()"><i class="fa-solid fa-plus"></i> Add Year Level</button>
-        </div>
-        @php
-            $yearLevelRecords = \App\Helpers\CourseTypeRules::yearLevelRecords();
-        @endphp
-        <div class="table-wrap">
-            <table class="settings-table">
-                <thead><tr><th>Year Level</th><th>Assigned To</th><th style="width:140px;">Actions</th></tr></thead>
-                <tbody>
-                    @forelse($yearLevelRecords as $ylRec)
-                        <tr wire:key="yl-{{ $ylRec['id'] ?? md5($ylRec['name']) }}">
-                            <td data-label="Year Level"><strong>{{ $ylRec['name'] }}</strong></td>
-                            <td data-label="Assigned To">
-                                <span class="st-badge {{ $ylRec['scope_type'] === 'program' ? 'st-badge-program' : ($ylRec['scope_type'] === 'college' ? 'st-badge-college' : 'st-badge-all') }}">
-                                    <i class="fa-solid {{ $ylRec['scope_type'] === 'program' ? 'fa-graduation-cap' : ($ylRec['scope_type'] === 'college' ? 'fa-building-columns' : 'fa-globe') }}" aria-hidden="true"></i>
-                                    {{ $ylRec['scope_label'] }}
-                                </span>
-                            </td>
-                            <td>
-                                <div class="row-actions">
-                                    <button type="button" class="icon-btn" title="Edit" wire:click="openYearLevel(@js($ylRec['name']), {{ $ylRec['id'] !== null ? (int) $ylRec['id'] : 'null' }})"><i class="fa-solid fa-pen"></i></button>
-                                    @if(!empty($canSoftDelete) && count($yearLevelRecords) > 1)
-                                    <button type="button" class="icon-btn icon-btn-danger" title="Remove" wire:click="confirmDeleteYearLevel(@js($ylRec['name']), {{ $ylRec['id'] !== null ? (int) $ylRec['id'] : 'null' }})"><i class="fa-solid fa-trash"></i></button>
-                                    @endif
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="3" class="empty-cell">No year levels yet.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-        </div>
-
-        <div class="syllabi-section" data-syllabi-section="schoolyears" wire:key="settings-syllabi-schoolyears" x-show="syllabiSection === 'schoolyears'">
-        <div class="panel-toolbar">
-            <span class="panel-subtitle">Academic school years</span>
-            <button type="button" class="btn-primary" wire:click="openSchoolYear()"><i class="fa-solid fa-plus"></i> Add School Year</button>
-        </div>
-        <div class="table-wrap">
-            <table class="settings-table">
-                <thead><tr><th>School Year</th><th style="width:120px;">Actions</th></tr></thead>
-                <tbody>
-                    @forelse($schoolYears as $sy)
-                        <tr wire:key="sy-{{ $sy->id }}" data-id="{{ $sy->id }}">
-                            <td data-label="School Year">{{ $sy->school_year }}</td>
-                            <td>
-                                <div class="row-actions">
-                                    <button type="button" class="icon-btn" title="Edit" wire:click="openSchoolYear({{ $sy->id }})"><i class="fa-solid fa-pen"></i></button>
-                                    @if(!empty($canSoftDelete))
-                                    <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('schoolYear', {{ $sy->id }}, 'Delete School Year', 'This school year will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                    @endif
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="2" class="empty-cell">No school years yet.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-        </div>
-
-        <div class="syllabi-section" data-syllabi-section="coursenames" wire:key="settings-syllabi-coursenames" x-show="syllabiSection === 'coursenames'">
-        <div>
-        <p class="panel-subtitle st-section-intro">GE, PE, NSTP, and Major are per program, school year, and semester. Add all types together for one program/semester, then use them to auto-fill Syllabi/TOS registration.</p>
-        <div class="st-sticky-controls">
-            <div class="st-sticky-controls-row">
-                @if($colleges->isNotEmpty())
-                    <div class="st-college-filters" role="group" aria-label="Filter courses by college">
-                        <button type="button" class="st-college-chip {{ $courseListCollegeId === '' ? 'is-active' : '' }}" wire:click="setCourseListCollege('')">All</button>
-                        @foreach($colleges as $college)
-                            @php
-                                $chipLabel = trim((string) ($college->college_code ?? '')) ?: trim((string) ($college->college_name ?? ''));
-                            @endphp
-                            <button
-                                type="button"
-                                class="st-college-chip {{ (string) $courseListCollegeId === (string) $college->id ? 'is-active' : '' }}"
-                                title="{{ $college->college_name }}"
-                                wire:click="setCourseListCollege('{{ $college->id }}')"
-                            >{{ $chipLabel }}</button>
-                        @endforeach
-                    </div>
-                @else
-                    <span></span>
-                @endif
-                <div class="panel-actions">
-                    @if(count($selectedCourseIds) > 0)
-                        <button type="button" class="btn-secondary" wire:click="openSelectedCoursesBulk"><i class="fa-solid fa-pen-to-square"></i> Edit selected</button>
-                        @if(\Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
-                            <button type="button" class="btn-secondary" wire:click="openCopyCoursesSchoolYear(true)"><i class="fa-solid fa-copy"></i> Copy selected to S/Y</button>
-                        @endif
-                        @if(!empty($canSoftDelete))
-                        <button type="button" class="btn-secondary" wire:click="confirmDestroySelectedProgramCourses"><i class="fa-solid fa-trash"></i> Delete selected</button>
-                        @endif
-                    @endif
-                    @if(\Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
-                        <button type="button" class="btn-secondary" wire:click="openCopyCoursesSchoolYear(false)"><i class="fa-solid fa-copy"></i> Copy to S/Y</button>
-                    @endif
-                    <button
-                        type="button"
-                        class="btn-secondary"
-                        wire:click="openProgramCoursesBulk('{{ $courseListCollegeId }}', '{{ $courseListProgramId }}')"
-                    ><i class="fa-solid fa-table-list"></i> Edit by program</button>
-                    <button type="button" class="btn-primary" wire:click="openProgramCourse()"><i class="fa-solid fa-plus"></i> Add Course</button>
-                </div>
-            </div>
-            @if($colleges->isNotEmpty() && $courseListCollegeId !== '')
-                <div class="st-college-filters" role="group" aria-label="Filter courses by program">
-                    <button type="button" class="st-college-chip {{ $courseListProgramId === '' ? 'is-active' : '' }}" wire:click="setCourseListProgram('')">All programs</button>
-                    @foreach($programs as $prog)
-                        @if((string) $prog->college_id === (string) $courseListCollegeId)
-                            <button
-                                type="button"
-                                class="st-college-chip {{ (string) $courseListProgramId === (string) $prog->id ? 'is-active' : '' }}"
-                                title="{{ $prog->program_name }}"
-                                wire:click="setCourseListProgram('{{ $prog->id }}')"
-                            >{{ $prog->program_code ?: $prog->program_name }}</button>
-                        @endif
-                    @endforeach
-                </div>
-            @endif
-            @if($schoolYears->isNotEmpty() && \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id'))
-                <div class="st-college-filters st-sy-filters" role="group" aria-label="Filter courses by school year">
-                    <button type="button" class="st-college-chip {{ $courseListSchoolYearId === '' ? 'is-active' : '' }}" wire:click="setCourseListSchoolYear('')">All school years</button>
-                    @foreach($schoolYears as $syChip)
-                        <button
-                            type="button"
-                            class="st-college-chip {{ (string) $courseListSchoolYearId === (string) $syChip->id ? 'is-active' : '' }}"
-                            wire:click="setCourseListSchoolYear('{{ $syChip->id }}')"
-                        ><i class="fa-regular fa-calendar" aria-hidden="true" style="margin-right:4px;font-size:0.72rem;opacity:0.8;"></i>{{ $syChip->school_year }}</button>
-                    @endforeach
-                </div>
-            @endif
-        </div>
-        {{-- Epoch remounts the table after save so year-group row morphing cannot blank the list.
-             No wire:ignore so Livewire can bind row checkboxes for multi-select. --}}
-        @php
-            $showSchoolYearCol = \Illuminate\Support\Facades\Schema::hasColumn('dcs_program_courses', 'school_year_id')
-                && $programCourses->contains(fn ($c) => ! empty($c->school_year_id));
-            $courseTableColspan = 7 + ($showSchoolYearCol ? 1 : 0);
-            $visibleCourseIds = $programCourses->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $selectedInts = array_map('intval', $selectedCourseIds);
-            $allVisibleSelected = $visibleCourseIds !== []
-                && count(array_diff($visibleCourseIds, $selectedInts)) === 0;
-        @endphp
-        <div class="table-wrap" wire:key="course-names-{{ $courseListEpoch }}-{{ $courseListCollegeId }}-{{ $courseListProgramId }}-{{ $courseListSchoolYearId }}">
-            <table class="settings-table">
-                <thead>
-                    <tr>
-                        <th style="width:40px;">
-                            <input
-                                type="checkbox"
-                                title="Select all"
-                                wire:click.prevent="toggleSelectAllCourses"
-                                @checked($allVisibleSelected)
-                                @disabled($programCourses->isEmpty())
-                            >
-                        </th>
-                        <th>College</th>
-                        <th>Program</th>
-                        @if($showSchoolYearCol)<th>School Year</th>@endif
-                        <th>Year Level</th>
-                        <th>Course Code</th>
-                        <th>Course Name</th>
-                        <th style="width:140px;">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @if($programCourses->isEmpty())
-                        <tr wire:key="course-names-empty"><td colspan="{{ $courseTableColspan }}" class="empty-cell">No courses yet.</td></tr>
-                    @else
-                    @php
-                        $knownYears = \App\Helpers\CourseTypeRules::allYearLevels();
-                        $knownTypes = \App\Helpers\SyllabiMonitoringHelper::COURSE_TYPES;
-                        $typeOrder = array_flip($knownTypes);
-                        $coursesByYear = [];
-                        foreach ($knownYears as $yearKey) {
-                            $coursesByYear[$yearKey] = collect();
-                        }
-                        $coursesByYear[''] = collect();
-                        foreach ($programCourses as $course) {
-                            $yearKey = trim((string) ($course->year_level ?? ''));
-                            if (! array_key_exists($yearKey, $coursesByYear)) {
-                                $yearKey = '';
-                            }
-                            $coursesByYear[$yearKey]->push($course);
-                        }
-                    @endphp
-                    @foreach($coursesByYear as $yearKey => $yearCourses)
-                        @if($yearCourses->isEmpty())
-                            @continue
-                        @endif
-                        @php
-                            $yearLabel = $yearKey !== '' ? $yearKey : 'No year level';
-                            $yearCount = $yearCourses->count();
-                            $yearKeySlug = $yearKey !== '' ? \Illuminate\Support\Str::slug($yearKey) : 'none';
-                        @endphp
-                        <tr class="st-year-header" wire:key="year-header-{{ $yearKeySlug }}">
-                            <td colspan="{{ $courseTableColspan }}">
-                                <span>Year Level · {{ $yearLabel }}</span>
-                                <span class="st-year-count">{{ $yearCount }} {{ $yearCount === 1 ? 'course' : 'courses' }}</span>
-                            </td>
-                        </tr>
-                        @php
-                            // Preserve query order (semester_id) via first-seen group keys.
-                            $coursesBySem = $yearCourses->groupBy(fn ($c) => trim((string) ($c->semester_name ?? '')));
-                        @endphp
-                        @foreach($coursesBySem as $semKey => $semCourses)
-                            @php
-                                $semLabel = $semKey !== '' ? $semKey : 'No semester';
-                                $semCount = $semCourses->count();
-                                $semKeySlug = $semKey !== '' ? \Illuminate\Support\Str::slug($semKey) : 'none';
-                            @endphp
-                            <tr class="st-sem-header" wire:key="sem-header-{{ $yearKeySlug }}-{{ $semKeySlug }}">
-                                <td colspan="{{ $courseTableColspan }}">
-                                    <span>Semester · {{ $semLabel }}</span>
-                                    <span class="st-year-count">{{ $semCount }} {{ $semCount === 1 ? 'course' : 'courses' }}</span>
-                                </td>
-                            </tr>
-                            @php
-                                $coursesByType = $semCourses->groupBy(fn ($c) => trim((string) ($c->course_type ?? '')));
-                                $coursesByType = $coursesByType->sortBy(fn ($rows, $typeKey) => $typeOrder[$typeKey] ?? 99);
-                            @endphp
-                            @foreach($coursesByType as $typeKey => $typeCourses)
-                                @php
-                                    $typeLabel = match ($typeKey) {
-                                        'Major' => 'Major Courses',
-                                        'NSTP' => 'NSTP Courses',
-                                        '' => 'No course type',
-                                        default => $typeKey,
-                                    };
-                                    $typeCourses = $typeCourses->sortBy([
-                                        fn ($c) => trim((string) ($c->course_code ?? '')) === '' ? 1 : 0,
-                                        fn ($c) => (string) ($c->course_code ?? ''),
-                                        fn ($c) => (string) ($c->course_name ?? ''),
-                                    ])->values();
-                                    $typeCount = $typeCourses->count();
-                                    $typeKeySlug = $typeKey !== '' ? \Illuminate\Support\Str::slug($typeKey) : 'none';
-                                @endphp
-                                <tr class="st-type-header" wire:key="type-header-{{ $yearKeySlug }}-{{ $semKeySlug }}-{{ $typeKeySlug }}">
-                                    <td colspan="{{ $courseTableColspan }}">
-                                        <span>{{ $typeLabel }}</span>
-                                        <span class="st-year-count">{{ $typeCount }} {{ $typeCount === 1 ? 'course' : 'courses' }}</span>
-                                    </td>
-                                </tr>
-                                @foreach($typeCourses as $course)
-                                    <tr
-                                        wire:key="pc-{{ $course->id }}"
-                                        class="st-course-data {{ in_array((int) $course->id, $selectedInts, true) ? 'is-selected' : '' }}"
-                                        data-id="{{ $course->id }}"
-                                        @click="if (!$event.target.closest('button, a, input, select, textarea, label')) { const cb = $el.querySelector('input[type=checkbox]'); if (cb) cb.click(); }"
-                                    >
-                                        <td data-label="Select">
-                                            <input type="checkbox" value="{{ $course->id }}" wire:model.live="selectedCourseIds">
-                                        </td>
-                                        <td data-label="College">{{ $course->college_name ?? '—' }}</td>
-                                        <td data-label="Program">{{ $course->program_name ?? '—' }}</td>
-                                        @if($showSchoolYearCol)
-                                            <td data-label="School Year">{{ $course->school_year ?? '—' }}</td>
-                                        @endif
-                                        <td data-label="Year Level">{{ $course->year_level ?? '—' }}</td>
-                                        <td data-label="Code">{{ $course->course_code ?: '—' }}</td>
-                                        <td data-label="Course Name">{{ $course->course_name }}</td>
-                                        <td>
-                                            <div class="row-actions">
-                                                <button type="button" class="icon-btn" title="Edit" wire:click="openProgramCourse({{ $course->id }})"><i class="fa-solid fa-pen"></i></button>
-                                                @if(!empty($canSoftDelete))
-                                                <button type="button" class="icon-btn icon-btn-danger" title="Delete" wire:click="confirmDelete('programCourse', {{ $course->id }}, 'Delete Course', 'This course will be moved to the Admin Console Recycle Bin.')"><i class="fa-solid fa-trash"></i></button>
-                                                @endif
-                                            </div>
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            @endforeach
-                        @endforeach
-                    @endforeach
-                    @endif
-                </tbody>
-            </table>
-        </div>
-        </div>
-        </div>
-    </section>
+    </div>
 </main>
 
 {{-- Instant Alpine shell while Livewire loads the real modal (one overlay at a time). --}}

@@ -125,7 +125,7 @@ class GoogleDriveHelper
 
         $raw = curl_exec($ch);
         $err = curl_error($ch);
-        curl_close($ch);
+        unset($ch);
 
         if ($raw === false) {
             error_log('GoogleDriveHelper: Token fetch cURL error: ' . $err);
@@ -191,7 +191,7 @@ class GoogleDriveHelper
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
 
         $resRaw = curl_exec($ch);
-        curl_close($ch);
+        unset($ch);
 
         $res = json_decode($resRaw, true);
         if (!empty($res['files'][0]['id'])) {
@@ -225,7 +225,7 @@ class GoogleDriveHelper
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
 
         $resRaw = curl_exec($ch);
-        curl_close($ch);
+        unset($ch);
 
         $created = json_decode($resRaw, true);
         if (!empty($created['id'])) {
@@ -335,7 +335,7 @@ class GoogleDriveHelper
 
         $resRaw = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($httpCode >= 200 && $httpCode < 300) {
             $data = json_decode($resRaw, true);
@@ -379,7 +379,7 @@ class GoogleDriveHelper
         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
 
         $searchRaw = curl_exec($ch);
-        curl_close($ch);
+        unset($ch);
 
         $searchData = json_decode($searchRaw, true);
         if (!empty($searchData['files'][0]['id'])) {
@@ -412,7 +412,7 @@ class GoogleDriveHelper
 
         $raw = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($code === 200 && $raw) {
             $data = json_decode($raw, true);
@@ -441,7 +441,7 @@ class GoogleDriveHelper
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
             curl_exec($ch);
-            curl_close($ch);
+            unset($ch);
         } catch (\Throwable $e) {}
     }
 
@@ -574,7 +574,7 @@ class GoogleDriveHelper
 
         $binary = curl_exec($ch2);
         $code = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
-        curl_close($ch2);
+        unset($ch2);
 
         if ($code === 200 && $binary !== false && strlen($binary) > 0) {
             return $binary;
@@ -691,7 +691,7 @@ class GoogleDriveHelper
 
         $raw = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($code === 200 && $raw) {
             $data = json_decode($raw, true);
@@ -729,7 +729,7 @@ class GoogleDriveHelper
 
         $raw = curl_exec($ch);
         $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($code === 404) {
             return true;
@@ -793,7 +793,7 @@ class GoogleDriveHelper
 
         $resRaw = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($httpCode !== 200 || !$resRaw) {
             if (file_exists($cacheFile)) {
@@ -1105,7 +1105,7 @@ class GoogleDriveHelper
                         curl_setopt($ch, CURLOPT_TIMEOUT, 15);
                         curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
                         $res = json_decode(curl_exec($ch), true);
-                        curl_close($ch);
+                        unset($ch);
                         if (!empty($res['files'][0]['id'])) {
                             $fileId = $res['files'][0]['id'];
                         }
@@ -1124,7 +1124,7 @@ class GoogleDriveHelper
                         curl_setopt($ch2, CURLOPT_TIMEOUT, 15);
                         curl_setopt($ch2, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
                         $res2 = json_decode(curl_exec($ch2), true);
-                        curl_close($ch2);
+                        unset($ch2);
                         if (!empty($res2['files'][0]['id'])) {
                             $fileId = $res2['files'][0]['id'];
                         }
@@ -1140,7 +1140,7 @@ class GoogleDriveHelper
                         curl_setopt($delCh, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $token]);
                         curl_exec($delCh);
                         $code = curl_getinfo($delCh, CURLINFO_HTTP_CODE);
-                        curl_close($delCh);
+                        unset($delCh);
                         if ($code === 204 || $code === 200) {
                             $deleted = true;
                         }

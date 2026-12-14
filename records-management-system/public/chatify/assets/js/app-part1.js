@@ -230,9 +230,26 @@
     let wsAttempts = 0;
     const WS_BASE_DELAY = 1000;
     const WS_MAX_DELAY = 30000;
+    const WS_MAX_FAST_ATTEMPTS = 5;
+    const WS_IDLE_RETRY_DELAY = 5 * 60 * 1000; // 5 min backoff after repeated failures to avoid zombie traffic
+    let wsPendingVisibilityReconnect = false;
+
+    document.addEventListener('visibilitychange', function() {
+      if (!document.hidden && wsPendingVisibilityReconnect) {
+        wsPendingVisibilityReconnect = false;
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+          wsAttempts = 0;
+          connectWebSocket();
+        }
+      }
+    });
 
     function connectWebSocket() {
       if (window.sessionKicked || (typeof sessionKicked !== 'undefined' && sessionKicked)) {
+        return;
+      }
+      if (document.hidden && wsAttempts > 0) {
+        wsPendingVisibilityReconnect = true;
         return;
       }
       if (ws) {
@@ -1818,8 +1835,15 @@
         if (typeof window._startSidebarPoll === 'function') window._startSidebarPoll();
 
         if (!wsReconnectTimer) {
+          if (document.hidden) {
+            wsPendingVisibilityReconnect = true;
+            return;
+          }
           wsAttempts++;
-          const delay = Math.min(WS_MAX_DELAY, WS_BASE_DELAY * Math.pow(2, wsAttempts - 1)) + Math.floor(Math.random() * 500);
+          const baseDelay = wsAttempts > WS_MAX_FAST_ATTEMPTS
+            ? WS_IDLE_RETRY_DELAY
+            : Math.min(WS_MAX_DELAY, WS_BASE_DELAY * Math.pow(2, wsAttempts - 1));
+          const delay = baseDelay + Math.floor(Math.random() * 500);
           console.log(`Scheduling WebSocket reconnect in ${delay}ms (attempt ${wsAttempts})...`);
           wsReconnectTimer = setTimeout(connectWebSocket, delay);
         }

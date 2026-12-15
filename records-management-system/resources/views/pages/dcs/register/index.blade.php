@@ -110,27 +110,40 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
             <div class="reg-card-body">
                 <div class="reg-supersede-finder" id="supersedeFinderBlock">
-                    <p class="reg-number-hint" id="supersedeFinderHint">Enter the document number and title. The originator picks the exact latest copy when more than one document shares that number.</p>
-                    <div class="reg-supersede-finder-anchor">
-                        <div class="reg-grid-3 reg-supersede-finder-fields">
-                            <div class="reg-field">
-                                <label for="supersedeDocNo">Document No.</label>
-                                <input type="text" id="supersedeDocNo" placeholder="Document number" autocomplete="off">
-                            </div>
-                            <div class="reg-field">
-                                <label for="supersedeDocTitle">Document Title</label>
-                                <input type="text" id="supersedeDocTitle" placeholder="Title on the current document" autocomplete="off">
-                            </div>
-                            <div class="reg-field">
-                                <label for="supersedeDocOriginator">Originator</label>
-                                <input type="text" id="supersedeDocOriginator" placeholder="Originator of that copy" autocomplete="off">
+                    <div class="reg-doc-finder-wrap" id="supersedeFinderWrap">
+                        <div class="reg-doc-finder-head">
+                            <label class="reg-doc-finder-label" for="supersedeUnifiedSearch">
+                                <i class="fa-solid fa-magnifying-glass"></i> Search Document to Supersede
+                            </label>
+                            <span class="reg-doc-finder-scope" id="supersedeScopeBadge" hidden></span>
+                        </div>
+                        <div class="reg-doc-finder-inputbox">
+                            <i class="fa-solid fa-magnifying-glass reg-doc-finder-icon" aria-hidden="true"></i>
+                            <input type="text" id="supersedeUnifiedSearch" placeholder="Type a Document No. or Document Title to search…" autocomplete="off">
+                        </div>
+                        <input type="hidden" id="supersedeDocNo" value="">
+                        <input type="hidden" id="supersedeDocTitle" value="">
+                        <input type="hidden" id="supersedeDocOriginator" value="">
+                        <div id="supersedeDocResults" class="reg-doc-finder-dd" style="display:none;"></div>
+                    </div>
+                    <div class="reg-doc-picked-card" id="supersedePickedCard" hidden>
+                        <div class="reg-doc-picked-left">
+                            <span class="reg-doc-picked-ico"><i class="fa-solid fa-file-circle-check"></i></span>
+                            <div class="reg-doc-picked-body">
+                                <div class="reg-doc-picked-top">
+                                    <span class="reg-doc-finder-code" id="supersedePickedNo">—</span>
+                                    <span class="reg-doc-finder-rev" id="supersedePickedRev">Rev 0</span>
+                                </div>
+                                <div class="reg-doc-picked-title" id="supersedePickedTitle">—</div>
+                                <div class="reg-doc-picked-sub" id="supersedePickedOrigin"></div>
                             </div>
                         </div>
-                        <div id="supersedeDocResults" class="reg-reldocs-dropdown" style="display:none;"></div>
+                        <button type="button" id="supersedeReselect" class="reg-doc-reselect-btn" onclick="clearSupersedeSelection()">
+                            <i class="fa-solid fa-arrow-right-arrow-left"></i> Reselect Document
+                        </button>
                     </div>
-                    {{-- Selection summary removed: Previous documents table already shows the superseded copy. --}}
+                    <p id="supersedeFinderHint" class="reg-number-hint" hidden></p>
                     <p id="supersedeDocPicked" class="reg-supersede-selected-text" hidden></p>
-                    <button type="button" id="supersedeReselect" class="reg-supersede-change" hidden><i class="fa-solid fa-arrow-right-arrow-left"></i> Change document</button>
                 </div>
                 <div class="reg-field reg-revision-table" id="supersedeHistoryField" hidden>
                     <div class="reg-revision-loading" id="supersedeHistoryLoading" aria-live="polite" aria-busy="false">
@@ -138,7 +151,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <p class="reg-revision-loading-text">Loading document…</p>
                         <p class="reg-revision-loading-sub">Fetching the copies that will be superseded</p>
                     </div>
-                    <label>Previous documents</label>
+                    <div class="reg-history-section-head">
+                        <span class="reg-history-section-title"><i class="fa-solid fa-clock-rotate-left"></i> Previous Documents</span>
+                        <span class="reg-history-section-count" id="supersedeHistoryCount" hidden></span>
+                    </div>
                     <div class="reg-table-wrap">
                         <table class="reg-table">
                             <thead>
@@ -165,11 +181,54 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
             <div class="reg-card-body">
                 <div class="reg-field reg-revision-table" id="revisionTableField">
-                    <label>Documents for Revision</label>
+                    <div class="reg-doc-finder-wrap" id="dcnUnifiedFinderWrap">
+                        <div class="reg-doc-finder-head">
+                            <label class="reg-doc-finder-label" for="dcnUnifiedSearch">
+                                <i class="fa-solid fa-magnifying-glass"></i> <span id="dcnFinderLabelText">Search Document for Revision</span>
+                            </label>
+                            <div style="display:inline-flex;align-items:center;gap:8px;">
+                                <span class="reg-doc-finder-scope" id="dcnScopeBadge" hidden></span>
+                                <button type="button" id="dcnCancelAddBtn" class="reg-doc-cancel-add-btn" hidden onclick="closeDcnAddDocumentSearch()">
+                                    <i class="fa-solid fa-xmark"></i> Cancel
+                                </button>
+                            </div>
+                        </div>
+                        <div class="reg-doc-finder-inputbox">
+                            <i class="fa-solid fa-magnifying-glass reg-doc-finder-icon" aria-hidden="true"></i>
+                            <input type="text" id="dcnUnifiedSearch" placeholder="Type a Document No. or Document Title to search…" autocomplete="off">
+                        </div>
+                        <div id="dcnUnifiedResults" class="reg-doc-finder-dd" style="display:none;"></div>
+                    </div>
+                    <div class="reg-doc-picked-card" id="dcnPickedCard" hidden>
+                        <div class="reg-doc-picked-left">
+                            <span class="reg-doc-picked-ico"><i class="fa-solid fa-file-pen"></i></span>
+                            <div class="reg-doc-picked-body">
+                                <div class="reg-doc-picked-top">
+                                    <span class="reg-doc-finder-code" id="dcnPickedNo">—</span>
+                                    <span class="reg-doc-finder-rev" id="dcnPickedRev">Rev 0</span>
+                                    <span class="reg-doc-primary-badge">Primary · Revised</span>
+                                </div>
+                                <div class="reg-doc-picked-title" id="dcnPickedTitle">—</div>
+                                <div class="reg-doc-picked-sub" id="dcnPickedOrigin"></div>
+                            </div>
+                        </div>
+                        <div class="reg-doc-picked-actions">
+                            <button type="button" id="dcnAddAnotherBtn" class="reg-doc-add-btn" onclick="openDcnAddDocumentSearch()">
+                                <i class="fa-solid fa-plus"></i> Add Document
+                            </button>
+                            <button type="button" id="dcnReselectBtn" class="reg-doc-reselect-btn" onclick="clearDcnUnifiedSelection()">
+                                <i class="fa-solid fa-arrow-right-arrow-left"></i> Reselect
+                            </button>
+                        </div>
+                    </div>
                     <div class="reg-revision-loading" id="revisionTableLoading" aria-live="polite" aria-busy="false">
                         <div class="dcs-loading-spinner" aria-hidden="true"></div>
                         <p class="reg-revision-loading-text">Loading document…</p>
                         <p class="reg-revision-loading-sub">Fetching revision history</p>
+                    </div>
+                    <div class="reg-history-section-head">
+                        <span class="reg-history-section-title"><i class="fa-solid fa-list-check"></i> Selected Document &amp; Previous Revisions</span>
+                        <span class="reg-history-section-count" id="dcnHistoryCount" hidden></span>
                     </div>
                     <div class="reg-table-wrap">
                         <table class="reg-table">
@@ -179,35 +238,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     <th>Document Title</th>
                                     <th>Effectivity Date</th>
                                     <th>Revision No.</th>
+                                    <th>Status</th>
                                     <th>Scanned Copy</th>
                                     <th>Brief Purpose</th>
                                     <th></th>
                                 </tr>
                             </thead>
                             <tbody id="revisionTableBody">
-                                <tr>
-                                    <td>
-                                        <input type="text" name="documentNo[]" placeholder="Search or enter document no." autocomplete="off">
-                                        <input type="hidden" name="revisionScannedPath[]" value="">
-                                    </td>
-                                    <td><input type="text" name="documentTitle[]" placeholder="Search or enter document title" autocomplete="off"></td>
-                                    <td><input type="date" name="effectiveDate[]" readonly class="reg-revrow-locked" tabindex="-1"></td>
-                                    <td><input type="number" name="revisionNo[]" placeholder="—" readonly class="reg-revrow-locked" tabindex="-1"></td>
-                                    <td class="reg-rev-scan-cell" style="text-align:center;color:#475569;">—</td>
-                                    <td class="reg-rev-purpose-cell">
-                                        <input type="hidden" name="revisionPurpose[]" value="">
-                                        <span class="reg-rev-purpose-text">—</span>
-                                    </td>
-                                    <td>
-                                        <button type="button" class="reg-row-del" onclick="removeRevisionRow(this)">
-                                            <i class="fa-solid fa-trash-can"></i>
-                                        </button>
-                                    </td>
+                                <tr class="reg-rev-empty-row">
+                                    <td colspan="8"><div class="reg-rev-empty-state"><i class="fa-solid fa-magnifying-glass"></i><strong>No document selected yet</strong><span>Search and pick a document above to display it and its previous revisions here.</span></div></td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
-                    <button type="button" id="btnAddRevisionRow" onclick="addRevisionRow()">
+                    <button type="button" id="btnAddRevisionRow" onclick="addRevisionRow()" style="display:none;">
                         <i class="fa-solid fa-plus"></i> Add Row
                     </button>
                 </div>
@@ -1864,7 +1908,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     initKeywordsWidget();
 
     // ── Wire search/autofill on the initial DCN revision row ──
-    const initialRevisionRow = document.querySelector('#revisionTableBody tr');
+    const initialRevisionRow = document.querySelector('#revisionTableBody tr:not(.reg-rev-empty-row)');
     if (initialRevisionRow) bindRevisionRowSearch(initialRevisionRow);
 
     // ── Lock revision field for new registrations ──
@@ -2124,7 +2168,7 @@ async function applyInventoryRevisePrefillFromUrl() {
 
         let row = null;
         for (let i = 0; i < 25; i++) {
-            row = document.querySelector('#revisionTableBody tr');
+            row = document.querySelector('#revisionTableBody tr:not(.reg-rev-empty-row)') || createEditableRevisionRow(document.getElementById('revisionTableBody'));
             if (row) {
                 break;
             }
@@ -2599,7 +2643,7 @@ async function applyOfficeIntakePrefill(prefill) {
             if (typeof setSupersedeLoading === 'function') setSupersedeLoading(false);
         }
     } else if (prefill.revisionRequestId && prefill.revisionDocNo && typeof applyRevisionDocumentPick === 'function') {
-        const revRow = document.querySelector('#revisionTableBody tr');
+        const revRow = document.querySelector('#revisionTableBody tr:not(.reg-rev-empty-row)') || createEditableRevisionRow(document.getElementById('revisionTableBody'));
         if (revRow) {
             await applyRevisionDocumentPick(revRow, {
                 request_id: prefill.revisionRequestId,
@@ -2780,7 +2824,7 @@ function applyOfficeIntakeChecklistAndFields(prefill) {
     setVal('noticeDate', prefill.noticeDate);
     document.getElementById('noticeDate')?.dispatchEvent(new Event('change', { bubbles: true }));
 
-    const revRow = document.querySelector('#revisionTableBody tr');
+    const revRow = document.querySelector('#revisionTableBody tr:not(.reg-rev-empty-row)') || createEditableRevisionRow(document.getElementById('revisionTableBody'));
     if (revRow && !prefill.revisionRequestId) {
         const noInput = revRow.querySelector('input[name="documentNo[]"]');
         const titleInput = revRow.querySelector('input[name="documentTitle[]"]');
@@ -5330,7 +5374,20 @@ function populateRevisionRowFromDoc(row, doc) {
         purposeText.textContent = purpose || '—';
         purposeText.classList.toggle('is-wrap', purpose.length > 42);
     }
-    // If title was already converted to wrap display, refresh the visible text.
+    const docNoChip = row.querySelector('.reg-rev-docno-chip');
+    if (docNoChip) docNoChip.textContent = String(doc.doc_no || '').trim() || '—';
+    const effText = row.querySelector('.reg-rev-eff-text');
+    if (effText) effText.textContent = formatShortMonthDate(doc.effectivity_date || doc.effectivity_date_label || doc.effectivity) || '—';
+    const revPill = row.querySelector('.reg-rev-no-pill');
+    if (revPill) revPill.textContent = (doc.revise_no !== null && doc.revise_no !== undefined && doc.revise_no !== '') ? ('Rev ' + doc.revise_no) : '—';
+    const statusPill = row.querySelector('.reg-rev-status');
+    if (statusPill) {
+        const stLabel = typeof revisionStatusText === 'function'
+            ? revisionStatusText(doc.status || doc.revision_status)
+            : 'Latest';
+        statusPill.textContent = stLabel;
+        statusPill.className = 'reg-rev-status is-' + stLabel.toLowerCase();
+    }
     const titleText = row.querySelector('.reg-rev-title-text');
     if (titleText) {
         const title = String(doc.doc_title || '').trim();
@@ -5370,6 +5427,7 @@ function clearLinkedRowsForDocument(tbody, docNo, exceptRow, familyKey) {
 function lockRevisionHistoryRow(tr) {
     if (!tr) return;
     tr.dataset.historyLocked = 'true';
+    tr.classList.add('reg-rev-row-history');
     const btn = tr.querySelector('.reg-row-del');
     if (btn) btn.remove();
 }
@@ -5464,10 +5522,13 @@ async function fillRevisionTableWithDocumentHistory(anchorRow, docs, options = {
         insertAfter = tr;
     }
     suggestRevisionForSources();
+    if (typeof updateDcnRevisionCount === 'function') updateDcnRevisionCount();
 }
 
 /**
  * Applies revision document pick.
+ * Renders full revision history immediately when revisions resolve without
+ * blocking on the slower /check-docno masterlist bridge.
  *
  * @param {*} row
  * @param {*} doc
@@ -5478,34 +5539,36 @@ async function applyRevisionDocumentPick(row, doc, options = {}) {
         return;
     }
     populateRevisionRowFromDoc(row, doc);
-    setRevisionTableLoading(true);
+    const reqKey = String(doc.request_id || '');
+    const hasWarmRev = !!(reqKey && window.__dcsRevisionCache && window.__dcsRevisionCache[reqKey]);
+    if (!hasWarmRev) setRevisionTableLoading(true);
 
     const pickedNo = String(doc.doc_no || '').trim().toLowerCase();
     const revisionPromise = doc.request_id
-        ? fetch('/dcs/api/documents/revisions?' + new URLSearchParams({
-            request_id: String(doc.request_id),
-            ...(doc.doc_no ? { doc_no: doc.doc_no } : {}),
-        }).toString()).then((r) => r.json()).catch((e) => {
-            console.error('Failed to load document revisions:', e);
-            return [];
-        })
+        ? fetchDcsRevisionsCached(doc).catch(() => [])
         : Promise.resolve([]);
-    const checkPromise = (isRevisedMode() && doc.doc_no)
-        ? bridgeDcnPickToMasterlist(doc.doc_no)
+    const shouldBridge = !options.skipMasterlistBridge && isRevisedMode() && doc.doc_no;
+    const checkPromise = shouldBridge
+        ? bridgeDcnPickToMasterlist(doc.doc_no).catch(() => null)
         : Promise.resolve(null);
 
     try {
-        const [revisionPayload, checkData] = await Promise.all([revisionPromise, checkPromise]);
+        const revisionPayload = await revisionPromise;
         let revisions = Array.isArray(revisionPayload) ? revisionPayload : [];
         if (!revisions.length) revisions = [doc];
-        const latestRev = checkData?.latest_rev ?? doc.revise_no;
         await fillRevisionTableWithDocumentHistory(row, revisions, {
             docNo: pickedNo,
-            latestRev,
+            latestRev: doc.revise_no,
             latestOnly: !!options.latestOnly || (typeof isRecurringMode === 'function' && isRecurringMode()),
         });
     } finally {
         setRevisionTableLoading(false);
+    }
+
+    if (shouldBridge) {
+        checkPromise.then(() => {
+            suggestRevisionForSources();
+        });
     }
 }
 
@@ -5784,12 +5847,35 @@ function suggestRevisionForSources() {
  * @param {*} tbody
  */
 function ensureBlankRevisionRow(tbody) {
-    if (!tbody || tbody.querySelector('tr')) return;
+    if (!tbody || tbody.querySelector('tr:not(.reg-rev-empty-row)')) return;
+    if (tbody.querySelector('tr.reg-rev-empty-row')) return;
+    const tr = document.createElement('tr');
+    tr.className = 'reg-rev-empty-row';
+    tr.innerHTML = '<td colspan="8"><div class="reg-rev-empty-state"><i class="fa-solid fa-magnifying-glass"></i><strong>No document selected yet</strong><span>Search and pick a document above to display it and its previous revisions here.</span></div></td>';
+    tbody.appendChild(tr);
+    window.__dcnAddMode = false;
+    window.__dcnPrimaryDoc = null;
+    const card = document.getElementById('dcnPickedCard');
+    const wrap = document.getElementById('dcnUnifiedFinderWrap');
+    const cancelBtn = document.getElementById('dcnCancelAddBtn');
+    const labelText = document.getElementById('dcnFinderLabelText');
+    const cntEl = document.getElementById('dcnHistoryCount');
+    if (card) card.hidden = true;
+    if (wrap) wrap.hidden = false;
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (labelText) labelText.textContent = 'Search Document for Revision';
+    if (cntEl) cntEl.hidden = true;
+}
+
+function createEditableRevisionRow(tbody) {
+    if (!tbody) return null;
+    tbody.querySelectorAll('tr.reg-rev-empty-row').forEach(function (r) { r.remove(); });
     const tr = document.createElement('tr');
     tr.innerHTML = revisionRowCellsHTML();
     tbody.appendChild(tr);
     bindTableFileInput(tr.querySelector('input[type="file"]'));
     bindRevisionRowSearch(tr);
+    return tr;
 }
 
 /**
@@ -5800,6 +5886,7 @@ function ensureBlankRevisionRow(tbody) {
 window.removeRevisionRow = function (btn) {
     const tr = btn.closest('tr');
     if (!tr || tr.dataset.historyLocked === 'true') return;
+    const wasPrimary = tr.dataset.primaryDoc === 'true';
     const family = tr.dataset.linkedFamily || '';
     const docNo = tr.dataset.linkedDocNo || '';
     const tbody = tr.parentElement;
@@ -5813,12 +5900,33 @@ window.removeRevisionRow = function (btn) {
             removeRevisionRowDropdowns(row);
             row.remove();
         });
+    } else {
+        removeRevisionRowDropdowns(tr);
+        tr.remove();
+    }
+    const remainingAnchor = tbody ? tbody.querySelector('tr:not(.reg-rev-empty-row):not([data-history-locked="true"])') : null;
+    if (!remainingAnchor) {
         ensureBlankRevisionRow(tbody);
         return;
     }
-    removeRevisionRowDropdowns(tr);
-    tr.remove();
-    ensureBlankRevisionRow(tbody);
+    if (wasPrimary) {
+        remainingAnchor.dataset.primaryDoc = 'true';
+        delete remainingAnchor.dataset.combinedDoc;
+        const promotedDoc = {
+            doc_no: remainingAnchor.querySelector('input[name="documentNo[]"]')?.value || '',
+            doc_title: remainingAnchor.querySelector('input[name="documentTitle[]"]')?.value || '',
+            revise_no: remainingAnchor.querySelector('input[name="revisionNo[]"]')?.value || 0,
+            originator_name: remainingAnchor.dataset.originatorName || '',
+        };
+        window.__dcnPrimaryDoc = promotedDoc;
+        if (typeof showDcnPickedCard === 'function') showDcnPickedCard(promotedDoc);
+        if (isRevisedMode() && promotedDoc.doc_no) {
+            bridgeDcnPickToMasterlist(promotedDoc.doc_no).then(() => suggestRevisionForSources());
+        }
+    } else {
+        suggestRevisionForSources();
+    }
+    if (typeof updateDcnRevisionCount === 'function') updateDcnRevisionCount();
 };
 
 // Close any open revision-search dropdown on outside click
@@ -7496,7 +7604,8 @@ async function handleVersionChange() {
     const revisionBody = document.getElementById('revisionTableBody');
     if (revisionBody) {
         revisionBody.querySelectorAll('tr[data-uid]').forEach(tr => removeRevisionRowDropdowns(tr));
-        revisionBody.innerHTML = '<tr>' + revisionRowCellsHTML() + '</tr>';
+        revisionBody.innerHTML = '';
+        ensureBlankRevisionRow(revisionBody);
         const newRow = revisionBody.querySelector('tr');
         bindTableFileInput(newRow.querySelector('input[type="file"]'));
         bindRevisionRowSearch(newRow);
@@ -7659,8 +7768,8 @@ function resetRegisterSectionInputs() {
     const revisionBody = document.getElementById('revisionTableBody');
     if (revisionBody) {
         revisionBody.querySelectorAll('tr[data-uid]').forEach(tr => removeRevisionRowDropdowns(tr));
-        revisionBody.innerHTML =
-            '<tr>' + revisionRowCellsHTML() + '</tr>';
+        revisionBody.innerHTML = '';
+        ensureBlankRevisionRow(revisionBody);
         const newRow = revisionBody.querySelector('tr');
         bindTableFileInput(newRow.querySelector('input[type="file"]'));
         bindRevisionRowSearch(newRow);
@@ -8353,20 +8462,51 @@ function supersedeDocMatches(doc, parts) {
  * @param {*} doc
  * @param {*} index
  */
-function supersedeResultHtml(doc, index) {
-    const origin = (doc.originator_name || '').trim();
-    const effectivity = (doc.effectivity_date || '').trim();
-    const pin = [
-        origin ? ('Originator: ' + origin) : 'No originator',
-        'Rev ' + (doc.revise_no ?? 0),
-        revisionStatusText(doc.revision_status),
-        effectivity ? ('Effectivity ' + effectivity) : '',
-    ].filter(Boolean).join(' · ');
-    return '<div data-supersede-idx="' + index + '">'
-        + '<span style="display:block;font-weight:600;">' + escapeHtml(doc.doc_no || 'No number') + '</span>'
-        + '<span style="display:block;">' + escapeHtml(doc.doc_title || 'Untitled') + '</span>'
-        + '<span style="display:block;color:#64748b;font-size:0.78rem;">' + escapeHtml(pin) + '</span>'
+function formatShortMonthDate(raw) {
+    const str = String(raw || '').trim();
+    if (!str || str === '—') return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const isoFull = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoFull) {
+        const y = isoFull[1];
+        const m = parseInt(isoFull[2], 10);
+        const d = parseInt(isoFull[3], 10);
+        if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            return months[m - 1] + ' ' + d + ', ' + y;
+        }
+    }
+    const isoYm = str.match(/^(\d{4})-(\d{1,2})$/);
+    if (isoYm) {
+        const y = isoYm[1];
+        const m = parseInt(isoYm[2], 10);
+        if (m >= 1 && m <= 12) return months[m - 1] + ' ' + y;
+    }
+    return str;
+}
+
+function unifiedDocSuggestionHtml(doc, index, attrName) {
+    const docNo = String(doc.doc_no || '').trim() || 'No Document No.';
+    const docTitle = String(doc.doc_title || '').trim() || 'Untitled';
+    const origin = String(doc.originator_name || '').trim() || 'No originator';
+    const rev = (doc.revise_no !== null && doc.revise_no !== undefined) ? doc.revise_no : 0;
+    const eff = formatShortMonthDate(doc.effectivity_date || doc.effectivity_date_label || doc.effectivity);
+    return '<div class="reg-doc-finder-item" ' + attrName + '="' + index + '">'
+        + '<div class="reg-doc-finder-item-top">'
+        + '<span class="reg-doc-finder-item-title">' + escapeHtml(docTitle) + '</span>'
+        + '<span class="reg-doc-finder-item-badges">'
+        + '<span class="reg-doc-finder-code">' + escapeHtml(docNo) + '</span>'
+        + '<span class="reg-doc-finder-rev">Rev ' + escapeHtml(String(rev)) + '</span>'
+        + '</span>'
+        + '</div>'
+        + '<div class="reg-doc-finder-meta">'
+        + '<span class="reg-doc-finder-meta-item"><i class="fa-solid fa-user"></i> ' + escapeHtml(origin) + '</span>'
+        + (eff ? '<span class="reg-doc-finder-meta-item"><i class="fa-regular fa-calendar"></i> Eff. ' + escapeHtml(eff) + '</span>' : '')
+        + '</div>'
         + '</div>';
+}
+
+function supersedeResultHtml(doc, index) {
+    return unifiedDocSuggestionHtml(doc, index, 'data-supersede-idx');
 }
 
 /**
@@ -8408,15 +8548,14 @@ function setSupersedeLoading(on) {
  */
 function syncSupersedeSelectedBar() {
     const picked = document.getElementById('supersedeDocPicked');
+    const card = document.getElementById('supersedePickedCard');
+    const wrap = document.getElementById('supersedeFinderWrap');
     const reselect = document.getElementById('supersedeReselect');
-    const history = document.getElementById('supersedeHistoryField');
-    const historyVisible = !!(history && !history.hidden);
     const hasPick = !!(picked && (picked.textContent || '').trim());
     if (picked) picked.hidden = true;
-    // Keep Change document only before save, and only when the table is not already showing the pick.
-    if (reselect) {
-        reselect.hidden = !!window.__recurFromDatabase || historyVisible || !hasPick;
-    }
+    if (card) card.hidden = !hasPick;
+    if (wrap) wrap.hidden = hasPick;
+    if (reselect) reselect.hidden = !!window.__recurFromDatabase || !hasPick;
 }
 
 /**
@@ -8427,7 +8566,7 @@ function syncSupersedeSelectedBar() {
 function lockSupersedeFinderInputs(locked) {
     const section = document.getElementById('section-supersede');
     if (section) section.classList.toggle('is-finder-locked', !!locked);
-    ['supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator'].forEach(function (id) {
+    ['supersedeUnifiedSearch', 'supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator'].forEach(function (id) {
         const el = document.getElementById(id);
         if (!el) return;
         el.readOnly = !!locked;
@@ -8444,7 +8583,7 @@ function lockSupersedeFinderInputs(locked) {
         hint.hidden = !!locked;
         hint.textContent = locked
             ? ''
-            : 'Enter the document number and title. The originator picks the exact latest copy when more than one document shares that number.';
+            : 'Search by Document No. or Document Title (filtered by the selected Document Type above).';
     }
     syncSupersedeSelectedBar();
     if (locked) {
@@ -8460,11 +8599,8 @@ function lockSupersedeFinderInputs(locked) {
  */
 async function loadSupersedeFamily(doc) {
     if (!doc || !doc.request_id) return doc ? [doc] : [];
-    // No lineage expand: same document number can belong to other titles (e.g. Buhi vs ERP).
-    // Only this registration's revision stack belongs in "Previous documents".
-    const params = new URLSearchParams({ request_id: String(doc.request_id) });
-    if (doc.doc_no) params.set('doc_no', doc.doc_no);
-    const raw = await fetch('/dcs/api/documents/revisions?' + params.toString()).then(function (r) { return r.json(); });
+    const raw = await fetchDcsRevisionsCached(doc);
+
     let rows = Array.isArray(raw) && raw.length ? raw : (doc ? [doc] : []);
     const pickId = String(doc.masterlist_id || '');
     const pickReq = String(doc.request_id || '');
@@ -8554,20 +8690,25 @@ async function showSupersedeDocumentHistory(doc, options) {
         const isTarget = selectedId !== '' && String(row.masterlist_id || '') === selectedId;
         const purpose = String(row.brief_purpose || '').trim();
         const title = String(row.doc_title || row.title || '').trim();
-        const effectivity = row.effectivity_date_label || row.effectivity || row.effectivity_date || '—';
+        const effectivity = formatShortMonthDate(row.effectivity_date || row.effectivity_date_label || row.effectivity) || '—';
         const scan = row.scanned_copy_url
             ? '<button type="button" class="reg-revrow-viewfile reg-revrow-viewfile-pdf" data-scan-url="' + escapeHtml(row.scanned_copy_url) + '" title="View PDF"><i class="fa-solid fa-file-pdf"></i></button>'
             : '<span class="reg-rev-title-text">—</span>';
-        return '<tr' + (isTarget ? ' class="is-supersede-target"' : '') + '>'
-            + supersedeHistoryTextCell(row.doc_no || '—')
+        return '<tr' + (isTarget ? ' class="is-supersede-target"' : ' class="reg-rev-row-history"') + '>'
+            + '<td><span class="reg-rev-docno-chip">' + escapeHtml(row.doc_no || '—') + '</span></td>'
             + supersedeHistoryTextCell(title || '—')
-            + supersedeHistoryTextCell(effectivity)
-            + supersedeHistoryTextCell(String(row.revise_no ?? 0), 'reg-supersede-rev')
-            + '<td><span class="reg-rev-status is-' + status.toLowerCase() + '">' + escapeHtml(status) + '</span></td>'
+            + '<td style="white-space:nowrap;">' + escapeHtml(effectivity) + '</td>'
+            + '<td class="reg-supersede-rev"><span class="reg-rev-no-pill">Rev ' + escapeHtml(String(row.revise_no ?? 0)) + '</span></td>'
+            + '<td style="text-align:center;"><span class="reg-rev-status is-' + status.toLowerCase() + '">' + escapeHtml(status) + '</span></td>'
             + '<td style="text-align:center;">' + scan + '</td>'
             + supersedeHistoryTextCell(purpose || '—')
             + '</tr>';
     }).join('');
+    const cntEl = document.getElementById('supersedeHistoryCount');
+    if (cntEl) {
+        cntEl.textContent = revisions.length + (revisions.length === 1 ? ' revision' : ' revisions');
+        cntEl.hidden = revisions.length === 0;
+    }
     field.hidden = revisions.length === 0;
     if (typeof syncSupersedeSelectedBar === 'function') {
         syncSupersedeSelectedBar();
@@ -8588,7 +8729,7 @@ async function showSupersedeDocumentHistory(doc, options) {
  */
 function resetSupersedeFinder() {
     if (window.__suppressSupersedeReset) return;
-    ['supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator', 'supersedeMasterlistId', 'revisedFromDocNo'].forEach(function (id) {
+    ['supersedeUnifiedSearch', 'supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator', 'supersedeMasterlistId', 'revisedFromDocNo'].forEach(function (id) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -8619,7 +8760,7 @@ function resetSupersedeFinder() {
  * Clears and resets supersede selection.
  */
 function clearSupersedeSelection() {
-    ['supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator', 'supersedeMasterlistId', 'revisedFromDocNo'].forEach(function (id) {
+    ['supersedeUnifiedSearch', 'supersedeDocNo', 'supersedeDocTitle', 'supersedeDocOriginator', 'supersedeMasterlistId', 'revisedFromDocNo'].forEach(function (id) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
@@ -8632,11 +8773,16 @@ function clearSupersedeSelection() {
     const body = document.getElementById('supersedeHistoryBody');
     if (field) field.hidden = true;
     if (body) body.innerHTML = '';
+    const card = document.getElementById('supersedePickedCard');
+    const wrap = document.getElementById('supersedeFinderWrap');
+    if (card) card.hidden = true;
+    if (wrap) wrap.hidden = false;
     const reselect = document.getElementById('supersedeReselect');
     if (reselect) reselect.hidden = true;
+    window.__recurSelectionLocked = false;
     lockSupersedeFinderInputs(false);
     clearRecurPickedDetails();
-    document.getElementById('supersedeDocNo')?.focus();
+    document.getElementById('supersedeUnifiedSearch')?.focus();
 }
 
 /**
@@ -8719,103 +8865,423 @@ function clearRecurPickedDetails() {
  * @param {*} doc
  */
 function fillSupersedeFinder(doc) {
+    const unified = document.getElementById('supersedeUnifiedSearch');
     const no = document.getElementById('supersedeDocNo');
     const title = document.getElementById('supersedeDocTitle');
     const origin = document.getElementById('supersedeDocOriginator');
-    if (no) no.value = doc.doc_no || '';
-    if (title) title.value = doc.doc_title || '';
+    const dNo = (doc.doc_no || '').trim();
+    const dTitle = (doc.doc_title || '').trim();
+    const originLabel = (doc.originator_name || '').trim() || 'No originator';
+    if (no) no.value = dNo;
+    if (title) title.value = dTitle;
     if (origin) origin.value = doc.originator_name || '';
+    if (unified) unified.value = dNo && dTitle ? (dNo + ' — ' + dTitle) : (dNo || dTitle);
     const picked = document.getElementById('supersedeDocPicked');
     if (picked) {
-        const originLabel = (doc.originator_name || '').trim() || 'No originator';
-        picked.hidden = false;
-        picked.textContent = (doc.doc_no || '') + ' — ' + (doc.doc_title || 'Untitled')
-            + ' · ' + originLabel
-            + ' (Rev ' + (doc.revise_no ?? 0) + ') will be superseded.';
+        picked.hidden = true;
+        picked.textContent = dNo + ' — ' + (dTitle || 'Untitled') + ' · ' + originLabel + ' (Rev ' + (doc.revise_no ?? 0) + ')';
     }
+    const card = document.getElementById('supersedePickedCard');
+    const wrap = document.getElementById('supersedeFinderWrap');
+    const pNo = document.getElementById('supersedePickedNo');
+    const pRev = document.getElementById('supersedePickedRev');
+    const pTitle = document.getElementById('supersedePickedTitle');
+    const pOrig = document.getElementById('supersedePickedOrigin');
+    if (pNo) pNo.textContent = dNo || 'No Document No.';
+    if (pRev) pRev.textContent = 'Rev ' + (doc.revise_no ?? 0);
+    if (pTitle) pTitle.textContent = dTitle || 'Untitled';
+    if (pOrig) pOrig.innerHTML = '<span><i class="fa-solid fa-user"></i> ' + escapeHtml(originLabel) + '</span>';
+    if (card) card.hidden = false;
+    if (wrap) wrap.hidden = true;
+    const reselect = document.getElementById('supersedeReselect');
+    if (reselect) reselect.hidden = !!window.__recurFromDatabase;
     syncSupersedeSelectedBar();
 }
 
 /**
  * Binds and registers supersede finder event listeners.
  */
-function bindSupersedeFinder() {
-    const noInput = document.getElementById('supersedeDocNo');
-    const titleInput = document.getElementById('supersedeDocTitle');
-    const originInput = document.getElementById('supersedeDocOriginator');
-    const dd = document.getElementById('supersedeDocResults');
-    if (!noInput || !titleInput || !originInput || !dd || noInput.dataset.bound === '1') return;
-    noInput.dataset.bound = '1';
-    let timer = null;
+window.__dcsFinderCatalogCache = window.__dcsFinderCatalogCache || {};
+window.__dcsFinderCatalogPromises = window.__dcsFinderCatalogPromises || {};
+window.__dcsRevisionCache = window.__dcsRevisionCache || {};
+window.__dcsRevisionPromises = window.__dcsRevisionPromises || {};
 
-    /**
-     * Runs search.
-     *
-     * @param {*} activeValue
-     */
-    async function runSearch(activeValue) {
-        if (noInput.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
+function dcsFinderScopeKey(docTypeId, subTypeId) {
+    return String(docTypeId || '') + ':' + String(subTypeId || '');
+}
+
+function preloadDcsFinderCatalog(docTypeId, subTypeId) {
+    if (!docTypeId) return Promise.resolve([]);
+    const hasChildren = (allDocTypes || []).some(d => String(d.parent_id) === String(docTypeId));
+    if (hasChildren && !subTypeId) return Promise.resolve([]);
+    const key = dcsFinderScopeKey(docTypeId, subTypeId);
+    if (Array.isArray(window.__dcsFinderCatalogCache[key])) {
+        return Promise.resolve(window.__dcsFinderCatalogCache[key]);
+    }
+    if (window.__dcsFinderCatalogPromises[key]) {
+        return window.__dcsFinderCatalogPromises[key];
+    }
+    const params = new URLSearchParams({
+        q: '',
+        preload: '1',
+        field: 'supersede',
+        doc_type_id: String(docTypeId),
+        for_revision: '1',
+    });
+    if (subTypeId) params.set('sub_type_id', String(subTypeId));
+    const p = fetch('/dcs/api/documents/search?' + params.toString())
+        .then(r => r.json())
+        .then(raw => {
+            const list = (Array.isArray(raw) ? raw : []).filter(function (doc) {
+                const status = String(doc.revision_status || 'latest').toLowerCase();
+                return status === 'latest' || status === '';
+            });
+            window.__dcsFinderCatalogCache[key] = list;
+            delete window.__dcsFinderCatalogPromises[key];
+            return list;
+        })
+        .catch(() => {
+            delete window.__dcsFinderCatalogPromises[key];
+            return [];
+        });
+    window.__dcsFinderCatalogPromises[key] = p;
+    return p;
+}
+
+function fetchDcsRevisionsCached(doc) {
+    if (!doc || !doc.request_id) return Promise.resolve(doc ? [doc] : []);
+    const key = String(doc.request_id);
+    if (Array.isArray(window.__dcsRevisionCache[key])) {
+        return Promise.resolve(window.__dcsRevisionCache[key]);
+    }
+    if (window.__dcsRevisionPromises[key]) {
+        return window.__dcsRevisionPromises[key];
+    }
+    const params = new URLSearchParams({ request_id: key });
+    if (doc.doc_no) params.set('doc_no', doc.doc_no);
+    const p = fetch('/dcs/api/documents/revisions?' + params.toString())
+        .then(r => r.json())
+        .then(raw => {
+            const list = Array.isArray(raw) && raw.length ? raw : [doc];
+            window.__dcsRevisionCache[key] = list;
+            delete window.__dcsRevisionPromises[key];
+            return list;
+        })
+        .catch(() => {
+            delete window.__dcsRevisionPromises[key];
+            return [doc];
+        });
+    window.__dcsRevisionPromises[key] = p;
+    return p;
+}
+
+function filterCachedDocs(list, rawQuery) {
+    const qLow = String(rawQuery || '').trim().toLowerCase();
+    if (!qLow) return list.slice(0, 40);
+    const tokens = qLow.split(/\s+/).filter(Boolean);
+    return list.filter(function (doc) {
+        const hay = (String(doc.doc_no || '') + ' ' + String(doc.doc_title || '') + ' ' + String(doc.originator_name || '')).toLowerCase();
+        return tokens.every(tok => hay.includes(tok));
+    }).slice(0, 40);
+}
+
+function bindDcnUnifiedFinder() {
+    const input = document.getElementById('dcnUnifiedSearch');
+    const dd = document.getElementById('dcnUnifiedResults');
+    if (!input || !dd || input.dataset.bound === '1') return;
+    input.dataset.bound = '1';
+
+    async function runDcnSearch(rawQuery) {
+        const qTrim = String(rawQuery || '').trim();
+        if (qTrim.length < 1) {
             dd.style.display = 'none';
             dd.innerHTML = '';
-            return;
-        }
-        const parts = supersedeFinderParts();
-        const q = (activeValue || parts.no || parts.title || parts.originator).trim();
-        if (q.length < 1) {
-            dd.style.display = 'none';
             return;
         }
         const docTypeId = document.getElementById('docType')?.value;
         const subTypeId = document.getElementById('subType')?.value;
         const hasChildren = (allDocTypes || []).some(d => String(d.parent_id) === String(docTypeId));
         if (!docTypeId || (hasChildren && !subTypeId)) {
-            dd.innerHTML = '<div class="reg-reldocs-noresult">Select the document type first</div>';
+            dd.innerHTML = '<div class="reg-doc-finder-status is-empty"><i class="fa-solid fa-circle-info"></i><span>Select the Document Type above first.</span></div>';
             dd.style.display = 'block';
             return;
         }
-        dd.innerHTML = '<div class="reg-reldocs-noresult">Searching…</div>';
-        dd.style.display = 'block';
-        try {
-            const params = new URLSearchParams({
-                q,
-                field: 'supersede',
-                doc_type_id: docTypeId,
-                for_revision: '1',
-            });
-            if (subTypeId) params.set('sub_type_id', subTypeId);
-            const raw = await fetch('/dcs/api/documents/search?' + params.toString()).then(r => r.json());
-            if (noInput.readOnly || window.__recurSelectionLocked) {
-                dd.style.display = 'none';
-                return;
-            }
-            const data = (Array.isArray(raw) ? raw : []).filter(function (doc) {
-                const status = String(doc.revision_status || 'latest').toLowerCase();
-                return (status === 'latest' || status === '') && supersedeDocMatches(doc, parts);
-            });
-            window.__supersedeSearch = data;
-            dd.innerHTML = data.length
-                ? data.map(function (doc, i) { return supersedeResultHtml(doc, i); }).join('')
-                : '<div class="reg-reldocs-noresult">No registered latest document matches that number, title, and originator</div>';
-        } catch (e) {
-            dd.innerHTML = '<div class="reg-reldocs-noresult">Search failed</div>';
+        const key = dcsFinderScopeKey(docTypeId, subTypeId);
+        let catalog = window.__dcsFinderCatalogCache[key];
+        if (!Array.isArray(catalog)) {
+            dd.innerHTML = '<div class="reg-doc-finder-status"><i class="fa-solid fa-circle-notch fa-spin"></i><span>Loading documents…</span></div>';
+            dd.style.display = 'block';
+            catalog = await preloadDcsFinderCatalog(docTypeId, subTypeId);
         }
+        const taken = window.__dcnAddMode ? takenRevisionDocNos(null) : new Set();
+        const data = filterCachedDocs(catalog, qTrim).filter(function (doc) {
+            return !window.__dcnAddMode || !revisionDocIsTaken(doc, taken);
+        });
+        window.__dcnUnifiedSearch = data;
+        dd.innerHTML = data.length
+            ? '<div class="reg-doc-finder-dd-head"><span>Matching Latest Documents</span><span>' + data.length + ' found</span></div>'
+                + data.map(function (doc, i) { return unifiedDocSuggestionHtml(doc, i, 'data-dcn-unified-idx'); }).join('')
+            : '<div class="reg-doc-finder-status is-empty"><i class="fa-regular fa-folder-open"></i><span>No registered latest document matches for the selected document type.</span></div>';
+        dd.style.display = 'block';
     }
 
-    [noInput, titleInput, originInput].forEach(function (input) {
-        input.addEventListener('input', function () {
-            if (input.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
-                clearTimeout(timer);
-                dd.style.display = 'none';
+    input.addEventListener('input', function () {
+        runDcnSearch(input.value);
+    });
+    input.addEventListener('focus', function () {
+        warmCurrentTypeCatalog();
+        if (input.value.trim().length >= 1) runDcnSearch(input.value);
+    });
+    dd.addEventListener('mouseover', function (e) {
+        const btn = e.target.closest('[data-dcn-unified-idx]');
+        if (!btn) return;
+        const doc = (window.__dcnUnifiedSearch || [])[Number(btn.dataset.dcnUnifiedIdx)];
+        if (doc && doc.request_id) fetchDcsRevisionsCached(doc);
+    });
+    document.addEventListener('click', function (e) {
+        const wrap = document.getElementById('dcnUnifiedFinderWrap');
+        if (wrap && !wrap.contains(e.target)) dd.style.display = 'none';
+    });
+    dd.addEventListener('click', async function (e) {
+        const btn = e.target.closest('[data-dcn-unified-idx]');
+        if (!btn) return;
+        const doc = (window.__dcnUnifiedSearch || [])[Number(btn.dataset.dcnUnifiedIdx)];
+        if (!doc) return;
+        dd.style.display = 'none';
+        input.value = '';
+        const tbody = document.getElementById('revisionTableBody');
+        if (!tbody) return;
+
+        if (window.__dcnAddMode) {
+            const taken = takenRevisionDocNos(null);
+            if (revisionDocIsTaken(doc, taken)) {
+                closeDcnAddDocumentSearch();
                 return;
             }
-            clearTimeout(timer);
-            timer = setTimeout(function () { runSearch(input.value.trim()); }, 250);
+            const tr = createEditableRevisionRow(tbody);
+            if (!tr) return;
+            tr.dataset.combinedDoc = 'true';
+            tr.dataset.originatorName = String(doc.originator_name || '');
+            closeDcnAddDocumentSearch();
+            await applyRevisionDocumentPick(tr, doc, { skipMasterlistBridge: true });
+            return;
+        }
+
+        tbody.innerHTML = '';
+        const tr = createEditableRevisionRow(tbody);
+        if (!tr) return;
+        tr.dataset.primaryDoc = 'true';
+        tr.dataset.originatorName = String(doc.originator_name || '');
+        window.__dcnPrimaryDoc = doc;
+        showDcnPickedCard(doc);
+        await applyRevisionDocumentPick(tr, doc);
+    });
+
+    function updateDocFinderScopeBadges() {
+        const dtSel = document.getElementById('docType');
+        const stSel = document.getElementById('subType');
+        const dtLabel = dtSel && dtSel.value ? (dtSel.options[dtSel.selectedIndex]?.text || '').trim() : '';
+        const stLabel = stSel && stSel.value ? (stSel.options[stSel.selectedIndex]?.text || '').trim() : '';
+        const text = dtLabel ? (stLabel ? (dtLabel + ' › ' + stLabel) : dtLabel) : '';
+        ['dcnScopeBadge', 'supersedeScopeBadge'].forEach(function (id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = text ? ('Scope: ' + text) : '';
+            el.hidden = !text;
         });
-        input.addEventListener('focus', function () {
-            if (input.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
-                dd.style.display = 'none';
-            }
-        });
+    }
+    function warmCurrentTypeCatalog() {
+        const dt = document.getElementById('docType')?.value;
+        const st = document.getElementById('subType')?.value;
+        if (dt) preloadDcsFinderCatalog(dt, st);
+    }
+    document.getElementById('docType')?.addEventListener('change', function () {
+        updateDocFinderScopeBadges();
+        if (dd) { dd.style.display = 'none'; dd.innerHTML = ''; }
+        warmCurrentTypeCatalog();
+    });
+    document.getElementById('subType')?.addEventListener('change', function () {
+        updateDocFinderScopeBadges();
+        if (dd) { dd.style.display = 'none'; dd.innerHTML = ''; }
+        warmCurrentTypeCatalog();
+    });
+    updateDocFinderScopeBadges();
+    warmCurrentTypeCatalog();
+}
+
+function showDcnPickedCard(doc) {
+    const card = document.getElementById('dcnPickedCard');
+    const wrap = document.getElementById('dcnUnifiedFinderWrap');
+    const pNo = document.getElementById('dcnPickedNo');
+    const pRev = document.getElementById('dcnPickedRev');
+    const pTitle = document.getElementById('dcnPickedTitle');
+    const pOrig = document.getElementById('dcnPickedOrigin');
+    const dNo = String(doc?.doc_no || '').trim();
+    const dTitle = String(doc?.doc_title || '').trim();
+    const orig = String(doc?.originator_name || '').trim() || 'No originator';
+    if (pNo) pNo.textContent = dNo || 'No Document No.';
+    if (pRev) pRev.textContent = 'Rev ' + (doc?.revise_no ?? 0);
+    if (pTitle) pTitle.textContent = dTitle || 'Untitled';
+    if (pOrig) pOrig.innerHTML = '<span><i class="fa-solid fa-user"></i> ' + escapeHtml(orig) + '</span>';
+    if (card) card.hidden = false;
+    if (wrap) wrap.hidden = true;
+}
+
+window.openDcnAddDocumentSearch = function () {
+    window.__dcnAddMode = true;
+    const wrap = document.getElementById('dcnUnifiedFinderWrap');
+    const cancelBtn = document.getElementById('dcnCancelAddBtn');
+    const labelText = document.getElementById('dcnFinderLabelText');
+    const inp = document.getElementById('dcnUnifiedSearch');
+    const dd = document.getElementById('dcnUnifiedResults');
+    if (labelText) labelText.textContent = 'Add Another Document to Combine in this Revision';
+    if (cancelBtn) cancelBtn.hidden = false;
+    if (wrap) wrap.hidden = false;
+    if (dd) { dd.style.display = 'none'; dd.innerHTML = ''; }
+    if (inp) { inp.value = ''; inp.focus(); }
+};
+
+window.closeDcnAddDocumentSearch = function () {
+    window.__dcnAddMode = false;
+    const wrap = document.getElementById('dcnUnifiedFinderWrap');
+    const card = document.getElementById('dcnPickedCard');
+    const cancelBtn = document.getElementById('dcnCancelAddBtn');
+    const labelText = document.getElementById('dcnFinderLabelText');
+    const dd = document.getElementById('dcnUnifiedResults');
+    const inp = document.getElementById('dcnUnifiedSearch');
+    if (labelText) labelText.textContent = 'Search Document for Revision';
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (dd) { dd.style.display = 'none'; dd.innerHTML = ''; }
+    if (inp) inp.value = '';
+    if (wrap && card && !card.hidden) wrap.hidden = true;
+};
+
+function updateDcnRevisionCount() {
+    const tbody = document.getElementById('revisionTableBody');
+    const cntEl = document.getElementById('dcnHistoryCount');
+    if (!tbody) return;
+    const rows = [...tbody.querySelectorAll('tr:not(.reg-rev-empty-row)')];
+    const anchors = rows.filter(r => r.dataset.historyLocked !== 'true');
+    const multi = anchors.length > 1;
+    anchors.forEach(function (row) {
+        const wrap = row.querySelector('.reg-rev-docno-wrap');
+        if (!wrap) return;
+        let pill = wrap.querySelector('.reg-rev-role-pill');
+        if (!multi) {
+            if (pill) pill.remove();
+            return;
+        }
+        if (!pill) {
+            pill = document.createElement('span');
+            wrap.appendChild(pill);
+        }
+        const isPrimary = row.dataset.primaryDoc === 'true';
+        pill.className = 'reg-rev-role-pill ' + (isPrimary ? 'is-primary' : 'is-combined');
+        pill.textContent = isPrimary ? 'Primary · Revised' : 'Included';
+    });
+    if (cntEl) {
+        if (!rows.length) {
+            cntEl.hidden = true;
+        } else {
+            cntEl.textContent = multi
+                ? (anchors.length + ' documents · ' + rows.length + ' revisions')
+                : (rows.length + (rows.length === 1 ? ' revision' : ' revisions'));
+            cntEl.hidden = false;
+        }
+    }
+}
+
+window.clearDcnUnifiedSelection = function () {
+    window.__dcnAddMode = false;
+    window.__dcnPrimaryDoc = null;
+    const tbody = document.getElementById('revisionTableBody');
+    if (tbody) {
+        tbody.innerHTML = '';
+        ensureBlankRevisionRow(tbody);
+    }
+    const card = document.getElementById('dcnPickedCard');
+    const wrap = document.getElementById('dcnUnifiedFinderWrap');
+    const cancelBtn = document.getElementById('dcnCancelAddBtn');
+    const labelText = document.getElementById('dcnFinderLabelText');
+    if (card) card.hidden = true;
+    if (wrap) wrap.hidden = false;
+    if (cancelBtn) cancelBtn.hidden = true;
+    if (labelText) labelText.textContent = 'Search Document for Revision';
+    const inp = document.getElementById('dcnUnifiedSearch');
+    if (inp) { inp.value = ''; inp.focus(); }
+};
+
+function bindSupersedeFinder() {
+    bindDcnUnifiedFinder();
+    const unifiedInput = document.getElementById('supersedeUnifiedSearch');
+    const noInput = document.getElementById('supersedeDocNo');
+    const dd = document.getElementById('supersedeDocResults');
+    if (!unifiedInput || !dd || unifiedInput.dataset.bound === '1') return;
+    unifiedInput.dataset.bound = '1';
+    let timer = null;
+
+    async function runSearch(activeValue) {
+        if (unifiedInput.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
+            dd.style.display = 'none';
+            dd.innerHTML = '';
+            return;
+        }
+        const qTrim = String(activeValue ?? unifiedInput.value ?? '').trim();
+        if (qTrim.length < 1) {
+            dd.style.display = 'none';
+            dd.innerHTML = '';
+            return;
+        }
+        const docTypeId = document.getElementById('docType')?.value;
+        const subTypeId = document.getElementById('subType')?.value;
+        const hasChildren = (allDocTypes || []).some(d => String(d.parent_id) === String(docTypeId));
+        if (!docTypeId || (hasChildren && !subTypeId)) {
+            dd.innerHTML = '<div class="reg-doc-finder-status is-empty"><i class="fa-solid fa-circle-info"></i><span>Select the Document Type above first.</span></div>';
+            dd.style.display = 'block';
+            return;
+        }
+        const key = dcsFinderScopeKey(docTypeId, subTypeId);
+        let catalog = window.__dcsFinderCatalogCache[key];
+        if (!Array.isArray(catalog)) {
+            dd.innerHTML = '<div class="reg-doc-finder-status"><i class="fa-solid fa-circle-notch fa-spin"></i><span>Loading documents…</span></div>';
+            dd.style.display = 'block';
+            catalog = await preloadDcsFinderCatalog(docTypeId, subTypeId);
+        }
+        if (unifiedInput.readOnly || window.__recurSelectionLocked) {
+            dd.style.display = 'none';
+            return;
+        }
+        const data = filterCachedDocs(catalog, activeValue ?? unifiedInput.value);
+        window.__supersedeSearch = data;
+        dd.innerHTML = data.length
+            ? '<div class="reg-doc-finder-dd-head"><span>Matching Latest Documents</span><span>' + data.length + ' found</span></div>'
+                + data.map(function (doc, i) { return supersedeResultHtml(doc, i); }).join('')
+            : '<div class="reg-doc-finder-status is-empty"><i class="fa-regular fa-folder-open"></i><span>No registered latest document matches for the selected document type.</span></div>';
+        dd.style.display = 'block';
+    }
+
+    unifiedInput.addEventListener('input', function () {
+        if (unifiedInput.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
+            dd.style.display = 'none';
+            return;
+        }
+        runSearch(unifiedInput.value);
+    });
+    unifiedInput.addEventListener('focus', function () {
+        if (unifiedInput.readOnly || window.__recurSelectionLocked || window.__recurFromDatabase) {
+            dd.style.display = 'none';
+            return;
+        }
+        const dt = document.getElementById('docType')?.value;
+        const st = document.getElementById('subType')?.value;
+        if (dt) preloadDcsFinderCatalog(dt, st);
+        if (unifiedInput.value.trim().length >= 1) runSearch(unifiedInput.value);
+    });
+    dd.addEventListener('mouseover', function (e) {
+        const btn = e.target.closest('[data-supersede-idx]');
+        if (!btn) return;
+        const doc = (window.__supersedeSearch || [])[Number(btn.dataset.supersedeIdx)];
+        if (doc && doc.request_id) fetchDcsRevisionsCached(doc);
     });
     dd.addEventListener('click', async function (e) {
         const btn = e.target.closest('[data-supersede-idx]');
@@ -8823,7 +9289,9 @@ function bindSupersedeFinder() {
         const doc = (window.__supersedeSearch || [])[Number(btn.dataset.supersedeIdx)];
         if (!doc) return;
         dd.style.display = 'none';
-        setSupersedeLoading(true);
+        fillSupersedeFinder(doc);
+        const warmRevs = window.__dcsRevisionCache && window.__dcsRevisionCache[String(doc.request_id || '')];
+        if (!warmRevs) setSupersedeLoading(true);
         try {
             const revisions = await loadSupersedeFamily(doc);
             const revRow = document.querySelector('#revisionTableBody tr input[name="documentNo[]"]');
@@ -8833,11 +9301,11 @@ function bindSupersedeFinder() {
             const idInput = document.getElementById('supersedeMasterlistId');
             if (idInput) idInput.value = doc.masterlist_id ? String(doc.masterlist_id) : '';
             fillSupersedeFinder(doc);
-            if (typeof applyRecurPickToMasterlist === 'function') {
-                await applyRecurPickToMasterlist(doc);
-            }
             await showSupersedeDocumentHistory(doc, { revisions: revisions });
             lockSupersedeFinderInputs(true);
+            if (typeof applyRecurPickToMasterlist === 'function') {
+                applyRecurPickToMasterlist(doc);
+            }
         } finally {
             setSupersedeLoading(false);
         }
@@ -11036,18 +11504,33 @@ function disableApproval() {
 function revisionRowCellsHTML() {
     return `
         <td>
-            <input type="text" name="documentNo[]" placeholder="Search or enter document no." autocomplete="off">
+            <input type="hidden" name="documentNo[]" value="">
             <input type="hidden" name="revisionScannedPath[]" value="">
+            <span class="reg-rev-docno-wrap">
+                <span class="reg-rev-docno-chip">—</span>
+            </span>
         </td>
-        <td><input type="text" name="documentTitle[]" placeholder="Search or enter document title" autocomplete="off"></td>
-        <td><input type="date" name="effectiveDate[]" readonly class="reg-revrow-locked" tabindex="-1"></td>
-        <td><input type="number" name="revisionNo[]" placeholder="—" readonly class="reg-revrow-locked" tabindex="-1"></td>
+        <td>
+            <input type="hidden" name="documentTitle[]" value="">
+            <span class="reg-rev-title-text">—</span>
+        </td>
+        <td style="white-space:nowrap;">
+            <input type="hidden" name="effectiveDate[]" value="">
+            <span class="reg-rev-eff-text">—</span>
+        </td>
+        <td style="text-align:center;">
+            <input type="hidden" name="revisionNo[]" value="">
+            <span class="reg-rev-no-pill">—</span>
+        </td>
+        <td style="text-align:center;">
+            <span class="reg-rev-status is-latest">Latest</span>
+        </td>
         <td class="reg-rev-scan-cell" style="text-align:center;color:#475569;">—</td>
         <td class="reg-rev-purpose-cell">
             <input type="hidden" name="revisionPurpose[]" value="">
             <span class="reg-rev-purpose-text">—</span>
         </td>
-        <td><button type="button" class="reg-row-del" onclick="removeRevisionRow(this)"><i class="fa-solid fa-trash-can"></i></button></td>
+        <td><button type="button" class="reg-row-del" onclick="removeRevisionRow(this)" title="Remove document"><i class="fa-solid fa-trash-can"></i></button></td>
     `;
 }
 
@@ -11057,10 +11540,7 @@ function revisionRowCellsHTML() {
 window.addRevisionRow = function () {
     const tbody = document.getElementById("revisionTableBody");
     if (!tbody) return;
-    const tr = document.createElement("tr");
-    tr.innerHTML = revisionRowCellsHTML();
-    tbody.appendChild(tr);
-    bindRevisionRowSearch(tr);
+    createEditableRevisionRow(tbody);
 };
 
 // ══════════════════════════════════════════════

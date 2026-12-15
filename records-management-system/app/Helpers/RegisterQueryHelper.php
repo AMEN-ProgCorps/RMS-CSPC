@@ -6943,7 +6943,8 @@ class RegisterQueryHelper
     public static function searchDocuments(Request $request)
     {
         $q = trim($request->input('q', ''));
-        if (mb_strlen($q) < 1) {
+        $isPreload = $request->boolean('preload') && $request->input('field') === 'supersede' && $request->filled('doc_type_id');
+        if (! $isPreload && mb_strlen($q) < 1) {
             return [];
         }
         // Dashboard typeahead: ignore 1-character noise queries.
@@ -7024,21 +7025,23 @@ class RegisterQueryHelper
             }
         }
 
-        $query->where(function ($qr) use ($q, $field, $hasKeywordColumn) {
-            if ($field === 'no') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_no']);
-            } elseif ($field === 'title') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_title']);
-            } elseif ($field === 'supersede') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_no', 'ml.doc_title']);
-                self::applyMasterlistOriginatorFilter($qr, 'ml', '%'.$q.'%', false, true, false);
-            } else {
-                $columns = ['ml.doc_title', 'ml.doc_no'];
-                self::applyLooseColumnSearch($qr, $q, $columns);
-                // Match legacy ml.keywords column and/or normalized dcs_masterlist_keywords rows.
-                self::applyMasterlistKeywordSearch($qr, $q);
-            }
-        });
+        if (! $isPreload) {
+            $query->where(function ($qr) use ($q, $field, $hasKeywordColumn) {
+                if ($field === 'no') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_no']);
+                } elseif ($field === 'title') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_title']);
+                } elseif ($field === 'supersede') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_no', 'ml.doc_title']);
+                    self::applyMasterlistOriginatorFilter($qr, 'ml', '%'.$q.'%', false, true, false);
+                } else {
+                    $columns = ['ml.doc_title', 'ml.doc_no'];
+                    self::applyLooseColumnSearch($qr, $q, $columns);
+                    // Match legacy ml.keywords column and/or normalized dcs_masterlist_keywords rows.
+                    self::applyMasterlistKeywordSearch($qr, $q);
+                }
+            });
+        }
 
         if ($request->filled('exclude_request_id')) {
             $query->where('ml.request_id', '!=', $request->exclude_request_id);
@@ -7100,9 +7103,11 @@ class RegisterQueryHelper
             }
         }
 
-        $fetchLimit = $dashboardSearch
-            ? 40
-            : (count(self::searchTokens($q)) > 1 ? 80 : ($allRevisions ? 50 : 20));
+        $fetchLimit = $isPreload
+            ? 250
+            : ($dashboardSearch
+                ? 40
+                : (count(self::searchTokens($q)) > 1 ? 80 : ($allRevisions ? 50 : 20)));
 
         if ($dashboardSearch) {
             $prefixLike = $q . '%';
@@ -7182,24 +7187,27 @@ class RegisterQueryHelper
             })->values();
         }
 
-        $rows = $rows->map(function ($m) use ($q) {
-            $m->_search_score = self::looseSearchScore(
-                $q,
-                trim(($m->doc_no ?? '') . ' ' . ($m->doc_title ?? '') . ' ' . ($m->keywords ?? '') . ' ' . ($m->type_name ?? '') . ' ' . ($m->sub_type_name ?? ''))
-            );
+        if (! $isPreload) {
+            $rows = $rows->map(function ($m) use ($q) {
+                $m->_search_score = self::looseSearchScore(
+                    $q,
+                    trim(($m->doc_no ?? '') . ' ' . ($m->doc_title ?? '') . ' ' . ($m->keywords ?? '') . ' ' . ($m->type_name ?? '') . ' ' . ($m->sub_type_name ?? ''))
+                );
 
-            return $m;
-        })
-            // Drop SQL false-positives that do not actually contain the query tokens.
-            ->filter(fn ($m) => (int) ($m->_search_score ?? 0) > 0)
-            ->sortByDesc(fn ($m) => (int) ($m->_search_score ?? 0))
-            ->values();
+                return $m;
+            })
+                // Drop SQL false-positives that do not actually contain the query tokens.
+                ->filter(fn ($m) => (int) ($m->_search_score ?? 0) > 0)
+                ->sortByDesc(fn ($m) => (int) ($m->_search_score ?? 0))
+                ->values();
+        }
 
-        $rows = $rows->take($dashboardSearch ? 20 : 15);
+        $rows = $rows->take($isPreload ? 250 : ($dashboardSearch ? 20 : 15));
 
         $requestIds = $rows->pluck('request_id')->all();
-        // Dashboard typeahead skips checklist existence probes — loaded when a result is opened.
-        if ($dashboardSearch) {
+        // Dashboard typeahead and finder preloads skip checklist existence probes & S3 scanUrl checks.
+        $leanPayload = $dashboardSearch || $isPreload;
+        if ($leanPayload) {
             $drfIds = collect();
             $dcnIds = collect();
             $distIds = collect();
@@ -7217,7 +7225,7 @@ class RegisterQueryHelper
                 ->flip();
         }
 
-        return $rows->map(function ($m) use ($drfIds, $dcnIds, $distIds, $retIds, $approvalIds, $dashboardSearch) {
+        return $rows->map(function ($m) use ($drfIds, $dcnIds, $distIds, $retIds, $approvalIds, $leanPayload) {
             $docNo = $m->doc_no ?: 'No number';
             $title = $m->doc_title ?: 'Untitled';
             $isObsolete = strtolower(trim((string) ($m->revision_status ?? ''))) === 'obsolete';
@@ -7237,12 +7245,12 @@ class RegisterQueryHelper
                 'brief_purpose' => null,
                 'originator_name' => $m->originator_name ?? null,
                 'keywords' => $m->keywords ?? null,
-                'scanned_copy_url' => (! $dashboardSearch && ! empty($m->scanned_masterlist)) ? self::scanUrl($m->scanned_masterlist) : null,
-                'scanned_copy_path' => $dashboardSearch ? null : ($m->scanned_masterlist ?? null),
+                'scanned_copy_url' => (! $leanPayload && ! empty($m->scanned_masterlist)) ? self::scanUrl($m->scanned_masterlist, false) : null,
+                'scanned_copy_path' => $leanPayload ? null : ($m->scanned_masterlist ?? null),
                 'label' => $docNo . ' — ' . $title . ' (Rev ' . (int) $m->revise_no . ')'
                     . ($isObsolete ? ' (Obsolete)' : '')
                     . ($isSuperseded ? ' (Superseded)' : ''),
-                'checklists' => $dashboardSearch ? [
+                'checklists' => $leanPayload ? [
                     'masterlist' => true,
                     'file' => true,
                 ] : [
@@ -8593,7 +8601,7 @@ class RegisterQueryHelper
                 'revise_no' => (int) $row->revise_no,
                 'doc_no' => (string) $row->doc_no,
                 'scanned_copy_url' => $row->scanned_masterlist
-                    ? self::scanUrl($row->scanned_masterlist)
+                    ? self::scanUrl($row->scanned_masterlist, false)
                     : null,
             ])
             ->all();
@@ -9398,7 +9406,7 @@ class RegisterQueryHelper
                 'taken_revs' => [(int) ($latest->revise_no ?? 0)],
                 'revision_scans' => [],
                 'latest_scanned_copy_url' => $latest->scanned_masterlist
-                    ? self::scanUrl($latest->scanned_masterlist)
+                    ? self::scanUrl($latest->scanned_masterlist, false)
                     : null,
                 'existing_request_id' => (int) $latest->request_id,
                 'copies' => [[
@@ -9640,7 +9648,7 @@ class RegisterQueryHelper
                     'taken_revs' => $familyRevs,
                     'revision_scans' => $revisionScans,
                     'latest_scanned_copy_url' => $latest->scanned_masterlist
-                        ? self::scanUrl($latest->scanned_masterlist)
+                        ? self::scanUrl($latest->scanned_masterlist, false)
                         : null,
                     'existing_request_id' => (int) $latest->request_id,
                     'copies' => (function () use ($registrations) {
@@ -10452,7 +10460,7 @@ class RegisterQueryHelper
                 'effectivity' => self::formatDisplayDate($row->effectivity_date, '—'),
                 'originator_name' => (string) ($row->originator_name ?? ''),
                 'brief_purpose' => trim((string) ($purposeByRequest[$row->request_id] ?? '')),
-                'scanned_copy_url' => $row->scanned_masterlist ? self::scanUrl($row->scanned_masterlist) : null,
+                'scanned_copy_url' => $row->scanned_masterlist ? self::scanUrl($row->scanned_masterlist, false) : null,
             ];
         })->values()->all();
     }

@@ -127,7 +127,21 @@ class RegisterUpdateHelper
             );
         }
         $resolvedSubTypeId = $docRequest->sub_type_id ? (int) $docRequest->sub_type_id : null;
-        if ($isDraftRecord && $resolvedSubTypeId === null) {
+        if ($isDraftRecord) {
+            $postedVersionId = (int) $request->input('version_id', 0);
+            if ($postedVersionId > 0 && $postedVersionId !== (int) $docRequest->version_id) {
+                if (DB::table('dcs_version_type')->where('id', $postedVersionId)->exists()) {
+                    $docRequest->version_id = $postedVersionId;
+                }
+            }
+            $postedDocTypeId = (int) $request->input('doc_type_id', 0);
+            if ($postedDocTypeId > 0 && $postedDocTypeId !== (int) $docRequest->doc_type_id) {
+                if (DB::table('dcs_doc_types')->where('id', $postedDocTypeId)->exists()) {
+                    $docRequest->doc_type_id = $postedDocTypeId;
+                    $resolvedSubTypeId = null;
+                    $docRequest->sub_type_id = null;
+                }
+            }
             $postedSubType = $request->input('sub_type_id');
             if ($postedSubType !== null && $postedSubType !== '') {
                 $postedSubTypeId = (int) $postedSubType;
@@ -139,6 +153,9 @@ class RegisterUpdateHelper
                     $resolvedSubTypeId = $postedSubTypeId;
                     $docRequest->sub_type_id = $postedSubTypeId;
                 }
+            } elseif ($request->has('sub_type_id')) {
+                $resolvedSubTypeId = null;
+                $docRequest->sub_type_id = null;
             }
         }
 
@@ -264,7 +281,9 @@ class RegisterUpdateHelper
         }
         $fromPost = array_map('intval', $request->input('checklists', []));
         $checkedChecklists = RegisterPersistHelper::withRequiredMasterlistChecklist(
-            array_values(array_unique(array_merge($fromDb, $fromPost)))
+            ($isDraftRecord && $fromPost !== [])
+                ? array_values(array_unique($fromPost))
+                : array_values(array_unique(array_merge($fromDb, $fromPost)))
         );
         // Prior-revision retrieved offices may appear on edit before this request had a retrieval row.
         $postedRetrievalOffices = collect($request->input('retrievalOffice', []))
@@ -384,6 +403,33 @@ class RegisterUpdateHelper
 
             if ($approvalStatus !== 'applicable') {
                 DB::table('dcs_approval_records')->where('request_id', $requestId)->delete();
+            }
+
+            if ($isDraftRecord) {
+                if (! in_array(1, $checkedChecklists, true)) {
+                    $staleDrfIds = DB::table('dcs_document_request_form')->where('request_id', $requestId)->pluck('id');
+                    if ($staleDrfIds->isNotEmpty()) {
+                        DB::table('dcs_drf_offices')->whereIn('document_request_form_id', $staleDrfIds)->delete();
+                        DB::table('dcs_document_request_form')->whereIn('id', $staleDrfIds)->delete();
+                    }
+                }
+                if (! in_array(2, $checkedChecklists, true)) {
+                    $staleDcnIds = DB::table('dcs_document_change_notice')->where('request_id', $requestId)->pluck('id');
+                    if ($staleDcnIds->isNotEmpty()) {
+                        DB::table('dcs_doc_revision')->whereIn('dcn_id', $staleDcnIds)->delete();
+                        if (Schema::hasTable('dcs_dcn_offices')) {
+                            DB::table('dcs_dcn_offices')->whereIn('dcn_id', $staleDcnIds)->delete();
+                        }
+                        DB::table('dcs_document_change_notice')->whereIn('id', $staleDcnIds)->delete();
+                    }
+                }
+                if (! in_array(4, $checkedChecklists, true)) {
+                    $staleRetIds = DB::table('dcs_document_retrieval')->where('request_id', $requestId)->pluck('id');
+                    if ($staleRetIds->isNotEmpty()) {
+                        DB::table('dcs_retrieval_offices')->whereIn('retrieval_id', $staleRetIds)->delete();
+                        DB::table('dcs_document_retrieval')->whereIn('id', $staleRetIds)->delete();
+                    }
+                }
             }
 
             if (in_array(1, $checkedChecklists, true)) {

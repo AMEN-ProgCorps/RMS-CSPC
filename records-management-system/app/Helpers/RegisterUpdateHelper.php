@@ -1100,6 +1100,17 @@ class RegisterUpdateHelper
                 }
             }
 
+            $formReqId = (int) $request->input('form_request_id', 0);
+            if ($saveAsDraft && $formReqId > 0) {
+                \App\Helpers\FormLogbookRequestHelper::linkToDraftRegistration($formReqId, (int) $id);
+            } elseif (! $saveAsDraft) {
+                \App\Helpers\FormLogbookRequestHelper::markCompletedFromRegistration(
+                    $formReqId,
+                    (int) $id,
+                    trim((string) ($ml->doc_no ?? $docNo ?? ''))
+                );
+            }
+
             $successMessage = $saveAsDraft
                 ? 'Draft saved. Continue anytime from Document Registration → Drafts.'
                 : ($publishedFromDraft

@@ -117,6 +117,7 @@ new class extends Component {
 <div
     wire:ignore
     x-data="{
+        userId: {{ (int) $userId }},
         lastActive: Date.now(),
         lastPing: Date.now(),
         warn: false,
@@ -132,10 +133,23 @@ new class extends Component {
         refreshing: false,
         checkInFlight: false,
 
+        sharedLastActive() {
+            let shared = this.lastActive;
+            try {
+                const raw = localStorage.getItem('rms_last_active_' + this.userId);
+                const parsed = raw ? Number(raw) : 0;
+                if (parsed > shared) shared = parsed;
+            } catch (_) {}
+            return shared;
+        },
+
         onUserActivity() {
             const now = Date.now();
             this.lastActive = now;
             window.__rmsLastActive = now;
+            try {
+                if (this.userId) localStorage.setItem('rms_last_active_' + this.userId, String(now));
+            } catch (_) {}
             document.cookie = 'rms_client_active=' + now + '; path=/; max-age=' + Math.ceil(this.timeoutMs / 1000) + '; SameSite=Lax';
             if (this.warn) {
                 this.warn = false;
@@ -148,10 +162,14 @@ new class extends Component {
         },
 
         tick() {
-            const elapsed = Date.now() - this.lastActive;
+            const effectiveLast = this.sharedLastActive();
+            if (effectiveLast > this.lastActive) {
+                this.lastActive = effectiveLast;
+            }
+            const elapsed = Date.now() - effectiveLast;
 
-            // Wait the full idle period, then show the modal. Moving the cursor
-            // resets lastActive so another full idle period is required again.
+            // Wait the full idle period, then show the modal. Activity in ANY tab
+            // resets sharedLastActive so background tabs never log out an active user.
             if (elapsed >= this.idleMs + this.warningMs) {
                 this.warn = false;
                 $wire.logoutNow();
@@ -164,9 +182,13 @@ new class extends Component {
         },
 
         stay() {
-            this.lastActive = Date.now();
-            this.lastPing = Date.now();
+            const now = Date.now();
+            this.lastActive = now;
+            this.lastPing = now;
             this.warn = false;
+            try {
+                if (this.userId) localStorage.setItem('rms_last_active_' + this.userId, String(now));
+            } catch (_) {}
             $wire.stay();
         },
 
@@ -213,6 +235,18 @@ new class extends Component {
         // never touches the mouse or keyboard — without this, a camera-only
         // scanning session would hit the inactivity logout mid-use.
         window.__rmsLastActive = Date.now();
+        try {
+            if (userId) localStorage.setItem('rms_last_active_' + userId, String(window.__rmsLastActive));
+        } catch (_) {}
+        window.addEventListener('storage', (e) => {
+            if (userId && e.key === 'rms_last_active_' + userId && e.newValue) {
+                const ts = Number(e.newValue);
+                if (ts > lastActive) {
+                    lastActive = ts;
+                    warn = false;
+                }
+            }
+        });
         document.cookie = 'rms_client_active=' + window.__rmsLastActive + '; path=/; max-age=' + Math.ceil(timeoutMs / 1000) + '; SameSite=Lax';
         window.addEventListener('message', (event) => {
             if (event.origin !== window.location.origin) return;
@@ -294,9 +328,54 @@ new class extends Component {
                 }, 1500);
             };
 
+            // Track open tabs for this user so closing ONE tab while another tab
+            // is still open never terminates the active session.
+            const tabsKey = 'rms_open_tabs_' + userId;
+            const myTabId = 'tab_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+            const TAB_TTL_MS = 25000;
+
+            const readOpenTabs = () => {
+                try {
+                    const raw = localStorage.getItem(tabsKey);
+                    const obj = raw ? JSON.parse(raw) : {};
+                    if (!obj || typeof obj !== 'object') return {};
+                    const cutoff = Date.now() - TAB_TTL_MS;
+                    const clean = {};
+                    Object.keys(obj).forEach((k) => {
+                        if (Number(obj[k]) >= cutoff) clean[k] = Number(obj[k]);
+                    });
+                    return clean;
+                } catch (_) {
+                    return {};
+                }
+            };
+
+            const touchMyTab = () => {
+                try {
+                    const tabs = readOpenTabs();
+                    tabs[myTabId] = Date.now();
+                    localStorage.setItem(tabsKey, JSON.stringify(tabs));
+                } catch (_) {}
+            };
+
+            const unregisterMyTabAndCountOthers = () => {
+                try {
+                    const tabs = readOpenTabs();
+                    delete tabs[myTabId];
+                    localStorage.setItem(tabsKey, JSON.stringify(tabs));
+                    return Object.keys(tabs).length;
+                } catch (_) {
+                    return 0;
+                }
+            };
+
+            touchMyTab();
+            setInterval(touchMyTab, 8000);
+
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
                     beaconSent = false;
+                    touchMyTab();
                 }
             });
 
@@ -352,11 +431,19 @@ new class extends Component {
 
             window.addEventListener('pagehide', (event) => {
                 if (event.persisted) return;
-                if (isInternalNavigation) return;
+                if (isInternalNavigation) {
+                    unregisterMyTabAndCountOthers();
+                    return;
+                }
                 if (beaconSent) return;
+                const remainingTabs = unregisterMyTabAndCountOthers();
+                // Another tab for this account is still open — do NOT terminate the session!
+                if (remainingTabs > 0) {
+                    return;
+                }
                 beaconSent = true;
 
-                // Clear activity cookie immediately
+                // Clear activity cookie immediately (last tab closed)
                 document.cookie = 'rms_client_active=; path=/; max-age=0; SameSite=Lax';
 
                 const effectiveNavSeq = Number(window.__rmsCurrentNavSeq || navSeq || 0);

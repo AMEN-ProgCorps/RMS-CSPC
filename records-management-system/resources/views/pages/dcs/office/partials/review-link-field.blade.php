@@ -5,16 +5,24 @@
 @php
     $reviewLinkValue = (string) ($value ?? '');
     $reviewLinkId = (string) ($inputId ?? 'reviewDocumentLink');
+    $reviewLinkName = (string) ($inputName ?? 'reviewDocumentLink');
+    $reviewLinkLabel = (string) ($label ?? 'Document link for review');
+    $reviewLinkSubtitle = (string) ($subtitle ?? 'Share a Google Docs / Drive link if you want RFIU to review and comment on the main document before registration.');
+    $reviewLinkRequired = ! empty($required);
 @endphp
 <div class="ofi-review-link-card">
     <div class="ofi-review-link-head">
         <span class="ofi-review-link-icon" aria-hidden="true"><i class="fa-solid fa-link"></i></span>
         <div class="ofi-review-link-meta">
             <div class="ofi-review-link-title-row">
-                <label for="{{ $reviewLinkId }}">Document link for review</label>
-                <span class="ofi-review-link-opt">Optional</span>
+                <label for="{{ $reviewLinkId }}">{{ $reviewLinkLabel }} @if($reviewLinkRequired)<span class="ofi-req">*</span>@endif</label>
+                @if($reviewLinkRequired)
+                    <span class="ofi-review-link-opt" style="background:#fee2e2;color:#b91c1c;">Required</span>
+                @else
+                    <span class="ofi-review-link-opt">Optional</span>
+                @endif
             </div>
-            <p class="ofi-review-link-sub">Share a Google Docs / Drive link if you want RFIU to review and comment on the main document before registration.</p>
+            <p class="ofi-review-link-sub">{{ $reviewLinkSubtitle }}</p>
         </div>
     </div>
     <div class="ofi-review-link-input-row">
@@ -22,12 +30,13 @@
         <input
             type="url"
             id="{{ $reviewLinkId }}"
-            name="reviewDocumentLink"
+            name="{{ $reviewLinkName }}"
             class="ofi-review-link-input"
             value="{{ $reviewLinkValue }}"
-            maxlength="2000"
+            maxlength="2048"
             placeholder="https://docs.google.com/document/d/..."
             autocomplete="off"
+            @if($reviewLinkRequired) required @endif
         >
         <a
             href="{{ $reviewLinkValue !== '' ? $reviewLinkValue : '#' }}"

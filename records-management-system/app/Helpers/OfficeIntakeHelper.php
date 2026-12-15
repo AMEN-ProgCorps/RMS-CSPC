@@ -3859,7 +3859,7 @@ class OfficeIntakeHelper
                 $counts = self::pendingOfficeRequestCounts();
                 $paired = self::countOpenPairedDrfs();
 
-                return max(0, (int) ($counts['drf'] ?? 0) + (int) ($counts['dcn'] ?? 0) - $paired);
+                return max(0, (int) ($counts['drf'] ?? 0) + (int) ($counts['dcn'] ?? 0) - $paired) + FormLogbookRequestHelper::pendingCountForAdmin();
             },
             20
         );

@@ -98,6 +98,14 @@
                     <span class="tooltip">{{ $navGuides['My DCN'] ?? 'My Document Change Notices' }}</span>
                 </a>
             </li>
+            <li class="nav-item {{ request()->routeIs('dcs.office.form-requests.*') ? 'active' : '' }}"
+                data-nav-guide="{{ $navGuides['Forms & Logbooks'] ?? 'Submit and track Form & Logbook Registration Requests' }}">
+                <a href="{{ route('dcs.office.form-requests.index', absolute: false) }}">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                    <span>Forms &amp; Logbooks</span>
+                    <span class="tooltip">{{ $navGuides['Forms & Logbooks'] ?? 'Form & Logbook Registration Requests' }}</span>
+                </a>
+            </li>
             @if($enableTopTabs)
                 <li class="nav-item {{ request()->routeIs('dcs.office.documents') ? 'active' : '' }}"
                     data-nav-guide="{{ $navGuides['Masterlist'] ?? 'Browse controlled documents your office has received' }}">

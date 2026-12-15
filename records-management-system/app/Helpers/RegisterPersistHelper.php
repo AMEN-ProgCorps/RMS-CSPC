@@ -2844,6 +2844,14 @@ class RegisterPersistHelper
                 }
             }
 
+            $formReqId = (int) $request->input('form_request_id', 0);
+            if ($formReqId > 0) {
+                if ($saveAsDraft) {
+                    \App\Helpers\FormLogbookRequestHelper::linkToDraftRegistration($formReqId, (int) $requestId);
+                } else {
+                    \App\Helpers\FormLogbookRequestHelper::markCompletedFromRegistration($formReqId, (int) $requestId, $docNo);
+                }
+            }
             if (! $saveAsDraft) {
                 OfficeIntakeHelper::reconcileClaimedIntakesWithRegistrations();
                 OfficeIntakeHelper::bumpOfficeInventoryCache();

@@ -9,6 +9,7 @@
  * DCS file: Office DRF and DCN requests waiting for Admin DCS. Proceed to Registration is what links the intake to the document that gets saved.
  */
 
+use App\Helpers\FormLogbookRequestHelper;
 use App\Helpers\OfficeIntakeHelper;
 use App\Helpers\RegisterQueryHelper;
 use Livewire\Attributes\Layout;
@@ -31,7 +32,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function mount(): void
     {
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
-        if (! in_array($this->filter, ['all', 'drf', 'dcn'], true)) {
+        if (! in_array($this->filter, ['all', 'drf', 'dcn', 'form_request'], true)) {
             $this->filter = 'all';
         }
         if (! in_array($this->status, ['all', 'approvals', 'pending', 'received', 'completed'], true)) {
@@ -61,8 +62,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function with(): array
     {
-        $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all');
-        $completedRows = OfficeIntakeHelper::listCompletedOfficeRequests('all');
+        $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all')
+            ->concat(FormLogbookRequestHelper::listPendingForAdminQueue())
+            ->sortByDesc(fn ($row) => $row->created_at ? strtotime((string) $row->created_at) : 0)
+            ->values();
+        $completedRows = OfficeIntakeHelper::listCompletedOfficeRequests('all')
+            ->concat(FormLogbookRequestHelper::listCompletedForAdminQueue())
+            ->sortByDesc(fn ($row) => $row->created_at ? strtotime((string) $row->created_at) : 0)
+            ->values();
 
         $isApprovalRow = static fn ($row): bool =>
             ($row->date_edit_status ?? '') === 'pending'
@@ -123,11 +130,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'approvalsCount' => $approvalsCount,
             'drfCount' => $allRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
             'dcnCount' => $allRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
+            'formReqCount' => $allRows->filter(fn ($row) => ($row->type ?? '') === 'form_request')->count(),
             'pendingCount' => $awaitingCount,
             'receivedCount' => $receivedCount,
             'completedCount' => $completedRows->count(),
             'completedDrfCount' => $completedRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
             'completedDcnCount' => $completedRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
+            'completedFormReqCount' => $completedRows->filter(fn ($row) => ($row->type ?? '') === 'form_request')->count(),
         ];
     }
 }; ?>
@@ -216,6 +225,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <button type="button" role="tab" aria-selected="{{ $filter === 'dcn' ? 'true' : 'false' }}" wire:click="$set('filter', 'dcn')" class="ofi-req-seg-btn {{ $filter === 'dcn' ? 'is-active' : '' }}">
                     DCN <span class="ofi-req-seg-count">{{ $status === 'completed' ? $completedDcnCount : $dcnCount }}</span>
                 </button>
+                <button type="button" role="tab" aria-selected="{{ $filter === 'form_request' ? 'true' : 'false' }}" wire:click="$set('filter', 'form_request')" class="ofi-req-seg-btn {{ $filter === 'form_request' ? 'is-active' : '' }}">
+                    Forms &amp; Logbooks <span class="ofi-req-seg-count">{{ $status === 'completed' ? $completedFormReqCount : $formReqCount }}</span>
+                </button>
             </div>
             @if($status !== 'all')
                 <button type="button" wire:click="$set('status', 'all')" class="ofi-req-active-chip" title="Clear status filter">
@@ -277,6 +289,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <tbody>
                     @forelse($rows as $row)
                         @php
+                            $isFormRequest = ($row->type ?? '') === 'form_request';
+                            $rowUrl = $isFormRequest
+                                ? route('dcs.requests.form-request.show', $row->id, absolute: false)
+                                : route('dcs.requests.show', [$row->type, $row->id], absolute: false);
                             $isDateEditPending = ($row->date_edit_status ?? '') === 'pending';
                             $isNonOriginPending = ($row->non_origin_approval_status ?? '') === 'pending';
                             $needsReviewAction = $isDateEditPending || $isNonOriginPending || empty($row->completed);
@@ -293,9 +309,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <td class="ofi-req-num">{{ (((int) ($page ?? 1) - 1) * 20) + $loop->iteration }}</td>
                             <td>
                                 <div class="ofi-type-pill-group">
-                                    @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
-                                        <span class="ofi-type-pill is-{{ $badgeType }}">{{ strtoupper($badgeType) }}</span>
-                                    @endforeach
+                                    @if($isFormRequest)
+                                        @php $fk = ($row->request_kind ?? 'form') === 'logbook' ? 'logbook' : 'form'; @endphp
+                                        <span class="ofi-type-pill {{ $fk === 'logbook' ? 'is-logbook' : 'is-form-req' }}">
+                                            {{ $fk === 'logbook' ? 'LOGBOOK' : 'FORM' }}
+                                        </span>
+                                    @else
+                                        @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
+                                            <span class="ofi-type-pill is-{{ $badgeType }}">{{ strtoupper($badgeType) }}</span>
+                                        @endforeach
+                                    @endif
                                 </div>
                             </td>
                             <td class="ofi-requestor">
@@ -308,7 +331,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 </div>
                             </td>
                             <td class="upd-doc-title">
-                                <a class="ofi-request-title-link" href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}">
+                                <a class="ofi-request-title-link" href="{{ $rowUrl }}">
                                     {{ $row->title }}
                                 </a>
                                 @if((!empty($row->has_correction_applied) && empty($row->completed)) || !empty($row->is_after_hours))
@@ -331,7 +354,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 {{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}
                             </td>
                             <td class="ofi-status-col">
-                                @if($isDateEditPending)
+                                @if($isFormRequest)
+                                    @php $flbSt = (string) ($row->form_request_status ?? 'pending'); @endphp
+                                    @if($flbSt === 'completed')
+                                        <span class="ofi-status-pill is-registered"><i class="fa-solid fa-circle-check"></i> Registered</span>
+                                    @elseif(!empty($row->completed))
+                                        <span class="ofi-status-pill is-registered"><i class="fa-solid fa-circle-check"></i> Proceeded</span>
+                                    @elseif($flbSt === 'returned')
+                                        <span class="ofi-status-pill is-date-edit" title="Remarks sent to office — waiting for revision"><i class="fa-solid fa-comment-dots"></i> Remarks Sent</span>
+                                    @else
+                                        <span class="ofi-status-pill is-pending"><i class="fa-regular fa-clock"></i> Pending</span>
+                                    @endif
+                                @elseif($isDateEditPending)
                                     <span class="ofi-status-pill is-date-edit" title="Office requested Admin approval to edit the DRF date">
                                         <i class="fa-regular fa-calendar-check" aria-hidden="true"></i> Date Edit Approval
                                     </span>
@@ -369,7 +403,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <div class="upd-actions" style="justify-content:flex-end;">
                                     <a
                                         class="ofi-req-action-btn {{ $needsReviewAction ? 'is-review' : 'is-view' }}"
-                                        href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}"
+                                        href="{{ $rowUrl }}"
                                         title="{{ $needsReviewAction ? 'Review request' : 'View completed request' }}"
                                     >
                                         <i class="fa-solid {{ $needsReviewAction ? 'fa-arrow-right' : 'fa-eye' }}" aria-hidden="true"></i>

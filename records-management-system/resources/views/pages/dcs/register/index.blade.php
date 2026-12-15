@@ -21,8 +21,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function with(): array
     {
+        $fromFormReqId = ctype_digit((string) request()->query('from_form_request', ''))
+            ? (int) request()->query('from_form_request')
+            : 0;
+
         return [
             'catalog' => RegisterQueryHelper::jsCatalog(),
+            'formRequestPrefill' => $fromFormReqId > 0
+                ? \App\Helpers\FormLogbookRequestHelper::registerPrefillPayload($fromFormReqId)
+                : null,
         ];
     }
 }; ?>
@@ -68,11 +75,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         <input type="hidden" id="officeIntakeType" name="office_intake_type" value="{{ in_array(request()->query('intake'), ['drf', 'dcn'], true) ? request()->query('intake') : '' }}">
         <input type="hidden" id="officeIntakeId" name="office_intake_id" value="{{ ctype_digit((string) request()->query('intake_id')) ? request()->query('intake_id') : '' }}">
         <input type="hidden" id="officeIntakePeerIds" name="office_intake_peer_ids" value="">
+        <input type="hidden" id="formRequestId" name="form_request_id" value="{{ $formRequestPrefill['id'] ?? '' }}">
 
         @php
             $urlVersionType = request()->query('type');
             $quickActionVersion = in_array($urlVersionType, ['new', 'revised'], true);
         @endphp
+
+        @if(!empty($formRequestPrefill))
+            <div class="ofi-flb-prefill-banner" role="status">
+                <div>
+                    <strong>
+                        <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i>
+                        Proceeding from {{ $formRequestPrefill['kind_label'] }} Registration Request #{{ $formRequestPrefill['id'] }}: {{ $formRequestPrefill['proposed_title'] }}
+                    </strong>
+                    <small>
+                        Requested by {{ $formRequestPrefill['submitter_name'] }} ({{ $formRequestPrefill['office_name'] }}) ·
+                        Saving this registration will automatically mark the request as Completed.
+                    </small>
+                </div>
+                @if(!empty($formRequestPrefill['template_link']))
+                    <a href="{{ $formRequestPrefill['template_link'] }}" target="_blank" rel="noopener noreferrer" class="reg-btn reg-btn-cancel" style="white-space:nowrap;">
+                        <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open Template Link
+                    </a>
+                @endif
+            </div>
+        @endif
 
         <!-- ═══ TOP SELECTION PANEL ═══ -->
         <section class="reg-panel">
@@ -1152,6 +1180,143 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </div>
     </template>
+
+@if(!empty($formRequestPrefill))
+<script>
+(function () {
+    const prefill = @js($formRequestPrefill);
+    if (!prefill || !prefill.id) return;
+
+    function applyFormRequestPrefill() {
+        const versionSel = document.getElementById('versionType');
+        const docTypeSel = document.getElementById('docType');
+        if (!versionSel || !docTypeSel || versionSel.options.length <= 1 || docTypeSel.options.length <= 1) {
+            return false;
+        }
+
+        // 1. Select "New" version
+        if (!versionSel.value) {
+            const newOpt = Array.from(versionSel.options).find(o => /new/i.test(o.textContent || '') && !o.disabled);
+            if (newOpt) {
+                versionSel.value = newOpt.value;
+                versionSel.dataset.lastValid = newOpt.value;
+                if (typeof updateRegistrationMode === 'function') {
+                    updateRegistrationMode();
+                } else {
+                    versionSel.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+        }
+
+        // 2. Select Forms or Logbooks document type using register page's native handleDocTypeChange()
+        const targetId = String(prefill.doc_type_id || '');
+        const matchOpt = Array.from(docTypeSel.options).find(o => String(o.value) === targetId)
+            || Array.from(docTypeSel.options).find(o => {
+                const txt = (o.textContent || '').trim().toLowerCase();
+                return prefill.request_kind === 'logbook' ? txt === 'logbooks' : txt === 'forms';
+            });
+
+        if (matchOpt) {
+            docTypeSel.disabled = false;
+            docTypeSel.removeAttribute('disabled');
+            docTypeSel.value = String(matchOpt.value);
+            docTypeSel.dataset.lastValid = String(matchOpt.value);
+            if (typeof handleDocTypeChange === 'function') {
+                handleDocTypeChange();
+            } else {
+                docTypeSel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+
+        // 3. Unlock & check Masterlist Registration (checklist 3) and populate all fields
+        requestAnimationFrame(() => setTimeout(() => {
+            if (typeof unlockChecklist === 'function') {
+                unlockChecklist();
+            }
+            const mlCb = document.querySelector('#dynamicCheckboxes input[name="checklists[]"][value="3"]');
+            if (mlCb && !mlCb.checked) {
+                mlCb.disabled = false;
+                mlCb.checked = true;
+                mlCb.dataset.lastChecked = 'true';
+                if (typeof toggleSection === 'function') {
+                    toggleSection(3, true);
+                } else {
+                    mlCb.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+
+            const mlDocNo = document.getElementById('masterlistDocNo');
+            if (mlDocNo) {
+                if (prefill.assigned_doc_no) {
+                    mlDocNo.value = prefill.assigned_doc_no;
+                    delete mlDocNo.dataset.autodocno;
+                    mlDocNo.dispatchEvent(new Event('input', { bubbles: true }));
+                } else {
+                    // Clear any auto-suggested incomplete prefix (e.g. CSPC-F-) so it does not trigger false revision errors
+                    mlDocNo.value = '';
+                    delete mlDocNo.dataset.autodocno;
+                    if (typeof clearDocNoAvailabilityHint === 'function') clearDocNoAvailabilityHint();
+                    const revInput = document.getElementById('masterlistRevisionNo');
+                    if (revInput) {
+                        revInput.classList.remove('input-error', 'is-invalid');
+                        revInput.style.borderColor = '';
+                    }
+                    const revHint = document.getElementById('revNoHint') || document.getElementById('masterlistRevHint');
+                    if (revHint) revHint.innerHTML = '';
+                }
+            }
+            const mlTitle = document.getElementById('masterlistDocTitle');
+            const mlEff = document.getElementById('masterlistEffectivityDate');
+            const mlRev = document.getElementById('masterlistRevisionNo');
+            const drfTitle = document.getElementById('drfTitle');
+            const drfPurpose = document.querySelector('textarea[name="drfPurpose"], #drfPurpose');
+
+            if (mlTitle && prefill.proposed_title) {
+                mlTitle.value = prefill.proposed_title;
+                mlTitle.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (drfTitle && prefill.proposed_title) {
+                drfTitle.value = prefill.proposed_title;
+                drfTitle.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (mlEff && prefill.proposed_effectivity_date) {
+                mlEff.value = prefill.proposed_effectivity_date;
+                mlEff.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (mlRev && prefill.revision_no !== undefined && prefill.revision_no !== null) {
+                mlRev.value = String(prefill.revision_no);
+                mlRev.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (drfPurpose && prefill.purpose) {
+                drfPurpose.value = prefill.purpose;
+                drfPurpose.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+
+            // 4. Seed Originator & Source Unit from the requesting office
+            if (prefill.submitter_name && window.__sourceWidgets?.masterlistOriginator?.seedFromString) {
+                window.__sourceWidgets.masterlistOriginator.seedFromString(prefill.submitter_name, true);
+            }
+            if (prefill.office_id && typeof officeIntakeSeedSource === 'function') {
+                officeIntakeSeedSource('masterlist', [{
+                    office_id: prefill.office_id,
+                    office_name: prefill.office_name || '',
+                }]);
+            }
+        }, 120));
+
+        return true;
+    }
+
+    let tries = 0;
+    const timer = setInterval(() => {
+        tries++;
+        if (applyFormRequestPrefill() || tries > 50) {
+            clearInterval(timer);
+        }
+    }, 100);
+})();
+</script>
+@endif
 </main>
 
 <script>

@@ -407,6 +407,66 @@ class DcsNotificationService
         static::createNotification($targetOfficeCode, $message, $url);
     }
 
+    public static function notifyFormLogbookSubmitted(
+        string $targetOfficeCode,
+        string $submitterName,
+        string $kindLabel,
+        string $title,
+        int $requestId
+    ): void {
+        $name = static::displayName($submitterName);
+        $label = trim($title) !== '' ? ": {$title}" : '';
+        $message = "New {$kindLabel} Registration Request{$label} was submitted by {$name} and is ready for review.";
+        $url = '/dcs/register/requests/form-request/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookResubmitted(
+        string $targetOfficeCode,
+        string $submitterName,
+        string $kindLabel,
+        string $title,
+        int $requestId
+    ): void {
+        $name = static::displayName($submitterName);
+        $label = trim($title) !== '' ? ": {$title}" : '';
+        $message = "Updated {$kindLabel} Registration Request{$label} was resubmitted by {$name} and is ready for review.";
+        $url = '/dcs/register/requests/form-request/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookRemarks(
+        string $targetOfficeCode,
+        string $kindLabel,
+        string $title,
+        string $remarks,
+        int $requestId
+    ): void {
+        $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $note = trim($remarks) !== '' ? ' Remarks: ' . mb_substr(trim($remarks), 0, 180) : '';
+        $message = "Document Controller sent remarks on your {$kindLabel} Registration Request{$label}.{$note}";
+        $url = '/dcs/office/form-requests/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookApproved(
+        string $targetOfficeCode,
+        string $kindLabel,
+        string $title,
+        string $remarks,
+        int $requestId
+    ): void {
+        $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $note = trim($remarks) !== '' ? ' Note: ' . mb_substr(trim($remarks), 0, 180) : '';
+        $message = "Your {$kindLabel} Registration Request{$label} has been approved by the Document Controller.{$note}";
+        $url = '/dcs/office/form-requests/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
     /**
      * RFIU approved the electronic submission — tell the office to print, sign, and bring the hard copy.
      *

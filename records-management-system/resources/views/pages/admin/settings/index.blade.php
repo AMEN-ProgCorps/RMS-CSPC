@@ -116,6 +116,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dtsRequiredAttachmentExternal = false;
     public bool $dtsRequiredAttachmentApplication = false;
     public bool $dtsRequiredAttachmentIssuances = false;
+    public bool $dtsRequireOriginEndInternal = true;
+    public bool $dtsRequireOriginEndExternal = true;
+    public bool $dtsRequireOriginEndApplication = true;
+    public bool $dtsRequireOriginEndIssuances = true;
     public int $tabCloseIdleTimeoutMinutes = 15;
     public string $dcsRecycleDeleteCode = '';
     /** @var array<string, bool> */
@@ -760,8 +764,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 'dts_required_attachment_external',
                 'dts_required_attachment_application',
                 'dts_required_attachment_issuances',
+                'dts_require_origin_end_internal',
+                'dts_require_origin_end_external',
+                'dts_require_origin_end_application',
+                'dts_require_origin_end_issuances',
             ])
             ->pluck('value', 'key');
+
+        $this->dtsRequireOriginEndInternal = ($dtsAttRows['dts_require_origin_end_internal'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndExternal = ($dtsAttRows['dts_require_origin_end_external'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndApplication = ($dtsAttRows['dts_require_origin_end_application'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndIssuances = ($dtsAttRows['dts_require_origin_end_issuances'] ?? 'true') !== 'false';
 
         $this->dtsEnableCreationAttachmentInternal = ($dtsAttRows['dts_enable_creation_attachment_internal'] ?? 'true') !== 'false';
         $this->dtsEnableCreationAttachmentExternal = ($dtsAttRows['dts_enable_creation_attachment_external'] ?? 'true') !== 'false';
@@ -2401,6 +2414,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     'dts_required_attachment_external' => $this->dtsRequiredAttachmentExternal ? 'true' : 'false',
                     'dts_required_attachment_application' => $this->dtsRequiredAttachmentApplication ? 'true' : 'false',
                     'dts_required_attachment_issuances' => $this->dtsRequiredAttachmentIssuances ? 'true' : 'false',
+                    'dts_require_origin_end_internal' => $this->dtsRequireOriginEndInternal ? 'true' : 'false',
+                    'dts_require_origin_end_external' => $this->dtsRequireOriginEndExternal ? 'true' : 'false',
+                    'dts_require_origin_end_application' => $this->dtsRequireOriginEndApplication ? 'true' : 'false',
+                    'dts_require_origin_end_issuances' => $this->dtsRequireOriginEndIssuances ? 'true' : 'false',
                 ] as $dtsAttKey => $dtsAttVal) {
                     \DB::table($sysTable)->updateOrInsert(
                         ['key' => $dtsAttKey],
@@ -3534,6 +3551,41 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </label>
                     </div>
                     @endif
+                    @endforeach
+
+                    <!-- Setting: Require Flow to End at Originating Office (Per Transaction Type) -->
+                    @foreach([
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Internal Transactions',
+                            'desc' => 'When enabled (default), Internal Transaction routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndInternal',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — External Transactions',
+                            'desc' => 'When enabled (default), External Transaction routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndExternal',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Application Letters',
+                            'desc' => 'When enabled (default), Application Letter routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndApplication',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Issuances',
+                            'desc' => 'When enabled (default), Issuance routing flows must loop back and end at the originating office. Disable for dissemination memos that end at the receiving office(s) without returning to origin.',
+                            'model' => 'dtsRequireOriginEndIssuances',
+                        ],
+                    ] as $originEndItem)
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">{{ $originEndItem['title'] }}</span>
+                            <span class="setting-desc">{{ $originEndItem['desc'] }}</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="{{ $originEndItem['model'] }}">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
                     @endforeach
 
                     <!-- Setting: QR Code Digits Default State -->

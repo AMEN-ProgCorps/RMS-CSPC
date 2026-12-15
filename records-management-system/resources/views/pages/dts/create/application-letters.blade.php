@@ -12,6 +12,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
     public $uploadedFile = null;
     public bool $enableCreationAttachment = true;
     public bool $requireAttachment = false;
+    public bool $requireOriginEnd = true;
 
     public string $availabilityMessage = '';
     public ?bool $isAvailable = null;
@@ -182,14 +183,14 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
     private function ensureOriginBounds(array $offices, string $originOfficeCode): array
     {
         if (empty($offices)) {
-            return ['ORIGIN', 'ORIGIN'];
+            return $this->requireOriginEnd ? ['ORIGIN', 'ORIGIN'] : ['ORIGIN'];
         }
 
         $first = reset($offices);
         $last = end($offices);
 
         $needsStart = ($first !== 'ORIGIN' && $first !== $originOfficeCode);
-        $needsEnd = ($last !== 'ORIGIN' && $last !== $originOfficeCode);
+        $needsEnd = $this->requireOriginEnd && ($last !== 'ORIGIN' && $last !== $originOfficeCode);
 
         if ($needsStart) {
             array_unshift($offices, 'ORIGIN');
@@ -214,7 +215,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
     {
         $count = count($this->flow_offices);
 
-        if ($count <= 2) {
+        if ($this->requireOriginEnd ? ($count <= 2) : ($count < 2)) {
             $officeText = $count === 1 ? '1 office' : "{$count} offices";
             return "Incomplete transaction flow being only has {$officeText}, on which is insufficient to be a transaction.";
         }
@@ -226,11 +227,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
             return 'Incomplete transaction flow - The starter office must be the ORIGIN office.';
         }
 
-        if ($final !== 'ORIGIN' && $final !== $originOfficeCode) {
+        if ($this->requireOriginEnd && $final !== 'ORIGIN' && $final !== $originOfficeCode) {
             return 'Incomplete transaction flow - The final office must also be the ORIGIN office.';
         }
 
-        $intermediate = array_slice($this->flow_offices, 1, -1);
+        $intermediate = $this->requireOriginEnd
+            ? array_slice($this->flow_offices, 1, -1)
+            : array_slice($this->flow_offices, 1);
         $hasIntermediate = collect($intermediate)->contains(function ($office) use ($originOfficeCode, $clusterHead) {
             if (empty($office)) {
                 return false;
@@ -245,7 +248,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
         });
 
         if (!$hasIntermediate) {
-            return 'Incomplete transaction flow - There must be an office or offices in between both ORIGIN offices.';
+            return $this->requireOriginEnd
+                ? 'Incomplete transaction flow - There must be an office or offices in between both ORIGIN offices.'
+                : 'Incomplete transaction flow - There must be at least one receiving office after the ORIGIN office.';
         }
 
         return null;
@@ -272,11 +277,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
         $this->originating_office = auth()->user()?->details?->office?->office_code ?? '';
         $this->unit_college = $this->originating_office;
         $sysTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
-        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_application', 'dts_required_attachment_application', 'dts_required_upload_file'])->pluck('value', 'key');
+        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_application', 'dts_required_attachment_application', 'dts_required_upload_file', 'dts_require_origin_end_application'])->pluck('value', 'key');
         $this->enableCreationAttachment = ($attCfg['dts_enable_creation_attachment_application'] ?? 'true') !== 'false';
         $this->requireAttachment = array_key_exists('dts_required_attachment_application', $attCfg->all())
             ? ($attCfg['dts_required_attachment_application'] === 'true')
             : (($attCfg['dts_required_upload_file'] ?? 'false') === 'true');
+        $this->requireOriginEnd = ($attCfg['dts_require_origin_end_application'] ?? 'true') !== 'false';
 
         $this->offices = DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office')
             ->where('is_active', true)
@@ -1111,11 +1117,12 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
         ]);
 
         $sysTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
-        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_application', 'dts_required_attachment_application', 'dts_required_upload_file'])->pluck('value', 'key');
+        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_application', 'dts_required_attachment_application', 'dts_required_upload_file', 'dts_require_origin_end_application'])->pluck('value', 'key');
         $this->enableCreationAttachment = ($attCfg['dts_enable_creation_attachment_application'] ?? 'true') !== 'false';
         $this->requireAttachment = array_key_exists('dts_required_attachment_application', $attCfg->all())
             ? ($attCfg['dts_required_attachment_application'] === 'true')
             : (($attCfg['dts_required_upload_file'] ?? 'false') === 'true');
+        $this->requireOriginEnd = ($attCfg['dts_require_origin_end_application'] ?? 'true') !== 'false';
         if ($this->enableCreationAttachment && $this->requireAttachment && !$this->uploadedFile) {
             $this->addError('uploadedFile', 'A PDF document attachment is required.');
             return;
@@ -1244,7 +1251,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                 }
             }
 
-            if (count($resolvedOffices) <= 2) {
+            if ($this->requireOriginEnd ? (count($resolvedOffices) <= 2) : (count($resolvedOffices) < 2)) {
                 DB::rollBack();
                 $count = count($resolvedOffices);
                 $officeText = $count === 1 ? '1 office' : "{$count} offices";

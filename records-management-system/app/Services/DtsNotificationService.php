@@ -179,4 +179,82 @@ class DtsNotificationService
         $url = '/dts?open=' . urlencode($transactionId);
         static::createNotification($targetOfficeCode, $message, $url);
     }
+
+    /**
+     * Trigger notifications when the system automatically reverts an unreceived forwarded transaction
+     * back to the sender office's Received Transactions queue.
+     */
+    public static function notifyAutoRevertedUnreceived(
+        string $senderOfficeCode,
+        string $destinationOfficeCode,
+        string $controlNumber,
+        string $transactionId,
+        int $thresholdDays,
+        string $dayMode = 'working',
+        ?string $thresholdLabel = null
+    ): void {
+        $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $destName = DB::table($officeTbl)->where('office_code', $destinationOfficeCode)->value('office_name') ?: $destinationOfficeCode;
+        $senderName = DB::table($officeTbl)->where('office_code', $senderOfficeCode)->value('office_name') ?: $senderOfficeCode;
+        $label = $thresholdLabel ?: ($thresholdDays . ' ' . ($dayMode === 'calendar' ? 'calendar ' : 'working ') . ($thresholdDays === 1 ? 'day' : 'days'));
+        $url = '/dts?open=' . urlencode($transactionId);
+
+        if (!empty($senderOfficeCode)) {
+            $senderMsg = "Transaction {$controlNumber} was automatically returned to your Received Transactions because {$destName} ({$destinationOfficeCode}) did not receive it within {$label}.";
+            static::createNotification($senderOfficeCode, $senderMsg, $url);
+        }
+
+        if (!empty($destinationOfficeCode) && $destinationOfficeCode !== $senderOfficeCode) {
+            $destMsg = "Transaction {$controlNumber} was automatically returned to {$senderName} ({$senderOfficeCode}) because it was not received within {$label}.";
+            static::createNotification($destinationOfficeCode, $destMsg, $url);
+        }
+    }
+
+    /**
+     * Trigger notification when the system automatically cancels an unreceived forwarded transaction.
+     */
+    public static function notifyAutoCancelledUnreceived(
+        string $targetOfficeCode,
+        string $destinationOfficeCode,
+        string $controlNumber,
+        string $transactionId,
+        int $thresholdDays,
+        string $dayMode = 'working',
+        ?string $thresholdLabel = null
+    ): void {
+        if (empty($targetOfficeCode)) {
+            return;
+        }
+        $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $destName = DB::table($officeTbl)->where('office_code', $destinationOfficeCode)->value('office_name') ?: $destinationOfficeCode;
+        $label = $thresholdLabel ?: ($thresholdDays . ' ' . ($dayMode === 'calendar' ? 'calendar ' : 'working ') . ($thresholdDays === 1 ? 'day' : 'days'));
+        $message = "Transaction {$controlNumber} was automatically cancelled by the system because {$destName} ({$destinationOfficeCode}) did not receive it within {$label}.";
+        $url = '/dts?open=' . urlencode($transactionId);
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    /**
+     * Trigger a pre-trigger warning notification to the destination office before an unreceived
+     * forwarded transaction is automatically reverted or cancelled.
+     */
+    public static function notifyAutoHandleWarning(
+        string $destinationOfficeCode,
+        string $senderOfficeCode,
+        string $controlNumber,
+        string $transactionId,
+        string $action,
+        string $remainingLabel
+    ): void {
+        if (empty($destinationOfficeCode)) {
+            return;
+        }
+        $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+        $senderName = DB::table($officeTbl)->where('office_code', $senderOfficeCode)->value('office_name') ?: $senderOfficeCode;
+        $actionPhrase = $action === 'cancel'
+            ? 'automatically cancelled by the system'
+            : "automatically returned to {$senderName} ({$senderOfficeCode})";
+        $message = "Reminder: Transaction {$controlNumber} is still unreceived and will be {$actionPhrase} in {$remainingLabel} if not received.";
+        $url = '/dts?open=' . urlencode($transactionId);
+        static::createNotification($destinationOfficeCode, $message, $url);
+    }
 }

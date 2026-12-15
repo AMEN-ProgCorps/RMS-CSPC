@@ -386,6 +386,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Receive Transac
             return;
         }
 
+        if (!\App\Services\DtsReceiveGuardService::alreadyReceived($this->activeTransaction['transaction_id'], $userOfficeCode)) {
+            $this->errorMessage = 'You must receive this transaction first before forwarding or completing it.';
+            return;
+        }
+
         if ($this->actionNeeded === 'To be Forwarded to') {
             if (empty($this->forwardToOfficeCode)) {
                 $this->errorMessage = 'Please select a destination office to forward to.';

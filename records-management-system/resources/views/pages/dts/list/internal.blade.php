@@ -1076,7 +1076,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                 ->where('sequence_ranking', $step->sequence_ranking)
                                 ->update(['total_time_received' => $recDuration]);
                         } catch (\Throwable) {}
-                    } elseif (empty($step->date_in) && !empty($prevFlowStep?->date_out)) {
+                    } elseif (empty($step->date_in) && empty($step->date_out) && !empty($prevFlowStep?->date_out)) {
                         $step->total_time_received = \App\Services\DtsWorkingHoursService::calculateDurationString($prevFlowStep->date_out, now()) . ' (in transit)';
                     } else {
                         $step->total_time_received = '-';
@@ -1851,7 +1851,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
             return;
         }
 
-        $requiredUpload = DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings')->where('key', 'dts_required_upload_file')->value('value') === 'true';
+        $sysTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+        $reqVal = DB::table($sysTbl)->where('key', 'dts_required_attachment_internal')->value('value');
+        $requiredUpload = $reqVal !== null ? ($reqVal === 'true') : (DB::table($sysTbl)->where('key', 'dts_required_upload_file')->value('value') === 'true');
         if ($requiredUpload && !$this->uploadedFile) {
             $this->uploadErrorMessage = 'Please select a PDF file to upload.';
             return;
@@ -1985,6 +1987,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
 
         $userOfficeCode = auth()->user()?->details?->office?->office_code;
         if ($this->selectedTransaction->current_office !== $userOfficeCode) {
+            return;
+        }
+
+        if (!\App\Services\DtsReceiveGuardService::alreadyReceived($this->selectedTransactionId, $userOfficeCode)) {
+            session()->flash('error', 'You must receive this transaction first before forwarding or completing it.');
             return;
         }
 
@@ -3432,6 +3439,11 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             </div>
 
                             <!-- Classification -->
+                            @php
+                                $classDisplay = trim((string) ($classification ?: ($selectedTransaction->classification ?? '')));
+                                $hasClassification = $classDisplay !== '' && strtoupper($classDisplay) !== 'N/A';
+                            @endphp
+                            @if ($editingAll || $hasClassification)
                             <div class="dts-im-tile">
                                 <span class="dts-im-tile-k"><i class="fa-solid fa-tags" style="color: #8b5cf6;"></i> Classification</span>
                                 @if ($editingAll)
@@ -3462,9 +3474,10 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                         @endforeach
                                     </select>
                                 @else
-                                    <span class="dts-im-tile-v">{{ $classification ?: ($selectedTransaction->classification ?? 'N/A') }}</span>
+                                    <span class="dts-im-tile-v">{{ $classDisplay ?: 'N/A' }}</span>
                                 @endif
                             </div>
+                            @endif
 
                             <!-- Action Needed -->
                             <div class="dts-im-tile">
@@ -3495,14 +3508,20 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             </div>
 
                             <!-- Requestor Position -->
+                            @php
+                                $posDisplay = trim((string) ($requestorPosition ?: ($selectedTransaction->requestor_label ?? '')));
+                                $hasRequestorPosition = $posDisplay !== '' && strtoupper($posDisplay) !== 'N/A';
+                            @endphp
+                            @if ($editingAll || $hasRequestorPosition)
                             <div class="dts-im-tile">
                                 <span class="dts-im-tile-k"><i class="fa-solid fa-id-badge" style="color: #6366f1;"></i> Requestor Position</span>
                                 @if ($editingAll)
                                     <input type="text" class="receive-field-input" wire:model="requestorPosition" style="height: 36px; padding: 0 8px; border-radius: 6px; font-size: 12px;">
                                 @else
-                                    <span class="dts-im-tile-v">{{ $requestorPosition ?: ($selectedTransaction->requestor_label ?? 'N/A') }}</span>
+                                    <span class="dts-im-tile-v">{{ $posDisplay ?: 'N/A' }}</span>
                                 @endif
                             </div>
+                            @endif
 
                             <!-- Email Access -->
                             @php
@@ -3596,6 +3615,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                 </button>
                                 <button type="button" class="dts-im-tab-btn {{ !$showCopyFurnished && $pathViewMode === 'timeline' ? 'active' : '' }}" wire:click="$set('pathViewMode', 'timeline'); $set('showCopyFurnished', false);">
                                     <i class="fa-solid fa-timeline"></i> Timeline View
+                                </button>
+                                <button type="button" class="dts-im-tab-btn {{ !$showCopyFurnished && $pathViewMode === 'logs' ? 'active' : '' }}" wire:click="$set('pathViewMode', 'logs'); $set('showCopyFurnished', false);">
+                                    <i class="fa-solid fa-clock-rotate-left"></i> Audit Logs
                                 </button>
                                 <button type="button" class="dts-im-tab-btn {{ $showCopyFurnished ? 'active' : '' }}" wire:click="$set('showCopyFurnished', true)">
                                     <i class="fa-solid fa-copy"></i> Copy Furnished ({{ count($cfSelectedOffices) }})
@@ -3830,6 +3852,10 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                                 </div>
                             </div>
 
+                        <!-- View 2b: Audit Logs -->
+                        @elseif ($pathViewMode === 'logs')
+                            <x-dts.audit-logs-table :transaction-id="$selectedTransaction->transaction_id ?? $selectedTransactionId" />
+
                         <!-- View 3: Table View -->
                         @else
                             <div class="dts-im-table-wrap">
@@ -4036,12 +4062,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         @if (!empty($selectedTransaction->doc_dir))
                             <button type="button" class="dts-im-btn" wire:click="openPdfPreviewModal">
                                 <i class="fa-solid fa-file-pdf" style="color: #dc2626;"></i>
-                                <span>Preview Document</span>
-                            </button>
-                        @elseif ($this->canUploadDocument() && !$editingAll)
-                            <button type="button" class="dts-im-btn" wire:click="triggerUploadFileModal" style="color: #16a34a; border-color: #bbf7d0; background: #f0fdf4;">
-                                <i class="fa-solid fa-cloud-arrow-up"></i>
-                                <span>Upload Document</span>
+                                <span>View Document</span>
                             </button>
                         @endif
                     </div>

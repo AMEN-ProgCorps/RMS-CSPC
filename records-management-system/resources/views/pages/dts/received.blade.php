@@ -401,6 +401,13 @@ new #[Layout('layouts.dts')] #[Title('Received Transactions - Document Tracking 
             return;
         }
 
+        $userOfficeCode = auth()->user()?->details?->office?->office_code
+            ?? \App\Services\DocumentStorageService::resolveOfficeCode(auth()->user());
+        if (!\App\Services\DtsReceiveGuardService::alreadyReceived($this->forwardTransId, $userOfficeCode)) {
+            $this->errorMessage = 'You must receive this transaction first before forwarding or completing it.';
+            return;
+        }
+
         if ($this->actionNeeded === 'To be Forwarded to') {
             if (empty($this->forwardToOfficeCode)) {
                 $this->errorMessage = 'Please select a destination office to forward to.';

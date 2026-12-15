@@ -58,6 +58,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
     // DCS Governance Settings
     public bool $dcsIntakeFreezeEnabled = false;
+    public bool $dcsMuteClientNotifications = false;
     public string $dcsIntakeFreezeMessage = '';
     public bool $dcsNonOriginDcnAllowed = true;
     public bool $dcsNonOriginApprovalRequired = true;
@@ -673,6 +674,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $dcsGov = \App\Services\DcsGovernanceService::config();
         $this->dcsIntakeFreezeEnabled = (bool) $dcsGov['intake_freeze_enabled'];
+        $this->dcsMuteClientNotifications = (bool) ($dcsGov['mute_client_notifications_enabled'] ?? false);
         $this->dcsIntakeFreezeMessage = (string) $dcsGov['intake_freeze_message'];
         $this->dcsNonOriginDcnAllowed = (bool) $dcsGov['non_origin_dcn_allowed'];
         $this->dcsNonOriginApprovalRequired = (bool) $dcsGov['non_origin_approval_required'];
@@ -2160,6 +2162,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
                 \App\Services\DcsGovernanceService::savePairs([
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
+                    \App\Services\DcsGovernanceService::KEY_MUTE_CLIENT_NOTIFS => $this->dcsMuteClientNotifications,
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_MESSAGE => mb_substr(trim($this->dcsIntakeFreezeMessage), 0, 300),
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_DCN_ALLOWED => $this->dcsNonOriginDcnAllowed,
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_APPROVAL_REQUIRED => $this->dcsNonOriginApprovalRequired,
@@ -3427,6 +3430,27 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                     <input type="text" maxlength="300" wire:model="dcsIntakeFreezeMessage" placeholder="Reason for intake pause..." style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 12px; font-size: 13px; font-weight: 500; color: #0f172a; background: #ffffff; box-sizing: border-box;">
                                 </div>
                             @endif
+                        </div>
+
+                        <!-- Setting: Mute Client Notifications (Historical Backfill) -->
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Mute Client / Office Notifications (Historical Backfill Mode)</span>
+                                        @if($dcsMuteClientNotifications)
+                                            <span style="font-size: 11px; font-weight: 700; background: #fef3c7; color: #b45309; padding: 2px 7px; border-radius: 5px; border: 1px solid #fde68a; text-transform: uppercase;">Muted</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Active</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">Silences DCS registration, distribution, and stamping notifications to receiving offices while encoding historical records (e.g. 2013–present). Obsolete/superseded revisions are always excluded from client notifications and Incoming Documents.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsMuteClientNotifications">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
                         </div>
 
                         <!-- Setting: Allow Non-Originating Office DCN Revisions -->

@@ -1525,16 +1525,6 @@ class RegisterQueryHelper
         }
 
         $hasOfficeIdCol = self::hasColumnCached('dcs_colleges', 'office_id');
-        if ($hasOfficeIdCol) {
-            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
-            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
-            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
-            if ($direct) {
-                return $memo[$officeId] = $direct;
-            }
-        }
-
-        // Fallback: match the user's office_code or normalized office_name (& <-> and) against dcs_colleges.
         $office = auth()->user()?->details?->office;
         $officeCode = strtoupper(trim((string) ($office->office_code ?? '')));
         $officeName = trim((string) ($office->office_name ?? ''));
@@ -1556,6 +1546,8 @@ class RegisterQueryHelper
         };
         $normOfficeName = $normalize($officeName);
 
+        // Prefer exact college_code or normalized college_name match first so a stale/swapped
+        // dcs_colleges.office_id can never route a college (e.g. CAS) to another college (e.g. CTDE).
         if ($officeCode !== '' || $normOfficeName !== '') {
             $allQ = DB::table('dcs_colleges');
             SettingsRecycleHelper::applyNotDeleted($allQ, 'dcs_colleges');
@@ -1566,7 +1558,7 @@ class RegisterQueryHelper
                 $matched = ($officeCode !== '' && $cCode !== '' && $cCode === $officeCode)
                     || ($normOfficeName !== '' && $cNorm !== '' && $cNorm === $normOfficeName);
                 if ($matched) {
-                    if ($hasOfficeIdCol && empty($col->office_id)) {
+                    if ($hasOfficeIdCol && (int) ($col->office_id ?? 0) !== $officeId) {
                         try {
                             DB::table('dcs_colleges')->where('id', (int) $col->id)->update(['office_id' => $officeId]);
                             $col->office_id = $officeId;
@@ -1577,6 +1569,15 @@ class RegisterQueryHelper
 
                     return $memo[$officeId] = $col;
                 }
+            }
+        }
+
+        if ($hasOfficeIdCol) {
+            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
+            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
+            if ($direct) {
+                return $memo[$officeId] = $direct;
             }
         }
 
@@ -1608,6 +1609,31 @@ class RegisterQueryHelper
         }
 
         return ! empty($perms->dcs_can_manage_courses);
+    }
+
+    /**
+     * Whether the current user can add/manage academic programs for a college in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require the
+     * dedicated `dcs_can_manage_programs` clearance plus a mapped college.
+     */
+    public static function canManageCollegePrograms(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm) || self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake() || self::currentCollege() === null) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_manage_programs')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_manage_programs);
     }
 
     /**

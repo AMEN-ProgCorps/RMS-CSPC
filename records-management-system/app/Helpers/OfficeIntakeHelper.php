@@ -6946,6 +6946,7 @@ class OfficeIntakeHelper
             $query = DB::table('dcs_signatory_templates')
                 ->where('form_kind', $formKind)
                 ->where('doc_type_id', $docTypeId);
+            SettingsRecycleHelper::applyNotDeleted($query, 'dcs_signatory_templates');
 
             if ($hasCollegeCol) {
                 if ($scopedCollegeId !== null) {
@@ -7130,6 +7131,7 @@ class OfficeIntakeHelper
         $query = DB::table('dcs_signatory_templates')
             ->where('form_kind', $formKind)
             ->where('doc_type_id', $docTypeId);
+        SettingsRecycleHelper::applyNotDeleted($query, 'dcs_signatory_templates');
         if ($excludeId !== null && $excludeId > 0) {
             $query->where('id', '!=', $excludeId);
         }
@@ -7301,6 +7303,7 @@ class OfficeIntakeHelper
                 $scopeBase = DB::table('dcs_signatory_templates')
                     ->where('form_kind', $formKind)
                     ->where('doc_type_id', $docTypeId);
+                SettingsRecycleHelper::applyNotDeleted($scopeBase, 'dcs_signatory_templates');
                 if (self::hasColumnCached('dcs_signatory_templates', 'college_id')) {
                     if ($collegeId !== null) {
                         $scopeBase->where('college_id', $collegeId);
@@ -7351,7 +7354,9 @@ class OfficeIntakeHelper
         if ($id < 1 || ! self::hasTableCached('dcs_signatory_templates')) {
             return null;
         }
-        $row = DB::table('dcs_signatory_templates')->where('id', $id)->first();
+        $rowQ = DB::table('dcs_signatory_templates')->where('id', $id);
+        SettingsRecycleHelper::applyNotDeleted($rowQ, 'dcs_signatory_templates');
+        $row = $rowQ->first();
         if (! $row) {
             return null;
         }
@@ -7501,6 +7506,7 @@ class OfficeIntakeHelper
         $query = DB::table('dcs_signatory_templates as t')
             ->where('t.form_kind', $memoKey)
             ->orderByDesc('t.id');
+        SettingsRecycleHelper::applyNotDeleted($query, 'dcs_signatory_templates', 't');
 
         if (self::hasColumnCached('dcs_signatory_templates', 'doc_type_id') && self::hasTableCached('dcs_doc_types')) {
             $query->leftJoin('dcs_doc_types as dt', 'dt.id', '=', 't.doc_type_id');
@@ -10155,6 +10161,7 @@ class OfficeIntakeHelper
             ->where('form_kind', 'drf')
             ->whereNotNull('doc_type_id')
             ->orderByDesc('id');
+        SettingsRecycleHelper::applyNotDeleted($allQuery, 'dcs_signatory_templates');
         // Filter to rows applicable to the current office (specific office > cluster > default) and sort by specificity.
         $eligibleRows = $allQuery->get()->filter(function ($row) use ($hasClusterCol, $hasOfficeCol, $viewerOfficeId, $viewerCluster) {
             $rowOffice = $hasOfficeCol ? (int) data_get($row, 'office_id', 0) : 0;

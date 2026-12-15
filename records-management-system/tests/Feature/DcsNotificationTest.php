@@ -203,7 +203,7 @@ class DcsNotificationTest extends TestCase
             'Reference'
         );
 
-        $this->assertDatabaseHas($this->contentTable(), [
+        $this->assertDatabaseMissing($this->contentTable(), [
             'content' => 'Document CSPC-FM-010 has been stamped (Reference) by Jan Russel.',
             'redirect_url' => '/dcs/stamping?request_id=99',
         ]);

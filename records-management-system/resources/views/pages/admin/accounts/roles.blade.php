@@ -63,6 +63,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $canAccessDcs = false;
     public bool $dcsCanOfficeIntake = false;
     public bool $dcsCanManageCourses = false;
+    public bool $dcsCanManagePrograms = false;
     public bool $dcsCanViewSyllabiMonitoring = false;
     public bool $dcsCanAdmin = false;
     // Granular DCS Admin sub-clearances (enabled together when dcsCanAdmin turns on, individually tunable)
@@ -223,6 +224,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->canAccessDcs = false;
         $this->dcsCanOfficeIntake = false;
         $this->dcsCanManageCourses = false;
+        $this->dcsCanManagePrograms = false;
         $this->dcsCanViewSyllabiMonitoring = false;
         $this->dcsCanAdmin = false;
         $this->canModifyDocflow = false;
@@ -322,6 +324,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->canAccessDcs = (bool) $perms->can_access_dcs;
                 $this->dcsCanOfficeIntake = (bool) ($perms->dcs_can_office_intake ?? false);
                 $this->dcsCanManageCourses = (bool) ($perms->dcs_can_manage_courses ?? false);
+                $this->dcsCanManagePrograms = (bool) ($perms->dcs_can_manage_programs ?? false);
                 $this->dcsCanViewSyllabiMonitoring = (bool) ($perms->dcs_can_view_syllabi_monitoring ?? false);
                 $this->dcsCanAdmin = $this->roleHasDcsAdminPages($perms);
                 $this->dcsCanRegister = (bool) ($perms->dcs_can_register ?? false);
@@ -867,6 +870,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_manage_courses')) {
             $perms->dcs_can_manage_courses = $officeIntakeOn && $this->dcsCanManageCourses;
         }
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_manage_programs')) {
+            $perms->dcs_can_manage_programs = $officeIntakeOn && $this->dcsCanManagePrograms;
+        }
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_view_syllabi_monitoring')) {
             $perms->dcs_can_view_syllabi_monitoring = $officeIntakeOn && $this->dcsCanViewSyllabiMonitoring;
         }
@@ -1012,6 +1018,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if (! $value) {
             $this->dcsCanOfficeIntake = false;
             $this->dcsCanManageCourses = false;
+            $this->dcsCanManagePrograms = false;
             $this->dcsCanViewSyllabiMonitoring = false;
             $this->dcsCanAdmin = false;
             $this->canAccessDcsAdmin = false;
@@ -1036,6 +1043,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->dcsCanAdmin = false;
         } else {
             $this->dcsCanManageCourses = false;
+            $this->dcsCanManagePrograms = false;
             $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
@@ -1083,6 +1091,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->dcsCanAdmin = false;
         } else {
             $this->dcsCanManageCourses = false;
+            $this->dcsCanManagePrograms = false;
             $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
@@ -2656,10 +2665,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <div class="permission-toggle-row">
                                                 <div class="permission-toggle-info">
                                                     <span class="permission-toggle-title">Manage College Curricula &amp; Courses</span>
-                                                    <span class="permission-toggle-desc">Create curriculum versions, copy courses from old curricula, add/edit course names, phase out old curricula, and manage course equivalencies for their own college.</span>
+                                                    <span class="permission-toggle-desc">Create curriculum versions, copy courses from old curricula, add/edit course names, and phase out old curricula for their own college.</span>
                                                 </div>
                                                 <label class="switch">
                                                     <input type="checkbox" wire:model.live="dcsCanManageCourses">
+                                                    <span class="slider"></span>
+                                                </label>
+                                            </div>
+                                            <div class="permission-toggle-row">
+                                                <div class="permission-toggle-info">
+                                                    <span class="permission-toggle-title">Manage College Programs</span>
+                                                    <span class="permission-toggle-desc">Add new academic programs under their own college in Curriculum &amp; Courses.</span>
+                                                </div>
+                                                <label class="switch">
+                                                    <input type="checkbox" wire:model.live="dcsCanManagePrograms">
                                                     <span class="slider"></span>
                                                 </label>
                                             </div>
@@ -3749,10 +3768,20 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <div class="m-permission-card">
                                 <div class="m-permission-info">
                                     <span class="m-permission-title">Manage College Curricula &amp; Courses</span>
-                                    <span class="m-permission-desc">College offices only: manage curriculum versions, courses, and equivalencies for their own college.</span>
+                                    <span class="m-permission-desc">College offices only: manage curriculum versions and courses for their own college.</span>
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model.live="dcsCanManageCourses">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Manage College Programs</span>
+                                    <span class="m-permission-desc">College offices only: add new academic programs for their own college.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model.live="dcsCanManagePrograms">
                                     <span class="slider"></span>
                                 </label>
                             </div>

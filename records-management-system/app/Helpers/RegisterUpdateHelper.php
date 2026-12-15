@@ -946,14 +946,33 @@ class RegisterUpdateHelper
                 Log::warning('DRF title sync after update skipped: '.$e->getMessage());
             }
 
+            $publishedFromDraft = $isDraftRecord && ! $saveAsDraft;
             $holdForAppraisal = (string) $request->input('open_appraisal') === '1';
-            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal) {
+            $mlRevStatus = strtolower(trim((string) ($ml->revision_status ?? 'latest')));
+            $isLatestRevision = $mlRevStatus === '' || $mlRevStatus === 'latest';
+            // On edit, notify ONLY newly added distribution offices (array_diff against previous offices);
+            // existing offices and edits without new distribution offices are never re-notified.
+            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
                 $notifyDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
                 $notifyTitle = trim((string) $savedTitle);
                 $revNo = isset($ml->revise_no) ? (int) $ml->revise_no : null;
                 $actorAccountId = (int) (auth()->id() ?? 0);
                 $notifyTitleOrNull = $notifyTitle !== '' ? $notifyTitle : null;
-                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo) {
+                $notifyRequestId = (int) $requestId;
+                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId) {
+                    if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                        return;
+                    }
+                    $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
+                    if (! $reqRow || ! empty($reqRow->is_draft) || ! empty($reqRow->deleted_at)) {
+                        return;
+                    }
+                    if (RegisterQueryHelper::supportsRevisionStatus()) {
+                        $liveStatus = strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')));
+                        if ($liveStatus !== '' && $liveStatus !== 'latest') {
+                            return;
+                        }
+                    }
                     foreach (DcsNotificationService::officeCodesFromIds($addedDistOfficeIds) as $officeCode) {
                         DcsNotificationService::notifyDocumentDistributed(
                             $officeCode,
@@ -965,8 +984,6 @@ class RegisterUpdateHelper
                     }
                 });
             }
-
-            $publishedFromDraft = $isDraftRecord && ! $saveAsDraft;
 
             $diffSummary = '';
             if (is_array($editHistoryBefore)) {

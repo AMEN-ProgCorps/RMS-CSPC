@@ -14,6 +14,7 @@ class DcsGovernanceService
 {
     public const KEY_INTAKE_FREEZE_ENABLED = 'dcs_intake_freeze_enabled';
     public const KEY_INTAKE_FREEZE_MESSAGE = 'dcs_intake_freeze_message';
+    public const KEY_MUTE_CLIENT_NOTIFS = 'dcs_mute_client_notifications_enabled';
 
     public const KEY_NON_ORIGIN_DCN_ALLOWED = 'dcs_non_origin_dcn_allowed';
     public const KEY_NON_ORIGIN_APPROVAL_REQUIRED = 'dcs_non_origin_approval_required';
@@ -62,6 +63,7 @@ class DcsGovernanceService
         return [
             'intake_freeze_enabled' => false,
             'intake_freeze_message' => 'Office Intake DRF/DCN submissions are temporarily paused for ISO audit / inventory reconciliation. Please contact RFIU for urgent requests.',
+            'mute_client_notifications_enabled' => false,
             'non_origin_dcn_allowed' => true,
             'non_origin_approval_required' => true,
             'draft_expiry_days' => 30,
@@ -94,6 +96,7 @@ class DcsGovernanceService
                 $keys = [
                     self::KEY_INTAKE_FREEZE_ENABLED,
                     self::KEY_INTAKE_FREEZE_MESSAGE,
+                    self::KEY_MUTE_CLIENT_NOTIFS,
                     self::KEY_NON_ORIGIN_DCN_ALLOWED,
                     self::KEY_NON_ORIGIN_APPROVAL_REQUIRED,
                     self::KEY_DRAFT_EXPIRY_DAYS,
@@ -138,6 +141,7 @@ class DcsGovernanceService
                 return [
                     'intake_freeze_enabled' => $bool(self::KEY_INTAKE_FREEZE_ENABLED, $defaults['intake_freeze_enabled']),
                     'intake_freeze_message' => $msg !== '' ? mb_substr($msg, 0, 300) : $defaults['intake_freeze_message'],
+                    'mute_client_notifications_enabled' => $bool(self::KEY_MUTE_CLIENT_NOTIFS, $defaults['mute_client_notifications_enabled']),
                     'non_origin_dcn_allowed' => $bool(self::KEY_NON_ORIGIN_DCN_ALLOWED, $defaults['non_origin_dcn_allowed']),
                     'non_origin_approval_required' => $bool(self::KEY_NON_ORIGIN_APPROVAL_REQUIRED, $defaults['non_origin_approval_required']),
                     'draft_expiry_days' => $int(self::KEY_DRAFT_EXPIRY_DAYS, $defaults['draft_expiry_days'], 0, 365),
@@ -170,6 +174,24 @@ class DcsGovernanceService
     public static function isIntakeFrozen(): bool
     {
         return (bool) self::config()['intake_freeze_enabled'];
+    }
+
+    public static function isClientNotificationsMuted(): bool
+    {
+        try {
+            if (Schema::hasTable('sys_system_settings')) {
+                $raw = DB::table('sys_system_settings')
+                    ->where('key', self::KEY_MUTE_CLIENT_NOTIFS)
+                    ->value('value');
+                if ($raw !== null) {
+                    return in_array(strtolower(trim((string) $raw)), ['1', 'true', 'yes', 'on'], true);
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to cached config.
+        }
+
+        return (bool) (self::config()['mute_client_notifications_enabled'] ?? false);
     }
 
     public static function intakeFreezeMessage(): string

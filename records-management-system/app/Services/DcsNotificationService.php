@@ -176,6 +176,9 @@ class DcsNotificationService
         int $requestId,
         ?int $revNo = null
     ): void {
+        if (DcsGovernanceService::isClientNotificationsMuted()) {
+            return;
+        }
         $name = static::displayName($registrarName);
         $revLabel = $revNo !== null && $revNo > 0 ? " (Rev {$revNo})" : '';
         $message = "Document {$docNo}{$revLabel} has been registered by {$name}.";
@@ -197,6 +200,9 @@ class DcsNotificationService
         ?int $revNo = null,
         ?int $excludeAccountId = null
     ): void {
+        if (DcsGovernanceService::isClientNotificationsMuted()) {
+            return;
+        }
         $docNo = trim($docNo);
         $title = trim((string) $docTitle);
         // Placeholder / request codes are not real document numbers — omit them.
@@ -567,12 +573,7 @@ class DcsNotificationService
         int $requestId,
         string $stampLabel
     ): void {
-        $name = static::displayName($stamperName);
-        $stamp = trim($stampLabel) !== '' ? $stampLabel : 'Reference';
-        $message = "Document {$docNo} has been stamped ({$stamp}) by {$name}.";
-        $url = '/dcs/stamping?request_id=' . urlencode((string) $requestId);
-
-        static::createNotification($officeCode, $message, $url);
+        // Disabled: admin document stamping does not send notifications to client offices.
     }
 
     /**

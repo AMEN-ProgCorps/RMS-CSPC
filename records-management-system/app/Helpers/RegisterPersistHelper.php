@@ -2877,30 +2877,51 @@ class RegisterPersistHelper
                 $notifyDocNo = $docNo;
                 $notifyTitle = $docTitle !== '' ? $docTitle : null;
                 $notifyRequestId = (int) $requestId;
-                app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
-                    foreach (DcsNotificationService::officeCodesFromIds($distIds) as $officeCode) {
-                        DcsNotificationService::notifyDocumentDistributed(
-                            $officeCode,
-                            $notifyDocNo,
-                            $notifyTitle,
-                            $revNo,
-                            $actorAccountId > 0 ? $actorAccountId : null
-                        );
-                    }
+                $savedRevStatus = RegisterQueryHelper::supportsRevisionStatus()
+                    ? strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')))
+                    : 'latest';
+                $isLatestRevision = $savedRevStatus === '' || $savedRevStatus === 'latest';
 
-                    foreach (DcsNotificationService::officeCodesFromIds($masterlistOnlyIds) as $officeCode) {
-                        if (in_array(strtoupper($officeCode), $masterlistSkipCodes, true)) {
-                            continue;
+                if ($isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                    app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
+                        if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                            return;
                         }
-                        DcsNotificationService::notifyDocumentRegistered(
-                            $officeCode,
-                            $registrarName,
-                            $notifyDocNo,
-                            $notifyRequestId,
-                            $revNo
-                        );
-                    }
-                });
+                        // Fail-safe: confirm the request committed cleanly, is not draft/deleted, and is still latest.
+                        $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
+                        if (! $reqRow || ! empty($reqRow->is_draft) || ! empty($reqRow->deleted_at)) {
+                            return;
+                        }
+                        if (RegisterQueryHelper::supportsRevisionStatus()) {
+                            $liveStatus = strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')));
+                            if ($liveStatus !== '' && $liveStatus !== 'latest') {
+                                return;
+                            }
+                        }
+                        foreach (DcsNotificationService::officeCodesFromIds($distIds) as $officeCode) {
+                            DcsNotificationService::notifyDocumentDistributed(
+                                $officeCode,
+                                $notifyDocNo,
+                                $notifyTitle,
+                                $revNo,
+                                $actorAccountId > 0 ? $actorAccountId : null
+                            );
+                        }
+
+                        foreach (DcsNotificationService::officeCodesFromIds($masterlistOnlyIds) as $officeCode) {
+                            if (in_array(strtoupper($officeCode), $masterlistSkipCodes, true)) {
+                                continue;
+                            }
+                            DcsNotificationService::notifyDocumentRegistered(
+                                $officeCode,
+                                $registrarName,
+                                $notifyDocNo,
+                                $notifyRequestId,
+                                $revNo
+                            );
+                        }
+                    });
+                }
             }
 
             $successMessage = $saveAsDraft

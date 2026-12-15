@@ -3300,47 +3300,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                     <span style="color: #dc2626; font-size: 13px; align-self: center; margin-right: 15px;">{{ session('error') }}</span>
                 @endif
                 @if($enableCreationAttachment)
-                @php
-                    $hasUploadedPdf = $uploadedFile && method_exists($uploadedFile, 'getClientOriginalName');
-                    $pdfBtnBg = $hasUploadedPdf ? '#10b981' : (($requireAttachment || $errors->has('uploadedFile')) ? '#ef4444' : '#3b82f6');
-                    $pdfBtnIcon = $hasUploadedPdf ? 'fa-circle-check' : (($requireAttachment || $errors->has('uploadedFile')) ? 'fa-triangle-exclamation' : 'fa-paperclip');
-                @endphp
-                <div style="display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px;">
-                    <div style="display: inline-flex; align-items: center; gap: 6px;">
-                        <label
-                            class="btn-primary"
-                            title="{{ $hasUploadedPdf ? $uploadedFile->getClientOriginalName() : 'Attach PDF document' }}"
-                            style="background-color: {{ $pdfBtnBg }}; border-radius: 4px; padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; margin: 0; transition: background-color 0.15s; color: #ffffff;"
-                        >
-                            <input type="file" wire:model="uploadedFile" accept="application/pdf,.pdf" style="display: none;">
-                            <i class="fa-solid {{ $pdfBtnIcon }}" wire:loading.remove wire:target="uploadedFile"></i>
-                            <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="uploadedFile"></i>
-                            <span wire:loading.remove wire:target="uploadedFile" style="max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                @if($hasUploadedPdf)
-                                    {{ $uploadedFile->getClientOriginalName() }}
-                                @elseif($requireAttachment)
-                                    Attach PDF (Required)
-                                @else
-                                    Attach PDF
-                                @endif
-                            </span>
-                            <span wire:loading wire:target="uploadedFile">Uploading PDF...</span>
-                        </label>
-                        @if($hasUploadedPdf)
-                            <button
-                                type="button"
-                                wire:click="$set('uploadedFile', null)"
-                                title="Remove attached PDF"
-                                style="background: #fee2e2; color: #dc2626; border: 1px solid #fecaca; border-radius: 4px; padding: 9px 10px; font-size: 12px; font-weight: 700; cursor: pointer; line-height: 1;"
-                            >
-                                <i class="fa-solid fa-xmark"></i>
-                            </button>
-                        @endif
-                    </div>
-                    @error('uploadedFile')
-                        <span style="color: #dc2626; font-size: 11.5px; font-weight: 600;">{{ $message }}</span>
-                    @enderror
-                </div>
+                    <x-dts.create-pdf-attach :uploaded-file="$uploadedFile" :require-attachment="$requireAttachment" />
                 @endif
                 <button type="submit" class="btn-primary" style="background-color: #3b82f6; border-radius: 4px; padding: 10px 24px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 4px rgba(59, 130, 246, 0.2);">
                     <i class="fa-solid fa-plus"></i> CREATE TRANSACTION

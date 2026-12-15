@@ -8,7 +8,6 @@
     <table class="dts-im-table">
         <thead>
             <tr>
-                <th style="width: 45px; text-align: center;">#</th>
                 <th style="width: 210px;">Station / Office</th>
                 <th style="width: 130px;">Event</th>
                 <th style="width: 155px;">Date In</th>
@@ -18,11 +17,8 @@
             </tr>
         </thead>
         <tbody>
-            @forelse ($auditLogs as $idx => $log)
+            @forelse ($auditLogs as $log)
                 <tr style="{{ $log['is_pending_receipt'] ? 'background: #f0f9ff;' : '' }}">
-                    <td style="text-align: center;">
-                        <span class="dts-im-step-num">{{ $idx + 1 }}</span>
-                    </td>
                     <td>
                         <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
                             <span class="dts-im-office-badge">{{ $log['office_code'] }}</span>
@@ -67,7 +63,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" style="text-align: center; padding: 24px; color: #94a3b8; font-size: 13px;">
+                    <td colspan="6" style="text-align: center; padding: 24px; color: #94a3b8; font-size: 13px;">
                         No audit log entries recorded for this transaction yet.
                     </td>
                 </tr>

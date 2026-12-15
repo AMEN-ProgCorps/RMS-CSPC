@@ -174,7 +174,16 @@ new class extends Component {
             if (this.refreshing || this.checkInFlight) return;
             this.checkInFlight = true;
             fetch('{{ url('/api/systems/refresh-token') }}', { headers: { 'Accept': 'application/json' } })
-                .then((r) => (r.ok ? r.json() : null))
+                .then(async (r) => {
+                    if (r.status === 401) {
+                        const err = await r.json().catch(() => null);
+                        const target = (err && err.redirect) ? err.redirect : '{{ route('login') }}';
+                        this.refreshing = true;
+                        window.location.replace(target);
+                        return null;
+                    }
+                    return r.ok ? r.json() : null;
+                })
                 .then((data) => {
                     if (!data || !data.token) return;
                     if (!this.refreshToken) {
@@ -216,6 +225,22 @@ new class extends Component {
         window.addEventListener('system-refresh-token-changed', applyRefreshToken);
         if (window.Livewire && typeof window.Livewire.on === 'function') {
             window.Livewire.on('system-refresh-token-changed', (e) => applySystemRefreshToken(e && e.detail !== undefined ? e.detail : e));
+        }
+        // Intercept 401 Livewire / fetch responses carrying X-Livewire-Redirect (e.g. admin updated role/office)
+        if (!window.__rmsForcedLogoutHooked) {
+            window.__rmsForcedLogoutHooked = true;
+            const origFetch = window.fetch;
+            window.fetch = function (...args) {
+                return origFetch.apply(this, args).then((resp) => {
+                    if (resp && resp.status === 401) {
+                        const redir = resp.headers && resp.headers.get('X-Livewire-Redirect');
+                        if (redir) {
+                            window.location.replace(redir);
+                        }
+                    }
+                    return resp;
+                });
+            };
         }
     "
     @mousemove.window.passive="onUserActivity()"

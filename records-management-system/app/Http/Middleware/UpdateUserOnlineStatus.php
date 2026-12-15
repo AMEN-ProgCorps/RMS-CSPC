@@ -85,28 +85,36 @@ class UpdateUserOnlineStatus
             $now = now();
 
             // Helper to build appropriate logout response depending on request type (AJAX vs Messify iframe vs Main page)
-            $buildLogoutResponse = function (string $reasonMessage) use ($request) {
+            $buildLogoutResponse = function (string $reasonMessage, ?string $reasonCode = null) use ($request) {
+                $loginUrl = $reasonCode ? route('login', ['reason' => $reasonCode]) : route('login');
+                $attachReasonCookie = static function ($resp) use ($reasonCode) {
+                    if ($reasonCode) {
+                        $resp->cookie('rms_logout_reason', $reasonCode, 5, '/', null, false, false, false, 'Lax');
+                    }
+
+                    return $resp;
+                };
                 if ($request->ajax() || $request->wantsJson() || $request->header('X-Livewire') || $request->header('X-Requested-With') === 'XMLHttpRequest') {
                     $response = response()->json([
                         'error' => 'Unauthenticated',
                         'message' => $reasonMessage,
-                        'redirect' => route('login'),
+                        'redirect' => $loginUrl,
                     ], 401);
 
                     if ($request->header('X-Livewire')) {
-                        $response->header('X-Livewire-Redirect', route('login'));
+                        $response->header('X-Livewire-Redirect', $loginUrl);
                     }
 
-                    return $response;
+                    return $attachReasonCookie($response);
                 }
 
                 if ($request->is('chat/unread-count')) {
-                    return response()->json([
+                    return $attachReasonCookie(response()->json([
                         'error' => 'Unauthenticated',
                         'message' => $reasonMessage,
-                        'redirect' => route('login'),
+                        'redirect' => $loginUrl,
                         'unread' => 0,
-                    ], 401);
+                    ], 401));
                 }
 
                 // open-chat / chatify are loaded inside the Messify iframe.
@@ -121,7 +129,7 @@ class UpdateUserOnlineStatus
                         ->header('Content-Type', 'text/html');
                 }
 
-                return redirect()->route('login')->with('error', $reasonMessage);
+                return $attachReasonCookie(redirect($loginUrl)->with('error', $reasonMessage));
             };
 
             // A. Check if Admin modified account (Forced Logout)
@@ -171,11 +179,19 @@ class UpdateUserOnlineStatus
                         }
                     } catch (\Throwable) {}
 
+                    $reasonCode = (string) (\Illuminate\Support\Facades\Cache::pull('rms:force_logout_reason:' . (int) $user->id) ?: 'account_updated');
+                    $reasonMsg = match ($reasonCode) {
+                        'role_office_changed' => 'Your assigned office and role were updated by an Administrator. Please sign in again to apply the changes.',
+                        'role_changed' => 'Your account role was updated by an Administrator. Please sign in again to apply the changes.',
+                        'office_changed' => 'Your assigned office was updated by an Administrator. Please sign in again to apply the changes.',
+                        default => 'Your account details were updated by an Administrator. Please sign in again.',
+                    };
+
                     Auth::logout();
                     $request->session()->invalidate();
                     $request->session()->regenerateToken();
 
-                    return $buildLogoutResponse('Your account details were updated by an Administrator. Please sign in again.');
+                    return $buildLogoutResponse($reasonMsg, $reasonCode);
                 }
             }
 

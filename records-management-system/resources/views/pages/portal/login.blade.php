@@ -102,7 +102,20 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Login')] class extends Compone
                     </p>
                 </div>
 
-                @if(session('error') || session('status') || session('warning') || $errors->any())
+                @php
+                    $logoutReasonCode = (string) (request()->query('reason', '') ?: request()->cookie('rms_logout_reason', ''));
+                    if (request()->cookie('rms_logout_reason')) {
+                        \Illuminate\Support\Facades\Cookie::queue(\Illuminate\Support\Facades\Cookie::forget('rms_logout_reason'));
+                    }
+                    $logoutReasonMsg = match ($logoutReasonCode) {
+                        'role_office_changed' => 'You were signed out because an Administrator updated your assigned office and role. Please sign in again to apply the changes.',
+                        'role_changed' => 'You were signed out because an Administrator updated your account role. Please sign in again to apply the changes.',
+                        'office_changed' => 'You were signed out because an Administrator updated your assigned office. Please sign in again to apply the changes.',
+                        'account_updated' => 'You were signed out because an Administrator updated your account details. Please sign in again.',
+                        default => null,
+                    };
+                @endphp
+                @if(session('error') || session('status') || session('warning') || $logoutReasonMsg || $errors->any())
                     <div class="clean-alert-error" role="alert">
                         <svg class="alert-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" width="20" height="20">
                             <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
@@ -112,6 +125,8 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Login')] class extends Compone
                                 <span>{{ session('error') }}</span>
                             @elseif(session('warning'))
                                 <span>{{ session('warning') }}</span>
+                            @elseif($logoutReasonMsg)
+                                <span>{{ $logoutReasonMsg }}</span>
                             @elseif(session('status'))
                                 <span>{{ session('status') }}</span>
                             @elseif($errors->any())

@@ -164,8 +164,18 @@ class OfficeIntakeHelper
         if (RegisterQueryHelper::canBrowseAllOfficeIntake()) {
             return true;
         }
+        if ($record === null) {
+            return false;
+        }
+        if (! empty($record->rfio_print_notified_at)) {
+            return true;
+        }
+        if (\App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed()) {
+            $nonOriginSt = strtolower(trim((string) ($record->non_origin_approval_status ?? "")));
+            return ! in_array($nonOriginSt, ["pending", "rejected"], true);
+        }
 
-        return $record !== null && ! empty($record->rfio_print_notified_at);
+        return false;
     }
 
     /**
@@ -263,7 +273,8 @@ class OfficeIntakeHelper
             $isReg = self::isIntakeRegistered($type, $rowId);
             $nonOriginSt = $hasNonOriginCol ? strtolower(trim((string) ($row->non_origin_approval_status ?? ''))) : '';
             $isEditUnlocked = $hasEditCol && ! empty($row->edit_unlocked_at);
-            $isPrintNotified = $hasPrintCol && ! empty($row->rfio_print_notified_at);
+            $selfPrintAllowed = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() && ! in_array($nonOriginSt, [pending, rejected], true);
+            $isPrintNotified = ($hasPrintCol && ! empty($row->rfio_print_notified_at)) || $selfPrintAllowed;
             $isPrinted = $hasPrintedCol && ! empty($row->office_printed_at);
 
             if ($isPrintNotified) {

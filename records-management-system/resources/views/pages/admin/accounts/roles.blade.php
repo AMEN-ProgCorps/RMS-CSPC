@@ -64,6 +64,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
     public bool $dcsCanOfficeIntake = false;
     public bool $dcsCanManageCourses = false;
     public bool $dcsCanManagePrograms = false;
+    public bool $dcsCanManageSchoolYears = false;
+    public bool $dcsCanDeleteCurricula = false;
     public bool $dcsCanViewSyllabiMonitoring = false;
     public bool $dcsCanAdmin = false;
     // Granular DCS Admin sub-clearances (enabled together when dcsCanAdmin turns on, individually tunable)
@@ -225,6 +227,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         $this->dcsCanOfficeIntake = false;
         $this->dcsCanManageCourses = false;
         $this->dcsCanManagePrograms = false;
+        $this->dcsCanManageSchoolYears = false;
+        $this->dcsCanDeleteCurricula = false;
         $this->dcsCanViewSyllabiMonitoring = false;
         $this->dcsCanAdmin = false;
         $this->canModifyDocflow = false;
@@ -325,6 +329,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                 $this->dcsCanOfficeIntake = (bool) ($perms->dcs_can_office_intake ?? false);
                 $this->dcsCanManageCourses = (bool) ($perms->dcs_can_manage_courses ?? false);
                 $this->dcsCanManagePrograms = (bool) ($perms->dcs_can_manage_programs ?? false);
+                $this->dcsCanManageSchoolYears = (bool) ($perms->dcs_can_manage_school_years ?? false);
+                $this->dcsCanDeleteCurricula = (bool) ($perms->dcs_can_delete_curricula ?? false);
                 $this->dcsCanViewSyllabiMonitoring = (bool) ($perms->dcs_can_view_syllabi_monitoring ?? false);
                 $this->dcsCanAdmin = $this->roleHasDcsAdminPages($perms);
                 $this->dcsCanRegister = (bool) ($perms->dcs_can_register ?? false);
@@ -873,6 +879,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_manage_programs')) {
             $perms->dcs_can_manage_programs = $officeIntakeOn && $this->dcsCanManagePrograms;
         }
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_manage_school_years')) {
+            $perms->dcs_can_manage_school_years = $officeIntakeOn && $this->dcsCanManageSchoolYears;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_delete_curricula')) {
+            $perms->dcs_can_delete_curricula = $officeIntakeOn && $this->dcsCanDeleteCurricula;
+        }
         if (\Illuminate\Support\Facades\Schema::hasColumn($perms->getTable(), 'dcs_can_view_syllabi_monitoring')) {
             $perms->dcs_can_view_syllabi_monitoring = $officeIntakeOn && $this->dcsCanViewSyllabiMonitoring;
         }
@@ -1019,6 +1031,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
             $this->dcsCanOfficeIntake = false;
             $this->dcsCanManageCourses = false;
             $this->dcsCanManagePrograms = false;
+        $this->dcsCanManageSchoolYears = false;
+        $this->dcsCanDeleteCurricula = false;
             $this->dcsCanViewSyllabiMonitoring = false;
             $this->dcsCanAdmin = false;
             $this->canAccessDcsAdmin = false;
@@ -1044,6 +1058,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         } else {
             $this->dcsCanManageCourses = false;
             $this->dcsCanManagePrograms = false;
+        $this->dcsCanManageSchoolYears = false;
+        $this->dcsCanDeleteCurricula = false;
             $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
@@ -1092,6 +1108,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
         } else {
             $this->dcsCanManageCourses = false;
             $this->dcsCanManagePrograms = false;
+        $this->dcsCanManageSchoolYears = false;
+        $this->dcsCanDeleteCurricula = false;
             $this->dcsCanViewSyllabiMonitoring = false;
         }
     }
@@ -2675,10 +2693,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                                             <div class="permission-toggle-row">
                                                 <div class="permission-toggle-info">
                                                     <span class="permission-toggle-title">Manage College Programs</span>
-                                                    <span class="permission-toggle-desc">Add new academic programs under their own college in Curriculum &amp; Courses.</span>
+                                                    <span class="permission-toggle-desc">Add and edit academic programs under their own college in Curriculum &amp; Courses.</span>
                                                 </div>
                                                 <label class="switch">
                                                     <input type="checkbox" wire:model.live="dcsCanManagePrograms">
+                                                    <span class="slider"></span>
+                                                </label>
+                                            </div>
+                                            <div class="permission-toggle-row">
+                                                <div class="permission-toggle-text">
+                                                    <span class="permission-toggle-title">Add School Years</span>
+                                                    <span class="permission-toggle-desc">Add new school years (e.g. 2026-2027) in Curriculum &amp; Courses.</span>
+                                                </div>
+                                                <label class="switch">
+                                                    <input type="checkbox" wire:model.live="dcsCanManageSchoolYears">
+                                                    <span class="slider"></span>
+                                                </label>
+                                            </div>
+                                            <div class="permission-toggle-row">
+                                                <div class="permission-toggle-text">
+                                                    <span class="permission-toggle-title">Delete Curricula</span>
+                                                    <span class="permission-toggle-desc">Allow deleting created curriculum versions in Curriculum &amp; Courses (OFF by default).</span>
+                                                </div>
+                                                <label class="switch">
+                                                    <input type="checkbox" wire:model.live="dcsCanDeleteCurricula">
                                                     <span class="slider"></span>
                                                 </label>
                                             </div>
@@ -3778,10 +3816,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Roles & Clearances')] cl
                             <div class="m-permission-card">
                                 <div class="m-permission-info">
                                     <span class="m-permission-title">Manage College Programs</span>
-                                    <span class="m-permission-desc">College offices only: add new academic programs for their own college.</span>
+                                    <span class="m-permission-desc">College offices only: add and edit academic programs for their own college.</span>
                                 </div>
                                 <label class="switch">
                                     <input type="checkbox" wire:model.live="dcsCanManagePrograms">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Add School Years</span>
+                                    <span class="m-permission-desc">College offices / Deans: add new school years in Curriculum &amp; Courses.</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model.live="dcsCanManageSchoolYears">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="m-permission-card">
+                                <div class="m-permission-info">
+                                    <span class="m-permission-title">Delete Curricula</span>
+                                    <span class="m-permission-desc">Allow deleting created curriculum versions (OFF by default).</span>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model.live="dcsCanDeleteCurricula">
                                     <span class="slider"></span>
                                 </label>
                             </div>

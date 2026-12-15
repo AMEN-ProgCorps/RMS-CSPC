@@ -1637,6 +1637,56 @@ class RegisterQueryHelper
     }
 
     /**
+     * Whether the current user can add school years in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require
+     * the dedicated `dcs_can_manage_school_years` clearance.
+     */
+    public static function canManageSchoolYears(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake()) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_manage_school_years')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_manage_school_years);
+    }
+
+    /**
+     * Whether the current user can delete curricula in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require
+     * the dedicated `dcs_can_delete_curricula` clearance (OFF by default).
+     */
+    public static function canDeleteCurricula(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake() || self::currentCollege() === null) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_delete_curricula')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_delete_curricula);
+    }
+
+    /**
      * Whether the current Office Intake user can view read-only Syllabi & TOS/Rubrics monitoring for their college.
      * Requires: Office Intake + dcs_can_view_syllabi_monitoring clearance + user's office mapped in dcs_colleges.
      */

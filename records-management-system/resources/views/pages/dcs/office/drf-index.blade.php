@@ -82,7 +82,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <p>Review DRF submissions from offices. Open a form to view the official print template.</p>
                 @else
                     <h1>My Document Request Forms</h1>
-                    <p>Create a DRF and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.</p>
+                    <p>{{ \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() ? 'Create a DRF and save it. You can print your saved form immediately to sign and submit to RFIU.' : 'Create a DRF and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.' }}</p>
                 @endif
             </div>
         </div>
@@ -257,7 +257,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <i class="fa-solid fa-pen"></i><span>Edit</span>
                                             </a>
                                         @endif
-                                        @if(($isReviewer ?? false) || ! empty($row->rfio_print_notified_at))
+                                        @if(\App\Helpers\OfficeIntakeHelper::officeMayPrintIntake($row))
                                             <a href="{{ route('dcs.office.drf.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}">
                                                 <i class="fa-solid fa-print"></i><span>Print</span>
                                             </a>

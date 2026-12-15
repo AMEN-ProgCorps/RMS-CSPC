@@ -484,6 +484,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                 } else {
                     $user = \App\Models\User::findOrFail($this->selectedUserId);
                     $statusChanged = $user->account_active != $this->isActive;
+                    $roleChanged = (string) ($user->account_role ?? '') !== (string) ($this->roleId ?? '');
 
                     $user->update([
                         'account_role' => $this->roleId,
@@ -496,6 +497,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                         $details = new \App\Models\AccountDetail();
                         $details->account_id = $this->selectedUserId;
                     }
+                    $officeChanged = (string) ($details->office_id ?? '') !== (string) ($this->officeId ?? '');
                     $details->first_name = $this->firstName;
                     $details->last_name = $this->lastName;
                     $details->middle_name = $this->middleName;
@@ -508,9 +510,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                         $details->last_online_time = now();
                         $details->save();
 
-                        try {
-                            DB::table('sessions')->where('user_id', (string) $this->selectedUserId)->orWhere('user_id', (int) $this->selectedUserId)->delete();
-                        } catch (\Throwable) {}
+                        $reasonCode = ($roleChanged && $officeChanged)
+                            ? 'role_office_changed'
+                            : ($roleChanged ? 'role_changed' : ($officeChanged ? 'office_changed' : 'account_updated'));
+                        \Illuminate\Support\Facades\Cache::put(
+                            'rms:force_logout_reason:' . (int) $this->selectedUserId,
+                            $reasonCode,
+                            now()->addHours(12)
+                        );
+
+                        // If deactivated, kill sessions immediately; for active role/office updates,
+                        // let UpdateUserOnlineStatus enforce force_logout_at on the next request so
+                        // the user receives the explicit explanation banner on /login.
+                        if (! $this->isActive) {
+                            try {
+                                DB::table('sessions')->where('user_id', (string) $this->selectedUserId)->orWhere('user_id', (int) $this->selectedUserId)->delete();
+                            } catch (\Throwable) {}
+                        }
                     } else {
                         $details->save();
                     }

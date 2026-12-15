@@ -3572,10 +3572,11 @@ function applyOfficeIntakeSyllabiDrfDefaults(prefill) {
         });
 
         matchedEntries.forEach(({ tr, courseId }) => {
-            // Course availability on so faculty/received fields are usable for this row.
+            // Keep Syllabi / TOS Availability unchecked by default on intake prefill;
+            // only DRF Availability is auto-checked below.
             const availCb = tr.querySelector('.syllabi-merged-availability');
-            if (availCb && !availCb.checked) {
-                availCb.checked = true;
+            if (availCb) {
+                availCb.checked = false;
                 if (typeof window.syncSyllabiMergedFields === 'function') {
                     window.syncSyllabiMergedFields(tr.dataset.group);
                 }
@@ -14225,8 +14226,8 @@ window.syncSyllabiDrfRow = function (tr) {
 function buildSyllabiPerRowCells(uid) {
     return `
         <td class="col-step1 col-pages"><input type="number" name="syllabiNoPages[]" min="0" placeholder="0" class="syllabi-row-pages" oninput="updateSyllabiTotals()"></td>
-        <td class="col-step1 col-date"><input type="date" name="syllabiDateReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')"></td>
-        <td class="col-step1 col-time"><input type="time" name="syllabiTimeReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')"></td>
+        <td class="col-step1 col-date"><input type="date" name="syllabiDateReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')" onchange="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')"></td>
+        <td class="col-step1 col-time"><input type="time" name="syllabiTimeReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')" onchange="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')"></td>
 
         <td class="col-step2 syllabi-check-cell">
             <input type="hidden" name="syllabiDrfAvailability[]" value="not available" class="syllabi-hidden-toggle">
@@ -14262,12 +14263,23 @@ function positionFixedDropdown(dropdownEl, inputEl) {
 // SYLLABI — DATE/TIME + DRF CASCADE (empty-only)
 // ══════════════════════════════════════════════
 
-/** Set value only when the field is empty and editable. Never overwrites existing values. */
-function stampEmpty(el, value) {
+function isCompleteSyllabiDate(val) {
+    return /^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(String(val || '').trim());
+}
+function isCompleteSyllabiTime(val) {
+    return /^\d{2}:\d{2}(:\d{2})?$/.test(String(val || '').trim());
+}
+
+/** Set value when empty (or previously auto-synced when allowAutoSynced is true). Never overwrites user-edited values. */
+function stampEmpty(el, value, allowAutoSynced = false) {
     if (!el || el.disabled || el.readOnly) return false;
-    if ((el.value || '').trim() !== '') return false;
+    const cur = (el.value || '').trim();
+    if (cur !== '' && !(allowAutoSynced && el.dataset.autoSynced === '1')) return false;
     if (value == null || String(value).trim() === '') return false;
+    if (el.type === 'date' && !isCompleteSyllabiDate(value)) return false;
+    if (el.type === 'time' && !isCompleteSyllabiTime(value)) return false;
     el.value = value;
+    el.dataset.autoSynced = '1';
     return true;
 }
 
@@ -14319,11 +14331,16 @@ function propagateReceivedToEmptyRows(source) {
     const tbody = document.getElementById('syllabiTableBody');
     if (!tbody) return;
 
+    const allowAuto = !!filled.allowAutoSynced;
     tbody.querySelectorAll('tr[data-uid]').forEach(tr => {
         if (filled.row && tr === filled.row) return;
         if (!syllabiGroupIsAvailable(tr.dataset.group)) return;
-        if (filled.date) stampEmpty(tr.querySelector('input[name="syllabiDateReceived[]"]'), filled.date);
-        if (filled.time) stampEmpty(tr.querySelector('input[name="syllabiTimeReceived[]"]'), filled.time);
+        if (filled.date && isCompleteSyllabiDate(filled.date)) {
+            stampEmpty(tr.querySelector('input[name="syllabiDateReceived[]"]'), filled.date, allowAuto);
+        }
+        if (filled.time && isCompleteSyllabiTime(filled.time)) {
+            stampEmpty(tr.querySelector('input[name="syllabiTimeReceived[]"]'), filled.time, allowAuto);
+        }
     });
 }
 
@@ -14380,12 +14397,14 @@ function stampAvailableRowsFromFirstFilled() {
     });
 }
 
-/** When any row's DRF Date / Received changes, copy into other empty enabled rows only. */
+/** When any row's DRF Date / Received changes, copy complete values into empty or auto-synced enabled rows. */
 window.cascadeSyllabiField = function (input, fieldName) {
     const sourceRow = input?.closest('tr');
     if (!sourceRow) return;
+    input.dataset.autoSynced = '0';
     const val = (input.value || '').trim();
     if (!val) return;
+    if (input.type === 'date' && !isCompleteSyllabiDate(val)) return;
 
     const tbody = document.getElementById('syllabiTableBody');
     if (!tbody) return;
@@ -14394,7 +14413,7 @@ window.cascadeSyllabiField = function (input, fieldName) {
         if (tr === sourceRow) return;
         const cb = tr.querySelector('.syllabi-drf-availability');
         if (cb && !cb.checked) return;
-        stampEmpty(tr.querySelector(`input[name="${fieldName}"]`), val);
+        stampEmpty(tr.querySelector(`input[name="${fieldName}"]`), val, true);
     });
 };
 
@@ -14568,14 +14587,32 @@ window.syncSyllabiAvailability = function (groupId) {
     }
 };
 
-/** When a date/time changes, copy into other empty available rows only — never overwrite. */
-window.cascadeSyllabiReceived = function (input) {
+/** When a date/time changes, copy complete values into empty or previously auto-synced available rows. */
+window.cascadeSyllabiReceived = function (input, fieldName) {
     const sourceRow = input?.closest('tr');
     if (!sourceRow) return;
+    input.dataset.autoSynced = '0';
+    const isDate = fieldName === 'syllabiDateReceived[]' || input.name === 'syllabiDateReceived[]';
+    const isTime = fieldName === 'syllabiTimeReceived[]' || input.name === 'syllabiTimeReceived[]';
+    const val = (input.value || '').trim();
+    if (isDate) {
+        if (!isCompleteSyllabiDate(val)) return;
+        propagateReceivedToEmptyRows({ date: val, time: '', row: sourceRow, allowAutoSynced: true });
+        return;
+    }
+    if (isTime) {
+        if (!isCompleteSyllabiTime(val)) return;
+        propagateReceivedToEmptyRows({ date: '', time: val, row: sourceRow, allowAutoSynced: true });
+        return;
+    }
     const date = (sourceRow.querySelector('input[name="syllabiDateReceived[]"]')?.value || '').trim();
     const time = (sourceRow.querySelector('input[name="syllabiTimeReceived[]"]')?.value || '').trim();
-    if (!date && !time) return;
-    propagateReceivedToEmptyRows({ date, time, row: sourceRow });
+    propagateReceivedToEmptyRows({
+        date: isCompleteSyllabiDate(date) ? date : '',
+        time: isCompleteSyllabiTime(time) ? time : '',
+        row: sourceRow,
+        allowAutoSynced: true,
+    });
 };
 
 /**

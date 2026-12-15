@@ -184,7 +184,8 @@
         if (notifyMeta && editUnlocked) notifyMeta.hidden = true;
         if (check) {
             check.disabled = !!editUnlocked || !printNotified;
-            check.title = !printNotified ? 'Notify the office in Step 1 first before confirming receipt.' : '';
+            check.title = '';
+            check.closest('[data-ofi-receive-label]')?.classList.toggle('is-disabled', check.disabled);
         }
         if (receiveWait) receiveWait.hidden = !!editUnlocked || printNotified;
     }
@@ -238,6 +239,7 @@
         if (recvCheck && panel.getAttribute('data-edit-unlocked') !== '1') {
             recvCheck.disabled = false;
             recvCheck.title = '';
+            recvCheck.closest('[data-ofi-receive-label]')?.classList.remove('is-disabled');
         }
         const recvWait = panel.querySelector('[data-ofi-receive-wait]');
         if (recvWait) recvWait.hidden = true;
@@ -266,6 +268,7 @@
         if (check && !editUnlocked) {
             check.disabled = false;
             check.title = '';
+            check.closest('[data-ofi-receive-label]')?.classList.remove('is-disabled');
         }
         if (receiveWait) receiveWait.hidden = true;
         if (unlockReason) unlockReason.disabled = true;
@@ -702,8 +705,27 @@
                         ? (Object.values(data.errors).flat()[0] || null)
                         : null)
                     || 'Could not open registration. Refresh this page and try again.';
+                const msgStr = String(message);
                 busy = false;
-                showPanelError(String(message));
+                if (/already\s+(been\s+)?(proceeded|registered)/i.test(msgStr)) {
+                    const overlay = root.querySelector('[data-ofi-lock-overlay]');
+                    const lockTitle = root.querySelector('[data-ofi-lock-title]');
+                    const lockMsg = root.querySelector('[data-ofi-lock-msg]');
+                    if (actionError) { actionError.hidden = true; actionError.textContent = ''; }
+                    if (proceed) proceed.disabled = true;
+                    if (lockTitle) {
+                        lockTitle.textContent = /already\s+registered/i.test(msgStr)
+                            ? 'Already Registered'
+                            : 'Already Proceeded to Registration';
+                    }
+                    if (lockMsg) lockMsg.textContent = msgStr;
+                    if (overlay) {
+                        overlay.hidden = false;
+                        root.classList.add('is-actions-locked');
+                        return;
+                    }
+                }
+                showPanelError(msgStr);
                 resetProceedButton();
                 return;
             }

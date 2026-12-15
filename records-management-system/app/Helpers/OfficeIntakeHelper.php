@@ -155,6 +155,34 @@ class OfficeIntakeHelper
     }
 
     /**
+     * True when an intake form is still awaiting Document Controller approval
+     * (non-originating DCN or linked DRF, or pending DRF date-edit request).
+     */
+    private static function intakeNeedsApproval(?object $record): bool
+    {
+        if ($record === null) {
+            return false;
+        }
+        $nonOriginSt = strtolower(trim((string) ($record->non_origin_approval_status ?? '')));
+        if (in_array($nonOriginSt, ['pending', 'rejected'], true)) {
+            return true;
+        }
+        $dateEditSt = strtolower(trim((string) ($record->date_edit_status ?? '')));
+        if ($dateEditSt === 'pending') {
+            return true;
+        }
+        $sourceDcnId = (int) ($record->source_office_dcn_id ?? 0);
+        if ($sourceDcnId > 0 && self::hasTableCached('dcs_office_intake_dcn') && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
+            $dcnSt = strtolower(trim((string) (DB::table('dcs_office_intake_dcn')->where('id', $sourceDcnId)->value('non_origin_approval_status') ?? '')));
+            if (in_array($dcnSt, ['pending', 'rejected'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Tells whether an office user may print this form (only after RFIU unlocks print).
      *
      * DEBUG: Print button locked after RFIU notice → rfio_print_notified_at + this method.
@@ -171,8 +199,7 @@ class OfficeIntakeHelper
             return true;
         }
         if (\App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed()) {
-            $nonOriginSt = strtolower(trim((string) ($record->non_origin_approval_status ?? "")));
-            return ! in_array($nonOriginSt, ["pending", "rejected"], true);
+            return ! self::intakeNeedsApproval($record);
         }
 
         return false;
@@ -239,6 +266,12 @@ class OfficeIntakeHelper
         if ($hasNonOriginCol) {
             $select[] = 'non_origin_approval_status';
         }
+        if (self::hasColumnCached($table, 'date_edit_status')) {
+            $select[] = 'date_edit_status';
+        }
+        if ($type === 'drf' && self::hasColumnCached($table, 'source_office_dcn_id')) {
+            $select[] = 'source_office_dcn_id';
+        }
 
         $isReviewer = RegisterQueryHelper::canBrowseAllOfficeIntake();
         $query = DB::table($table)->whereIn('id', $ids);
@@ -273,7 +306,7 @@ class OfficeIntakeHelper
             $isReg = self::isIntakeRegistered($type, $rowId);
             $nonOriginSt = $hasNonOriginCol ? strtolower(trim((string) ($row->non_origin_approval_status ?? ''))) : '';
             $isEditUnlocked = $hasEditCol && ! empty($row->edit_unlocked_at);
-            $selfPrintAllowed = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() && ! in_array($nonOriginSt, [pending, rejected], true);
+            $selfPrintAllowed = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() && ! self::intakeNeedsApproval($row);
             $isPrintNotified = ($hasPrintCol && ! empty($row->rfio_print_notified_at)) || $selfPrintAllowed;
             $isPrinted = $hasPrintedCol && ! empty($row->office_printed_at);
 
@@ -863,7 +896,7 @@ class OfficeIntakeHelper
             if (self::hasColumnCached($table, 'originator_name')) {
             $cols[] = 'drf.originator_name';
         }
-            foreach (['doc_type_id', 'sub_type_id', 'doc_type_kind'] as $tc) {
+            foreach (['doc_type_id', 'sub_type_id', 'doc_type_kind', 'source_office_dcn_id', 'date_edit_status'] as $tc) {
                 if (self::hasColumnCached($table, $tc)) {
                     $cols[] = 'drf.' . $tc;
                 }
@@ -3379,6 +3412,23 @@ class OfficeIntakeHelper
             'doc_type_kind' => $kind,
             'request_id' => $requestId,
             'masterlist_id' => (int) ($row->ml_id ?? 0),
+            'is_non_originating' => (function () use ($row): bool {
+                $mlId = (int) ($row->ml_id ?? 0);
+                $curOffice = RegisterQueryHelper::currentOfficeId();
+                if ($mlId < 1 || ! $curOffice) {
+                    return false;
+                }
+                $orig = self::originalSourceOfficesForMasterlist($mlId);
+                return $orig['ids'] !== [] && ! in_array((int) $curOffice, $orig['ids'], true);
+            })(),
+            'original_office_names' => (function () use ($row): string {
+                $mlId = (int) ($row->ml_id ?? 0);
+                if ($mlId < 1) {
+                    return '';
+                }
+                $orig = self::originalSourceOfficesForMasterlist($mlId);
+                return implode(', ', $orig['names']);
+            })(),
             'doc_type_id' => (int) ($row->doc_type_id ?? 0),
             'sub_type_id' => (int) ($row->sub_type_id ?? 0),
             'distribute_office_ids' => self::distributionOfficeIdsForRequest($requestId),
@@ -5825,6 +5875,7 @@ class OfficeIntakeHelper
             'changeFrom' => 'required|string|max:5000',
             'changeTo' => 'required|string|max:5000',
             'dcnJustification' => 'required|string|max:5000',
+            'nonOriginRevisionReason' => 'nullable|string|max:2000',
             'originatorName' => 'required|string|max:1000',
             'departmentDate' => 'required|date',
             'reviewedByName' => 'required|array|min:1|max:9',
@@ -5918,13 +5969,23 @@ class OfficeIntakeHelper
                     'document_no' => 'Non-originating office DCN revisions are currently disabled by Admin Console policy.',
                 ]);
             }
+            $nonOriginRevisionReason = trim((string) ($data['nonOriginRevisionReason'] ?? ''));
+            if ($isNonOriginating && mb_strlen($nonOriginRevisionReason) < 5) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'nonOriginRevisionReason' => 'Please provide a brief reason (at least 5 characters) explaining why your office is revising a document originated by another office.',
+                ]);
+            }
             if ($isNonOriginating && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
                 $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
                     ? 'pending'
                     : 'approved';
             }
-            if ($originalOfficeNames !== null && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')) {
+            if ($originalOfficeNames !== null && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')
+            && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_revision_reason')) {
                 $row['original_office_names'] = $originalOfficeNames;
+            }
+            if ($isNonOriginating && $nonOriginRevisionReason !== '' && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_revision_reason')) {
+                $row['non_origin_revision_reason'] = $nonOriginRevisionReason;
             }
 
             if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
@@ -6261,6 +6322,7 @@ class OfficeIntakeHelper
             'changeFrom' => 'required|string|max:5000',
             'changeTo' => 'required|string|max:5000',
             'dcnJustification' => 'required|string|max:5000',
+            'nonOriginRevisionReason' => 'nullable|string|max:2000',
             'originatorName' => 'required|string|max:1000',
             'departmentDate' => 'required|date',
             'reviewedByName' => 'required|array|min:1|max:9',
@@ -6349,9 +6411,20 @@ class OfficeIntakeHelper
             if (self::hasColumnCached('dcs_office_intake_dcn', 'office_printed_by')) {
                 $row['office_printed_by'] = null;
             }
+            $editedNonOriginReason = trim((string) ($data['nonOriginRevisionReason'] ?? ''));
+            $existingNonOriginSt = strtolower(trim((string) ($existing->non_origin_approval_status ?? '')));
+            if (in_array($existingNonOriginSt, ['pending', 'rejected'], true) && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_revision_reason')) {
+                if ($editedNonOriginReason !== '') {
+                    $row['non_origin_revision_reason'] = $editedNonOriginReason;
+                } elseif (mb_strlen(trim((string) ($existing->non_origin_revision_reason ?? ''))) < 5) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'nonOriginRevisionReason' => 'Please provide a brief reason (at least 5 characters) explaining why your office is revising a document originated by another office.',
+                    ]);
+                }
+            }
             if (
                 self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')
-                && strtolower(trim((string) ($existing->non_origin_approval_status ?? ''))) === 'rejected'
+                && $existingNonOriginSt === 'rejected'
             ) {
                 $row['non_origin_approval_status'] = \App\Services\DcsGovernanceService::isNonOriginApprovalRequired()
                     ? 'pending'
@@ -11019,7 +11092,8 @@ class OfficeIntakeHelper
             return;
         }
         if (self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')
-            && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')) {
+            && self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')
+            && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_revision_reason')) {
             return;
         }
         try {
@@ -11041,6 +11115,9 @@ class OfficeIntakeHelper
                 }
                 if (! self::hasColumnCached('dcs_office_intake_dcn', 'original_office_names')) {
                     $blueprint->string('original_office_names', 500)->nullable();
+                }
+                if (! self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_revision_reason')) {
+                    $blueprint->text('non_origin_revision_reason')->nullable();
                 }
             });
         } catch (\Throwable) {
@@ -11100,6 +11177,7 @@ class OfficeIntakeHelper
                 'nonOriginApprovedAt' => null,
                 'nonOriginApprovedBy' => null,
                 'nonOriginRejectionReason' => null,
+                'nonOriginRevisionReason' => null,
             ];
         }
 
@@ -11119,6 +11197,7 @@ class OfficeIntakeHelper
             'nonOriginApprovedAt' => $approvedAt,
             'nonOriginApprovedBy' => $approvedBy,
             'nonOriginRejectionReason' => trim((string) ($record->non_origin_rejection_reason ?? '')) ?: null,
+            'nonOriginRevisionReason' => trim((string) ($record->non_origin_revision_reason ?? '')) ?: null,
         ];
     }
 
@@ -11263,6 +11342,7 @@ class OfficeIntakeHelper
             $lockedRow = DB::table($table)->where('id', $id)->lockForUpdate()->first();
             abort_unless($lockedRow, 404);
             abort_if(self::isIntakeRegistered($type, $id), 422, 'This office intake is already registered.');
+            abort_if(self::isIntakeClaimedPending($type, $id), 422, 'This request has already been proceeded to registration. Finish it in the open registration tab or continue it from Drafts.');
 
             $receivedAt = $lockedRow->rfio_received_at ?? null;
             $printNotifiedAt = $lockedRow->rfio_print_notified_at ?? null;
@@ -11844,35 +11924,36 @@ class OfficeIntakeHelper
      * registered (SELECT ... FOR UPDATE) and returns an error message when another admin
      * already registered it, so two concurrent saves cannot create two register records.
      */
-    public static function lockAndAssertIntakeNotRegistered(\Illuminate\Http\Request $request): ?string
+    public static function lockAndAssertIntakeNotRegistered(\Illuminate\Http\Request $request, int $excludeRequestId = 0): ?string
     {
-        $pending = self::pendingRegisterIntake($request);
+        // Rely on the form-posted explicit intake ID (not only the Proceed cookie/session,
+        // which Tab 1 clears on save — otherwise Tab 2 would bypass this guard!).
         $explicit = self::explicitRegisterIntake($request);
-        if (! $pending || ! $explicit
-            || $explicit['type'] !== $pending['type']
-            || (int) $explicit['id'] !== (int) $pending['id']
-            || ! in_array($pending['type'], ['drf', 'dcn'], true)
-            || (int) $pending['id'] < 1) {
+        if (! $explicit
+            || ! in_array($explicit['type'], ['drf', 'dcn'], true)
+            || (int) $explicit['id'] < 1) {
             return null;
         }
 
-        $table = $pending['type'] === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
+        $table = $explicit['type'] === 'dcn' ? 'dcs_office_intake_dcn' : 'dcs_office_intake_drf';
         if (! self::hasTableCached($table)) {
             return null;
         }
-        $row = DB::table($table)->where('id', (int) $pending['id'])->lockForUpdate()->first();
+        $row = DB::table($table)->where('id', (int) $explicit['id'])->lockForUpdate()->first();
         if (! $row) {
             return null;
         }
-        $label = strtoupper($pending['type']);
-        if (! empty($row->rfio_registered_at)) {
-            return "This office {$label} was already registered by another admin. Refresh the intake list.";
-        }
+        $label = strtoupper($explicit['type']);
         $regId = (int) ($row->registered_request_id ?? 0);
-        if ($regId > 0 && self::hasTableCached('dcs_document_requests')) {
+        $isSelfRegisteredEdit = $excludeRequestId > 0 && $regId === $excludeRequestId;
+
+        if (! $isSelfRegisteredEdit && ! empty($row->rfio_registered_at)) {
+            return "This office {$label} has already been registered (in another tab or by another admin). Duplicate registration was blocked.";
+        }
+        if (! $isSelfRegisteredEdit && $regId > 0 && self::hasTableCached('dcs_document_requests')) {
             $reg = DB::table('dcs_document_requests')->where('id', $regId)->first();
-            if ($reg && empty($reg->is_draft)) {
-                return "This office {$label} was already registered by another admin. Refresh the intake list.";
+            if ($reg && empty($reg->is_draft) && empty($reg->deleted_at)) {
+                return "This office {$label} has already been registered (in another tab or by another admin). Duplicate registration was blocked.";
             }
         }
 

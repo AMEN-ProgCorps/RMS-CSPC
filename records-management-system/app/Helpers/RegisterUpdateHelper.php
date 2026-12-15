@@ -314,6 +314,16 @@ class RegisterUpdateHelper
         $addedDistOfficeIds = [];
 
         DB::beginTransaction();
+        // Serialize concurrent registrations/draft publishes of the same office intake across tabs.
+        $intakeLockError = OfficeIntakeHelper::lockAndAssertIntakeNotRegistered(
+            $request,
+            $isDraftRecord ? 0 : (int) $id
+        );
+        if ($intakeLockError !== null) {
+            DB::rollBack();
+
+            return RegisterPersistHelper::draftErrorResponse($request, $intakeLockError);
+        }
         if ($versionIsRecur && ! $saveAsDraft && $ml) {
             RegisterPersistHelper::supersedeLatestForRecur($request, (int) $ml->id);
         }
@@ -1034,10 +1044,9 @@ class RegisterUpdateHelper
             $diffSummary = '';
             if (is_array($editHistoryBefore)) {
                 $editHistoryAfter = RegisterEditHistoryHelper::snapshot((int) $id);
-                $historyAction = $saveAsDraft
-                    ? 'draft'
-                    : ($publishedFromDraft ? 'register' : 'update');
-                RegisterEditHistoryHelper::record((int) $id, $editHistoryBefore, $editHistoryAfter, $historyAction);
+                if (! $saveAsDraft && ! $publishedFromDraft) {
+                    RegisterEditHistoryHelper::record((int) $id, $editHistoryBefore, $editHistoryAfter, 'update');
+                }
                 $diffSummary = RegisterEditHistoryHelper::summarizeDiff($editHistoryBefore, $editHistoryAfter, 4);
             }
 

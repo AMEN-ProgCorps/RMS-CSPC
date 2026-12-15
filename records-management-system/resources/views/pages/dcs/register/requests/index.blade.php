@@ -28,25 +28,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public int $page = 1;
 
-    /**
-     * Initializes component state, authorization gates, and default configurations.
-     * @return void
-     */
     public function mount(): void
     {
         abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
         if (! in_array($this->filter, ['all', 'drf', 'dcn'], true)) {
             $this->filter = 'all';
         }
-        if (! in_array($this->status, ['all', 'pending', 'received', 'completed'], true)) {
+        if (! in_array($this->status, ['all', 'approvals', 'pending', 'received', 'completed'], true)) {
             $this->status = 'all';
         }
     }
 
-    /**
-     * Lifecycle hook executed after updating the filter property.
-     * @return void
-     */
     public function updatedFilter(): void
     {
         $this->page = 1;
@@ -62,35 +54,33 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->page = 1;
     }
 
-    /**
-     * Gos to page.
-     *
-     * @param int $page
-     *
-     * @return void
-     */
     public function goToPage(int $page): void
     {
         $this->page = max(1, $page);
     }
 
-    /**
-     * Supplies view data, query collections, and metrics to the Blade template.
-     * @return array
-     */
     public function with(): array
     {
         $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all');
         $completedRows = OfficeIntakeHelper::listCompletedOfficeRequests('all');
+
+        $isApprovalRow = static fn ($row): bool =>
+            ($row->date_edit_status ?? '') === 'pending'
+            || ($row->non_origin_approval_status ?? '') === 'pending';
+
         $sourceRows = $this->status === 'completed' ? $completedRows : $allRows;
         $filtered = $this->filter === 'all'
             ? $sourceRows
             : $sourceRows->filter(fn ($row) => in_array($this->filter, (array) ($row->types ?? [$row->type]), true))->values();
-        if ($this->status === 'received') {
-            $filtered = $filtered->where('received', true)->values();
+
+        if ($this->status === 'approvals') {
+            $filtered = $filtered->filter($isApprovalRow)->values();
+        } elseif ($this->status === 'received') {
+            $filtered = $filtered->filter(fn ($row) => ! empty($row->received) && ($row->date_edit_status ?? '') !== 'pending')->values();
         } elseif ($this->status === 'pending') {
-            $filtered = $filtered->where('received', false)->values();
+            $filtered = $filtered->filter(fn ($row) => empty($row->received) && ! $isApprovalRow($row))->values();
         }
+
         $search = trim($this->search);
         if ($search !== '') {
             $needle = mb_strtolower($search);
@@ -111,10 +101,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 return false;
             })->values();
         }
+
         $perPage = 20;
         $total = $filtered->count();
         $lastPage = max(1, (int) ceil($total / $perPage));
         $page = min(max(1, $this->page), $lastPage);
+
+        $approvalsCount = $allRows->filter($isApprovalRow)->count();
+        $receivedCount = $allRows->filter(fn ($row) => ! empty($row->received) && ($row->date_edit_status ?? '') !== 'pending')->count();
+        $awaitingCount = $allRows->filter(fn ($row) => empty($row->received) && ! $isApprovalRow($row))->count();
 
         return [
             'rows' => $filtered->slice(($page - 1) * $perPage, $perPage)->values(),
@@ -125,10 +120,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'lastPage' => $lastPage,
             'filteredTotal' => $total,
             'totalCount' => $allRows->count(),
+            'approvalsCount' => $approvalsCount,
             'drfCount' => $allRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
             'dcnCount' => $allRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
-            'pendingCount' => $allRows->where('received', false)->count(),
-            'receivedCount' => $allRows->where('received', true)->count(),
+            'pendingCount' => $awaitingCount,
+            'receivedCount' => $receivedCount,
             'completedCount' => $completedRows->count(),
             'completedDrfCount' => $completedRows->filter(fn ($row) => in_array('drf', (array) ($row->types ?? [$row->type]), true))->count(),
             'completedDcnCount' => $completedRows->filter(fn ($row) => in_array('dcn', (array) ($row->types ?? [$row->type]), true))->count(),
@@ -136,87 +132,107 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="upd-container main-content ofi-request-page" wire:poll.5s.visible>
-    <div class="upd-header">
+@php
+    $statusLabels = [
+        'approvals' => 'Needs Approval',
+        'pending' => 'Awaiting Receive',
+        'received' => 'Received',
+        'completed' => 'Completed',
+    ];
+@endphp
+
+<div class="upd-container main-content ofi-request-page ofi-req-overhaul" wire:poll.5s.visible>
+    <div class="ofi-req-header">
         <div>
             <div class="upd-breadcrumb">Document Control System / Document Registration / <span>Request</span></div>
-            <div class="upd-title">Request</div>
+            <h1 class="ofi-req-title">Office Requests</h1>
+            <p class="ofi-req-subtitle">Review incoming DRF &amp; DCN submissions, handle approval requests, and proceed to registration.</p>
         </div>
-        <div class="upd-header-stats">
-            <span class="upd-count">{{ $totalCount }} Pending</span>
+        <div class="ofi-req-header-pills">
+            @if($approvalsCount > 0)
+                <button type="button" wire:click="$set('status', 'approvals')" class="ofi-req-alert-pill" title="Filter requests awaiting Admin approval">
+                    <i class="fa-solid fa-bell" aria-hidden="true"></i>
+                    <span>{{ $approvalsCount }} Needs Approval</span>
+                </button>
+            @endif
+            <span class="ofi-req-pending-pill">
+                <span class="ofi-req-live-dot" aria-hidden="true"></span>
+                {{ $totalCount }} Pending
+            </span>
         </div>
     </div>
 
-    <div class="ofi-request-stats">
-        <button type="button" wire:click="$set('filter', 'all'); $set('status', 'all')" class="ofi-request-stat {{ $filter === 'all' && $status === 'all' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-solid fa-layer-group"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">Total pending</span>
-                <strong>{{ $totalCount }}</strong>
+    <div class="ofi-req-kpi-grid">
+        <button type="button" wire:click="$set('filter', 'all'); $set('status', 'all')" class="ofi-req-kpi is-total {{ $filter === 'all' && $status === 'all' ? 'is-selected' : '' }}">
+            <span class="ofi-req-kpi-icon" aria-hidden="true"><i class="fa-solid fa-layer-group"></i></span>
+            <span class="ofi-req-kpi-body">
+                <span class="ofi-req-kpi-label">Total Pending</span>
+                <strong class="ofi-req-kpi-value">{{ $totalCount }}</strong>
             </span>
         </button>
-        <button type="button" wire:click="$set('filter', 'drf'); $set('status', 'all')" class="ofi-request-stat is-drf {{ $filter === 'drf' && $status === 'all' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-regular fa-file-lines"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">DRF</span>
-                <strong>{{ $drfCount }}</strong>
+
+        <button type="button" wire:click="$set('status', '{{ $status === 'approvals' ? 'all' : 'approvals' }}')" class="ofi-req-kpi is-approvals {{ $status === 'approvals' ? 'is-selected' : '' }}">
+            <span class="ofi-req-kpi-icon" aria-hidden="true"><i class="fa-solid fa-shield-halved"></i></span>
+            <span class="ofi-req-kpi-body">
+                <span class="ofi-req-kpi-label">Needs Approval</span>
+                <strong class="ofi-req-kpi-value">{{ $approvalsCount }}</strong>
             </span>
         </button>
-        <button type="button" wire:click="$set('filter', 'dcn'); $set('status', 'all')" class="ofi-request-stat is-dcn {{ $filter === 'dcn' && $status === 'all' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-solid fa-file-pen"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">DCN</span>
-                <strong>{{ $dcnCount }}</strong>
+
+        <button type="button" wire:click="$set('status', '{{ $status === 'pending' ? 'all' : 'pending' }}')" class="ofi-req-kpi is-awaiting {{ $status === 'pending' ? 'is-selected' : '' }}">
+            <span class="ofi-req-kpi-icon" aria-hidden="true"><i class="fa-regular fa-clock"></i></span>
+            <span class="ofi-req-kpi-body">
+                <span class="ofi-req-kpi-label">Awaiting Receive</span>
+                <strong class="ofi-req-kpi-value">{{ $pendingCount }}</strong>
             </span>
         </button>
-        <button type="button" wire:click="$set('status', '{{ $status === 'received' ? 'all' : 'received' }}')" class="ofi-request-stat is-received {{ $status === 'received' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">Received</span>
-                <strong>{{ $receivedCount }}</strong>
+
+        <button type="button" wire:click="$set('status', '{{ $status === 'received' ? 'all' : 'received' }}')" class="ofi-req-kpi is-received {{ $status === 'received' ? 'is-selected' : '' }}">
+            <span class="ofi-req-kpi-icon" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></span>
+            <span class="ofi-req-kpi-body">
+                <span class="ofi-req-kpi-label">Received</span>
+                <strong class="ofi-req-kpi-value">{{ $receivedCount }}</strong>
             </span>
         </button>
-        <button type="button" wire:click="$set('status', '{{ $status === 'pending' ? 'all' : 'pending' }}')" class="ofi-request-stat is-awaiting {{ $status === 'pending' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-regular fa-clock"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">Awaiting receive</span>
-                <strong>{{ $pendingCount }}</strong>
-            </span>
-        </button>
-        <button type="button" wire:click="$set('status', '{{ $status === 'completed' ? 'all' : 'completed' }}')" class="ofi-request-stat is-completed {{ $status === 'completed' ? 'is-selected' : '' }}">
-            <span class="ofi-request-stat-icon" aria-hidden="true"><i class="fa-solid fa-check-double"></i></span>
-            <span class="ofi-request-stat-copy">
-                <span class="ofi-request-stat-label">Completed</span>
-                <strong>{{ $completedCount }}</strong>
+
+        <button type="button" wire:click="$set('status', '{{ $status === 'completed' ? 'all' : 'completed' }}')" class="ofi-req-kpi is-completed {{ $status === 'completed' ? 'is-selected' : '' }}">
+            <span class="ofi-req-kpi-icon" aria-hidden="true"><i class="fa-solid fa-check-double"></i></span>
+            <span class="ofi-req-kpi-body">
+                <span class="ofi-req-kpi-label">Completed</span>
+                <strong class="ofi-req-kpi-value">{{ $completedCount }}</strong>
             </span>
         </button>
     </div>
 
-    <div class="upd-search-bar ofi-request-toolbar">
-        <div class="ofi-request-filters">
-            <button type="button" wire:click="$set('filter', 'all')" class="ofi-request-filter {{ $filter === 'all' ? 'is-active' : '' }}">
-                All <span>{{ $status === 'completed' ? $completedCount : $totalCount }}</span>
-            </button>
-            <button type="button" wire:click="$set('filter', 'drf')" class="ofi-request-filter {{ $filter === 'drf' ? 'is-active' : '' }}">
-                DRF <span>{{ $status === 'completed' ? $completedDrfCount : $drfCount }}</span>
-            </button>
-            <button type="button" wire:click="$set('filter', 'dcn')" class="ofi-request-filter {{ $filter === 'dcn' ? 'is-active' : '' }}">
-                DCN <span>{{ $status === 'completed' ? $completedDcnCount : $dcnCount }}</span>
-            </button>
+    <div class="ofi-req-toolbar">
+        <div class="ofi-req-toolbar-left">
+            <div class="ofi-req-segmented" role="tablist" aria-label="Filter by form type">
+                <button type="button" role="tab" aria-selected="{{ $filter === 'all' ? 'true' : 'false' }}" wire:click="$set('filter', 'all')" class="ofi-req-seg-btn {{ $filter === 'all' ? 'is-active' : '' }}">
+                    All <span class="ofi-req-seg-count">{{ $status === 'completed' ? $completedCount : $totalCount }}</span>
+                </button>
+                <button type="button" role="tab" aria-selected="{{ $filter === 'drf' ? 'true' : 'false' }}" wire:click="$set('filter', 'drf')" class="ofi-req-seg-btn {{ $filter === 'drf' ? 'is-active' : '' }}">
+                    DRF <span class="ofi-req-seg-count">{{ $status === 'completed' ? $completedDrfCount : $drfCount }}</span>
+                </button>
+                <button type="button" role="tab" aria-selected="{{ $filter === 'dcn' ? 'true' : 'false' }}" wire:click="$set('filter', 'dcn')" class="ofi-req-seg-btn {{ $filter === 'dcn' ? 'is-active' : '' }}">
+                    DCN <span class="ofi-req-seg-count">{{ $status === 'completed' ? $completedDcnCount : $dcnCount }}</span>
+                </button>
+            </div>
             @if($status !== 'all')
-                <button type="button" wire:click="$set('status', 'all')" class="ofi-request-filter is-status-pill" title="Clear status filter">
-                    Status: {{ ucfirst($status) }} <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                <button type="button" wire:click="$set('status', 'all')" class="ofi-req-active-chip" title="Clear status filter">
+                    <span>{{ $statusLabels[$status] ?? ucfirst($status) }}</span>
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                 </button>
             @endif
         </div>
+
         <div class="ofi-list-search ofi-request-search">
-            <label class="ofi-list-search-field" for="ofiRequestSearch">
+            <label class="ofi-list-search-field ofi-req-search-field" for="ofiRequestSearch">
                 <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                 <input
                     type="text"
                     id="ofiRequestSearch"
                     class="ofi-list-search-input"
-                    wire:model.live.debounce.400ms="search"
+                    wire:model.live.debounce.350ms="search"
                     placeholder="Search by title, requestor, or office…"
                     autocomplete="off"
                     aria-label="Search by title, requestor, or office"
@@ -238,31 +254,43 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </div>
 
-    <div class="upd-table-card ofi-request-card" style="position:relative;" wire:loading.class="is-loading" wire:target="filter,status,search">
-        {{-- Overlay only on intentional filter/search changes — silent on wire:poll background refresh --}}
+    <div class="upd-table-card ofi-request-card ofi-req-table-card" style="position:relative;" wire:loading.class="is-loading" wire:target="filter,status,search">
         <div class="dcs-loading-overlay" wire:loading.flex wire:target="filter,status,search">
             <div class="dcs-loading-spinner" aria-hidden="true"></div>
             <h4>Loading requests…</h4>
             <p>Fetching records and preparing the list.</p>
         </div>
         <div class="upd-table-scroll">
-            <table class="upd-table ofi-request-table">
+            <table class="upd-table ofi-request-table ofi-req-table">
                 <thead>
                     <tr>
-                        <th style="width:52px;text-align:center;">No.</th>
-                        <th>Type</th>
-                        <th>Requestor</th>
-                        <th>Title</th>
-                        <th>Form Date</th>
-                        <th class="ofi-status-col">Status</th>
-                        <th>Submitted</th>
-                        <th style="width:130px;">Actions</th>
+                        <th style="width:50px;text-align:center;">No.</th>
+                        <th style="width:86px;">Type</th>
+                        <th style="width:230px;">Requestor</th>
+                        <th>Document Title</th>
+                        <th style="width:124px;">Form Date</th>
+                        <th class="ofi-status-col" style="width:190px;">Status</th>
+                        <th style="width:145px;">Submitted</th>
+                        <th style="width:118px;text-align:right;">Action</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($rows as $row)
-                        <tr>
-                            <td style="text-align:center;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums;">{{ (((int) ($page ?? 1) - 1) * 20) + $loop->iteration }}</td>
+                        @php
+                            $isDateEditPending = ($row->date_edit_status ?? '') === 'pending';
+                            $isNonOriginPending = ($row->non_origin_approval_status ?? '') === 'pending';
+                            $needsReviewAction = $isDateEditPending || $isNonOriginPending || empty($row->completed);
+                            $nameParts = preg_split('/\s+/', trim((string) ($row->submitter_name ?? ''))) ?: [];
+                            $initials = mb_strtoupper(
+                                mb_substr($nameParts[0] ?? '?', 0, 1)
+                                . (count($nameParts) > 1 ? mb_substr($nameParts[count($nameParts) - 1], 0, 1) : '')
+                            );
+                            $submittedCarbon = !empty($row->created_at)
+                                ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')
+                                : null;
+                        @endphp
+                        <tr class="ofi-req-row {{ $isDateEditPending || $isNonOriginPending ? 'is-priority' : '' }}">
+                            <td class="ofi-req-num">{{ (((int) ($page ?? 1) - 1) * 20) + $loop->iteration }}</td>
                             <td>
                                 <div class="ofi-type-pill-group">
                                     @foreach((array) ($row->types ?? [$row->type]) as $badgeType)
@@ -271,48 +299,81 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 </div>
                             </td>
                             <td class="ofi-requestor">
-                                <div class="ofi-requestor-name">{{ $row->submitter_name }}</div>
-                                <div class="ofi-requestor-unit">{{ $row->submitting_office }}</div>
+                                <div class="ofi-req-person">
+                                    <span class="ofi-req-avatar" aria-hidden="true">{{ $initials }}</span>
+                                    <div class="ofi-req-person-meta">
+                                        <div class="ofi-requestor-name">{{ $row->submitter_name }}</div>
+                                        <div class="ofi-requestor-unit">{{ $row->submitting_office }}</div>
+                                    </div>
+                                </div>
                             </td>
                             <td class="upd-doc-title">
                                 <a class="ofi-request-title-link" href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}">
                                     {{ $row->title }}
                                 </a>
+                                @if((!empty($row->has_correction_applied) && empty($row->completed)) || !empty($row->is_after_hours))
+                                    <div class="ofi-req-title-tags">
+                                        @if(!empty($row->has_correction_applied) && empty($row->completed))
+                                            <span class="ofi-correction-applied-pill" title="Office applied corrections and resubmitted this request">
+                                                <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+                                                Correction applied{{ !empty($row->correction_changes_count) ? ' (' . $row->correction_changes_count . ')' : '' }}
+                                            </span>
+                                        @endif
+                                        @if(!empty($row->is_after_hours))
+                                            <span class="ofi-req-afterhours-pill" title="Submitted outside DCS working hours — RFIU notification queued for next working day">
+                                                <i class="fa-regular fa-clock" aria-hidden="true"></i> After-hours
+                                            </span>
+                                        @endif
+                                    </div>
+                                @endif
                             </td>
-                            <td>{{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}</td>
+                            <td class="ofi-req-date-cell">
+                                {{ !empty($row->form_date) ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->form_date) : '—' }}
+                            </td>
                             <td class="ofi-status-col">
-                                @if(!empty($row->completed))
+                                @if($isDateEditPending)
+                                    <span class="ofi-status-pill is-date-edit" title="Office requested Admin approval to edit the DRF date">
+                                        <i class="fa-regular fa-calendar-check" aria-hidden="true"></i> Date Edit Approval
+                                    </span>
+                                @elseif($isNonOriginPending)
+                                    <span class="ofi-status-pill is-non-origin" title="Non-originating office revision — requires Admin approval before print &amp; sign">
+                                        <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Non-Originating
+                                    </span>
+                                @elseif(!empty($row->completed))
                                     <span class="ofi-status-pill is-registered" title="Proceeded to registration">
-                                        {{ !empty($row->registered) ? 'Registered' : 'Proceeded to Registration' }}
+                                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ !empty($row->registered) ? 'Registered' : 'Proceeded' }}
                                     </span>
-                                @elseif(($row->date_edit_status ?? '') === 'pending')
-                                    <span class="ofi-status-pill is-pending" title="Office requested Admin approval to edit the form date">Date edit approval</span>
-                                @elseif(($row->non_origin_approval_status ?? '') === 'pending')
-                                    <span class="ofi-status-pill is-pending" title="Non-originating office revision — requires Admin approval before print & sign">Needs approval</span>
                                 @elseif(!empty($row->edit_unlocked))
-                                    <span class="ofi-status-pill is-correction" title="Returned to office for correction — waiting for resubmit">Returned for correction</span>
-                                @elseif(!empty($row->received))
-                                    <span class="ofi-status-pill is-received">Received</span>
-                                @else
-                                    <span class="ofi-status-pill is-pending">Pending</span>
-                                @endif
-                                @if(!empty($row->has_correction_applied) && empty($row->completed))
-                                    <span class="ofi-correction-applied-pill" title="Office applied corrections and resubmitted this request">
-                                        <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
-                                        Correction applied{{ !empty($row->correction_changes_count) ? ' (' . $row->correction_changes_count . ')' : '' }}
+                                    <span class="ofi-status-pill is-correction" title="Returned to office for correction — waiting for resubmit">
+                                        <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Returned
                                     </span>
-                                @endif
-                                @if(!empty($row->is_after_hours))
-                                    <span title="Submitted outside DCS working hours — RFIU notification queued for next working day" style="display:inline-flex;align-items:center;gap:4px;margin-left:4px;padding:2px 8px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:0.7rem;font-weight:700;vertical-align:middle;white-space:nowrap;">
-                                        <i class="fa-regular fa-clock" style="font-size:0.65rem;"></i> After-hours
+                                @elseif(!empty($row->received))
+                                    <span class="ofi-status-pill is-received">
+                                        <i class="fa-solid fa-check" aria-hidden="true"></i> Received
+                                    </span>
+                                @else
+                                    <span class="ofi-status-pill is-pending">
+                                        <i class="fa-regular fa-clock" aria-hidden="true"></i> Pending
                                     </span>
                                 @endif
                             </td>
-                            <td>{{ $row->created_at ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate(\Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')) . ' ' . \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('g:i A') : '—' }}</td>
-                            <td>
-                                <div class="upd-actions">
-                                    <a class="ofi-request-review-btn" href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}" title="{{ !empty($row->completed) ? 'View completed request' : 'Review' }}">
-                                        <i class="fa-solid fa-eye"></i> {{ !empty($row->completed) ? 'View' : 'Review' }}
+                            <td class="ofi-req-submitted-cell">
+                                @if($submittedCarbon)
+                                    <div class="ofi-req-sub-date">{{ \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($submittedCarbon) }}</div>
+                                    <div class="ofi-req-sub-time">{{ $submittedCarbon->format('g:i A') }}</div>
+                                @else
+                                    —
+                                @endif
+                            </td>
+                            <td style="text-align:right;">
+                                <div class="upd-actions" style="justify-content:flex-end;">
+                                    <a
+                                        class="ofi-req-action-btn {{ $needsReviewAction ? 'is-review' : 'is-view' }}"
+                                        href="{{ route('dcs.requests.show', [$row->type, $row->id], absolute: false) }}"
+                                        title="{{ $needsReviewAction ? 'Review request' : 'View completed request' }}"
+                                    >
+                                        <i class="fa-solid {{ $needsReviewAction ? 'fa-arrow-right' : 'fa-eye' }}" aria-hidden="true"></i>
+                                        <span>{{ $needsReviewAction ? 'Review' : 'View' }}</span>
                                     </a>
                                 </div>
                             </td>
@@ -325,7 +386,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     @if(trim((string) ($search ?? '')) !== '')
                                         <p>No requests match “{{ $search }}”{{ $filter !== 'all' ? ' in ' . strtoupper($filter) : '' }}.</p>
                                     @else
-                                        <p>No {{ $status === 'completed' ? 'completed' : 'pending' }} office requests{{ $filter !== 'all' ? ' for ' . strtoupper($filter) : '' }}.</p>
+                                        <p>No {{ $status === 'completed' ? 'completed' : ($status === 'approvals' ? 'approval' : 'pending') }} office requests{{ $filter !== 'all' ? ' for ' . strtoupper($filter) : '' }}.</p>
                                     @endif
                                 </div>
                             </td>

@@ -10,7 +10,7 @@
     $initToEffDate = '';
     $initToOthers = [];
     $chkTitle = false;
-    $chkRev = true; // Rev is always checked on DCN
+    $chkRev = false; // Checked automatically once a document to revise is selected
     $chkEffDate = false;
     $chkOthers = false;
 
@@ -90,8 +90,8 @@
                     <input type="checkbox" id="dcnChkTitle" data-dcn-chg-toggle="title" @checked($chkTitle)>
                     <span>Title</span>
                 </label>
-                <label class="ofi-dcn-change-check" title="Revision number is always included on a DCN">
-                    <input type="checkbox" id="dcnChkRev" data-dcn-chg-toggle="rev" checked onclick="return false;">
+                <label class="ofi-dcn-change-check" title="Revision number is automatically checked once a document is selected">
+                    <input type="checkbox" id="dcnChkRev" data-dcn-chg-toggle="rev" @checked($chkRev) onclick="return false;">
                     <span>Rev</span>
                 </label>
                 <label class="ofi-dcn-change-check">
@@ -118,7 +118,7 @@
                 >
             </div>
 
-            <div class="reg-field" id="dcnFromRevWrap">
+            <div class="reg-field" id="dcnFromRevWrap" @if(! $chkRev) hidden style="display:none;" @endif>
                 <label for="dcnFromRev">Rev <span class="ofi-req">*</span></label>
                 <input
                     type="text"
@@ -126,7 +126,7 @@
                     value="{{ $initFromRev }}"
                     maxlength="60"
                     placeholder="Current revision no. (auto-fetched, e.g. 0)"
-                    required
+                    @if($chkRev) required @else disabled @endif
                 >
             </div>
 
@@ -173,7 +173,7 @@
                 >
             </div>
 
-            <div class="reg-field" id="dcnToRevWrap">
+            <div class="reg-field" id="dcnToRevWrap" @if(! $chkRev) hidden style="display:none;" @endif>
                 <label for="dcnToRev">Rev <span class="ofi-req">*</span></label>
                 <input
                     type="text"
@@ -181,7 +181,7 @@
                     value="{{ $initToRev }}"
                     maxlength="60"
                     placeholder="Next revision no. (auto-incremented, e.g. 1)"
-                    required
+                    @if($chkRev) required @else disabled @endif
                 >
             </div>
 
@@ -314,13 +314,14 @@
         if (chkEffDate && chkEffDate.checked && selectedEffDate !== '' && fromEffDate && (force || fromEffDate.value.trim() === '')) {
             fromEffDate.value = selectedEffDate;
         }
-        // Rev is always checked
-        const pr = fetchedPrevRev();
-        if (pr !== '' && fromRev && (force || fromRev.value.trim() === '')) {
-            fromRev.value = pr;
-        }
-        if (toRev && (force || toRev.value.trim() === '') && fromRev && /^\d+$/.test(fromRev.value.trim())) {
-            toRev.value = String(parseInt(fromRev.value.trim(), 10) + 1);
+        if (chkRev && chkRev.checked) {
+            const pr = fetchedPrevRev();
+            if (pr !== '' && fromRev && (force || fromRev.value.trim() === '')) {
+                fromRev.value = pr;
+            }
+            if (toRev && (force || toRev.value.trim() === '') && fromRev && /^\d+$/.test(fromRev.value.trim())) {
+                toRev.value = String(parseInt(fromRev.value.trim(), 10) + 1);
+            }
         }
     }
 
@@ -331,9 +332,10 @@
             fromLines.push('Document Title: ' + String(fromTitle ? fromTitle.value : '').trim());
             toLines.push('Document Title: ' + String(toTitle ? toTitle.value : '').trim());
         }
-        // Rev is always included
-        fromLines.push('Rev: ' + String(fromRev ? fromRev.value : '').trim());
-        toLines.push('Rev: ' + String(toRev ? toRev.value : '').trim());
+        if (chkRev && chkRev.checked) {
+            fromLines.push('Rev: ' + String(fromRev ? fromRev.value : '').trim());
+            toLines.push('Rev: ' + String(toRev ? toRev.value : '').trim());
+        }
 
         if (chkEffDate && chkEffDate.checked) {
             const fe = formatEffDateLabel(fromEffDate ? fromEffDate.value : '');
@@ -354,15 +356,14 @@
 
     function syncVisibility() {
         const hasTitle = !!(chkTitle && chkTitle.checked);
+        const hasRev = !!(chkRev && chkRev.checked);
         const hasEffDate = !!(chkEffDate && chkEffDate.checked);
         const hasOthers = !!(chkOthers && chkOthers.checked);
 
-        if (chkRev) chkRev.checked = true;
-
         setRowState(fromTitleWrap, fromTitle, hasTitle);
         setRowState(toTitleWrap, toTitle, hasTitle);
-        setRowState(fromRevWrap, fromRev, true);
-        setRowState(toRevWrap, toRev, true);
+        setRowState(fromRevWrap, fromRev, hasRev);
+        setRowState(toRevWrap, toRev, hasRev);
         setRowState(fromEffDateWrap, fromEffDate, hasEffDate);
         setRowState(toEffDateWrap, toEffDate, hasEffDate);
         setRowState(fromOthersWrap, fromOthers, hasOthers);
@@ -416,6 +417,7 @@
         if (fromEffDate) {
             fromEffDate.value = selectedEffDate;
         }
+        if (chkRev) chkRev.checked = true;
         if (fromRev) {
             fromRev.value = prevRev;
             if (toRev && /^\d+$/.test(prevRev)) {
@@ -429,7 +431,18 @@
             docTitleInput.value = prevTitle;
             docTitleInput.dispatchEvent(new Event('input', { bubbles: true }));
         }
-        syncHiddenOutputs();
+        syncVisibility();
+    });
+
+    window.addEventListener('dcn-doc-cleared', () => {
+        selectedEffDate = '';
+        if (chkRev) chkRev.checked = false;
+        if (fromRev) fromRev.value = '';
+        if (toRev) {
+            toRev.value = '';
+            toRev.dataset.userEdited = '0';
+        }
+        syncVisibility();
     });
 
     const form = wrap.closest('form');

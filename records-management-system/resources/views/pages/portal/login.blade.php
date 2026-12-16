@@ -108,6 +108,8 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Login')] class extends Compone
                         \Illuminate\Support\Facades\Cookie::queue(\Illuminate\Support\Facades\Cookie::forget('rms_logout_reason'));
                     }
                     $logoutReasonMsg = match ($logoutReasonCode) {
+                        'inactivity' => 'You were automatically signed out due to inactivity. Please sign in again to continue.',
+                        'session_expired' => 'Your session has expired. Please sign in again to continue.',
                         'role_office_changed' => 'You were signed out because an Administrator updated your assigned office and role. Please sign in again to apply the changes.',
                         'role_changed' => 'You were signed out because an Administrator updated your account role. Please sign in again to apply the changes.',
                         'office_changed' => 'You were signed out because an Administrator updated your assigned office. Please sign in again to apply the changes.',

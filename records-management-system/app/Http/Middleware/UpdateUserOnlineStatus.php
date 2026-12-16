@@ -267,7 +267,7 @@ class UpdateUserOnlineStatus
                     $request->session()->invalidate();
                     $request->session()->regenerateToken();
 
-                    return $buildLogoutResponse("Session expired due to {$timeoutMinutes} minutes of inactivity or tab closure.");
+                    return $buildLogoutResponse("Session expired due to {$timeoutMinutes} minutes of inactivity.", 'inactivity');
                 }
             }
 

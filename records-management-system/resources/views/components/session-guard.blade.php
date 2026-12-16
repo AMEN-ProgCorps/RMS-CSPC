@@ -93,7 +93,11 @@ new class extends Component {
         session()->invalidate();
         session()->regenerateToken();
 
-        $this->redirect(route('login'));
+        \Illuminate\Support\Facades\Cookie::queue(
+            cookie('rms_logout_reason', 'inactivity', 5, '/', null, false, false, false, 'Lax')
+        );
+
+        $this->redirect(route('login', ['reason' => 'inactivity']));
     }
 
     private function configuredIdleTimeoutMinutes(): int

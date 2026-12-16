@@ -16,6 +16,13 @@ class DcsGovernanceService
     public const KEY_INTAKE_FREEZE_MESSAGE = 'dcs_intake_freeze_message';
     public const KEY_MUTE_CLIENT_NOTIFS = 'dcs_mute_client_notifications_enabled';
     public const KEY_OFFICE_SELF_PRINT_ENABLED = 'dcs_office_self_print_enabled';
+    public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
+
+    public const SERVICING_COURSE_TYPES = [
+        'GE Courses',
+        'PE Courses',
+        'NSTP',
+    ];
 
     public const KEY_NON_ORIGIN_DCN_ALLOWED = 'dcs_non_origin_dcn_allowed';
     public const KEY_NON_ORIGIN_APPROVAL_REQUIRED = 'dcs_non_origin_approval_required';
@@ -544,5 +551,94 @@ class DcsGovernanceService
         } catch (\Throwable) {
             // Non-fatal.
         }
+    }
+
+    /**
+     * Flexible mapping of institution-wide course types (GE Courses, PE Courses, NSTP)
+     * to an optional servicing college ID (`dcs_colleges.id`).
+     * null / 0 = each college manages its own courses per program.
+     *
+     * @return array<string, ?int>
+     */
+    public static function courseTypeServicingMap(): array
+    {
+        $defaults = [
+            'GE Courses' => null,
+            'PE Courses' => null,
+            'NSTP' => null,
+        ];
+
+        try {
+            $table = Schema::hasTable('sys_system_settings')
+                ? 'sys_system_settings'
+                : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+            if (! $table) {
+                return $defaults;
+            }
+            $raw = Cache::remember('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES, 60, function () use ($table) {
+                return DB::table($table)->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)->value('value');
+            });
+            if (! is_string($raw) || trim($raw) === '') {
+                return $defaults;
+            }
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return $defaults;
+            }
+            foreach (self::SERVICING_COURSE_TYPES as $ct) {
+                $val = isset($decoded[$ct]) ? (int) $decoded[$ct] : 0;
+                $defaults[$ct] = $val > 0 ? $val : null;
+            }
+        } catch (\Throwable) {
+            // Non-fatal: fall back to per-college handling.
+        }
+
+        return $defaults;
+    }
+
+    public static function servicingCollegeIdForCourseType(string $courseType): ?int
+    {
+        $map = self::courseTypeServicingMap();
+        $trimmed = trim($courseType);
+        foreach ($map as $key => $collegeId) {
+            if (strcasecmp($key, $trimmed) === 0) {
+                return $collegeId;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $map
+     */
+    public static function setCourseTypeServicingMap(array $map): void
+    {
+        $table = Schema::hasTable('sys_system_settings')
+            ? 'sys_system_settings'
+            : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $table) {
+            return;
+        }
+        $clean = [];
+        foreach (self::SERVICING_COURSE_TYPES as $ct) {
+            $val = isset($map[$ct]) ? (int) $map[$ct] : 0;
+            $clean[$ct] = $val > 0 ? $val : null;
+        }
+        $json = json_encode($clean);
+        $exists = DB::table($table)->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)->exists();
+        if ($exists) {
+            DB::table($table)
+                ->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)
+                ->update(['value' => $json, 'updated_at' => now()]);
+        } else {
+            DB::table($table)->insert([
+                'key' => self::KEY_COURSE_TYPE_SERVICING_OFFICES,
+                'value' => $json,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        Cache::forget('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES);
     }
 }

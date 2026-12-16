@@ -188,7 +188,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endif
 
-        <section class="reg-card">
+        <section class="reg-card ofi-show-card">
             <div class="reg-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
                 <span style="display:inline-flex;align-items:center;gap:8px;">
                     <i class="fa-solid {{ $kind === 'logbook' ? 'fa-book' : 'fa-file-lines' }}" aria-hidden="true"></i>
@@ -206,12 +206,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endif
                 </span>
             </div>
-            <div class="reg-card-body" style="display:flex;flex-direction:column;gap:16px;">
-                <div class="ofi-revised-doc-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));">
-                    <div class="reg-field" style="grid-column:1 / -1;">
-                        <label>Proposed Title</label>
-                        <div class="ofi-show-value" style="font-size:1rem;font-weight:700;">{{ $req->proposed_title }}</div>
-                    </div>
+            <div class="reg-card-body ofi-drf-form ofi-show-form">
+                <div class="reg-field">
+                    <label>Proposed Title</label>
+                    <div class="ofi-show-value" style="font-size:0.95rem;font-weight:700;">{{ $req->proposed_title }}</div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;">
                     <div class="reg-field">
                         <label>Proposed Effectivity Date</label>
                         <div class="ofi-show-value">{{ $req->proposed_effectivity_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($req->proposed_effectivity_date) : '—' }}</div>
@@ -222,21 +223,23 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                 </div>
 
-                <div class="reg-field" style="margin:0;">
+                <div class="reg-field">
                     <label>Purpose</label>
-                    <div class="ofi-show-value" style="white-space:pre-wrap;line-height:1.6;">{{ $req->purpose }}</div>
+                    <div class="ofi-show-value is-multiline">{{ $req->purpose }}</div>
                 </div>
 
-                <div class="ofi-flb-link-card">
-                    <div>
-                        <span class="ofi-flb-link-kicker">TEMPLATE LINK</span>
-                        <a href="{{ $req->template_link }}" target="_blank" rel="noopener noreferrer" class="ofi-flb-link-url">
-                            {{ $req->template_link }}
+                <div class="reg-field">
+                    <label>Template Link</label>
+                    <div class="ofi-flb-link-card" style="padding:10px 14px;">
+                        <div style="min-width:0;flex:1;">
+                            <a href="{{ $req->template_link }}" target="_blank" rel="noopener noreferrer" class="ofi-flb-link-url">
+                                {{ $req->template_link }}
+                            </a>
+                        </div>
+                        <a href="{{ $req->template_link }}" target="_blank" rel="noopener noreferrer" class="reg-btn reg-btn-save" style="white-space:nowrap;">
+                            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open Template
                         </a>
                     </div>
-                    <a href="{{ $req->template_link }}" target="_blank" rel="noopener noreferrer" class="reg-btn reg-btn-save" style="white-space:nowrap;">
-                        <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Open Template
-                    </a>
                 </div>
             </div>
         </section>

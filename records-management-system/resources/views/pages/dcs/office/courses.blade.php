@@ -379,11 +379,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
     public function updatedCurrSchoolYearId(): void
     {
-        if ($this->editingCurriculumId) {
-            return;
-        }
         $syId = (int) $this->currSchoolYearId;
         if ($syId < 1 || ! Schema::hasTable('dcs_school_years')) {
+            if ($this->editingCurriculumId) {
+                $this->currEffectiveYear = '';
+            }
+
             return;
         }
         $syLabel = trim((string) (DB::table('dcs_school_years')->where('id', $syId)->value('school_year') ?? ''));
@@ -401,7 +402,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             $this->currProgramCode = $code;
         }
         $trimmed = trim($this->currName);
-        if ($trimmed === '' || str_contains($trimmed, 'Course Catalog') || str_contains($trimmed, 'Curriculum ')) {
+        if (preg_match('/\bS\/Y\s*\d{4}\s*[-–—]\s*\d{4}\b/i', $trimmed)) {
+            $this->currName = (string) preg_replace('/\bS\/Y\s*\d{4}\s*[-–—]\s*\d{4}\b/i', "S/Y {$syLabel}", $trimmed);
+        } elseif (! $this->editingCurriculumId && ($trimmed === '' || str_contains($trimmed, 'Course Catalog') || str_contains($trimmed, 'Curriculum '))) {
             $this->currName = "{$code} Course Catalog for S/Y {$syLabel}";
         }
     }
@@ -729,6 +732,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->editingCurriculumId = (int) $row->id;
         $this->currName = (string) $row->curriculum_name;
         $this->currEffectiveYear = $row->effective_year !== null ? (string) $row->effective_year : '';
+        $this->currSchoolYearId = '';
+        if ($row->effective_year !== null && Schema::hasTable('dcs_school_years')) {
+            $targetYear = (int) $row->effective_year;
+            $syRows = DB::table('dcs_school_years')->get(['id', 'school_year']);
+            foreach ($syRows as $syRow) {
+                if (\App\Helpers\CurriculumCohortHelper::parseSchoolYearStart((string) $syRow->school_year) === $targetYear) {
+                    $this->currSchoolYearId = (string) $syRow->id;
+                    break;
+                }
+            }
+        }
         $this->currStatus = in_array((string) ($row->status ?? 'active'), ['active', 'phased_out'], true)
             ? (string) $row->status
             : 'active';
@@ -778,9 +792,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         if ($selectedSyId > 0 && Schema::hasTable('dcs_school_years')) {
             $syLabel = (string) (DB::table('dcs_school_years')->where('id', $selectedSyId)->value('school_year') ?? '');
             $effYear = \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel);
-        }
-        if ($effYear === null && trim($this->currEffectiveYear) !== '') {
-            $effYear = (int) $this->currEffectiveYear;
         }
         if ($effYear !== null && ($effYear < 1950 || $effYear > 2100)) {
             $this->flashError = 'Effective year must be a valid 4-digit year.';
@@ -2500,29 +2511,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                             <label>Curriculum Name <span class="ofi-req">*</span></label>
                             <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Course Catalog for S/Y 2026-2027">
                         </div>
-                        @if(! $editingCurriculumId)
-                            <div class="ofi-cur-field">
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                                    <label style="margin:0;">School Year <span class="ofi-req">*</span></label>
-                                    @if(! empty($canManageSchoolYears))
-                                        <button type="button" class="ofi-cur-mini-btn" style="padding:2px 8px;font-size:11px;" x-on:click="$dispatch('open-quick-add-sy')">
-                                            <i class="fa-solid fa-plus"></i> Add School Year
-                                        </button>
-                                    @endif
-                                </div>
-                                <select wire:model.live="currSchoolYearId" class="ofi-cur-select">
-                                    <option value="">Select School Year…</option>
-                                    @foreach($schoolYears as $sy)
-                                        <option value="{{ $sy->id }}">S/Y {{ $sy->school_year }}</option>
-                                    @endforeach
-                                </select>
+                        <div class="ofi-cur-field">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                <label style="margin:0;">School Year @if(! $editingCurriculumId)<span class="ofi-req">*</span>@endif</label>
+                                @if(! empty($canManageSchoolYears))
+                                    <button type="button" class="ofi-cur-mini-btn" style="padding:2px 8px;font-size:11px;" x-on:click="$dispatch('open-quick-add-sy')">
+                                        <i class="fa-solid fa-plus"></i> Add School Year
+                                    </button>
+                                @endif
                             </div>
-                        @else
-                            <div class="ofi-cur-field">
-                                <label>Effective Year</label>
-                                <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2026" min="1950" max="2100">
-                            </div>
-                        @endif
+                            <select wire:model.live="currSchoolYearId" class="ofi-cur-select">
+                                <option value="">{{ $editingCurriculumId ? 'Baseline (no specific S/Y)' : 'Select School Year…' }}</option>
+                                @foreach($schoolYears as $sy)
+                                    <option value="{{ $sy->id }}">S/Y {{ $sy->school_year }}</option>
+                                @endforeach
+                            </select>
+                        </div>
                     </div>
 
                     @if($editingCurriculumId)

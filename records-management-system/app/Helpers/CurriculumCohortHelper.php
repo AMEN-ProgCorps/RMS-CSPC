@@ -67,11 +67,16 @@ class CurriculumCohortHelper
             return null;
         }
 
-        $dated = array_values(array_filter(
-            $activeCurricula,
-            fn ($c) => isset($c['effective_year']) && (int) $c['effective_year'] > 0
-        ));
-        if (count($dated) < 2) {
+        // At least one active curriculum must have an effective_year; undated baseline curricula
+        // are treated as effective_year = 0 so they serve older cohorts until graduated.
+        $hasDated = false;
+        foreach ($activeCurricula as $c) {
+            if (isset($c['effective_year']) && (int) $c['effective_year'] > 0) {
+                $hasDated = true;
+                break;
+            }
+        }
+        if (! $hasDated) {
             return null;
         }
 
@@ -82,21 +87,25 @@ class CurriculumCohortHelper
 
         $entryYear = $syStartYear - ($ylNum - 1);
 
-        // Sort descending by effective_year (newest first), tie-break by id desc
-        usort($dated, static function ($a, $b): int {
-            $cmp = (int) $b['effective_year'] <=> (int) $a['effective_year'];
+        // Sort descending by effective_year (newest dated first, undated baseline = 0 last), tie-break by id desc
+        $sorted = array_values($activeCurricula);
+        usort($sorted, static function ($a, $b): int {
+            $ea = isset($a['effective_year']) && (int) $a['effective_year'] > 0 ? (int) $a['effective_year'] : 0;
+            $eb = isset($b['effective_year']) && (int) $b['effective_year'] > 0 ? (int) $b['effective_year'] : 0;
+            $cmp = $eb <=> $ea;
 
             return $cmp !== 0 ? $cmp : ((int) $b['id'] <=> (int) $a['id']);
         });
 
-        foreach ($dated as $cur) {
-            if ((int) $cur['effective_year'] <= $entryYear) {
+        foreach ($sorted as $cur) {
+            $eff = isset($cur['effective_year']) && (int) $cur['effective_year'] > 0 ? (int) $cur['effective_year'] : 0;
+            if ($eff <= $entryYear) {
                 return (int) $cur['id'];
             }
         }
 
-        // Entry year predates all dated curricula: fall back to the oldest dated curriculum (baseline).
-        $oldest = $dated[count($dated) - 1];
+        // Entry year predates all curricula: fall back to the oldest curriculum (baseline).
+        $oldest = $sorted[count($sorted) - 1];
 
         return (int) $oldest['id'];
     }

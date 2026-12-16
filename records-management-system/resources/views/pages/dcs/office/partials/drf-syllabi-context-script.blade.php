@@ -1537,18 +1537,23 @@ All course types use college + program (per-program catalog).
         function resolveCohortCurriculumId(pid, yearLabel) {
             if (!selectedSyStart || !yearLabel) return null;
             const list = ((catalog.curriculaByProgram || {})[pid] || []).filter(function (cur) {
-                return String(cur.status || 'active') === 'active' && Number(cur.effective_year || 0) > 0;
+                return String(cur.status || 'active') === 'active';
             });
             if (list.length < 2) return null;
+            const hasDated = list.some(function (cur) { return Number(cur.effective_year || 0) > 0; });
+            if (!hasDated) return null;
             const m = String(yearLabel).trim().match(/^([1-6])/);
             if (!m) return null;
             const entryYear = selectedSyStart - (Number(m[1]) - 1);
             const sorted = list.slice().sort(function (a, b) {
-                const cmp = Number(b.effective_year) - Number(a.effective_year);
+                const ea = Number(a.effective_year || 0) > 0 ? Number(a.effective_year) : 0;
+                const eb = Number(b.effective_year || 0) > 0 ? Number(b.effective_year) : 0;
+                const cmp = eb - ea;
                 return cmp !== 0 ? cmp : (Number(b.id) - Number(a.id));
             });
             for (let i = 0; i < sorted.length; i++) {
-                if (Number(sorted[i].effective_year) <= entryYear) return Number(sorted[i].id);
+                const eff = Number(sorted[i].effective_year || 0) > 0 ? Number(sorted[i].effective_year) : 0;
+                if (eff <= entryYear) return Number(sorted[i].id);
             }
             return Number(sorted[sorted.length - 1].id);
         }

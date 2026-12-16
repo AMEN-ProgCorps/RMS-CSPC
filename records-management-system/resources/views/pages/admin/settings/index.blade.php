@@ -42,6 +42,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dtsEnableTransactionExport = true;
     public bool $dtsEnableRevertReason = true;
     public bool $dtsEnableCancelReason = true;
+    public bool $dtsUnreceivedAutoHandleEnabled = false;
+    public string $dtsUnreceivedAutoHandleAction = 'revert';
+    public string $dtsUnreceivedAutoHandleTriggerMode = 'duration';
+    public int $dtsUnreceivedAutoHandleDays = 1;
+    public string $dtsUnreceivedAutoHandleUnit = 'days';
+    public string $dtsUnreceivedAutoHandleDayMode = 'working';
+    public string $dtsUnreceivedAutoHandleEodTime = '17:00';
+    public int $dtsUnreceivedAutoHandleEodMinHours = 0;
+    public int $dtsUnreceivedAutoHandleWarnHours = 0;
+    public string $dtsUnreceivedAutoHandleScope = 'all';
     public bool $dtsUrgentMonitoringEnabled = true;
     public int $dtsUrgentWarningMinutes = 5;
     public int $dtsUrgentActionMinutes = 10;
@@ -100,6 +110,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public ?string $settingsModalError = null;
     public bool $settingsModalShowParentDropdown = false;
     public bool $dtsRequiredUploadFile = false;
+    public bool $dtsEnableCreationAttachmentInternal = true;
+    public bool $dtsEnableCreationAttachmentExternal = true;
+    public bool $dtsEnableCreationAttachmentApplication = true;
+    public bool $dtsEnableCreationAttachmentIssuances = true;
+    public bool $dtsRequiredAttachmentInternal = false;
+    public bool $dtsRequiredAttachmentExternal = false;
+    public bool $dtsRequiredAttachmentApplication = false;
+    public bool $dtsRequiredAttachmentIssuances = false;
+    public bool $dtsRequireOriginEndInternal = true;
+    public bool $dtsRequireOriginEndExternal = true;
+    public bool $dtsRequireOriginEndApplication = true;
+    public bool $dtsRequireOriginEndIssuances = true;
     public int $tabCloseIdleTimeoutMinutes = 15;
     public string $dcsRecycleDeleteCode = '';
     /** @var array<string, bool> */
@@ -643,6 +665,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $cancelReasonVal = \DB::table($sysTable)->where('key', 'dts_enable_cancel_reason')->value('value');
         $this->dtsEnableCancelReason = ($cancelReasonVal !== 'false');
 
+        $autoHandleCfg = \App\Services\DtsCancellationService::getUnreceivedAutoHandleConfig();
+        $this->dtsUnreceivedAutoHandleEnabled = (bool) ($autoHandleCfg['enabled'] ?? false);
+        $this->dtsUnreceivedAutoHandleAction = (string) ($autoHandleCfg['action'] ?? 'revert');
+        $this->dtsUnreceivedAutoHandleTriggerMode = (string) ($autoHandleCfg['trigger_mode'] ?? 'duration');
+        $this->dtsUnreceivedAutoHandleDays = (int) ($autoHandleCfg['days'] ?? 1);
+        $this->dtsUnreceivedAutoHandleUnit = (string) ($autoHandleCfg['unit'] ?? 'days');
+        $this->dtsUnreceivedAutoHandleDayMode = (string) ($autoHandleCfg['day_mode'] ?? 'working');
+        $this->dtsUnreceivedAutoHandleEodTime = (string) ($autoHandleCfg['eod_time'] ?? '17:00');
+        $this->dtsUnreceivedAutoHandleEodMinHours = (int) ($autoHandleCfg['eod_min_hours'] ?? 0);
+        $this->dtsUnreceivedAutoHandleWarnHours = (int) ($autoHandleCfg['warn_hours'] ?? 0);
+        $this->dtsUnreceivedAutoHandleScope = (string) ($autoHandleCfg['scope'] ?? 'all');
+
         $urgentEnabled = \DB::table($sysTable)->where('key', 'dts_urgent_monitoring_enabled')->value('value');
         $this->dtsUrgentMonitoringEnabled = ($urgentEnabled !== 'false');
 
@@ -721,8 +755,56 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             : '';
         $this->loadRdpSeriesTypes();
 
-        $dtsReq = \DB::table('sys_system_settings')->where('key', 'dts_required_upload_file')->value('value');
+        $dtsReq = \DB::table($sysTable)->where('key', 'dts_required_upload_file')->value('value');
         $this->dtsRequiredUploadFile = ($dtsReq === 'true');
+
+        $dtsAttRows = \DB::table($sysTable)
+            ->whereIn('key', [
+                'dts_enable_creation_attachment_internal',
+                'dts_enable_creation_attachment_external',
+                'dts_enable_creation_attachment_application',
+                'dts_enable_creation_attachment_issuances',
+                'dts_required_attachment_internal',
+                'dts_required_attachment_external',
+                'dts_required_attachment_application',
+                'dts_required_attachment_issuances',
+                'dts_require_origin_end_internal',
+                'dts_require_origin_end_external',
+                'dts_require_origin_end_application',
+                'dts_require_origin_end_issuances',
+            ])
+            ->pluck('value', 'key');
+
+        $this->dtsRequireOriginEndInternal = ($dtsAttRows['dts_require_origin_end_internal'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndExternal = ($dtsAttRows['dts_require_origin_end_external'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndApplication = ($dtsAttRows['dts_require_origin_end_application'] ?? 'true') !== 'false';
+        $this->dtsRequireOriginEndIssuances = ($dtsAttRows['dts_require_origin_end_issuances'] ?? 'true') !== 'false';
+
+        $this->dtsEnableCreationAttachmentInternal = ($dtsAttRows['dts_enable_creation_attachment_internal'] ?? 'true') !== 'false';
+        $this->dtsEnableCreationAttachmentExternal = ($dtsAttRows['dts_enable_creation_attachment_external'] ?? 'true') !== 'false';
+        $this->dtsEnableCreationAttachmentApplication = ($dtsAttRows['dts_enable_creation_attachment_application'] ?? 'true') !== 'false';
+        $this->dtsEnableCreationAttachmentIssuances = ($dtsAttRows['dts_enable_creation_attachment_issuances'] ?? 'true') !== 'false';
+
+        $this->dtsRequiredAttachmentInternal = $this->dtsEnableCreationAttachmentInternal && (
+            array_key_exists('dts_required_attachment_internal', $dtsAttRows->all())
+                ? ($dtsAttRows['dts_required_attachment_internal'] === 'true')
+                : $this->dtsRequiredUploadFile
+        );
+        $this->dtsRequiredAttachmentExternal = $this->dtsEnableCreationAttachmentExternal && (
+            array_key_exists('dts_required_attachment_external', $dtsAttRows->all())
+                ? ($dtsAttRows['dts_required_attachment_external'] === 'true')
+                : $this->dtsRequiredUploadFile
+        );
+        $this->dtsRequiredAttachmentApplication = $this->dtsEnableCreationAttachmentApplication && (
+            array_key_exists('dts_required_attachment_application', $dtsAttRows->all())
+                ? ($dtsAttRows['dts_required_attachment_application'] === 'true')
+                : $this->dtsRequiredUploadFile
+        );
+        $this->dtsRequiredAttachmentIssuances = $this->dtsEnableCreationAttachmentIssuances && (
+            array_key_exists('dts_required_attachment_issuances', $dtsAttRows->all())
+                ? ($dtsAttRows['dts_required_attachment_issuances'] === 'true')
+                : $this->dtsRequiredUploadFile
+        );
 
         $timeoutVal = \DB::table('sys_system_settings')->where('key', 'tab_close_idle_timeout_minutes')->value('value');
         $this->tabCloseIdleTimeoutMinutes = ($timeoutVal !== null && is_numeric($timeoutVal)) ? (int) $timeoutVal : 15;
@@ -2096,7 +2178,63 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         'updated_at' => now(),
                     ]
                 );
+
+                $autoHandleAction = in_array($this->dtsUnreceivedAutoHandleAction, ['revert', 'cancel'], true)
+                    ? $this->dtsUnreceivedAutoHandleAction
+                    : 'revert';
+                $autoHandleTriggerMode = in_array($this->dtsUnreceivedAutoHandleTriggerMode, ['duration', 'end_of_day'], true)
+                    ? $this->dtsUnreceivedAutoHandleTriggerMode
+                    : 'duration';
+                $autoHandleUnit = in_array($this->dtsUnreceivedAutoHandleUnit, ['days', 'hours'], true)
+                    ? $this->dtsUnreceivedAutoHandleUnit
+                    : 'days';
+                $maxThresholdVal = $autoHandleUnit === 'hours' ? 168 : 30;
+                $autoHandleDays = max(1, min($maxThresholdVal, (int) $this->dtsUnreceivedAutoHandleDays));
+                $autoHandleDayMode = in_array($this->dtsUnreceivedAutoHandleDayMode, ['working', 'calendar'], true)
+                    ? $this->dtsUnreceivedAutoHandleDayMode
+                    : 'working';
+                $autoHandleEodTime = preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', trim((string) $this->dtsUnreceivedAutoHandleEodTime))
+                    ? trim((string) $this->dtsUnreceivedAutoHandleEodTime)
+                    : '17:00';
+                $autoHandleEodMinHours = max(0, min(24, (int) $this->dtsUnreceivedAutoHandleEodMinHours));
+                $autoHandleWarnHours = max(0, min(72, (int) $this->dtsUnreceivedAutoHandleWarnHours));
+                $autoHandleScope = in_array($this->dtsUnreceivedAutoHandleScope, ['all', 'initial_only'], true)
+                    ? $this->dtsUnreceivedAutoHandleScope
+                    : 'all';
+
+                $this->dtsUnreceivedAutoHandleAction = $autoHandleAction;
+                $this->dtsUnreceivedAutoHandleTriggerMode = $autoHandleTriggerMode;
+                $this->dtsUnreceivedAutoHandleUnit = $autoHandleUnit;
+                $this->dtsUnreceivedAutoHandleDays = $autoHandleDays;
+                $this->dtsUnreceivedAutoHandleDayMode = $autoHandleDayMode;
+                $this->dtsUnreceivedAutoHandleEodTime = $autoHandleEodTime;
+                $this->dtsUnreceivedAutoHandleEodMinHours = $autoHandleEodMinHours;
+                $this->dtsUnreceivedAutoHandleWarnHours = $autoHandleWarnHours;
+                $this->dtsUnreceivedAutoHandleScope = $autoHandleScope;
+
+                foreach ([
+                    'dts_unreceived_auto_handle_enabled' => $this->dtsUnreceivedAutoHandleEnabled ? 'true' : 'false',
+                    'dts_unreceived_auto_handle_action' => $autoHandleAction,
+                    'dts_unreceived_auto_handle_trigger_mode' => $autoHandleTriggerMode,
+                    'dts_unreceived_auto_handle_days' => (string) $autoHandleDays,
+                    'dts_unreceived_auto_handle_unit' => $autoHandleUnit,
+                    'dts_unreceived_auto_handle_day_mode' => $autoHandleDayMode,
+                    'dts_unreceived_auto_handle_eod_time' => $autoHandleEodTime,
+                    'dts_unreceived_auto_handle_eod_min_hours' => (string) $autoHandleEodMinHours,
+                    'dts_unreceived_auto_handle_warn_hours' => (string) $autoHandleWarnHours,
+                    'dts_unreceived_auto_handle_scope' => $autoHandleScope,
+                ] as $autoKey => $autoVal) {
+                    \DB::table($sysTable)->updateOrInsert(
+                        ['key' => $autoKey],
+                        [
+                            'value' => $autoVal,
+                            'updated_at' => now(),
+                        ]
+                    );
+                }
+
                 \App\Services\DtsCancellationService::clearReasonSettingsCache();
+                \App\Services\DtsCancellationService::clearUnreceivedAutoHandleConfigCache();
 
                 \DB::table($sysTable)->updateOrInsert(
                     ['key' => 'dts_urgent_monitoring_enabled'],
@@ -2254,13 +2392,47 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     );
                 }
 
-                \DB::table('sys_system_settings')->updateOrInsert(
-                    ['key' => 'dts_required_upload_file'],
-                    [
-                        'value' => $this->dtsRequiredUploadFile ? 'true' : 'false',
-                        'updated_at' => now(),
-                    ]
-                );
+                if (!$this->dtsEnableCreationAttachmentInternal) {
+                    $this->dtsRequiredAttachmentInternal = false;
+                }
+                if (!$this->dtsEnableCreationAttachmentExternal) {
+                    $this->dtsRequiredAttachmentExternal = false;
+                }
+                if (!$this->dtsEnableCreationAttachmentApplication) {
+                    $this->dtsRequiredAttachmentApplication = false;
+                }
+                if (!$this->dtsEnableCreationAttachmentIssuances) {
+                    $this->dtsRequiredAttachmentIssuances = false;
+                }
+
+                $this->dtsRequiredUploadFile = $this->dtsRequiredAttachmentInternal
+                    || $this->dtsRequiredAttachmentExternal
+                    || $this->dtsRequiredAttachmentApplication
+                    || $this->dtsRequiredAttachmentIssuances;
+
+                foreach ([
+                    'dts_required_upload_file' => $this->dtsRequiredUploadFile ? 'true' : 'false',
+                    'dts_enable_creation_attachment_internal' => $this->dtsEnableCreationAttachmentInternal ? 'true' : 'false',
+                    'dts_enable_creation_attachment_external' => $this->dtsEnableCreationAttachmentExternal ? 'true' : 'false',
+                    'dts_enable_creation_attachment_application' => $this->dtsEnableCreationAttachmentApplication ? 'true' : 'false',
+                    'dts_enable_creation_attachment_issuances' => $this->dtsEnableCreationAttachmentIssuances ? 'true' : 'false',
+                    'dts_required_attachment_internal' => $this->dtsRequiredAttachmentInternal ? 'true' : 'false',
+                    'dts_required_attachment_external' => $this->dtsRequiredAttachmentExternal ? 'true' : 'false',
+                    'dts_required_attachment_application' => $this->dtsRequiredAttachmentApplication ? 'true' : 'false',
+                    'dts_required_attachment_issuances' => $this->dtsRequiredAttachmentIssuances ? 'true' : 'false',
+                    'dts_require_origin_end_internal' => $this->dtsRequireOriginEndInternal ? 'true' : 'false',
+                    'dts_require_origin_end_external' => $this->dtsRequireOriginEndExternal ? 'true' : 'false',
+                    'dts_require_origin_end_application' => $this->dtsRequireOriginEndApplication ? 'true' : 'false',
+                    'dts_require_origin_end_issuances' => $this->dtsRequireOriginEndIssuances ? 'true' : 'false',
+                ] as $dtsAttKey => $dtsAttVal) {
+                    \DB::table($sysTable)->updateOrInsert(
+                        ['key' => $dtsAttKey],
+                        [
+                            'value' => $dtsAttVal,
+                            'updated_at' => now(),
+                        ]
+                    );
+                }
 
                 \DB::table('sys_system_settings')->updateOrInsert(
                     ['key' => 'tab_close_idle_timeout_minutes'],
@@ -2376,6 +2548,95 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             $this->dispatch('rms-settings-changed', type: 'site_settings', message: 'System site settings updated by administrator.');
         } catch (\Exception $e) {
             $this->errorMessage = 'Failed to update system settings: ' . $e->getMessage();
+        }
+    }
+
+    public function updatedDtsEnableCreationAttachmentInternal(bool $value): void
+    {
+        if (!$value) {
+            $this->dtsRequiredAttachmentInternal = false;
+        }
+    }
+
+    public function updatedDtsEnableCreationAttachmentExternal(bool $value): void
+    {
+        if (!$value) {
+            $this->dtsRequiredAttachmentExternal = false;
+        }
+    }
+
+    public function updatedDtsEnableCreationAttachmentApplication(bool $value): void
+    {
+        if (!$value) {
+            $this->dtsRequiredAttachmentApplication = false;
+        }
+    }
+
+    public function updatedDtsEnableCreationAttachmentIssuances(bool $value): void
+    {
+        if (!$value) {
+            $this->dtsRequiredAttachmentIssuances = false;
+        }
+    }
+
+    public function runDtsUnreceivedAutoHandleNow()
+    {
+        $this->successMessage = '';
+        $this->errorMessage = '';
+
+        try {
+            $sysTable = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+            $autoHandleAction = in_array($this->dtsUnreceivedAutoHandleAction, ['revert', 'cancel'], true)
+                ? $this->dtsUnreceivedAutoHandleAction
+                : 'revert';
+            $autoHandleTriggerMode = in_array($this->dtsUnreceivedAutoHandleTriggerMode, ['duration', 'end_of_day'], true)
+                ? $this->dtsUnreceivedAutoHandleTriggerMode
+                : 'duration';
+            $autoHandleUnit = in_array($this->dtsUnreceivedAutoHandleUnit, ['days', 'hours'], true)
+                ? $this->dtsUnreceivedAutoHandleUnit
+                : 'days';
+            $maxThresholdVal = $autoHandleUnit === 'hours' ? 168 : 30;
+            $autoHandleDays = max(1, min($maxThresholdVal, (int) $this->dtsUnreceivedAutoHandleDays));
+            $autoHandleDayMode = in_array($this->dtsUnreceivedAutoHandleDayMode, ['working', 'calendar'], true)
+                ? $this->dtsUnreceivedAutoHandleDayMode
+                : 'working';
+            $autoHandleEodTime = preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', trim((string) $this->dtsUnreceivedAutoHandleEodTime))
+                ? trim((string) $this->dtsUnreceivedAutoHandleEodTime)
+                : '17:00';
+            $autoHandleEodMinHours = max(0, min(24, (int) $this->dtsUnreceivedAutoHandleEodMinHours));
+            $autoHandleWarnHours = max(0, min(72, (int) $this->dtsUnreceivedAutoHandleWarnHours));
+            $autoHandleScope = in_array($this->dtsUnreceivedAutoHandleScope, ['all', 'initial_only'], true)
+                ? $this->dtsUnreceivedAutoHandleScope
+                : 'all';
+
+            foreach ([
+                'dts_unreceived_auto_handle_enabled' => $this->dtsUnreceivedAutoHandleEnabled ? 'true' : 'false',
+                'dts_unreceived_auto_handle_action' => $autoHandleAction,
+                'dts_unreceived_auto_handle_trigger_mode' => $autoHandleTriggerMode,
+                'dts_unreceived_auto_handle_days' => (string) $autoHandleDays,
+                'dts_unreceived_auto_handle_unit' => $autoHandleUnit,
+                'dts_unreceived_auto_handle_day_mode' => $autoHandleDayMode,
+                'dts_unreceived_auto_handle_eod_time' => $autoHandleEodTime,
+                'dts_unreceived_auto_handle_eod_min_hours' => (string) $autoHandleEodMinHours,
+                'dts_unreceived_auto_handle_warn_hours' => (string) $autoHandleWarnHours,
+                'dts_unreceived_auto_handle_scope' => $autoHandleScope,
+            ] as $autoKey => $autoVal) {
+                \DB::table($sysTable)->updateOrInsert(
+                    ['key' => $autoKey],
+                    ['value' => $autoVal, 'updated_at' => now()]
+                );
+            }
+            \App\Services\DtsCancellationService::clearUnreceivedAutoHandleConfigCache();
+
+            if (!$this->dtsUnreceivedAutoHandleEnabled) {
+                $this->errorMessage = 'Enable the Auto-Handle Unreceived Forwarded Transactions toggle first before running a check.';
+                return;
+            }
+
+            $res = \App\Services\DtsCancellationService::processStaleUnreceivedTransactions();
+            $this->successMessage = "Unreceived DTS transaction check complete: {$res['processed']} processed (reverted: {$res['reverted']}, cancelled: {$res['cancelled']}), {$res['warned']} warning reminder(s) sent.";
+        } catch (\Throwable $e) {
+            $this->errorMessage = 'Failed to run unreceived DTS transaction check: ' . $e->getMessage();
         }
     }
 
@@ -3235,6 +3496,104 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         <h3>Document Tracking System (DTS) Settings</h3>
                     </div>
 
+                    <!-- Setting: DTS Attachment Controls (Per Transaction Type) -->
+                    @foreach([
+                        [
+                            'title' => 'Enable Attachment on Creation — Internal Transactions',
+                            'desc' => 'When enabled, users creating an Internal Transaction can attach a PDF document directly from the Create Transaction page.',
+                            'reqTitle' => 'Require Attachment — Internal Transactions',
+                            'reqDesc' => 'Enforces that users must attach a PDF document for Internal Transactions.',
+                            'enable' => 'dtsEnableCreationAttachmentInternal',
+                            'req' => 'dtsRequiredAttachmentInternal',
+                            'isEnabled' => $dtsEnableCreationAttachmentInternal,
+                        ],
+                        [
+                            'title' => 'Enable Attachment on Creation — External Transactions',
+                            'desc' => 'When enabled, users creating an External Transaction can attach a PDF document directly from the Create Transaction page.',
+                            'reqTitle' => 'Require Attachment — External Transactions',
+                            'reqDesc' => 'Enforces that users must attach a PDF document for External Transactions.',
+                            'enable' => 'dtsEnableCreationAttachmentExternal',
+                            'req' => 'dtsRequiredAttachmentExternal',
+                            'isEnabled' => $dtsEnableCreationAttachmentExternal,
+                        ],
+                        [
+                            'title' => 'Enable Attachment on Creation — Application Letters',
+                            'desc' => 'When enabled, users creating an Application Letter transaction can attach a PDF document directly from the Create Transaction page.',
+                            'reqTitle' => 'Require Attachment — Application Letters',
+                            'reqDesc' => 'Enforces that users must attach a PDF document for Application Letter transactions.',
+                            'enable' => 'dtsEnableCreationAttachmentApplication',
+                            'req' => 'dtsRequiredAttachmentApplication',
+                            'isEnabled' => $dtsEnableCreationAttachmentApplication,
+                        ],
+                        [
+                            'title' => 'Enable Attachment on Creation — Issuances',
+                            'desc' => 'When enabled, users creating an Issuance transaction can attach a PDF document directly from the Create Transaction page.',
+                            'reqTitle' => 'Require Attachment — Issuances',
+                            'reqDesc' => 'Enforces that users must attach a PDF document for Issuance transactions.',
+                            'enable' => 'dtsEnableCreationAttachmentIssuances',
+                            'req' => 'dtsRequiredAttachmentIssuances',
+                            'isEnabled' => $dtsEnableCreationAttachmentIssuances,
+                        ],
+                    ] as $attItem)
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">{{ $attItem['title'] }}</span>
+                            <span class="setting-desc">{{ $attItem['desc'] }}</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model.live="{{ $attItem['enable'] }}">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    @if($attItem['isEnabled'])
+                    <div class="setting-item" style="padding-left: 24px; border-left: 3px solid #cbd5e1; margin-left: 8px; background: #f8fafc;">
+                        <div class="setting-details">
+                            <span class="setting-title">{{ $attItem['reqTitle'] }}</span>
+                            <span class="setting-desc">{{ $attItem['reqDesc'] }}</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="{{ $attItem['req'] }}">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    @endif
+                    @endforeach
+
+                    <!-- Setting: Require Flow to End at Originating Office (Per Transaction Type) -->
+                    @foreach([
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Internal Transactions',
+                            'desc' => 'When enabled (default), Internal Transaction routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndInternal',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — External Transactions',
+                            'desc' => 'When enabled (default), External Transaction routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndExternal',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Application Letters',
+                            'desc' => 'When enabled (default), Application Letter routing flows must loop back and end at the originating office. Disable to allow one-way flows that end at another station.',
+                            'model' => 'dtsRequireOriginEndApplication',
+                        ],
+                        [
+                            'title' => 'Require Flow to End at Origin Office — Issuances',
+                            'desc' => 'When enabled (default), Issuance routing flows must loop back and end at the originating office. Disable for dissemination memos that end at the receiving office(s) without returning to origin.',
+                            'model' => 'dtsRequireOriginEndIssuances',
+                        ],
+                    ] as $originEndItem)
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">{{ $originEndItem['title'] }}</span>
+                            <span class="setting-desc">{{ $originEndItem['desc'] }}</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="{{ $originEndItem['model'] }}">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    @endforeach
+
                     <!-- Setting: QR Code Digits Default State -->
                     <div class="setting-item">
                         <div class="setting-details">
@@ -3306,6 +3665,145 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                             <span class="slider"></span>
                         </label>
                     </div>
+
+                    <!-- Setting: Auto-Handle Unreceived Forwarded Transactions -->
+                    <div class="setting-item" style="border-top: 1px solid #e2e8f0; padding-top: 18px; margin-top: 8px;">
+                        <div class="setting-details">
+                            <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                <i class="fa-solid fa-clock-rotate-left" style="color: #0284c7; font-size: 14px;"></i>
+                                Auto-Handle Unreceived Forwarded Transactions
+                            </span>
+                            <span class="setting-desc">When enabled, the scheduler automatically reverts or cancels forwarded DTS transactions that have not been received by the destination office within the configured number of days. Disabled by default.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model.live="dtsUnreceivedAutoHandleEnabled">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    @if($dtsUnreceivedAutoHandleEnabled)
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin: 12px 0 6px 0;">
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 14px;">
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    Action When Unreceived
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Choose whether to return the transaction to the sender's Received Transactions or permanently cancel it.
+                                </span>
+                                <select wire:model="dtsUnreceivedAutoHandleAction" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                    <option value="revert">Return to Sender's Received Transactions (Recommended)</option>
+                                    <option value="cancel">Auto-Cancel Transaction Permanently</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    Trigger Timing Mode
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Trigger after a set duration (hours/days) or at a daily End-of-Day cutoff time.
+                                </span>
+                                <select wire:model.live="dtsUnreceivedAutoHandleTriggerMode" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                    <option value="duration">After Duration (Hours / Days)</option>
+                                    <option value="end_of_day">End of Day Cutoff Time</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    Applies To
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Apply to every unreceived forward along the route, or strictly the very first forward after creation (Step 1 &rarr; Step 2 only; later hops—even if the route returns to the originating office—are skipped).
+                                </span>
+                                <select wire:model="dtsUnreceivedAutoHandleScope" style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                    <option value="all">Any unreceived forward (all stations &amp; hops)</option>
+                                    <option value="initial_only">Initial start only (Step 1 &rarr; Step 2)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+                            @if($dtsUnreceivedAutoHandleTriggerMode === 'end_of_day')
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    End-of-Day Cutoff Time
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Unreceived transactions trigger once this time of day is reached (e.g., 5:00 PM).
+                                </span>
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <input type="time" wire:model="dtsUnreceivedAutoHandleEodTime" style="width: 130px; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff;">
+                                    <select wire:model="dtsUnreceivedAutoHandleDayMode" style="flex: 1; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                        <option value="working">Working days</option>
+                                        <option value="calendar">Every day</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    Minimum Hours Before Cutoff
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Grace window (e.g., 5 hours): if forwarded less than this many hours before cutoff, wait until the next day's cutoff. Set 0 for none.
+                                </span>
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <input type="number" min="0" max="24" wire:model="dtsUnreceivedAutoHandleEodMinHours" style="width: 96px; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff;">
+                                    <span style="font-size: 13px; font-weight: 600; color: #475569;">hour(s) before cutoff</span>
+                                </div>
+                            </div>
+                            @else
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 6px;">
+                                    Inactivity Threshold
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    How long a forwarded transaction can stay unreceived before auto-handling triggers.
+                                </span>
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <input type="number" min="1" max="{{ $dtsUnreceivedAutoHandleUnit === 'hours' ? 168 : 30 }}" wire:model="dtsUnreceivedAutoHandleDays" style="width: 86px; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff;">
+                                    <select wire:model.live="dtsUnreceivedAutoHandleUnit" style="width: 108px; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 8px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                        <option value="hours">Hour(s)</option>
+                                        <option value="days">Day(s)</option>
+                                    </select>
+                                    <select wire:model="dtsUnreceivedAutoHandleDayMode" style="flex: 1; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 8px; font-size: 13px; font-weight: 600; color: #0f172a; background: #ffffff;">
+                                        <option value="working">Working time</option>
+                                        <option value="calendar">Calendar time</option>
+                                    </select>
+                                </div>
+                            </div>
+                            @endif
+
+                            <div>
+                                <label style="display: block; font-size: 13px; font-weight: 700; color: #b45309; margin-bottom: 6px;">
+                                    <i class="fa-solid fa-bell" style="color: #f59e0b; font-size: 12px; margin-right: 4px;"></i>
+                                    Pre-Trigger Warning Notice (Before Time)
+                                </label>
+                                <span style="display: block; font-size: 11px; color: #64748b; margin-bottom: 8px;">
+                                    Notify the destination office this many hours before auto-revert/auto-cancel triggers (e.g., 5 hours before end of day). Set 0 to disable.
+                                </span>
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <input type="number" min="0" max="72" wire:model="dtsUnreceivedAutoHandleWarnHours" style="width: 96px; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; font-weight: 700; color: #0f172a; background: #ffffff;">
+                                    <span style="font-size: 13px; font-weight: 600; color: #475569;">hour(s) before trigger</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px dashed #cbd5e1;">
+                            <span style="font-size: 11.5px; color: #475569;">
+                                <i class="fa-solid fa-circle-info" style="color: #0284c7; margin-right: 4px;"></i>
+                                Runs automatically every 15 minutes via Laravel Scheduler (<code>dts:handle-unreceived-transactions</code>). Transactions held outside working hours are skipped until dispatched.
+                            </span>
+                            <button type="button" wire:click="runDtsUnreceivedAutoHandleNow" wire:loading.attr="disabled" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1px solid #0284c7; background: #e0f2fe; color: #0369a1; font-size: 12px; font-weight: 700; cursor: pointer;">
+                                <i class="fa-solid fa-play" style="font-size: 11px;"></i>
+                                <span wire:loading.remove wire:target="runDtsUnreceivedAutoHandleNow">Run Check Now</span>
+                                <span wire:loading wire:target="runDtsUnreceivedAutoHandleNow">Running...</span>
+                            </button>
+                        </div>
+                    </div>
+                    @endif
 
                     <!-- Setting: Urgent Action & Elapsed Time Configuration -->
                     <div class="setting-item" style="border-top: 1px solid #e2e8f0; padding-top: 18px; margin-top: 8px;">
@@ -4358,16 +4856,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
             </div>
             @endif
 
-            @if($settingsTab === 'general')
-            <!-- Card 3: Subsystem File Upload Requirements -->
-            <div class="settings-card settings-card-landscape">
+            @if($settingsTab === 'rdp')
+            <!-- Card 4: Records Disposition Program (RDP) Settings -->
+            <div class="settings-card">
                 <div>
                     <div class="settings-card-header">
-                        <i class="fa-solid fa-file-arrow-up"></i>
-                        <h3>File Attachment Constraints</h3>
+                        <i class="fa-solid fa-folder-tree"></i>
+                        <h3>Records Disposition Program (RDP) Settings</h3>
                     </div>
 
-                    <div class="settings-landscape-grid">
                     <!-- Setting: RDP Required File Upload -->
                     <div class="setting-item">
                         <div class="setting-details">
@@ -4378,31 +4875,6 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                             <input type="checkbox" wire:model="rdpRequiredUploadFile">
                             <span class="slider"></span>
                         </label>
-                    </div>
-
-                    <!-- Setting: DTS Required File Upload -->
-                    <div class="setting-item">
-                        <div class="setting-details">
-                            <span class="setting-title">Require Attachment for DTS Transactions</span>
-                            <span class="setting-desc">Enforces that users attaching files in Document Tracking System (DTS) must upload a document file.</span>
-                        </div>
-                        <label class="switch">
-                            <input type="checkbox" wire:model="dtsRequiredUploadFile">
-                            <span class="slider"></span>
-                        </label>
-                    </div>
-                    </div>
-                </div>
-            </div>
-            @endif
-
-            @if($settingsTab === 'rdp')
-            <!-- Card 4: Records Disposition Program (RDP) Settings -->
-            <div class="settings-card">
-                <div>
-                    <div class="settings-card-header">
-                        <i class="fa-solid fa-folder-tree"></i>
-                        <h3>Records Disposition Program (RDP) Settings</h3>
                     </div>
 
                     <!-- Setting: RDP Include Description on Print -->

@@ -240,6 +240,11 @@ class DtsRoutingService
                 throw new \Exception('Transaction is not currently at your office.');
             }
 
+            $effectiveOffice = ($trans->current_office === 'ORIGIN') ? $trans->originated_from : $trans->current_office;
+            if (!DtsReceiveGuardService::alreadyReceived($transactionId, $effectiveOffice)) {
+                throw new \Exception('You must receive this transaction first before forwarding it.');
+            }
+
             $flow = DB::table('dts_transaction_flow')
                 ->where('flow_code', $trans->transaction_flow)
                 ->first();

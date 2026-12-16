@@ -1,14 +1,11 @@
-# Received Record Requests
-Manage, verify, and fulfill public Freedom of Information (FOI) and internal document reproduction requests received from the online portal.
+# Received Documents — Record Requests
+> Purpose: Review incoming Record Requests spread from other offices and accept or decline them when authorized.
 
-> [!NOTE]
-> Review data privacy classifications and restriction levels before releasing copies of archived records.
+## Processing Record Requests
+- **Filter by Request Status**: Switch between **Pending**, **Accepted**, and **Declined** statuses to review incoming requests.
+- **Inspect Request Details**: Click **View** to check the submitted record series, period covered, volume, and originating office before deciding.
+- **Accept or Decline (Authorized Only)**: Select **Accept** or **Decline** only when authorized and in accordance with RFIU review outcomes and office approval practice.
+- **Recheck Status**: Confirm the request appears under the expected status after completing your action.
 
-## Request Details
-- **Requestor Information**: Name, affiliated institution, and contact details of the applicant.
-- **Requested Documents**: Specific transcript, appointment order, board resolution, or financial document requested.
-- **Purpose**: Academic, employment, legal, or personal verification reason.
-
-## Action & Status
-- **Process Request**: Locate the physical or digital document in Manage Files and fulfill the request.
-- **Status Log**: Record release timestamp, certified true copy issuance, or denial with justification.
+> [!WARNING]
+> Review all submitted record details carefully before accepting or declining a Record Request.

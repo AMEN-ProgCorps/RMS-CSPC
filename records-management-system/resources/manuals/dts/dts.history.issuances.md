@@ -1,10 +1,9 @@
-# University Issuances Archive
-Permanent historical repository of past university policies, administrative directives, and presidential orders.
+# Issuance Transaction History
+> Purpose: Review the chronological history of CSPC issuance distributions, office receipts, and status updates.
+
+## Reviewing History
+- **Filter & Sort**: Narrow records by date range, sort chronologically, and search by control number or issuance subject.
+- **Verify Distribution Trail**: Confirm which offices received or acted on the issuance and when each action was recorded.
 
 > [!NOTE]
-> Superseded or amended policies remain cataloged here with cross-references to the replacing issuance for legal traceability.
-
-## Archive Organization
-- **Issuance Type**: Browse past Memoranda, Special Orders, Office Orders, and Executive Directives.
-- **Year / Series**: Access collections organized by academic and fiscal years.
-- **Full Text Search**: Search the body and subject of historical policies.
+> Issuance history tracks both linear routing steps and multi-office broadcast receipts.

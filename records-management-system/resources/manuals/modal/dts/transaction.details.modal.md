@@ -1,24 +1,15 @@
 # Transaction Details Modal
-View the complete lifecycle history, routing path, current custody, and attached digital files for this transaction.
+> Purpose: Inspect a transaction's subject, core metadata, routing audit trail, Copy Furnished offices, QR code, and permitted workflow actions.
 
-> [!NOTE]
-> All movements, receptions, forwards, and status updates are logged in real time with the handler's office name and timestamp for accountability.
+## Reviewing the Dossier
+- **Subject & Core Information**: Verify the control number, creation timestamp, originating office, subject/particulars, flow template, current location, classification, action needed, and requestor details.
+- **Routing Stations & Audit Trail**: Toggle between **Timeline View** (visual step progress) and **Table View** (detailed tabular timestamps and handlers), or open **Copy Furnished** to check copied offices.
 
-## Header & Overview
-- **Control Number**: Unique university tracking identifier assigned upon initial creation.
-- **Document Title / Subject**: The recorded summary of the transaction's purpose and contents.
-- **Originating Unit**: The department, college, or external entity that initiated the document.
-- **Current Status**: Displays whether the document is Pending, In Transit, Received, or Completed.
+## Available Actions
+- **View QR**: Display the transaction QR code and open the configurable QR print layout.
+- **Upload Document**: Attach or update supporting digital copies when permitted.
+- **Forward to Office / For Revision**: Advance the document to the next office, or return it to origin for corrections (do not confuse For Revision with Forward).
+- **Edit Info**: Modify core transaction details only when authorized by your role and office procedure.
 
-## Routing Timeline & History
-- **Movement Steps**: Sequential step-by-step audit log showing each office that handled the document.
-- **Timestamps**: Exact date and time the document was released, received, or forwarded.
-- **Remarks & Notes**: Comments, endorsements, or instructions attached by each reviewing officer.
-
-## Attachments & Quick Actions
-- **File Previews**: Click any uploaded PDF or scanned document thumbnail to view the document.
-- **Print Barcode Slip**: Re-print the physical tracking routing slip if needed.
-- **Forward / Receive**: If the document is currently assigned to your office, perform forward or receive actions directly here.
-
-> [!TIP]
-> Check the Remarks column to see specific instructions or compliance requirements left by previous receiving offices.
+> [!WARNING]
+> Avoid changing core transaction details after routing has started unless instructed and authorized.

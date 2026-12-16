@@ -1,10 +1,9 @@
-# National Archives References & Series Catalog
-Browse standard record classification schedules, approved NAP retention periods, and statutory disposal authorities.
+# RDP References (CSPC RDS & NAP GRDS)
+> Purpose: Look up official record series classifications and approved retention periods in the CSPC Records Disposition Schedule and NAP General Records Disposition Schedule.
 
-> [!NOTE]
-> References are categorized into General Records Schedules (GRS - common across government agencies) and Agency Specific Records Schedules (RDS - tailored to higher education).
+## Using References
+- **Search by Title or Keyword**: Enter the official record series title or a relevant keyword in the search bar.
+- **Compare Schedule Details**: Verify active retention, storage retention, total retention, permanent status, and disposition provisions against your office's record type before encoding an appraisal or schedule.
 
-## Reference Navigation
-- **Filter by Type**: Toggle between GRS (Administrative, Financial, Personnel, Legal) and university-specific academic schedules.
-- **Search Series**: Look up record titles, retention years, and disposal instructions by keywords.
-- **Legal Authority**: View official Republic Acts, NAP circulars, and executive orders governing each record series.
+> [!TIP]
+> Consult **References** before adding a custom Record Series in Inventory and Appraisal or Records and Disposition Schedule to avoid duplicate or misclassified series.

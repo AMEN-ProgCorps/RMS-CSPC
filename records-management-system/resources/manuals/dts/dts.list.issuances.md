@@ -1,16 +1,10 @@
-# List of University Issuances
-Browse, verify, and reference all published University Memoranda, Special Orders, Office Orders, and Executive Directives.
+# List of Issuance Transactions
+> Purpose: Search, filter, track, and export official CSPC issuance transactions and multi-office broadcasts.
 
-> [!NOTE]
-> Published university issuances are permanently indexed in the university records catalog and can be downloaded or printed at any time.
+## Filtering, Viewing & Exporting
+- **Filter & Search**: Filter issuances by **Priority**, **Status**, **Date Range**, and search by control number or subject.
+- **Inspect Broadcast & Routing Status**: Select **View** to inspect recipient stations, Office Hub (`[HUB]`) branches, Copy Furnished offices, and QR codes.
+- **Export Report**: Choose specific rows or **Select All**, click **Export**, configure format, columns, and signatories, and click **Generate and Print** to print or save as PDF.
 
-## Search & Filters
-- **Issuance Type**: Filter by Memorandum (NM), Office Order (OO), Special Order (SO), or Executive Order.
-- **Series Year**: Narrow down issuances by fiscal or academic year.
-- **Subject Search**: Locate directives by keywords, policy titles, or committee names.
-
-## Table Columns & Actions
-- **Issuance Number**: The official series code (e.g., NM-2026-0042). Click to view details and distribution manifest.
-- **Subject**: Summary of the issuance policy or directive.
-- **Date Published**: The effective release date stamped by the issuing authority.
-- **Actions**: View document attachment, download PDF, or verify receipt acknowledgment by departments.
+> [!TIP]
+> Apply date and status filters first so exported issuance logs contain only the target reporting period.

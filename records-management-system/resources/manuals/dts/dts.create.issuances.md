@@ -1,18 +1,20 @@
-# University Issuances Manual
-Create, disseminate, and track institutional policies, administrative orders, university memoranda, office orders, and board circulars across CSPC offices.
+# Create Issuance Transaction
+> Purpose: Register and distribute official CSPC issuances (Memoranda, Office Orders, Special Orders, Advisories, and Circulars) through routing flows or multi-office broadcasts.
+
+## Step 1: Enter Issuance Details
+- **Control / Sequence Details**: Confirm the issuance type, subject, and originator details.
+- **Action Needed**: Choose the required action for receiving offices.
+
+## Step 2: Configure Routing or Receiving Offices
+- **Transaction Flow / Dedicated Receiving Offices**: Select a predefined issuance flow and inspect the live **Flow Diagram**, or configure receiving offices / Office Hub (`[HUB]`) broadcast recipients as required.
+- **Flow Can't be Found?**: When authorized, create a custom issuance flow (including predefined `[HUB]` recipients) or manage your existing custom flows in the **My Custom Flows** side panel.
+
+## Step 3: Copy Furnished Offices & Guest Access
+- **Copy Furnished Offices**: Pick individual offices, **Office Clusters**, **Custom Presets**, or click **Select All Units** to furnish all active offices. Click **+ Create Preset** or **Save as Preset** to save reusable Copy Furnished recipient groups.
+- **Manage Email Access (Optional)**: Set authorized guest emails and a security password when external tracking is needed.
+
+## Step 4: Create & Distribute
+- **Create Transaction**: Double-check recipients and flow steps, click **Create Transaction**, and print the QR code slip for physical circulation.
 
 > [!NOTE]
-> Issuances can be broadcast university-wide using the **[HUB]** or **ALL Offices** option, ensuring all departments receive notification simultaneously.
-
-## Step 1: Issuance Categorization
-- **Issuance Type**: Select between University Memorandum (NM), Office Order (OO), Special Order (SO), or Executive Directive.
-- **Sequence / Series Number**: Official issuance tracking number following the office's annual numbering sequence.
-- **Subject**: Comprehensive title and summary of the directive, policy, or announcement.
-
-## Step 2: Distribution & Routing
-- **Receiving Offices**: Specify individual recipient offices or select **ALL** to distribute across all university colleges and units.
-- **Transaction Flow**: Choose linear multi-step approval or direct free-flow issuance dissemination.
-- **Copy Furnished**: Include archival repositories, legal offices, or administrative committees as CC recipients.
-
-> [!TIP]
-> When broadcasting an issuance to multiple departments, check **Hub Distribution** to enable parallel acknowledgments from all recipient units.
+> Copy Furnished offices selected from Clusters or Custom Presets are automatically expanded into individual office recipients and carried over as Duplicate Offices when handed off to RDP.

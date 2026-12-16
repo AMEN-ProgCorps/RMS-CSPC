@@ -1,14 +1,11 @@
-# Received Documents from DTS
-Review and intake completed transactions transferred from the Document Tracking System (DTS) into the Records Disposition Program.
+# Received Documents — Document Tracking System (DTS)
+> Purpose: Review completed DTS transactions transferred into RDP for records appraisal and archiving.
+
+## Reviewing Incoming DTS Documents
+- **Filter by Appraisal Status**: Use the **All**, **Pending**, **Appraised**, and **Dismissed** tabs to focus on items requiring action.
+- **Search & Date Filter**: Search by control number or document title, filter by date, and switch between table and **Grid** views.
+- **Inspect & Appraise**: Click **View** to inspect the completed DTS transaction details, file attachment, and Copy Furnished duplicate offices, then proceed with appraisal or dismissal according to RFIU procedure.
+- **Recheck Status**: After acting on an item, confirm it moves to the expected **Appraised** or **Dismissed** status.
 
 > [!NOTE]
-> Only fully-completed DTS transactions with complete routing audit trails may be imported into RDP for formal inventory and appraisal.
-
-## Intake Process
-- **Transaction Code**: Unique control sequence assigned during initial DTS logging.
-- **Subject & Description**: The original transaction matter and summary notes.
-- **Transferred Date**: Exact timestamp when the document completed routing and was transferred to RDP.
-
-## Available Actions
-- **Appraise Record**: Initiate NAP Form 1 appraisal evaluation to classify the record series and set retention periods.
-- **View Routing Trail**: Inspect historical handling officers, remarks, and attachments from DTS.
+> Only completed DTS transactions can be imported into RDP; Copy Furnished offices from DTS are automatically carried over as Duplicate Offices during appraisal.

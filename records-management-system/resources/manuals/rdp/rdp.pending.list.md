@@ -1,10 +1,11 @@
-# Pending Records Inventory Submissions
-Track the evaluation, review status, and verification progress of records inventory appraisal submissions awaiting approval.
+# Pending Items List
+> Purpose: Consolidated queue of pending NAP Form 1, NAP Form 2, and NAP Form 3 entries awaiting review, verification, or approval.
+
+## Reviewing Pending Items
+- **Filter by Form or Status**: Use the **All**, **NAP Form 1**, **NAP Form 2**, and **NAP Form 3** filters along with available status and date filters.
+- **Search**: Enter a record series title, form name, or office keyword to locate a specific submission.
+- **Inspect Before Acting**: Click **View** to verify record details, retention schedules, and supporting files before taking any further action.
+- **Print Only When Ready**: Open the print view and review the output for completeness before distributing or submitting hard copies.
 
 > [!NOTE]
-> Submitted records are locked from further editing while under administrative and committee appraisal review.
-
-## Review Stages & Tracking
-- **Submission Date**: Timestamp when the inventory was finalized and forwarded by your office.
-- **Assigned Evaluator**: Records Management Officer or committee member tasked with appraisal review.
-- **Current Status**: Awaiting Appraisal, Under Evaluation, Needs Clarification, or Approved.
+> Compiled NAP Form 1, Form 2, and Form 3 packages appear here until verified and approved under institutional RFIU procedure.

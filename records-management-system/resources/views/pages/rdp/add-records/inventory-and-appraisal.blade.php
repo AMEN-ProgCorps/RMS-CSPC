@@ -1,5 +1,6 @@
 <?php
 
+use App\Traits\WithRdpHyperMode;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
@@ -11,7 +12,7 @@ use Illuminate\Support\Str;
 use Carbon\Carbon;
 
 new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends Component {
-    use WithFileUploads;
+    use WithFileUploads, WithRdpHyperMode;
 
     // Series Modal Hierarchy State
     public bool $showSeriesModal = false;
@@ -412,6 +413,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      */
     public function openVerificationModal(): void
     {
+        if ($this->isHyperMode) {
+            if (!$this->validateAllHyperBoxes()) {
+                return;
+            }
+            $this->showVerificationModal = true;
+            return;
+        }
+
         if (!$this->validateRecordData()) {
             return;
         }
@@ -4152,8 +4161,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      * Persists draft changes to the database.
      * @return void
      */
-    public function saveDraft(): void
+    public function saveDraft(bool $inHyperBulk = false): void
     {
+        if ($this->isHyperMode && !$inHyperBulk) {
+            $this->isSavingDraft = true;
+            $this->executeHyperSaveDraft();
+            return;
+        }
+
         $this->isSavingDraft = true;
 
         if ($this->dcsAdminForward) {
@@ -4163,20 +4178,22 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             return;
         }
 
-        $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
-        if (!$rateCheck['allowed']) {
-            $this->isSavingDraft = false;
-            $this->errorMessage = $rateCheck['message'];
-            $this->dispatch('scroll-to-top');
-            return;
-        }
+        if (!$inHyperBulk) {
+            $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
+            if (!$rateCheck['allowed']) {
+                $this->isSavingDraft = false;
+                $this->errorMessage = $rateCheck['message'];
+                $this->dispatch('scroll-to-top');
+                return;
+            }
 
-        if (!$this->validateRecordData()) {
-            $this->isSavingDraft = false;
-            return;
-        }
+            if (!$this->validateRecordData()) {
+                $this->isSavingDraft = false;
+                return;
+            }
 
-        $this->clearMessages();
+            $this->clearMessages();
+        }
 
         try {
             DB::beginTransaction();
@@ -4517,6 +4534,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 \App\Services\RdpIntakeService::afterDcsRequestAppraised($draftAppraisedRequestId);
             }
 
+            if ($inHyperBulk) {
+                return;
+            }
+
             $count = count($itemsToProcess);
             $this->showVerificationModal = false;
             $this->resetFormFields();
@@ -4527,10 +4548,15 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             $this->dispatch('scroll-to-top');
         } catch (\Exception $e) {
             DB::rollBack();
+            if ($inHyperBulk) {
+                throw $e;
+            }
             $this->errorMessage = 'Failed to save draft: ' . $e->getMessage();
             $this->dispatch('scroll-to-top');
         } finally {
-            $this->isSavingDraft = false;
+            if (!$inHyperBulk) {
+                $this->isSavingDraft = false;
+            }
         }
     }
 
@@ -4538,8 +4564,13 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      * Creates a new record record.
      * @return void
      */
-    public function createRecord(): void
+    public function createRecord(bool $inHyperBulk = false): void
     {
+        if ($this->isHyperMode && !$inHyperBulk) {
+            $this->executeHyperCreate();
+            return;
+        }
+
         if ($this->dcsAdminForward) {
             $this->errorMessage = 'Forward this appraisal to the offices. Each office creates its own record after it enters Records Location.';
             $this->dispatch('scroll-to-top');
@@ -4552,18 +4583,20 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             return;
         }
 
-        $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
-        if (!$rateCheck['allowed']) {
-            $this->errorMessage = $rateCheck['message'];
-            $this->dispatch('scroll-to-top');
-            return;
-        }
+        if (!$inHyperBulk) {
+            $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
+            if (!$rateCheck['allowed']) {
+                $this->errorMessage = $rateCheck['message'];
+                $this->dispatch('scroll-to-top');
+                return;
+            }
 
-        if (!$this->validateRecordData()) {
-            return;
-        }
+            if (!$this->validateRecordData()) {
+                return;
+            }
 
-        $this->clearMessages();
+            $this->clearMessages();
+        }
 
         try {
             DB::beginTransaction();
@@ -5013,6 +5046,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 }
             }
 
+            if ($inHyperBulk) {
+                return;
+            }
+
             $count = count($itemsToProcess);
             if ($isSpread) {
                 $officeCount = count($validCollective);
@@ -5030,6 +5067,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         } catch (\Exception $e) {
             DB::rollBack();
+            if ($inHyperBulk) {
+                throw $e;
+            }
             $this->errorMessage = 'Failed to create record: ' . $e->getMessage();
             $this->dispatch('scroll-to-top');
         }
@@ -5278,11 +5318,16 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                         {{-- Entry Mode Split Dropdown Button --}}
                         <div x-data="{ modeOpen: false }" @click.outside="modeOpen = false" style="position: relative; display: inline-flex; vertical-align: middle; z-index: 50;">
                             @php
-                                $isSingle = $entryMode === 'single';
-                                $isBatch = $entryMode === 'batch';
-                                $isMulti = $entryMode === 'multi';
+                                $isHyper = (bool) $isHyperMode;
+                                $isSingle = !$isHyper && $entryMode === 'single';
+                                $isBatch = !$isHyper && $entryMode === 'batch';
+                                $isMulti = !$isHyper && $entryMode === 'multi';
 
-                                if ($isBatch) {
+                                if ($isHyper) {
+                                    $btnBg = '#6d28d9';
+                                    $btnHoverBg = '#5b21b6';
+                                    $btnLabel = 'Hyper Mode (' . count($hyperBoxes) . ' ' . \Illuminate\Support\Str::plural('Box', count($hyperBoxes)) . ')';
+                                } elseif ($isBatch) {
                                     $btnBg = '#059669';
                                     $btnHoverBg = '#047857';
                                     $btnLabel = 'Batch Mode';
@@ -5421,6 +5466,31 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                     </span>
                                     <span class="ia-mode-option-tag">.multi</span>
                                 </button>
+
+                                <button type="button"
+                                        class="ia-mode-option is-hyper {{ $isHyper ? 'is-active' : '' }}"
+                                        wire:click="switchToHyperMode"
+                                        @click="modeOpen = false">
+                                    <span class="ia-mode-option-main">
+                                        <span class="ia-mode-option-icon" aria-hidden="true" style="color: #7c3aed;">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                            </svg>
+                                        </span>
+                                        <span class="ia-mode-option-copy">
+                                            <span class="ia-mode-option-title">
+                                                <span>Hyper Mode</span>
+                                                @if($isHyper)
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                                                        <polyline points="20 6 9 17 4 12"></polyline>
+                                                    </svg>
+                                                @endif
+                                            </span>
+                                            <span class="ia-mode-option-desc">Bulk multi-box creation combining all tools</span>
+                                        </span>
+                                    </span>
+                                    <span class="ia-mode-option-tag" style="color: #7c3aed;">.hyper</span>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -5428,6 +5498,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             </div>
 
             <div style="padding: 28px 32px;">
+                @if($isHyperMode)
+                    @include('pages.rdp.add-records.partials.hyper-mode-bar')
+                @endif
                 <!-- Record Series Title -->
                 <div class="ia-form-row" wire:key="ia-row-series">
                     <span class="ia-label ia-label-required">Record Series Title</span>
@@ -7016,6 +7089,42 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             <span style="background: #dbeafe; color: #1d4ed8; font-weight: 700; font-size: 11px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;">
                                 {{ count($effectiveSpreadList) }} {{ \Illuminate\Support\Str::plural('Office', count($effectiveSpreadList)) }}
                             </span>
+                        </div>
+                    @endif
+
+                    @if($isHyperMode)
+                        @php
+                            $verHyperSummary = $this->getHyperBoxesSummary();
+                            $verHyperTotal = collect($verHyperSummary)->sum('record_count');
+                        @endphp
+                        <div style="background: #faf5ff; border: 1.5px solid #d8b4fe; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+                                <div style="font-size: 13px; font-weight: 800; color: #5b21b6; display: flex; align-items: center; gap: 6px;">
+                                    <i class="fa-solid fa-bolt"></i>
+                                    Hyper Mode Bulk Summary ({{ count($verHyperSummary) }} {{ \Illuminate\Support\Str::plural('Box', count($verHyperSummary)) }} &bull; {{ $verHyperTotal }} Total {{ \Illuminate\Support\Str::plural('Record', $verHyperTotal) }})
+                                </div>
+                                <span style="font-size: 11px; color: #6d28d9; font-weight: 600;">All boxes will be saved together atomically</span>
+                            </div>
+                            <table style="width: 100%; border-collapse: collapse; font-size: 12px; background: #ffffff; border-radius: 8px; overflow: hidden; border: 1px solid #e9d5ff;">
+                                <thead>
+                                    <tr style="background: #f3e8ff; color: #4c1d95; text-align: left;">
+                                        <th style="padding: 7px 10px;">Box</th>
+                                        <th style="padding: 7px 10px;">Tool</th>
+                                        <th style="padding: 7px 10px;">Record Series</th>
+                                        <th style="padding: 7px 10px; text-align: right;">Records</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach($verHyperSummary as $hBox)
+                                        <tr style="border-top: 1px solid #f3e8ff;">
+                                            <td style="padding: 7px 10px; font-weight: 700; color: #1e293b;">Box #{{ $hBox['number'] }}</td>
+                                            <td style="padding: 7px 10px; text-transform: uppercase; font-size: 11px; font-weight: 700; color: #6d28d9;">{{ $hBox['mode'] }}</td>
+                                            <td style="padding: 7px 10px; color: #0f172a; font-weight: 600;">{{ $hBox['series_title'] ?: '—' }}</td>
+                                            <td style="padding: 7px 10px; text-align: right; font-weight: 700; color: #1e293b;">{{ $hBox['record_count'] }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
                         </div>
                     @endif
 

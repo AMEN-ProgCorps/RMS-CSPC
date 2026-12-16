@@ -2,10 +2,18 @@
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
+use Livewire\WithFileUploads;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance')] class extends Component {
+    use WithFileUploads;
+
+    public $uploadedFile = null;
+    public bool $enableCreationAttachment = true;
+    public bool $requireAttachment = false;
+    public bool $requireOriginEnd = true;
+
     public string $availabilityMessage = '';
     public ?bool $isAvailable = null;
 
@@ -336,14 +344,14 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
     private function ensureOriginBounds(array $offices, string $originOfficeCode): array
     {
         if (empty($offices)) {
-            return ['ORIGIN', 'ORIGIN'];
+            return $this->requireOriginEnd ? ['ORIGIN', 'ORIGIN'] : ['ORIGIN'];
         }
 
         $first = reset($offices);
         $last = end($offices);
 
         $needsStart = ($first !== 'ORIGIN' && $first !== $originOfficeCode);
-        $needsEnd = ($last !== 'ORIGIN' && $last !== $originOfficeCode);
+        $needsEnd = $this->requireOriginEnd && ($last !== 'ORIGIN' && $last !== $originOfficeCode);
 
         if ($needsStart) {
             array_unshift($offices, 'ORIGIN');
@@ -368,7 +376,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
     {
         $count = count($this->flow_offices);
 
-        if ($count <= 2) {
+        if ($this->requireOriginEnd ? ($count <= 2) : ($count < 2)) {
             $officeText = $count === 1 ? '1 office' : "{$count} offices";
             return "Incomplete transaction flow being only has {$officeText}, on which is insufficient to be a transaction.";
         }
@@ -380,11 +388,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
             return 'Incomplete transaction flow - The starter office must be the ORIGIN office.';
         }
 
-        if ($final !== 'ORIGIN' && $final !== $originOfficeCode) {
+        if ($this->requireOriginEnd && $final !== 'ORIGIN' && $final !== $originOfficeCode) {
             return 'Incomplete transaction flow - The final office must also be the ORIGIN office.';
         }
 
-        $intermediate = array_slice($this->flow_offices, 1, -1);
+        $intermediate = $this->requireOriginEnd
+            ? array_slice($this->flow_offices, 1, -1)
+            : array_slice($this->flow_offices, 1);
         $hasIntermediate = collect($intermediate)->contains(function ($office) use ($originOfficeCode, $clusterHead) {
             if (empty($office)) {
                 return false;
@@ -399,7 +409,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
         });
 
         if (!$hasIntermediate) {
-            return 'Incomplete transaction flow - There must be an office or offices in between both ORIGIN offices.';
+            return $this->requireOriginEnd
+                ? 'Incomplete transaction flow - There must be an office or offices in between both ORIGIN offices.'
+                : 'Incomplete transaction flow - There must be at least one receiving office after the ORIGIN office.';
         }
 
         return null;
@@ -417,6 +429,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
         }
 
         $isSadm = (bool) ($perms?->is_sadm ?? false);
+        $sysTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_issuances', 'dts_required_attachment_issuances', 'dts_required_upload_file', 'dts_require_origin_end_issuances'])->pluck('value', 'key');
+        $this->enableCreationAttachment = ($attCfg['dts_enable_creation_attachment_issuances'] ?? 'true') !== 'false';
+        $this->requireAttachment = array_key_exists('dts_required_attachment_issuances', $attCfg->all())
+            ? ($attCfg['dts_required_attachment_issuances'] === 'true')
+            : (($attCfg['dts_required_upload_file'] ?? 'false') === 'true');
+        $this->requireOriginEnd = ($attCfg['dts_require_origin_end_issuances'] ?? 'true') !== 'false';
         $this->canReceivingOffice = $isSadm || (bool) ($perms?->can_dts_issuance_receiving_office ?? false);
         $this->canTransactionFlow = $isSadm || (bool) ($perms?->can_dts_issuance_transaction_flow ?? false);
 
@@ -1190,6 +1209,31 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
             'free_flow_receiving_offices.min' => 'Please select at least one receiving office.',
         ]);
 
+        $sysTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+        $attCfg = DB::table($sysTbl)->whereIn('key', ['dts_enable_creation_attachment_issuances', 'dts_required_attachment_issuances', 'dts_required_upload_file', 'dts_require_origin_end_issuances'])->pluck('value', 'key');
+        $this->enableCreationAttachment = ($attCfg['dts_enable_creation_attachment_issuances'] ?? 'true') !== 'false';
+        $this->requireAttachment = array_key_exists('dts_required_attachment_issuances', $attCfg->all())
+            ? ($attCfg['dts_required_attachment_issuances'] === 'true')
+            : (($attCfg['dts_required_upload_file'] ?? 'false') === 'true');
+        $this->requireOriginEnd = ($attCfg['dts_require_origin_end_issuances'] ?? 'true') !== 'false';
+        if ($this->enableCreationAttachment && $this->requireAttachment && !$this->uploadedFile) {
+            $this->addError('uploadedFile', 'A PDF document attachment is required.');
+            return;
+        }
+        if ($this->enableCreationAttachment && $this->uploadedFile) {
+            $ext = strtolower((string) $this->uploadedFile->getClientOriginalExtension());
+            if ($ext !== 'pdf') {
+                $this->addError('uploadedFile', 'Only PDF files (.pdf) are allowed.');
+                return;
+            }
+            $this->validate([
+                'uploadedFile' => 'file|mimes:pdf|max:25600',
+            ], [
+                'uploadedFile.mimes' => 'Only PDF files (.pdf) are allowed.',
+                'uploadedFile.max' => 'The PDF file must not exceed 25 MB.',
+            ]);
+        }
+
         $originOfficeCode = $this->userOfficeCode;
         $originOffice = DB::table('sys_office')->where('office_code', $originOfficeCode)->first();
         $clusterHead = null;
@@ -1326,7 +1370,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                 }
             }
 
-            if (count($resolvedOffices) <= 2) {
+            if ($this->requireOriginEnd ? (count($resolvedOffices) <= 2) : (count($resolvedOffices) < 2)) {
                 DB::rollBack();
                 $count = count($resolvedOffices);
                 $officeText = $count === 1 ? '1 office' : "{$count} offices";
@@ -1465,12 +1509,26 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                 }
             }
 
+            $docDir = null;
+            if ($this->enableCreationAttachment && $this->uploadedFile) {
+                $docId = 'DOC-' . strtoupper(Str::random(8));
+                $originalName = $this->uploadedFile->getClientOriginalName() ?: 'attached_document.pdf';
+                $uploadResult = \App\Services\DocumentStorageService::storeUpload(
+                    $this->uploadedFile,
+                    'DTS',
+                    auth()->user(),
+                    $docId,
+                    $originalName
+                );
+                $docDir = $uploadResult['document_path'] ?? null;
+            }
+
             // Insert into dts_transactions
             DB::table('dts_transactions')->insert([
                 'transaction_id' => $transactionId,
                 'enable_notif' => 1,
                 'trans_type' => 'memorandom',
-                'doc_dir' => null,
+                'doc_dir' => $docDir,
                 'qr_code' => $qrCodeId,
                 'current_office' => $currentOffice,
                 'status' => 'ongoing',
@@ -1546,7 +1604,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                             'transaction_id' => $childTransId,
                             'enable_notif' => 1,
                             'trans_type' => 'memorandom',
-                            'doc_dir' => null,
+                            'doc_dir' => $docDir,
                             'qr_code' => $childQrCode,
                             'current_office' => $childOffice,
                             'status' => 'ongoing',
@@ -1643,6 +1701,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
             $this->availabilityMessage = '';
             $this->isAvailable = null;
             $this->flow_offices = [];
+            $this->uploadedFile = null;
 
             $this->showSuccessModal = true;
             $this->dispatch('dts-transaction-updated');
@@ -3246,6 +3305,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                 </div>
                 @if (session()->has('error'))
                     <span style="color: #dc2626; font-size: 13px; align-self: center; margin-right: 15px;">{{ session('error') }}</span>
+                @endif
+                @if($enableCreationAttachment)
+                    <x-dts.create-pdf-attach :uploaded-file="$uploadedFile" :require-attachment="$requireAttachment" />
                 @endif
                 <button type="submit" class="btn-primary" style="background-color: #3b82f6; border-radius: 4px; padding: 10px 24px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 4px rgba(59, 130, 246, 0.2);">
                     <i class="fa-solid fa-plus"></i> CREATE TRANSACTION

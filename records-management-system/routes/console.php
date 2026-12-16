@@ -31,6 +31,14 @@ Artisan::command('dts:dispatch-working-hours', function () {
 
 Schedule::command('dts:dispatch-working-hours')->everyFiveMinutes()->withoutOverlapping();
 
+// DTS Unreceived Forwarded Transaction Auto-Handle Scheduler (Auto-Revert / Auto-Cancel)
+Artisan::command('dts:handle-unreceived-transactions', function () {
+    $res = \App\Services\DtsCancellationService::processStaleUnreceivedTransactions();
+    $this->info("Processed {$res['processed']} stale unreceived DTS transaction(s) (reverted: {$res['reverted']}, cancelled: {$res['cancelled']}, warned: {$res['warned']}).");
+})->purpose('Automatically revert or cancel DTS transactions that remain unreceived past the configured threshold');
+
+Schedule::command('dts:handle-unreceived-transactions')->everyFifteenMinutes()->withoutOverlapping();
+
 // DCS Working Hours Deferred RFIU Notifications & Governance Escalations Scheduler
 Artisan::command('dcs:run-governance-tasks', function () {
     \App\Services\DcsWorkingHoursService::flushDeferredRfiuNotificationsIfOpen();

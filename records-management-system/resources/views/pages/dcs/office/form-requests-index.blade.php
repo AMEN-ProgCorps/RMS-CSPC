@@ -29,7 +29,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         if (RegisterQueryHelper::canBrowseAllOfficeIntake()) {
             $this->redirect(route('dcs.requests.index', ['filter' => 'form_request'], absolute: false));
         }
-        if (! in_array($this->status, ['all', 'pending', 'returned', 'approved', 'completed'], true)) {
+        if (! in_array($this->status, ['all', 'pending', 'returned', 'completed'], true)) {
             $this->status = 'all';
         }
     }
@@ -41,7 +41,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public function setStatus(string $status): void
     {
-        if (in_array($status, ['all', 'pending', 'returned', 'approved', 'completed'], true)) {
+        if (in_array($status, ['all', 'pending', 'returned', 'completed'], true)) {
             $this->status = $status;
             $this->resetPage();
         }
@@ -50,7 +50,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public function with(): array
     {
         return [
-            'rows' => FormLogbookRequestHelper::paginateMyRequests(20, $this->search, $this->status),
+            'rows' => FormLogbookRequestHelper::paginateMyRequests(25, $this->search, $this->status),
             'counts' => FormLogbookRequestHelper::myStatusCounts(),
             'search' => $this->search,
             'status' => $this->status,
@@ -60,14 +60,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
 <div class="ofi-page">
     <div class="ofi-inner ofi-inner-wide">
-        <div class="ofi-header" style="display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+        <div class="ofi-header">
             <div>
                 <h1>Form &amp; Logbook Registration Requests</h1>
-                <p>Submit proposed Forms or Logbooks with a template link for Document Controller review. No printing required.</p>
+                <p>Submit proposed Forms or Logbooks with a template link for Document Controller review and registration.</p>
             </div>
-            <a href="{{ route('dcs.office.form-requests.create', absolute: false) }}" class="reg-btn reg-btn-save" style="white-space:nowrap;">
-                <i class="fa-solid fa-plus" aria-hidden="true"></i> New Form / Logbook Request
-            </a>
         </div>
 
         @if(session('success'))
@@ -77,77 +74,67 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="ofi-alert err" role="alert">{{ session('error') }}</div>
         @endif
 
-        <div class="ofi-req-kpi-grid" style="margin-bottom:16px;">
-            <button type="button" wire:click="setStatus('all')" class="ofi-req-kpi is-total {{ $status === 'all' ? 'is-selected' : '' }}">
-                <span class="ofi-req-kpi-icon"><i class="fa-solid fa-layer-group"></i></span>
-                <span class="ofi-req-kpi-body">
-                    <span class="ofi-req-kpi-label">All Requests</span>
-                    <strong class="ofi-req-kpi-value">{{ $counts['total'] }}</strong>
-                </span>
-            </button>
-            <button type="button" wire:click="setStatus('pending')" class="ofi-req-kpi is-awaiting {{ $status === 'pending' ? 'is-selected' : '' }}">
-                <span class="ofi-req-kpi-icon"><i class="fa-regular fa-clock"></i></span>
-                <span class="ofi-req-kpi-body">
-                    <span class="ofi-req-kpi-label">Pending Review</span>
-                    <strong class="ofi-req-kpi-value">{{ $counts['pending'] }}</strong>
-                </span>
-            </button>
-            <button type="button" wire:click="setStatus('returned')" class="ofi-req-kpi is-approvals {{ $status === 'returned' ? 'is-selected' : '' }}">
-                <span class="ofi-req-kpi-icon"><i class="fa-solid fa-comment-dots"></i></span>
-                <span class="ofi-req-kpi-body">
-                    <span class="ofi-req-kpi-label">With Remarks</span>
-                    <strong class="ofi-req-kpi-value">{{ $counts['returned'] }}</strong>
-                </span>
-            </button>
-            <button type="button" wire:click="setStatus('approved')" class="ofi-req-kpi is-received {{ $status === 'approved' ? 'is-selected' : '' }}">
-                <span class="ofi-req-kpi-icon"><i class="fa-solid fa-circle-check"></i></span>
-                <span class="ofi-req-kpi-body">
-                    <span class="ofi-req-kpi-label">Approved</span>
-                    <strong class="ofi-req-kpi-value">{{ $counts['approved'] }}</strong>
-                </span>
-            </button>
-            <button type="button" wire:click="setStatus('completed')" class="ofi-req-kpi is-completed {{ $status === 'completed' ? 'is-selected' : '' }}">
-                <span class="ofi-req-kpi-icon"><i class="fa-solid fa-check-double"></i></span>
-                <span class="ofi-req-kpi-body">
-                    <span class="ofi-req-kpi-label">Completed</span>
-                    <strong class="ofi-req-kpi-value">{{ $counts['completed'] }}</strong>
-                </span>
-            </button>
-        </div>
+        @php
+            $totalRows = method_exists($rows, 'total') ? (int) $rows->total() : (is_countable($rows) ? count($rows) : 0);
+            $hasRows = $totalRows > 0 || (method_exists($rows, 'count') ? $rows->count() > 0 : false);
+            $flbTabs = [
+                ['key' => 'all', 'label' => 'All', 'count' => (int) ($counts['total'] ?? 0)],
+                ['key' => 'pending', 'label' => 'Pending Review', 'count' => (int) ($counts['pending'] ?? 0)],
+                ['key' => 'returned', 'label' => 'Remarks Sent', 'count' => (int) ($counts['returned'] ?? 0)],
+                ['key' => 'completed', 'label' => 'Registered', 'count' => (int) ($counts['completed'] ?? 0)],
+            ];
+            $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen();
+        @endphp
 
         @include('pages.dcs.office.partials.ofi-list-search', [
             'search' => $search ?? '',
             'placeholder' => 'Search by proposed title, purpose, or revision no.…',
         ])
 
-        <div class="ofi-table-card ofi-flb-table-card">
-            @if($rows->isEmpty())
-                <div class="ofi-empty" style="padding:44px 20px;text-align:center;">
-                    <i class="fa-solid fa-clipboard-list" style="font-size:2rem;color:#94a3b8;margin-bottom:10px;display:block;"></i>
-                    <p style="margin:0 0 14px;color:#475569;font-size:0.9rem;">
-                        {{ trim($search) !== '' ? 'No requests match your search.' : 'No Form or Logbook registration requests submitted yet.' }}
-                    </p>
-                    <a href="{{ route('dcs.office.form-requests.create', absolute: false) }}" class="reg-btn reg-btn-save">
-                        <i class="fa-solid fa-plus" aria-hidden="true"></i> Submit Your First Request
-                    </a>
-                </div>
-            @else
-                <div class="ofi-table-scroll">
-                    <table class="ofi-table ofi-flb-table">
-                        <thead>
-                            <tr>
-                                <th style="width:76px;text-align:center;">Item No.</th>
-                                <th style="width:92px;">Kind</th>
-                                <th>Proposed Title</th>
-                                <th style="width:86px;text-align:center;">Rev No.</th>
-                                <th style="width:130px;">Effectivity Date</th>
-                                <th style="width:160px;">Status</th>
-                                <th style="width:155px;">Submitted</th>
-                                <th style="width:170px;">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach($rows as $row)
+        <div class="ofi-status-filter-row">
+            <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter Form & Logbook requests by status">
+                @foreach($flbTabs as $tab)
+                    <button
+                        type="button"
+                        role="tab"
+                        class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
+                        aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
+                        wire:click="setStatus('{{ $tab['key'] }}')"
+                    >
+                        <span>{{ $tab['label'] }}</span>
+                        <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
+                    </button>
+                @endforeach
+            </div>
+            <div class="ofi-header-actions ofi-filter-bar-actions">
+                <a href="{{ route('dcs.office.form-requests.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
+                    <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New Request
+                </a>
+            </div>
+        </div>
+
+        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;" wire:loading.class="is-loading">
+            <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
+                <div class="dcs-loading-spinner" aria-hidden="true"></div>
+                <h4>Loading requests…</h4>
+                <p>Fetching your Form &amp; Logbook registration requests.</p>
+            </div>
+            <div class="ofi-table-scroll">
+                <table class="ofi-table ofi-flb-table">
+                    <thead>
+                        <tr>
+                            <th style="width:76px;text-align:center;">Item No.</th>
+                            <th style="width:92px;">Kind</th>
+                            <th>Proposed Title</th>
+                            <th style="width:86px;text-align:center;">Rev No.</th>
+                            <th style="width:130px;">Effectivity Date</th>
+                            <th style="width:160px;">Status</th>
+                            <th style="width:155px;">Submitted</th>
+                            <th style="width:170px;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($rows as $row)
                                 @php
                                     $st = strtolower(trim((string) ($row->status ?? 'pending')));
                                     $kind = strtolower(trim((string) ($row->request_kind ?? 'form')));
@@ -177,8 +164,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             <span class="ofi-status-pill is-registered"><i class="fa-solid fa-circle-check"></i> Registered</span>
                                         @elseif(!empty($row->proceeded_at))
                                             <span class="ofi-status-pill is-received"><i class="fa-solid fa-spinner"></i> Processing</span>
-                                        @elseif($st === 'approved')
-                                            <span class="ofi-status-pill is-received"><i class="fa-solid fa-circle-check"></i> Approved</span>
                                         @elseif($st === 'returned')
                                             <span class="ofi-status-pill is-date-edit"><i class="fa-solid fa-comment-dots"></i> Remarks Sent</span>
                                         @else
@@ -202,20 +187,41 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         @endif
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="8" style="padding:0;border:none;">
+                                        <div class="ofi-doc-empty ofi-list-empty" role="status">
+                                            <i class="fa-solid fa-clipboard-list" aria-hidden="true"></i>
+                                            @if(trim((string) ($search ?? '')) !== '')
+                                                <strong>No requests match “{{ $search }}”</strong>
+                                                <p>Try another title, purpose, or revision no., or clear the search.</p>
+                                            @else
+                                                <strong>No Form or Logbook requests yet</strong>
+                                                <p>Submit a proposed Form or Logbook with its template link so the Document Controller can review and register it.</p>
+                                                <div class="ofi-empty-actions">
+                                                    <a href="{{ route('dcs.office.form-requests.create', absolute: false) }}" class="ofi-btn primary">
+                                                        <i class="fa-solid fa-plus"></i> New Form / Logbook Request
+                                                    </a>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>
 
-                @include('pages.dcs.partials.list-pagination', [
-                    'from' => (int) $rows->firstItem(),
-                    'to' => (int) $rows->lastItem(),
-                    'total' => (int) $rows->total(),
-                    'page' => (int) $rows->currentPage(),
-                    'lastPage' => (int) $rows->lastPage(),
-                    'goToMethod' => 'gotoPage',
-                ])
-            @endif
+                @if($hasRows)
+                    @include('pages.dcs.partials.list-pagination', [
+                        'from' => (int) $rows->firstItem(),
+                        'to' => (int) $rows->lastItem(),
+                        'total' => (int) $rows->total(),
+                        'page' => (int) $rows->currentPage(),
+                        'lastPage' => (int) $rows->lastPage(),
+                        'goToMethod' => 'gotoPage',
+                    ])
+                @endif
         </div>
     </div>
 </div>

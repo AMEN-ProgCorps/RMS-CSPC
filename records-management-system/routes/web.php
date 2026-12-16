@@ -1905,6 +1905,10 @@ Route::middleware(['auth'])
                 Route::post('/api/form-requests/{id}/begin-register', fn ($id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id))
                     ->whereNumber('id')
                     ->name('api.form-requests.begin-register');
+                Route::get('/api/requests/{type}/{id}/lock-status', fn (string $type, $id) => \App\Helpers\FormLogbookRequestHelper::lockStatusForRequest($type, (int) $id))
+                    ->whereIn('type', ['drf', 'dcn', 'form_request'])
+                    ->whereNumber('id')
+                    ->name('api.requests.lock-status');
                 Volt::route('/register/requests/{type}/{id}', 'pages.dcs.register.requests.show')
                     ->whereIn('type', ['drf', 'dcn'])
                     ->name('requests.show');

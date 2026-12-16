@@ -4369,7 +4369,7 @@ body.ofi-modal-open {
     gap: 12px;
     margin: -18px -20px 16px;
     padding: 12px 20px;
-    background: var(--dcs-accent, #043899);
+    background: #0d2a7a;
     color: #fff;
     border-radius: 12px 12px 0 0;
 }
@@ -4553,23 +4553,36 @@ body.ofi-modal-open {
 }
 
 /* ─── Unified DRF & DCN List Table Column Widths ─── */
-.ofi-list-table-wrap .ofi-intake-list-table {
+.ofi-list-table-wrap .ofi-intake-list-table,
+.ofi-table-scroll .ofi-intake-list-table {
     table-layout: fixed;
     width: 100%;
 }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-title { width: auto; }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-originator { width: 19%; }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-status { width: 145px; }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-date { width: 115px; }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-created { width: 165px; }
-.ofi-list-table-wrap .ofi-intake-list-table col.col-actions { width: 260px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-title,
+.ofi-table-scroll .ofi-intake-list-table col.col-title { width: auto; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-originator,
+.ofi-table-scroll .ofi-intake-list-table col.col-originator { width: 19%; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-status,
+.ofi-table-scroll .ofi-intake-list-table col.col-status { width: 145px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-date,
+.ofi-table-scroll .ofi-intake-list-table col.col-date { width: 115px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-created,
+.ofi-table-scroll .ofi-intake-list-table col.col-created { width: 165px; }
+.ofi-list-table-wrap .ofi-intake-list-table col.col-actions,
+.ofi-table-scroll .ofi-intake-list-table col.col-actions { width: 260px; }
 
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-originator { width: 14%; }
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-office { width: 12%; }
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-submitter { width: 11%; }
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-status { width: 135px; }
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-date { width: 110px; }
-.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-created { width: 155px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-originator,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-originator { width: 14%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-office,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-office { width: 12%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-submitter,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-submitter { width: 11%; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-status,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-status { width: 135px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-date,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-date { width: 110px; }
+.ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-created,
+.ofi-table-scroll .ofi-intake-list-table.is-reviewer col.col-created { width: 155px; }
 .ofi-list-table-wrap .ofi-intake-list-table.is-reviewer col.col-actions { width: 185px; }
 
 .ofi-list-table-wrap .ofi-intake-list-table th,
@@ -10605,4 +10618,42 @@ body.ofi-modal-open {
 [data-theme="dark"] .ofi-flb-office-remarks-footer {
     background: rgba(15, 23, 42, 0.55);
     border-color: rgba(251, 191, 36, 0.25);
+}
+
+
+/* Flush edge-to-edge table header ONLY on My DRF / My DCN / Form & Logbook cards */
+.ofi-card.ofi-list-card:has(> .ofi-table-scroll) {
+    padding: 0 !important;
+    overflow: hidden;
+}
+.ofi-card.ofi-list-card:has(> .ofi-table-scroll) > .ofi-table-scroll {
+    margin: 0;
+    border-radius: 0;
+}
+
+
+/* Incoming Documents: document type tabs on left, search input on right */
+.ofi-incoming-controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 14px;
+}
+.ofi-incoming-controls-row .ofi-doc-nav {
+    margin: 0;
+    flex: 1 1 auto;
+}
+.ofi-incoming-controls-row .ofi-list-search {
+    margin: 0;
+    flex: 0 0 auto;
+    width: 340px;
+    min-width: 320px;
+}
+@media (max-width: 768px) {
+    .ofi-incoming-controls-row .ofi-list-search {
+        width: 100%;
+        min-width: 0;
+    }
 }

@@ -469,6 +469,69 @@ class FormLogbookRequestHelper
     }
 
     /**
+     * Lightweight real-time lock status endpoint for DRF, DCN, and Form/Logbook review pages.
+     * Allows another admin or tab sitting on the review page to see the lock overlay live
+     * the moment someone proceeds to registration or completes registration.
+     */
+    public static function lockStatusForRequest(string $type, int $id): JsonResponse
+    {
+        abort_unless(RegisterQueryHelper::canBrowseAllOfficeIntake(), 403);
+        $type = strtolower(trim($type));
+        if ($id < 1 || ! in_array($type, ['drf', 'dcn', 'form_request'], true)) {
+            return response()->json(['locked' => false, 'registered' => false]);
+        }
+
+        if ($type === 'form_request') {
+            if (! self::tableReady()) {
+                return response()->json(['locked' => false, 'registered' => false]);
+            }
+            $row = DB::table(self::TABLE)->where('id', $id)->first(['status', 'proceeded_at']);
+            if (! $row) {
+                return response()->json(['locked' => false, 'registered' => false]);
+            }
+            $st = strtolower(trim((string) ($row->status ?? '')));
+            if ($st === 'completed') {
+                return response()->json([
+                    'locked' => true,
+                    'registered' => true,
+                    'title' => 'Already Registered',
+                    'message' => 'This request has already been registered and completed.',
+                ]);
+            }
+            if (! empty($row->proceeded_at)) {
+                return response()->json([
+                    'locked' => true,
+                    'registered' => false,
+                    'title' => 'Already Proceeded to Registration',
+                    'message' => 'This request has already been proceeded to registration. Finish it in the open registration tab or continue it from Drafts.',
+                ]);
+            }
+
+            return response()->json(['locked' => false, 'registered' => false]);
+        }
+
+        // DRF or DCN
+        if (OfficeIntakeHelper::isIntakeRegistered($type, $id)) {
+            return response()->json([
+                'locked' => true,
+                'registered' => true,
+                'title' => 'Already Registered',
+                'message' => 'This request has already been registered.',
+            ]);
+        }
+        if (OfficeIntakeHelper::isIntakeClaimedPending($type, $id)) {
+            return response()->json([
+                'locked' => true,
+                'registered' => false,
+                'title' => 'Already Proceeded to Registration',
+                'message' => 'This request has already been proceeded to registration. Finish it in the open registration tab or continue it from Drafts.',
+            ]);
+        }
+
+        return response()->json(['locked' => false, 'registered' => false]);
+    }
+
+    /**
      * Atomically claims a Form & Logbook request for registration (prevents double-tab duplicate proceed).
      */
     public static function beginRegister(int $id): JsonResponse

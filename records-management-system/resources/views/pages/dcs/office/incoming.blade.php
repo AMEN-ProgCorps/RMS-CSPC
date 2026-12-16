@@ -229,37 +229,39 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </div>
 
-        @unless(auth()->user()?->enableTopTabs() ?? true)
-        <nav class="ofi-doc-nav" aria-label="Document types">
-            <button
-                type="button"
-                class="ofi-doc-nav-item is-all {{ $activeType === 'all' ? 'active' : '' }}"
-                wire:click="selectType('all')"
-                wire:loading.attr="disabled"
-                wire:target="selectType"
-            >
-                <span>All</span>
-                <span class="ofi-doc-nav-count">{{ $total }}</span>
-            </button>
-            @foreach($groups as $group)
+        <div class="ofi-incoming-controls-row">
+            @unless(auth()->user()?->enableTopTabs() ?? true)
+            <nav class="ofi-doc-nav" aria-label="Document types">
                 <button
                     type="button"
-                    class="ofi-doc-nav-item is-{{ str_replace('_', '-', $group['key']) }} {{ $activeType === $group['key'] ? 'active' : '' }} {{ $group['count'] < 1 ? 'is-empty' : '' }}"
-                    wire:click="selectType('{{ $group['key'] }}')"
+                    class="ofi-doc-nav-item is-all {{ $activeType === 'all' ? 'active' : '' }}"
+                    wire:click="selectType('all')"
                     wire:loading.attr="disabled"
                     wire:target="selectType"
                 >
-                    <span>{{ $group['label'] }}</span>
-                    <span class="ofi-doc-nav-count">{{ $group['count'] }}</span>
+                    <span>All</span>
+                    <span class="ofi-doc-nav-count">{{ $total }}</span>
                 </button>
-            @endforeach
-        </nav>
-        @endunless
+                @foreach($groups as $group)
+                    <button
+                        type="button"
+                        class="ofi-doc-nav-item is-{{ str_replace('_', '-', $group['key']) }} {{ $activeType === $group['key'] ? 'active' : '' }} {{ $group['count'] < 1 ? 'is-empty' : '' }}"
+                        wire:click="selectType('{{ $group['key'] }}')"
+                        wire:loading.attr="disabled"
+                        wire:target="selectType"
+                    >
+                        <span>{{ $group['label'] }}</span>
+                        <span class="ofi-doc-nav-count">{{ $group['count'] }}</span>
+                    </button>
+                @endforeach
+            </nav>
+            @endunless
 
-        @include('pages.dcs.office.partials.ofi-list-search', [
-            'search' => $search ?? '',
-            'placeholder' => 'Search by document no. or title…',
-        ])
+            @include('pages.dcs.office.partials.ofi-list-search', [
+                'search' => $search ?? '',
+                'placeholder' => 'Search by document no. or title…',
+            ])
+        </div>
 
         <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading" wire:target="selectType,search,previousPage,nextPage,gotoPage">
             <div class="dcs-loading-overlay" wire:loading.flex wire:target="selectType,search,previousPage,nextPage,gotoPage">

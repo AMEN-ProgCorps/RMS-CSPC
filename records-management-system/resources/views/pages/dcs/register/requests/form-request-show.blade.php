@@ -165,6 +165,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <p>Review the template link, send remarks to <strong>{{ $submitter['office'] }}</strong> if revisions are needed, or proceed to registration once ready.</p>
                 </div>
 
+                @include('pages.dcs.office.partials.request-trail-card', [
+                    'trail' => $trail,
+                    'open' => false,
+                ])
+
                 @if(!empty($req->template_link))
                     @php
                         $reviewHost = strtolower((string) (parse_url($req->template_link, PHP_URL_HOST) ?? ''));
@@ -341,11 +346,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                 @endif
 
-                @include('pages.dcs.office.partials.request-trail-card', [
-                    'trail' => $trail,
-                    'open' => false,
-                ])
-
                 <div class="ofi-actions-lock-overlay" id="flbLockOverlay" @if(! $isProceeded) hidden @endif role="status">
                     <div class="ofi-actions-lock-card">
                         <div class="ofi-actions-lock-ico" aria-hidden="true"><i class="fa-solid fa-lock"></i></div>
@@ -470,6 +470,53 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     const lockOverlay = document.getElementById('flbLockOverlay');
     const lockMsg = document.getElementById('flbLockMsg');
     const asideEl = document.getElementById('flbActionsAside');
+    const lockStorageKey = 'dcs_req_locked_form_request_' + @js((int) $req->id);
+    const lockStatusUrl = @js(route('dcs.api.requests.lock-status', ['type' => 'form_request', 'id' => $req->id], false));
+    let lockPollTimer = null;
+
+    function applyLiveLockOverlay(titleText, messageText) {
+        if (lockOverlay) {
+            const titleEl = lockOverlay.querySelector('strong');
+            if (titleEl && titleText) titleEl.textContent = titleText;
+            if (lockMsg && messageText) lockMsg.textContent = messageText;
+            lockOverlay.hidden = false;
+        }
+        if (asideEl) asideEl.classList.add('is-locked-overlay');
+        if (proceedBtn) proceedBtn.disabled = true;
+        if (lockPollTimer) {
+            clearInterval(lockPollTimer);
+            lockPollTimer = null;
+        }
+    }
+
+    async function checkLiveLockStatus() {
+        if (!lockOverlay || !lockOverlay.hidden) return;
+        if (document.visibilityState === 'hidden') return;
+        try {
+            const res = await fetch(lockStatusUrl, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            });
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            if (data && data.locked) {
+                applyLiveLockOverlay(data.title || 'Already Proceeded to Registration', data.message || 'This request has already been proceeded to registration.');
+            }
+        } catch (_) {}
+    }
+
+    if (lockOverlay && lockOverlay.hidden) {
+        lockPollTimer = setInterval(checkLiveLockStatus, 3000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkLiveLockStatus();
+        });
+        window.addEventListener('storage', (e) => {
+            if (e.key === lockStorageKey && e.newValue) {
+                applyLiveLockOverlay('Already Proceeded to Registration', 'This request has already been proceeded to registration in another tab.');
+            }
+        });
+    }
+
     if (proceedBtn) {
         proceedBtn.addEventListener('click', async () => {
             proceedBtn.disabled = true;
@@ -485,9 +532,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.status === 409 || data.already_proceeded) {
-                    if (lockMsg && data.message) lockMsg.textContent = data.message;
-                    if (lockOverlay) lockOverlay.hidden = false;
-                    if (asideEl) asideEl.classList.add('is-locked-overlay');
+                    applyLiveLockOverlay('Already Proceeded to Registration', data.message || 'This request has already been proceeded to registration.');
                     return;
                 }
                 if (!res.ok || !data.registerUrl) {
@@ -495,6 +540,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     proceedBtn.disabled = false;
                     return;
                 }
+                try { localStorage.setItem(lockStorageKey, String(Date.now())); } catch (_) {}
                 window.location.href = data.registerUrl;
             } catch (e) {
                 showErr('Network error. Please try again.');

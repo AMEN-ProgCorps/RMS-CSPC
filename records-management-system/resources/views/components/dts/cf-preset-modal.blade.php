@@ -75,7 +75,7 @@
                         @foreach($officeClusters as $cl)
                             <button
                                 type="button"
-                                wire:click="addClusterToCfPreset('{{ $cl['cluster_code'] }}')"
+                                wire:click="addClusterToCfPreset({{ \Illuminate\Support\Js::from($cl['cluster_code']) }})"
                                 class="dts-cf-preset-cluster-chip"
                                 title="Add all offices in {{ $cl['cluster_name'] }}"
                             >
@@ -122,7 +122,7 @@
                             $isChecked = in_array($oCode, $cfPresetSelectedOffices, true);
                         @endphp
                         <div
-                            wire:click="toggleCfPresetOffice('{{ $oCode }}')"
+                            wire:click="toggleCfPresetOffice({{ \Illuminate\Support\Js::from($oCode) }})"
                             class="dts-cf-preset-office-row {{ $isChecked ? 'is-checked' : '' }}"
                         >
                             <div style="display: flex; align-items: center; gap: 9px; min-width: 0;">

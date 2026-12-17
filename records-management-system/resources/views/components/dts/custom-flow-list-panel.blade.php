@@ -27,7 +27,7 @@
     </div>
 
     <!-- Search -->
-    <div style="padding: 12px 16px 0 16px;">
+    <div style="padding: 12px 16px 10px 16px; flex-shrink: 0; border-bottom: 1px solid #f1f5f9;">
         <input
             type="text"
             wire:model.live.debounce.150ms="customFlowListSearch"
@@ -72,7 +72,7 @@
                         <button
                             type="button"
                             wire:click="deleteCustomFlow({{ $cf['id'] }})"
-                            wire:confirm="Delete custom flow '{{ addslashes($cf['flow_name']) }}'?"
+                            wire:confirm="Delete custom flow '{{ $cf['flow_name'] }}'?"
                             class="dts-cf-flowlist-btn is-del"
                             title="Delete flow"
                         >
@@ -124,6 +124,7 @@
         justify-content: space-between;
         align-items: center;
         background: #fafafa;
+        flex-shrink: 0;
     }
     .dts-cf-flowlist-icon {
         width: 32px;
@@ -177,6 +178,7 @@
         gap: 8px;
         overflow-y: auto;
         flex: 1;
+        min-height: 0;
         max-height: 490px;
     }
     .dts-cf-flowlist-item {

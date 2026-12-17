@@ -137,6 +137,15 @@ trait WithDtsCfPresets
         ]);
 
         try {
+            // Capture previous office codes if editing an existing preset so removed offices can be cleaned up
+            $removedCodes = [];
+            if ($this->editingCfPresetId !== null) {
+                $previousPreset = collect($this->cfPresets)->firstWhere('id', $this->editingCfPresetId);
+                $previousCodes = collect($previousPreset['offices'] ?? [])->pluck('office_code')->all();
+                $newSanitized = DtsCfPresetService::sanitizeOfficeCodes($this->cfPresetSelectedOffices);
+                $removedCodes = array_values(array_diff($previousCodes, $newSanitized));
+            }
+
             $saved = DtsCfPresetService::savePreset(
                 auth()->user(),
                 $this->cfPresetName,
@@ -148,7 +157,7 @@ trait WithDtsCfPresets
             $this->loadCfPresets();
 
             // Merge saved preset offices into the current Copy Furnished selection
-            // (excluding the current originating office if set)
+            // (excluding the current originating office and any offices removed during edit)
             $originCode = $this->originating_office
                 ?? ($this->unit_college ?? ($this->source_office ?? ($this->userOfficeCode ?? '')));
             $codesToApply = array_values(array_filter(
@@ -156,13 +165,11 @@ trait WithDtsCfPresets
                 fn ($c) => $c !== $originCode
             ));
 
-            if (! empty($codesToApply)) {
-                $base = array_values(array_filter(
-                    $this->cf_selected_offices ?? [],
-                    fn ($c) => $c !== 'ALL'
-                ));
-                $this->cf_selected_offices = array_values(array_unique(array_merge($base, $codesToApply)));
-            }
+            $base = array_values(array_filter(
+                $this->cf_selected_offices ?? [],
+                fn ($c) => $c !== 'ALL' && ! in_array($c, $removedCodes, true)
+            ));
+            $this->cf_selected_offices = array_values(array_unique(array_merge($base, $codesToApply)));
 
             $this->showCfPresetModal = false;
             $this->editingCfPresetId = null;

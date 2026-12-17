@@ -323,6 +323,8 @@ trait WithRdpHyperMode
         $this->clearMessages();
         $this->snapshotActiveHyperBox();
 
+        $previousActive = $this->activeHyperBoxIndex;
+
         unset($this->hyperBoxes[$index]);
         unset($this->hyperBoxFiles[$index]);
 
@@ -340,7 +342,13 @@ trait WithRdpHyperMode
             return;
         }
 
-        $nextIndex = min($index, count($this->hyperBoxes) - 1);
+        if ($index < $previousActive) {
+            $nextIndex = $previousActive - 1;
+        } elseif ($index > $previousActive) {
+            $nextIndex = $previousActive;
+        } else {
+            $nextIndex = min($index, count($this->hyperBoxes) - 1);
+        }
         $this->hydrateHyperBox($nextIndex);
     }
 
@@ -386,10 +394,12 @@ trait WithRdpHyperMode
         $summary = [];
         foreach ($boxes as $idx => $box) {
             $mode = $box['entryMode'] ?? 'single';
+            $subPeriodCount = 0;
             if ($mode === 'multi') {
                 $recordCount = max(1, count($box['batchItems'] ?? []));
             } elseif ($mode === 'batch') {
-                $recordCount = max(1, count($box['batch_sub_periods'] ?? []));
+                $recordCount = 1;
+                $subPeriodCount = count($box['batch_sub_periods'] ?? []);
             } else {
                 $recordCount = 1;
             }
@@ -400,15 +410,16 @@ trait WithRdpHyperMode
                 : ! empty($this->hyperBoxFiles[$idx]);
 
             $summary[] = [
-                'index'        => $idx,
-                'number'       => $idx + 1,
-                'mode'         => $mode,
-                'series_title' => $seriesTitle,
-                'description'  => trim((string) ($box['description'] ?? '')),
-                'record_count' => $recordCount,
-                'has_file'     => $hasFile,
-                'is_active'    => $idx === $this->activeHyperBoxIndex,
-                'is_ready'     => $seriesTitle !== '',
+                'index'            => $idx,
+                'number'           => $idx + 1,
+                'mode'             => $mode,
+                'series_title'     => $seriesTitle,
+                'description'      => trim((string) ($box['description'] ?? '')),
+                'record_count'     => $recordCount,
+                'sub_period_count' => $subPeriodCount,
+                'has_file'         => $hasFile,
+                'is_active'        => $idx === $this->activeHyperBoxIndex,
+                'is_ready'         => $seriesTitle !== '',
             ];
         }
 
@@ -468,19 +479,21 @@ trait WithRdpHyperMode
 
         $boxCount = count($this->hyperBoxes);
         $totalRecords = 0;
+        $failingBoxNum = 1;
 
         try {
             DB::beginTransaction();
 
             foreach ($this->hyperBoxes as $idx => $box) {
+                $failingBoxNum = $idx + 1;
                 $this->hydrateHyperBox($idx);
                 $mode = $this->entryMode;
                 $boxRecords = $mode === 'multi'
-                    ? count($this->batchItems)
-                    : ($mode === 'batch' ? max(1, count($this->batch_sub_periods)) : 1);
+                    ? count(array_filter($this->batchItems, fn ($i) => trim((string) ($i['description'] ?? '')) !== ''))
+                    : 1;
 
                 $this->createRecord(true);
-                $totalRecords += $boxRecords;
+                $totalRecords += max(1, $boxRecords);
             }
 
             DB::commit();
@@ -498,7 +511,7 @@ trait WithRdpHyperMode
             $this->dispatch('scroll-to-top');
         } catch (\Throwable $e) {
             DB::rollBack();
-            $this->errorMessage = 'Hyper Mode bulk creation failed: ' . $e->getMessage();
+            $this->errorMessage = "Hyper Mode bulk creation failed on Box #{$failingBoxNum}: " . $e->getMessage();
             $this->dispatch('scroll-to-top');
         }
     }
@@ -525,11 +538,13 @@ trait WithRdpHyperMode
         $this->snapshotActiveHyperBox();
 
         $boxCount = count($this->hyperBoxes);
+        $failingBoxNum = 1;
 
         try {
             DB::beginTransaction();
 
             foreach ($this->hyperBoxes as $idx => $box) {
+                $failingBoxNum = $idx + 1;
                 $this->hydrateHyperBox($idx);
                 $this->saveDraft(true);
             }
@@ -549,7 +564,7 @@ trait WithRdpHyperMode
             $this->dispatch('scroll-to-top');
         } catch (\Throwable $e) {
             DB::rollBack();
-            $this->errorMessage = 'Failed to save Hyper Mode drafts: ' . $e->getMessage();
+            $this->errorMessage = "Failed to save Hyper Mode drafts on Box #{$failingBoxNum}: " . $e->getMessage();
             $this->dispatch('scroll-to-top');
         } finally {
             $this->isSavingDraft = false;

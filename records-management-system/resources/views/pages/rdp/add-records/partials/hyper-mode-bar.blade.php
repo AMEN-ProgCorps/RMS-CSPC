@@ -95,7 +95,9 @@
                 </div>
 
                 <div class="ia-hyper-box-meta">
-                    <span>{{ $modeLabel }} &bull; {{ $box['record_count'] }} {{ \Illuminate\Support\Str::plural('record', $box['record_count']) }}</span>
+                    <span>
+                        {{ $modeLabel }} &bull; {{ $box['record_count'] }} {{ \Illuminate\Support\Str::plural('record', $box['record_count']) }}@if(($box['sub_period_count'] ?? 0) > 0) ({{ $box['sub_period_count'] }} {{ \Illuminate\Support\Str::plural('period', $box['sub_period_count']) }})@endif
+                    </span>
                     @if($box['is_active'])
                         <span class="ia-hyper-editing-tag">Active</span>
                     @elseif($box['is_ready'])

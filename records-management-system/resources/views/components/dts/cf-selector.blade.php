@@ -169,6 +169,13 @@
             if (code) {
                 this.activeClusters = this.activeClusters.filter(cc => cc !== code);
             }
+        },
+        confirmDeletePreset(pr) {
+            if (!pr) return;
+            const label = String(pr.cluster_name || 'this preset');
+            if (window.confirm('Delete preset "' + label + '"?')) {
+                this.$wire.deleteCfPreset(pr.id);
+            }
         }
     }"
     @cf-preset-saved.window="onPresetSaved($event.detail)"
@@ -248,7 +255,7 @@
                                     <button
                                         type="button"
                                         class="dts-cf-preset-action-btn is-del"
-                                        x-on:click.stop="if (confirm('Delete preset &quot;' + pr.cluster_name + '&quot;?')) { $wire.deleteCfPreset(pr.id); }"
+                                        x-on:click.stop="confirmDeletePreset(pr)"
                                         title="Delete preset"
                                     >
                                         <i class="fa-solid fa-trash-can"></i>

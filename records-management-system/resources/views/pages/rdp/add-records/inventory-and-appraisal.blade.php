@@ -4199,6 +4199,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             DB::beginTransaction();
             if (!$this->claimOfficeIntake()) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('This office already created the record for this document.');
+                }
                 $this->isSavingDraft = false;
                 $this->errorMessage = 'This office already created the record for this document.';
                 $this->dispatch('scroll-to-top');
@@ -4211,6 +4214,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             );
             if ($userOfficeCode === null || $userOfficeCode === '') {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.');
+                }
                 $this->isSavingDraft = false;
                 $this->errorMessage = 'Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.';
                 $this->dispatch('scroll-to-top');
@@ -4384,6 +4390,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
             if (empty($filteredItems) && !empty($alreadyDrafted)) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    return;
+                }
                 $this->isSavingDraft = false;
                 $this->showVerificationModal = false;
                 $this->resetFormFields();
@@ -4602,6 +4611,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             DB::beginTransaction();
             if (!$this->claimOfficeIntake()) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('This office already created the record for this document.');
+                }
                 $this->errorMessage = 'This office already created the record for this document.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -4613,6 +4625,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             );
             if ($userOfficeCode === null || $userOfficeCode === '') {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.');
+                }
                 $this->errorMessage = 'Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -4720,6 +4735,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 $batchVol = $this->getBatchTotalVolumeFormatted();
                 if ($this->isAppraising && empty($batchVol)) {
                     DB::rollBack();
+                    if ($inHyperBulk) {
+                        throw new \RuntimeException('Please input volume for the periods covered.');
+                    }
                     $this->errorMessage = 'Please input volume for the periods covered.';
                     $this->dispatch('scroll-to-top');
                     return;
@@ -4763,6 +4781,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             }
 
             if (empty($itemsToProcess)) {
+                DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Please provide at least one record subject/description.');
+                }
                 $this->errorMessage = 'Please provide at least one record subject/description.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -5387,7 +5409,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             <div class="ia-mode-menu" x-show="modeOpen" x-cloak>
                                 <button type="button"
                                         class="ia-mode-option is-single {{ $isSingle ? 'is-active' : '' }}"
-                                        wire:click="switchToSingleMode"
+                                        wire:click="setActiveHyperBoxTool('single')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">
@@ -5415,7 +5437,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                                 <button type="button"
                                         class="ia-mode-option is-batch {{ $isBatch ? 'is-active' : '' }}"
-                                        wire:click="switchToBatchMode"
+                                        wire:click="setActiveHyperBoxTool('batch')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">
@@ -5443,7 +5465,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                                 <button type="button"
                                         class="ia-mode-option is-multi {{ $isMulti ? 'is-active' : '' }}"
-                                        wire:click="switchToMultiMode"
+                                        wire:click="setActiveHyperBoxTool('multi')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">

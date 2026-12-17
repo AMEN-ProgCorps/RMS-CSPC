@@ -7157,23 +7157,12 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                                 <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
                                     <template x-if="isSelected(off.code)">
-                                        <div style="display: inline-flex; align-items: center; gap: 8px;">
-                                            <button type="button"
-                                                    @click.stop="toggleFileView(off.code)"
-                                                    :title="canView(off.code) ? 'File viewing allowed (Click to disable)' : 'File viewing blocked (Click to allow)'"
-                                                    :style="{ borderColor: canView(off.code) ? '#059669' : '#94a3b8', backgroundColor: canView(off.code) ? '#ecfdf5' : '#ffffff', color: canView(off.code) ? '#047857' : '#64748b' }"
-                                                    style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #94a3b8; padding: 3px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; cursor: pointer;"
-                                                    x-text="canView(off.code) ? 'View File: ON' : 'View File: OFF'"></button>
-                                            <span style="font-size: 11.5px; font-weight: 700; color: #2563eb;">✓ Added</span>
-                                        </div>
-                                    </template>
-                                    <template x-if="!isSelected(off.code)">
                                         <button type="button"
-                                                @click.stop="toggleOffice(off.code)"
-                                                class="ia-btn ia-btn-ghost"
-                                                style="padding: 2px 8px; font-size: 11px; height: 26px; color: #64748b;">
-                                            + Add
-                                        </button>
+                                                @click.stop="toggleFileView(off.code)"
+                                                :title="canView(off.code) ? 'File viewing allowed (Click to disable)' : 'File viewing blocked (Click to allow)'"
+                                                :style="{ borderColor: canView(off.code) ? '#059669' : '#94a3b8', backgroundColor: canView(off.code) ? '#ecfdf5' : '#ffffff', color: canView(off.code) ? '#047857' : '#64748b' }"
+                                                style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #94a3b8; padding: 3px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                                                x-text="canView(off.code) ? 'View File: ON' : 'View File: OFF'"></button>
                                     </template>
                                 </div>
                             </div>

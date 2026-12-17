@@ -2860,6 +2860,41 @@ tr.st-course-data.is-selected td {
     color: #fff;
 }
 
+.sig-history-delete-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.2;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sig-history-delete-btn:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .sig-history-delete-btn {
+    background: rgba(220, 38, 38, 0.16);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fca5a5;
+}
+
+[data-theme="dark"] .sig-history-delete-btn:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+
 .sig-edit-banner {
     border-color: color-mix(in srgb, #2563eb 35%, var(--set-border, #e2e8f0));
     background: color-mix(in srgb, #2563eb 7%, white);

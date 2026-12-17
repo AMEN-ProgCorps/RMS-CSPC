@@ -716,6 +716,112 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
     }
 
     /**
+     * Opens the styled delete confirmation modal for a non-active Recent Signatories period.
+     */
+    public function confirmDeleteSignatoryTemplate(int $id, string $summary = ''): void
+    {
+        if ($this->blockIfOutsideWorkingHours()) {
+            return;
+        }
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
+            $this->fail('Delete is disabled. Ask an administrator to enable it in Admin Console → System Settings → Document Control (DCS).');
+
+            return;
+        }
+
+        if ($id < 1 || ! Schema::hasTable('dcs_signatory_templates')) {
+            $this->fail('Signatory record not found.');
+
+            return;
+        }
+
+        $rowQ = DB::table('dcs_signatory_templates')->where('id', $id);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($rowQ, 'dcs_signatory_templates');
+        $row = $rowQ->first();
+        if (! $row) {
+            $this->fail('Signatory record no longer exists.');
+
+            return;
+        }
+
+        $today = \Carbon\Carbon::now('Asia/Manila')->toDateString();
+        if (OfficeIntakeHelper::signatoryAssignmentStatus($row, $today) === 'active') {
+            $this->fail('The present (active) signatory period cannot be deleted.');
+
+            return;
+        }
+
+        $this->resetFormFor('delete', $id);
+        $this->deleteTitle = 'Delete Signatory Period';
+        $this->deleteMessage = 'This signatory period will be moved to the Admin Console Recycle Bin.';
+        $summary = trim($summary);
+        $this->deletePreviewItems = $summary !== '' ? [$summary] : [];
+        $this->bulkSelectionMode = false;
+        $this->modalKind = 'signatoryTemplate:delete';
+        $this->dispatch('settings-open-modal');
+    }
+
+    /**
+     * Soft-deletes a non-active signatory period into the Admin Console Recycle Bin.
+     */
+    public function deleteSignatoryTemplate(int $id): void
+    {
+        if ($this->blockIfOutsideWorkingHours()) {
+            return;
+        }
+        \App\Helpers\RegisterQueryHelper::assertFullDcsUser('settings');
+        if (! \App\Helpers\RegisterQueryHelper::isDcsSoftDeleteEnabled()) {
+            $this->closeModal();
+            $this->fail('Delete is disabled by the administrator.');
+
+            return;
+        }
+
+        if ($id < 1 || ! Schema::hasTable('dcs_signatory_templates')) {
+            $this->closeModal();
+            $this->fail('Signatory record not found.');
+
+            return;
+        }
+
+        $rowQ = DB::table('dcs_signatory_templates')->where('id', $id);
+        \App\Helpers\SettingsRecycleHelper::applyNotDeleted($rowQ, 'dcs_signatory_templates');
+        $row = $rowQ->first();
+        if (! $row) {
+            $this->closeModal();
+            $this->fail('Signatory record no longer exists.');
+
+            return;
+        }
+
+        $today = \Carbon\Carbon::now('Asia/Manila')->toDateString();
+        if (OfficeIntakeHelper::signatoryAssignmentStatus($row, $today) === 'active') {
+            $this->closeModal();
+            $this->fail('The present (active) signatory period cannot be deleted.');
+
+            return;
+        }
+
+        $ok = \App\Helpers\SettingsRecycleHelper::softDelete('signatoryTemplate', $id);
+        if (! $ok) {
+            $this->closeModal();
+            $this->fail('Could not move signatory period to the Recycle Bin.');
+
+            return;
+        }
+
+        if ($this->sigEditingId !== null && (int) $this->sigEditingId === $id) {
+            $this->resetSignatoryScopeAndFields();
+        } else {
+            $this->loadSignatoryTemplateFields();
+        }
+
+        $this->closeModal();
+        $this->flashToast('Signatory period moved to the Recycle Bin.');
+    }
+
+    /**
      * Submits and processes replace signatory assignment.
      * @return void
      */
@@ -2117,6 +2223,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
             'schoolYear' => $this->destroySchoolYear($id),
             'programCourse' => $this->destroyProgramCourse($id),
             'programCoursesSelected' => $this->destroySelectedProgramCourses(),
+            'signatoryTemplate' => $this->deleteSignatoryTemplate($id),
             default => null,
         };
     }
@@ -6175,6 +6282,17 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
                                                                 <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
                                                                 <span>{{ $isBeingEdited ? 'Editing' : 'Edit' }}</span>
                                                             </button>
+                                                            @if(!$active)
+                                                                <button
+                                                                    type="button"
+                                                                    class="sig-history-delete-btn"
+                                                                    wire:click="confirmDeleteSignatoryTemplate({{ $row->id }}, {{ \Illuminate\Support\Js::from($dateRange . ' · ' . $peoplePreview) }})"
+                                                                    title="Move this signatory period to the Recycle Bin"
+                                                                >
+                                                                    <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                                                    <span>Delete</span>
+                                                                </button>
+                                                            @endif
                                                         </div>
                                                     </div>
                                                     <ul class="sig-history-detail">
@@ -6220,6 +6338,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
                                                                 >
                                                                     <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i>
                                                                     <span>{{ $isBeingEdited ? 'Editing' : 'Edit' }}</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    class="sig-history-delete-btn"
+                                                                    wire:click="confirmDeleteSignatoryTemplate({{ $row->id }}, {{ \Illuminate\Support\Js::from($dateRange . ' · ' . $peoplePreview) }})"
+                                                                    title="Delete this signatory period"
+                                                                >
+                                                                    <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                                                                    <span>Delete</span>
                                                                 </button>
                                                                 <button
                                                                     type="button"

@@ -68,6 +68,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
     // DCS Governance Settings
     public bool $dcsIntakeFreezeEnabled = false;
+    public bool $dcsMuteClientNotifications = false;
+    public bool $dcsOfficeSelfPrintEnabled = false;
+    public string $dcsServicingGeCollegeId = '';
+    public string $dcsServicingPeCollegeId = '';
+    public string $dcsServicingNstpCollegeId = '';
+    public array $dcsCollegeOptions = [];
     public string $dcsIntakeFreezeMessage = '';
     public bool $dcsNonOriginDcnAllowed = true;
     public bool $dcsNonOriginApprovalRequired = true;
@@ -707,6 +713,24 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $dcsGov = \App\Services\DcsGovernanceService::config();
         $this->dcsIntakeFreezeEnabled = (bool) $dcsGov['intake_freeze_enabled'];
+        $this->dcsMuteClientNotifications = (bool) ($dcsGov['mute_client_notifications_enabled'] ?? false);
+        $this->dcsOfficeSelfPrintEnabled = (bool) ($dcsGov['office_self_print_enabled'] ?? false);
+        $servicingMap = \App\Services\DcsGovernanceService::courseTypeServicingMap();
+        $this->dcsServicingGeCollegeId = $servicingMap['GE Courses'] ? (string) $servicingMap['GE Courses'] : '';
+        $this->dcsServicingPeCollegeId = $servicingMap['PE Courses'] ? (string) $servicingMap['PE Courses'] : '';
+        $this->dcsServicingNstpCollegeId = $servicingMap['NSTP'] ? (string) $servicingMap['NSTP'] : '';
+        $this->dcsCollegeOptions = \Illuminate\Support\Facades\Schema::hasTable('dcs_colleges')
+            ? \Illuminate\Support\Facades\DB::table('dcs_colleges')
+                ->whereNull('deleted_at')
+                ->orderBy('college_name')
+                ->get(['id', 'college_code', 'college_name'])
+                ->map(fn ($c) => [
+                    'id' => (string) $c->id,
+                    'label' => trim((string) ($c->college_code ?? '')) !== ''
+                        ? trim((string) $c->college_code) . ' — ' . trim((string) ($c->college_name ?? ''))
+                        : trim((string) ($c->college_name ?? '')),
+                ])->all()
+            : [];
         $this->dcsIntakeFreezeMessage = (string) $dcsGov['intake_freeze_message'];
         $this->dcsNonOriginDcnAllowed = (bool) $dcsGov['non_origin_dcn_allowed'];
         $this->dcsNonOriginApprovalRequired = (bool) $dcsGov['non_origin_approval_required'];
@@ -2296,8 +2320,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 \App\Services\DtsWorkingHoursService::clearCache();
                 \App\Services\DcsWorkingHoursService::clearCache();
 
+                \App\Services\DcsGovernanceService::setCourseTypeServicingMap([
+                    'GE Courses' => $this->dcsServicingGeCollegeId !== '' ? (int) $this->dcsServicingGeCollegeId : null,
+                    'PE Courses' => $this->dcsServicingPeCollegeId !== '' ? (int) $this->dcsServicingPeCollegeId : null,
+                    'NSTP' => $this->dcsServicingNstpCollegeId !== '' ? (int) $this->dcsServicingNstpCollegeId : null,
+                ]);
+
                 \App\Services\DcsGovernanceService::savePairs([
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
+                    \App\Services\DcsGovernanceService::KEY_MUTE_CLIENT_NOTIFS => $this->dcsMuteClientNotifications,
+                    \App\Services\DcsGovernanceService::KEY_OFFICE_SELF_PRINT_ENABLED => $this->dcsOfficeSelfPrintEnabled,
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_MESSAGE => mb_substr(trim($this->dcsIntakeFreezeMessage), 0, 300),
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_DCN_ALLOWED => $this->dcsNonOriginDcnAllowed,
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_APPROVAL_REQUIRED => $this->dcsNonOriginApprovalRequired,
@@ -3925,6 +3957,83 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                     <input type="text" maxlength="300" wire:model="dcsIntakeFreezeMessage" placeholder="Reason for intake pause..." style="width: 100%; height: 38px; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0 12px; font-size: 13px; font-weight: 500; color: #0f172a; background: #ffffff; box-sizing: border-box;">
                                 </div>
                             @endif
+                        </div>
+
+                        <!-- Setting: Mute Client Notifications (Historical Backfill) -->
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Mute Client / Office Notifications (Historical Backfill Mode)</span>
+                                        @if($dcsMuteClientNotifications)
+                                            <span style="font-size: 11px; font-weight: 700; background: #fef3c7; color: #b45309; padding: 2px 7px; border-radius: 5px; border: 1px solid #fde68a; text-transform: uppercase;">Muted</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Active</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">Silences DCS registration and distribution notifications to receiving offices while encoding historical records (e.g. 2013–present). Obsolete/superseded revisions and document stamping never send notifications to client offices.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsMuteClientNotifications">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Allow Office Intake Self-Print (DRF &amp; DCN)</span>
+                                        @if($dcsOfficeSelfPrintEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Enabled</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">RFIU Gate</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">When enabled, Office Intake users can print their saved DRFs and DCNs immediately on their own without waiting for RFIU to click Notify to Print. (Non-originator DCNs still require originating-office approval first.)</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsOfficeSelfPrintEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div class="setting-details">
+                                <span class="setting-title">Syllabi &amp; TOS Servicing Colleges (GE, PE, NSTP)</span>
+                                <span class="setting-desc">Choose whether each college monitors its own GE, PE, and NSTP courses, or assign a dedicated servicing college (e.g., CAS for GE, CTDE for PE/NSTP). Change anytime if handling moves to another college or General Education unit.</span>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 4px;">
+                                <div>
+                                    <label style="display:block;font-size:0.75rem;font-weight:700;color:#475569;margin-bottom:5px;">GE Courses</label>
+                                    <select wire:model="dcsServicingGeCollegeId" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.83rem;">
+                                        <option value="">Each college manages its own</option>
+                                        @foreach($dcsCollegeOptions as $colOpt)
+                                            <option value="{{ $colOpt['id'] }}">{{ $colOpt['label'] }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="display:block;font-size:0.75rem;font-weight:700;color:#475569;margin-bottom:5px;">PE Courses</label>
+                                    <select wire:model="dcsServicingPeCollegeId" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.83rem;">
+                                        <option value="">Each college manages its own</option>
+                                        @foreach($dcsCollegeOptions as $colOpt)
+                                            <option value="{{ $colOpt['id'] }}">{{ $colOpt['label'] }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="display:block;font-size:0.75rem;font-weight:700;color:#475569;margin-bottom:5px;">NSTP</label>
+                                    <select wire:model="dcsServicingNstpCollegeId" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.83rem;">
+                                        <option value="">Each college manages its own</option>
+                                        @foreach($dcsCollegeOptions as $colOpt)
+                                            <option value="{{ $colOpt['id'] }}">{{ $colOpt['label'] }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Setting: Allow Non-Originating Office DCN Revisions -->

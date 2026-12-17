@@ -1674,6 +1674,17 @@ Route::middleware(['auth'])
                 ->name('office.dcn.preview');
             Volt::route('/office/dcn/{id}/edit', 'pages.dcs.office.dcn-edit')->whereNumber('id')->name('office.dcn.edit');
             Volt::route('/office/dcn/{id}', 'pages.dcs.office.dcn-show')->whereNumber('id')->name('office.dcn.show');
+
+            // Form & Logbook Registration Requests (all office intake users — digital review, no print template)
+            Volt::route('/office/form-requests', 'pages.dcs.office.form-requests-index')->name('office.form-requests.index');
+            Volt::route('/office/form-requests/create', 'pages.dcs.office.form-requests-create')->name('office.form-requests.create');
+            Route::post('/office/form-requests', fn (Request $request) => \App\Helpers\FormLogbookRequestHelper::store($request))->name('office.form-requests.store');
+            Volt::route('/office/form-requests/{id}/edit', 'pages.dcs.office.form-requests-edit')->whereNumber('id')->name('office.form-requests.edit');
+            Route::put('/office/form-requests/{id}', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::update($request, (int) $id))
+                ->whereNumber('id')->name('office.form-requests.update');
+            Route::post('/office/form-requests/{id}/resubmit', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::resubmitApplied($request, (int) $id))
+                ->whereNumber('id')->name('office.form-requests.resubmit');
+            Volt::route('/office/form-requests/{id}', 'pages.dcs.office.form-requests-show')->whereNumber('id')->name('office.form-requests.show');
             Route::get('/office/dcn/{id}/print', function (int $id) {
                 OfficeIntakeHelper::assertCanAccessIntake();
                 $dcn = OfficeIntakeHelper::findOfficeDcn($id);
@@ -1879,6 +1890,25 @@ Route::middleware(['auth'])
                 // Request queue lives under /register/requests (Document Registration nav)
                 // but is not gated by dcs.module:register — RFIU review clearance is enough.
                 Volt::route('/register/requests', 'pages.dcs.register.requests.index')->name('requests.index');
+                Volt::route('/register/requests/form-request/{id}', 'pages.dcs.register.requests.form-request-show')
+                    ->whereNumber('id')
+                    ->name('requests.form-request.show');
+                Route::post('/api/form-requests/{id}/remarks', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::sendRemarks($request, (int) $id))
+                    ->whereNumber('id')
+                    ->name('api.form-requests.remarks');
+                Route::post('/api/form-requests/{id}/approve', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::approve($request, (int) $id))
+                    ->whereNumber('id')
+                    ->name('api.form-requests.approve');
+                Route::post('/api/form-requests/{id}/complete', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::markCompleted($request, (int) $id))
+                    ->whereNumber('id')
+                    ->name('api.form-requests.complete');
+                Route::post('/api/form-requests/{id}/begin-register', fn ($id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id))
+                    ->whereNumber('id')
+                    ->name('api.form-requests.begin-register');
+                Route::get('/api/requests/{type}/{id}/lock-status', fn (string $type, $id) => \App\Helpers\FormLogbookRequestHelper::lockStatusForRequest($type, (int) $id))
+                    ->whereIn('type', ['drf', 'dcn', 'form_request'])
+                    ->whereNumber('id')
+                    ->name('api.requests.lock-status');
                 Volt::route('/register/requests/{type}/{id}', 'pages.dcs.register.requests.show')
                     ->whereIn('type', ['drf', 'dcn'])
                     ->name('requests.show');

@@ -268,6 +268,26 @@ class SyllabiMonitoringHelper
             }
         }
 
+        // Flexible course-type servicing college filter (GE Courses, PE Courses, NSTP):
+        // If a course type is assigned to a specific servicing college (e.g., CAS for GE, CTDE for PE/NSTP),
+        // exclude it from other colleges' expected counts so they are not flagged as lacking.
+        $servicingMap = \App\Services\DcsGovernanceService::courseTypeServicingMap();
+        if ($hasCourseType && ! empty(array_filter($servicingMap))) {
+            $courses = $courses->filter(function ($c) use ($servicingMap, $collegeId) {
+                $ct = trim((string) ($c->course_type ?? ''));
+                if ($ct === '') {
+                    return true;
+                }
+                foreach ($servicingMap as $key => $ownerCollegeId) {
+                    if ($ownerCollegeId !== null && $ownerCollegeId > 0 && strcasecmp($key, $ct) === 0) {
+                        return (int) $ownerCollegeId === (int) $collegeId;
+                    }
+                }
+
+                return true;
+            })->values();
+        }
+
         $coursesByProgram = $courses->groupBy(fn ($c) => $c->program_id === null ? 0 : (int) $c->program_id);
 
         $syllabiTypeId = self::subtypeId('syllabi');

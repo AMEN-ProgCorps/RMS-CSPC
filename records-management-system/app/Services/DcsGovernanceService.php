@@ -14,6 +14,15 @@ class DcsGovernanceService
 {
     public const KEY_INTAKE_FREEZE_ENABLED = 'dcs_intake_freeze_enabled';
     public const KEY_INTAKE_FREEZE_MESSAGE = 'dcs_intake_freeze_message';
+    public const KEY_MUTE_CLIENT_NOTIFS = 'dcs_mute_client_notifications_enabled';
+    public const KEY_OFFICE_SELF_PRINT_ENABLED = 'dcs_office_self_print_enabled';
+    public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
+
+    public const SERVICING_COURSE_TYPES = [
+        'GE Courses',
+        'PE Courses',
+        'NSTP',
+    ];
 
     public const KEY_NON_ORIGIN_DCN_ALLOWED = 'dcs_non_origin_dcn_allowed';
     public const KEY_NON_ORIGIN_APPROVAL_REQUIRED = 'dcs_non_origin_approval_required';
@@ -62,6 +71,8 @@ class DcsGovernanceService
         return [
             'intake_freeze_enabled' => false,
             'intake_freeze_message' => 'Office Intake DRF/DCN submissions are temporarily paused for ISO audit / inventory reconciliation. Please contact RFIU for urgent requests.',
+            'mute_client_notifications_enabled' => false,
+            'office_self_print_enabled' => false,
             'non_origin_dcn_allowed' => true,
             'non_origin_approval_required' => true,
             'draft_expiry_days' => 30,
@@ -94,6 +105,8 @@ class DcsGovernanceService
                 $keys = [
                     self::KEY_INTAKE_FREEZE_ENABLED,
                     self::KEY_INTAKE_FREEZE_MESSAGE,
+                    self::KEY_MUTE_CLIENT_NOTIFS,
+                    self::KEY_OFFICE_SELF_PRINT_ENABLED,
                     self::KEY_NON_ORIGIN_DCN_ALLOWED,
                     self::KEY_NON_ORIGIN_APPROVAL_REQUIRED,
                     self::KEY_DRAFT_EXPIRY_DAYS,
@@ -138,6 +151,8 @@ class DcsGovernanceService
                 return [
                     'intake_freeze_enabled' => $bool(self::KEY_INTAKE_FREEZE_ENABLED, $defaults['intake_freeze_enabled']),
                     'intake_freeze_message' => $msg !== '' ? mb_substr($msg, 0, 300) : $defaults['intake_freeze_message'],
+                    'mute_client_notifications_enabled' => $bool(self::KEY_MUTE_CLIENT_NOTIFS, $defaults['mute_client_notifications_enabled']),
+                    'office_self_print_enabled' => $bool(self::KEY_OFFICE_SELF_PRINT_ENABLED, $defaults['office_self_print_enabled']),
                     'non_origin_dcn_allowed' => $bool(self::KEY_NON_ORIGIN_DCN_ALLOWED, $defaults['non_origin_dcn_allowed']),
                     'non_origin_approval_required' => $bool(self::KEY_NON_ORIGIN_APPROVAL_REQUIRED, $defaults['non_origin_approval_required']),
                     'draft_expiry_days' => $int(self::KEY_DRAFT_EXPIRY_DAYS, $defaults['draft_expiry_days'], 0, 365),
@@ -170,6 +185,29 @@ class DcsGovernanceService
     public static function isIntakeFrozen(): bool
     {
         return (bool) self::config()['intake_freeze_enabled'];
+    }
+
+    public static function isClientNotificationsMuted(): bool
+    {
+        try {
+            if (Schema::hasTable('sys_system_settings')) {
+                $raw = DB::table('sys_system_settings')
+                    ->where('key', self::KEY_MUTE_CLIENT_NOTIFS)
+                    ->value('value');
+                if ($raw !== null) {
+                    return in_array(strtolower(trim((string) $raw)), ['1', 'true', 'yes', 'on'], true);
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to cached config.
+        }
+
+        return (bool) (self::config()['mute_client_notifications_enabled'] ?? false);
+    }
+
+    public static function isOfficeSelfPrintAllowed(): bool
+    {
+        return (bool) (self::config()['office_self_print_enabled'] ?? false);
     }
 
     public static function intakeFreezeMessage(): string
@@ -513,5 +551,94 @@ class DcsGovernanceService
         } catch (\Throwable) {
             // Non-fatal.
         }
+    }
+
+    /**
+     * Flexible mapping of institution-wide course types (GE Courses, PE Courses, NSTP)
+     * to an optional servicing college ID (`dcs_colleges.id`).
+     * null / 0 = each college manages its own courses per program.
+     *
+     * @return array<string, ?int>
+     */
+    public static function courseTypeServicingMap(): array
+    {
+        $defaults = [
+            'GE Courses' => null,
+            'PE Courses' => null,
+            'NSTP' => null,
+        ];
+
+        try {
+            $table = Schema::hasTable('sys_system_settings')
+                ? 'sys_system_settings'
+                : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+            if (! $table) {
+                return $defaults;
+            }
+            $raw = Cache::remember('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES, 60, function () use ($table) {
+                return DB::table($table)->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)->value('value');
+            });
+            if (! is_string($raw) || trim($raw) === '') {
+                return $defaults;
+            }
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return $defaults;
+            }
+            foreach (self::SERVICING_COURSE_TYPES as $ct) {
+                $val = isset($decoded[$ct]) ? (int) $decoded[$ct] : 0;
+                $defaults[$ct] = $val > 0 ? $val : null;
+            }
+        } catch (\Throwable) {
+            // Non-fatal: fall back to per-college handling.
+        }
+
+        return $defaults;
+    }
+
+    public static function servicingCollegeIdForCourseType(string $courseType): ?int
+    {
+        $map = self::courseTypeServicingMap();
+        $trimmed = trim($courseType);
+        foreach ($map as $key => $collegeId) {
+            if (strcasecmp($key, $trimmed) === 0) {
+                return $collegeId;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $map
+     */
+    public static function setCourseTypeServicingMap(array $map): void
+    {
+        $table = Schema::hasTable('sys_system_settings')
+            ? 'sys_system_settings'
+            : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $table) {
+            return;
+        }
+        $clean = [];
+        foreach (self::SERVICING_COURSE_TYPES as $ct) {
+            $val = isset($map[$ct]) ? (int) $map[$ct] : 0;
+            $clean[$ct] = $val > 0 ? $val : null;
+        }
+        $json = json_encode($clean);
+        $exists = DB::table($table)->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)->exists();
+        if ($exists) {
+            DB::table($table)
+                ->where('key', self::KEY_COURSE_TYPE_SERVICING_OFFICES)
+                ->update(['value' => $json, 'updated_at' => now()]);
+        } else {
+            DB::table($table)->insert([
+                'key' => self::KEY_COURSE_TYPE_SERVICING_OFFICES,
+                'value' => $json,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        Cache::forget('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES);
     }
 }

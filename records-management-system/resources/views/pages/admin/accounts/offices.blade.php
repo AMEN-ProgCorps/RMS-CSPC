@@ -68,6 +68,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
     public string $officeCode = '';
     public string $officeCluster = '';
     public bool $isActive = true;
+    public bool $registerAsDcsCollege = false;
 
     // ---- EXTERNAL OTHER OFFICES PROPERTIES ----
     public string $otherOfficeSearch = '';
@@ -279,6 +280,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
         $this->officeCode = '';
         $this->officeCluster = '';
         $this->isActive = true;
+        $this->registerAsDcsCollege = false;
         $this->officeFile = null;
         $this->officeClusterSearch = '';
         $this->showOfficeClusterDropdown = false;
@@ -533,6 +535,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
         $this->officeCode = '';
         $this->officeCluster = $this->selectedClusterCode ?: '';
         $this->isActive = true;
+        $this->registerAsDcsCollege = false;
 
         if ($this->officeCluster) {
             $cluster = \App\Models\Cluster::where('cluster_code', $this->officeCluster)->first();
@@ -563,6 +566,105 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                 $this->officeClusterSearch = $cluster ? $cluster->cluster_name . ' (' . $cluster->cluster_code . ')' : $this->officeCluster;
             } else {
                 $this->officeClusterSearch = '';
+            }
+            $this->registerAsDcsCollege = \Illuminate\Support\Facades\Schema::hasTable('dcs_colleges')
+                && \DB::table('dcs_colleges')
+                    ->where('office_id', $office->id)
+                    ->when(\Illuminate\Support\Facades\Schema::hasColumn('dcs_colleges', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                    ->exists();
+        }
+    }
+
+    public function updatedOfficeName(): void
+    {
+        if ($this->selectedOfficeId === -1 && ! $this->registerAsDcsCollege) {
+            if (preg_match('/^\s*college\s+of\b/i', $this->officeName)) {
+                $this->registerAsDcsCollege = true;
+            }
+        }
+    }
+
+    private function syncDcsCollegeLink(int $officeId): void
+    {
+        if ($officeId < 1 || ! \Illuminate\Support\Facades\Schema::hasTable('dcs_colleges')) {
+            return;
+        }
+
+        $hasDeletedAt = \Illuminate\Support\Facades\Schema::hasColumn('dcs_colleges', 'deleted_at');
+        $hasCodeCol = \Illuminate\Support\Facades\Schema::hasColumn('dcs_colleges', 'college_code');
+        $hasOfficeIdCol = \Illuminate\Support\Facades\Schema::hasColumn('dcs_colleges', 'office_id');
+        if (! $hasOfficeIdCol) {
+            return;
+        }
+
+        $cleanName = trim($this->officeName);
+        $cleanCode = strtoupper(trim($this->officeCode));
+        $linked = \DB::table('dcs_colleges')->where('office_id', $officeId)->first();
+
+        if ($this->registerAsDcsCollege) {
+            if (! $linked && $cleanName !== '') {
+                $linked = \DB::table('dcs_colleges')
+                    ->whereNull('office_id')
+                    ->whereRaw('LOWER(TRIM(college_name)) = ?', [mb_strtolower($cleanName)])
+                    ->first();
+            }
+
+            if ($linked) {
+                $upd = [
+                    'office_id' => $officeId,
+                    'college_name' => $cleanName,
+                ];
+                if ($hasCodeCol && $cleanCode !== '') {
+                    $codeTaken = \DB::table('dcs_colleges')
+                        ->where('college_code', $cleanCode)
+                        ->where('id', '!=', (int) $linked->id)
+                        ->when($hasDeletedAt, fn ($q) => $q->whereNull('deleted_at'))
+                        ->exists();
+                    if (! $codeTaken) {
+                        $upd['college_code'] = $cleanCode;
+                    }
+                }
+                if ($hasDeletedAt) {
+                    $upd['deleted_at'] = null;
+                }
+                \DB::table('dcs_colleges')->where('id', (int) $linked->id)->update($upd);
+            } else {
+                $code = $cleanCode !== '' ? $cleanCode : strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $cleanName), 0, 10) ?: 'COL');
+                if ($hasCodeCol) {
+                    $baseCode = $code;
+                    $suffix = 2;
+                    while (\DB::table('dcs_colleges')
+                        ->where('college_code', $code)
+                        ->when($hasDeletedAt, fn ($q) => $q->whereNull('deleted_at'))
+                        ->exists()) {
+                        $code = $baseCode . $suffix;
+                        $suffix++;
+                    }
+                }
+                $ins = [
+                    'office_id' => $officeId,
+                    'college_name' => $cleanName,
+                ];
+                if ($hasCodeCol) {
+                    $ins['college_code'] = $code;
+                }
+                \DB::table('dcs_colleges')->insert($ins);
+            }
+        } elseif ($linked && (! $hasDeletedAt || $linked->deleted_at === null)) {
+            $hasPrograms = \Illuminate\Support\Facades\Schema::hasTable('dcs_programs')
+                && \DB::table('dcs_programs')
+                    ->where('college_id', (int) $linked->id)
+                    ->when(\Illuminate\Support\Facades\Schema::hasColumn('dcs_programs', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                    ->exists();
+            if ($hasDeletedAt && ! $hasPrograms) {
+                \DB::table('dcs_colleges')->where('id', (int) $linked->id)->update([
+                    'office_id' => null,
+                    'deleted_at' => now(),
+                ]);
+            } else {
+                \DB::table('dcs_colleges')->where('id', (int) $linked->id)->update([
+                    'office_id' => null,
+                ]);
             }
         }
     }
@@ -654,6 +756,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                         ]);
                         $this->selectedOfficeId = $office->id;
                     }
+                    $this->syncDcsCollegeLink((int) $this->selectedOfficeId);
                     $this->successMessage = 'Office created successfully!';
                 } else {
                     $office = \App\Models\office::findOrFail($this->selectedOfficeId);
@@ -677,6 +780,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                         'when_changes' => now()
                     ]);
 
+                    $this->syncDcsCollegeLink((int) $office->id);
                     $this->successMessage = 'Office details updated successfully!';
                 }
             });
@@ -1898,6 +2002,22 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                     @error('officeCluster') <span style="color:#ef4444; font-size:11px; margin-top:2px;">{{ $message }}</span> @enderror
                                 </div>
 
+                                <!-- DCS Academic College Toggle -->
+                                @if(!in_array($officeCode, ['ORIGIN', '[H]', '[HUB]', 'HUB']))
+                                    <div class="form-group">
+                                        <div class="status-toggle-wrapper">
+                                            <div class="status-toggle-label">
+                                                <span class="status-toggle-title">Register as Academic College (DCS)</span>
+                                                <span class="status-toggle-desc">Automatically links this office in DCS Colleges so it appears in Curriculum &amp; Courses, Syllabi/TOS Monitoring, and Servicing Colleges.</span>
+                                            </div>
+                                            <label class="switch">
+                                                <input type="checkbox" wire:model="registerAsDcsCollege">
+                                                <span class="slider"></span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                @endif
+
                                 <!-- Active Toggle Wrapper (Only shown for edit mode, not create mode) -->
                                 @if($selectedOfficeId > 0)
                                     <div class="form-group">
@@ -2809,6 +2929,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                 </div>
                             @endif
                         </div>
+
+                        @if(!in_array($officeCode, ['ORIGIN', '[H]', '[HUB]', 'HUB']))
+                            <div class="m-metric-card">
+                                <span class="m-metric-label">Register as Academic College (DCS)</span>
+                                <label class="switch">
+                                    <input type="checkbox" wire:model="registerAsDcsCollege">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        @endif
 
                         @if($selectedOfficeId > 0 && !in_array($officeCode, ['ORIGIN', '[H]', '[HUB]', 'HUB']))
                             <div class="m-metric-card">

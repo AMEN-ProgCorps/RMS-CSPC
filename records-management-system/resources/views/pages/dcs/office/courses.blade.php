@@ -39,6 +39,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public bool $showCurriculumModal = false;
     public ?int $editingCurriculumId = null;
     public string $currName = '';
+    public string $currSchoolYearId = '';
+    public string $currProgramCode = '';
     public string $currEffectiveYear = '';
     public string $currStatus = 'active';
     public string $currCopyProgramId = '';
@@ -79,12 +81,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public array $bulkEditRows = [];
     public string $bulkEditError = '';
 
-    // Equivalency form state
-    public string $equivOldCurriculumId = '';
-    public string $equivOldCourseId = '';
-    public string $equivNewCurriculumId = '';
-    public string $equivNewCourseId = '';
-    public string $equivRemarks = '';
+    // Add Program modal state (gated by dcs_can_manage_programs clearance / Admin DCS)
+    public bool $showProgramModal = false;
+    public string $newProgramCode = '';
+    public string $newProgramName = '';
+    public string $programError = '';
 
     public function mount(bool $adminMode = false): void
     {
@@ -137,6 +138,285 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         return $q->get(['id', 'college_code', 'college_name']);
     }
 
+    public function openCreateProgram(): void
+    {
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to add college programs.');
+        $this->flashError = '';
+        $this->flashSuccess = '';
+        $this->newProgramCode = '';
+        $this->newProgramName = '';
+        $this->programError = '';
+        $this->showProgramModal = true;
+    }
+
+    public function closeProgramModal(): void
+    {
+        $this->showProgramModal = false;
+        $this->programError = '';
+    }
+
+    public function saveProgram(): void
+    {
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to add college programs.');
+        $this->programError = '';
+        $code = strtoupper(trim($this->newProgramCode));
+        $name = trim($this->newProgramName);
+
+        if ($this->collegeId < 1) {
+            $this->programError = 'No college selected.';
+            return;
+        }
+        if ($code === '') {
+            $this->programError = 'Program code is required (e.g. BSIT, BSM, ABEL).';
+            return;
+        }
+        if ($name === '') {
+            $this->programError = 'Program name is required.';
+            return;
+        }
+
+        $dupQ = DB::table('dcs_programs')
+            ->where('college_id', $this->collegeId)
+            ->where(function ($q) use ($code, $name) {
+                $q->whereRaw('LOWER(TRIM(program_code)) = ?', [mb_strtolower($code)])
+                    ->orWhereRaw('LOWER(TRIM(program_name)) = ?', [mb_strtolower($name)]);
+            });
+        SettingsRecycleHelper::applyNotDeleted($dupQ, 'dcs_programs');
+        if ($dupQ->exists()) {
+            $this->programError = 'A program with that code or name already exists under this college.';
+            return;
+        }
+
+        $newId = (int) DB::table('dcs_programs')->insertGetId([
+            'college_id' => $this->collegeId,
+            'program_code' => $code,
+            'program_name' => $name,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        Cache::forget('dcs_syllabi_settings_v1');
+        $this->showProgramModal = false;
+        $this->selectedProgramId = $newId;
+        $this->selectedCurriculumId = 0;
+        $this->flashSuccess = "Added program {$code} — {$name}.";
+    }
+
+    /**
+     * Fast client-side modal endpoint for adding a program (zero roundtrip to open/close,
+     * single lightweight call to persist and select the new program).
+     *
+     * @return array{ok:bool, error?:string, id?:int, code?:string, name?:string}
+     */
+    public function quickSaveProgram(string $rawCode, string $rawName): array
+    {
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to add college programs.');
+        $code = strtoupper(trim($rawCode));
+        $name = trim($rawName);
+
+        if ($this->collegeId < 1) {
+            return ['ok' => false, 'error' => 'No college selected.'];
+        }
+        if ($code === '') {
+            return ['ok' => false, 'error' => 'Program code is required (e.g. BSIT, BSM, ABEL).'];
+        }
+        if ($name === '') {
+            return ['ok' => false, 'error' => 'Program name is required.'];
+        }
+        if (mb_strlen($code) > 32) {
+            return ['ok' => false, 'error' => 'Program code must be 32 characters or fewer.'];
+        }
+        if (mb_strlen($name) > 200) {
+            return ['ok' => false, 'error' => 'Program name must be 200 characters or fewer.'];
+        }
+
+        $dupQ = DB::table('dcs_programs')
+            ->where('college_id', $this->collegeId)
+            ->where(function ($q) use ($code, $name) {
+                $q->whereRaw('LOWER(TRIM(program_code)) = ?', [mb_strtolower($code)])
+                    ->orWhereRaw('LOWER(TRIM(program_name)) = ?', [mb_strtolower($name)]);
+            });
+        SettingsRecycleHelper::applyNotDeleted($dupQ, 'dcs_programs');
+        if ($dupQ->exists()) {
+            return ['ok' => false, 'error' => 'A program with that code or name already exists under this college.'];
+        }
+
+        $newId = (int) DB::table('dcs_programs')->insertGetId([
+            'college_id' => $this->collegeId,
+            'program_code' => $code,
+            'program_name' => $name,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        Cache::forget('dcs_syllabi_settings_v1');
+        $this->showProgramModal = false;
+        $this->selectedProgramId = $newId;
+        $this->selectedCurriculumId = 0;
+        $this->flashError = '';
+        $this->flashSuccess = "Added program {$code} — {$name}.";
+
+        return ['ok' => true, 'id' => $newId, 'code' => $code, 'name' => $name];
+    }
+
+    /**
+     * Fast client-side modal endpoint for editing an existing program (gated by Admin DCS or dcs_can_manage_programs).
+     *
+     * @return array{ok:bool, error?:string, id?:int, code?:string, name?:string}
+     */
+    public function quickUpdateProgram(int $programId, string $rawCode, string $rawName): array
+    {
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to edit college programs.');
+        $this->assertOwnsProgram($programId);
+
+        $code = strtoupper(trim($rawCode));
+        $name = trim($rawName);
+
+        if ($code === '') {
+            return ['ok' => false, 'error' => 'Program code is required (e.g. BSIT, BSM, ABEL).'];
+        }
+        if ($name === '') {
+            return ['ok' => false, 'error' => 'Program name is required.'];
+        }
+        if (mb_strlen($code) > 32) {
+            return ['ok' => false, 'error' => 'Program code must be 32 characters or fewer.'];
+        }
+        if (mb_strlen($name) > 200) {
+            return ['ok' => false, 'error' => 'Program name must be 200 characters or fewer.'];
+        }
+
+        $dupQ = DB::table('dcs_programs')
+            ->where('college_id', $this->collegeId)
+            ->where('id', '!=', $programId)
+            ->where(function ($q) use ($code, $name) {
+                $q->whereRaw('LOWER(TRIM(program_code)) = ?', [mb_strtolower($code)])
+                    ->orWhereRaw('LOWER(TRIM(program_name)) = ?', [mb_strtolower($name)]);
+            });
+        SettingsRecycleHelper::applyNotDeleted($dupQ, 'dcs_programs');
+        if ($dupQ->exists()) {
+            return ['ok' => false, 'error' => 'Another program with that code or name already exists under this college.'];
+        }
+
+        $upd = [
+            'program_code' => $code,
+            'program_name' => $name,
+        ];
+        if (Schema::hasColumn('dcs_programs', 'updated_at')) {
+            $upd['updated_at'] = now();
+        }
+        DB::table('dcs_programs')->where('id', $programId)->update($upd);
+
+        Cache::forget('dcs_syllabi_settings_v1');
+        $this->flushCaches();
+        $this->flashError = '';
+        $this->flashSuccess = "Updated program {$code} — {$name}.";
+
+        return ['ok' => true, 'id' => $programId, 'code' => $code, 'name' => $name];
+    }
+
+    /**
+     * Load available school years ordered active-first then newest-first.
+     */
+    private function schoolYearsList()
+    {
+        if (! Schema::hasTable('dcs_school_years')) {
+            return collect();
+        }
+        $q = DB::table('dcs_school_years');
+        SettingsRecycleHelper::applyNotDeleted($q, 'dcs_school_years');
+        if (Schema::hasColumn('dcs_school_years', 'is_active')) {
+            $q->orderByDesc('is_active');
+        }
+
+        return $q->orderByDesc('school_year')->orderByDesc('id')->get(['id', 'school_year']);
+    }
+
+    /**
+     * Fast client-side modal endpoint to add a new School Year (gated by Admin DCS or dcs_can_manage_school_years).
+     *
+     * @return array{ok:bool, error?:string, id?:int, school_year?:string}
+     */
+    public function quickSaveSchoolYear(string $rawSy): array
+    {
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canManageSchoolYears(), 403, 'You do not have clearance to add school years.');
+        $sy = trim(preg_replace('/\s+/', '', $rawSy));
+        if (! preg_match('/^(19|20|21)\d{2}-(19|20|21)\d{2}$/', $sy)) {
+            return ['ok' => false, 'error' => 'Enter a valid School Year format like 2026-2027.'];
+        }
+        [$y1, $y2] = array_map('intval', explode('-', $sy));
+        if ($y2 !== $y1 + 1) {
+            return ['ok' => false, 'error' => "End year must be " . ($y1 + 1) . " (e.g. {$y1}-" . ($y1 + 1) . ")."];
+        }
+
+        $dupQ = DB::table('dcs_school_years')->whereRaw('LOWER(TRIM(school_year)) = ?', [mb_strtolower($sy)]);
+        SettingsRecycleHelper::applyNotDeleted($dupQ, 'dcs_school_years');
+        if ($dupQ->exists()) {
+            return ['ok' => false, 'error' => "School Year {$sy} already exists."];
+        }
+
+        $payload = ['school_year' => $sy];
+        if (Schema::hasColumn('dcs_school_years', 'is_active')) {
+            $payload['is_active'] = false;
+        }
+        if (Schema::hasColumn('dcs_school_years', 'created_at')) {
+            $payload['created_at'] = now();
+        }
+        if (Schema::hasColumn('dcs_school_years', 'updated_at')) {
+            $payload['updated_at'] = now();
+        }
+        $newId = (int) DB::table('dcs_school_years')->insertGetId($payload);
+        Cache::forget('dcs_syllabi_settings_v1');
+        $this->flushCaches();
+
+        if ($this->showCurriculumModal && ! $this->editingCurriculumId) {
+            $this->currSchoolYearId = (string) $newId;
+            $this->updatedCurrSchoolYearId();
+        }
+        $this->flashSuccess = "Added School Year S/Y {$sy}.";
+
+        return ['ok' => true, 'id' => $newId, 'school_year' => $sy];
+    }
+
+    private function stripCurriculumSySuffix(string $name): string
+    {
+        $clean = trim($name);
+        $clean = (string) preg_replace('/\s*(?:\bfor\s+)?\bS\/Y\s*\d{4}(?:\s*[-–—]\s*\d{4,6})?\s*$/iu', '', $clean);
+
+        return trim($clean);
+    }
+
+    public function updatedCurrSchoolYearId(): void
+    {
+        $syId = (int) $this->currSchoolYearId;
+        if ($syId < 1 || ! Schema::hasTable('dcs_school_years')) {
+            if ($this->editingCurriculumId) {
+                $this->currEffectiveYear = '';
+            }
+
+            return;
+        }
+        $syLabel = trim((string) (DB::table('dcs_school_years')->where('id', $syId)->value('school_year') ?? ''));
+        if ($syLabel === '') {
+            return;
+        }
+        $startYear = \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel);
+        if ($startYear !== null) {
+            $this->currEffectiveYear = (string) $startYear;
+        }
+        $code = trim($this->currProgramCode);
+        if ($code === '' && $this->selectedProgramId > 0) {
+            $prog = DB::table('dcs_programs')->where('id', $this->selectedProgramId)->first(['program_code', 'program_name']);
+            $code = trim((string) ($prog->program_code ?? $prog->program_name ?? 'Program'));
+            $this->currProgramCode = $code;
+        }
+        $base = $this->stripCurriculumSySuffix($this->currName);
+        if ($base === '' && ! $this->editingCurriculumId) {
+            $this->currName = "{$code} Course Catalog";
+        } else {
+            $this->currName = $base;
+        }
+    }
+
     public function selectCollege(int $collegeId): void
     {
         abort_unless($this->isAdminMode && RegisterQueryHelper::isFullDcsUser(), 403);
@@ -154,10 +434,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->filterYearLevel = '';
         $this->filterCourseType = '';
         $this->searchCourse = '';
-        $this->equivOldCurriculumId = '';
-        $this->equivOldCourseId = '';
-        $this->equivNewCurriculumId = '';
-        $this->equivNewCourseId = '';
 
         $firstProgram = $this->collegePrograms()->first();
         $this->selectedProgramId = $firstProgram ? (int) $firstProgram->id : 0;
@@ -416,9 +692,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->editingCurriculumId = null;
         $prog = DB::table('dcs_programs')->where('id', $this->selectedProgramId)->first(['program_code', 'program_name']);
         $code = trim((string) ($prog->program_code ?? $prog->program_name ?? 'Program'));
-        $targetYear = $forPreviousYear ? ((int) date('Y') - 1) : (int) date('Y');
-        $this->currName = $code . ' Curriculum ' . $targetYear;
-        $this->currEffectiveYear = (string) $targetYear;
+        $this->currProgramCode = $code;
+
+        $schoolYears = $this->schoolYearsList();
+        $pickedSy = $forPreviousYear
+            ? ($schoolYears->skip(1)->first() ?? $schoolYears->first())
+            : $schoolYears->first();
+        $this->currSchoolYearId = $pickedSy ? (string) $pickedSy->id : '';
+        $syLabel = trim((string) ($pickedSy->school_year ?? ''));
+        $derivedYear = $syLabel !== ''
+            ? \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel)
+            : ($forPreviousYear ? ((int) date('Y') - 1) : (int) date('Y'));
+
+        $this->currName = $code . ' Course Catalog';
+        $this->currEffectiveYear = $derivedYear !== null ? (string) $derivedYear : (string) date('Y');
         $this->currStatus = 'active';
         $this->currCopyProgramId = (string) $this->selectedProgramId;
         if ($forPreviousYear) {
@@ -449,8 +736,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             return;
         }
         $this->editingCurriculumId = (int) $row->id;
-        $this->currName = (string) $row->curriculum_name;
         $this->currEffectiveYear = $row->effective_year !== null ? (string) $row->effective_year : '';
+        $this->currSchoolYearId = '';
+        if ($row->effective_year !== null && Schema::hasTable('dcs_school_years')) {
+            $targetYear = (int) $row->effective_year;
+            $syRows = DB::table('dcs_school_years')->get(['id', 'school_year']);
+            foreach ($syRows as $syRow) {
+                if (\App\Helpers\CurriculumCohortHelper::parseSchoolYearStart((string) $syRow->school_year) === $targetYear) {
+                    $this->currSchoolYearId = (string) $syRow->id;
+                    break;
+                }
+            }
+        }
+        $rawCurrName = (string) $row->curriculum_name;
+        $this->currName = $this->currSchoolYearId !== ''
+            ? ($this->stripCurriculumSySuffix($rawCurrName) ?: $rawCurrName)
+            : $rawCurrName;
         $this->currStatus = in_array((string) ($row->status ?? 'active'), ['active', 'phased_out'], true)
             ? (string) $row->status
             : 'active';
@@ -463,11 +764,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->showCurriculumModal = true;
     }
 
-    public function saveCurriculum(?array $selectedCopyCourseIds = null): void
-    {
+    public function saveCurriculum(
+        ?array $selectedCopyCourseIds = null,
+        ?array $copyCourseOverrides = null,
+        ?int $copyProgramId = null,
+        ?int $copyFromCurriculumId = null
+    ): void {
         $this->assertAuthorized();
         $this->assertOwnsProgram($this->selectedProgramId);
 
+        if ($copyProgramId !== null) {
+            $this->currCopyProgramId = $copyProgramId > 0 ? (string) $copyProgramId : '';
+        }
+        if ($copyFromCurriculumId !== null) {
+            $this->currCopyFromId = $copyFromCurriculumId > 0 ? (string) $copyFromCurriculumId : '';
+        }
         if (is_array($selectedCopyCourseIds)) {
             $this->currCopyCourseIds = array_values(array_unique(array_filter(array_map('intval', $selectedCopyCourseIds), fn ($v) => $v > 0)));
         }
@@ -479,7 +790,28 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             return;
         }
 
-        $effYear = trim($this->currEffectiveYear) !== '' ? (int) $this->currEffectiveYear : null;
+        $selectedSyId = (int) $this->currSchoolYearId;
+        if (! $this->editingCurriculumId && Schema::hasTable('dcs_school_years') && $selectedSyId < 1) {
+            $this->flashError = 'Please select a School Year.';
+
+            return;
+        }
+
+        $effYear = null;
+        $syLabel = '';
+        if ($selectedSyId > 0 && Schema::hasTable('dcs_school_years')) {
+            $syLabel = trim((string) (DB::table('dcs_school_years')->where('id', $selectedSyId)->value('school_year') ?? ''));
+            $effYear = \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel);
+        }
+        if ($syLabel !== '') {
+            $baseName = $this->stripCurriculumSySuffix($name);
+            if ($baseName === '') {
+                $this->flashError = 'Curriculum name is required.';
+
+                return;
+            }
+            $name = "{$baseName} for S/Y {$syLabel}";
+        }
         if ($effYear !== null && ($effYear < 1950 || $effYear > 2100)) {
             $this->flashError = 'Effective year must be a valid 4-digit year.';
 
@@ -502,10 +834,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $now = now();
         $copiedCount = 0;
 
-        $status = in_array($this->currStatus, ['active', 'phased_out'], true) ? $this->currStatus : 'active';
+        $status = $this->editingCurriculumId
+            ? (in_array($this->currStatus, ['active', 'phased_out'], true) ? $this->currStatus : 'active')
+            : 'active';
         $isDefault = $status === 'phased_out' ? false : $this->currIsDefault;
+        $overrides = is_array($copyCourseOverrides) ? $copyCourseOverrides : [];
 
-        DB::transaction(function () use ($name, $effYear, $status, $isDefault, $now, &$copiedCount) {
+        DB::transaction(function () use ($name, $effYear, $status, $isDefault, $now, &$copiedCount, $selectedSyId, $overrides) {
             if ($isDefault) {
                 DB::table('dcs_program_curricula')
                     ->where('program_id', $this->selectedProgramId)
@@ -539,7 +874,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     'updated_at' => $now,
                 ]);
 
-                // Optional: Copy selected courses from chosen program & curriculum
+                // Optional: Copy selected courses (with any inline edits) from chosen program & curriculum
                 $copyProgId = (int) ($this->currCopyProgramId ?: $this->selectedProgramId);
                 $copyFromId = (int) $this->currCopyFromId;
                 $selectedCopyIds = array_values(array_unique(array_filter(array_map('intval', $this->currCopyCourseIds), fn ($v) => $v > 0)));
@@ -561,18 +896,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
                         $hasSy = Schema::hasColumn('dcs_program_courses', 'school_year_id');
                         $activeSyId = ($hasSy && Schema::hasTable('dcs_school_years'))
-                            ? DB::table('dcs_school_years')->where('is_active', true)->value('id')
+                            ? ($selectedSyId > 0 ? $selectedSyId : DB::table('dcs_school_years')->where('is_active', true)->value('id'))
                             : null;
 
                         foreach ($srcCourses as $sc) {
+                            $ov = $overrides[(string) $sc->id] ?? $overrides[(int) $sc->id] ?? [];
+                            $cName = isset($ov['name']) && trim((string) $ov['name']) !== ''
+                                ? trim((string) $ov['name'])
+                                : $sc->course_name;
+                            $cCode = array_key_exists('code', $ov)
+                                ? (trim((string) $ov['code']) !== '' ? trim((string) $ov['code']) : null)
+                                : ($sc->course_code ?? null);
+                            $cYear = isset($ov['year']) && trim((string) $ov['year']) !== '' && trim((string) $ov['year']) !== 'Unassigned'
+                                ? trim((string) $ov['year'])
+                                : ($sc->year_level ?? null);
+                            $cSemId = isset($ov['semId']) && (int) $ov['semId'] > 0
+                                ? (int) $ov['semId']
+                                : $sc->semester_id;
+                            $cType = isset($ov['type']) && trim((string) $ov['type']) !== ''
+                                ? trim((string) $ov['type'])
+                                : ($sc->course_type ?? 'Major');
+
                             $insert = [
                                 'program_id' => $this->selectedProgramId,
                                 'curriculum_id' => $newId,
-                                'semester_id' => $sc->semester_id,
-                                'course_name' => $sc->course_name,
-                                'course_code' => $sc->course_code ?? null,
-                                'year_level' => $sc->year_level ?? null,
-                                'course_type' => $sc->course_type ?? 'Major',
+                                'semester_id' => $cSemId,
+                                'course_name' => $cName,
+                                'course_code' => $cCode,
+                                'year_level' => $cYear,
+                                'course_type' => $cType,
                                 'created_at' => $now,
                                 'updated_at' => $now,
                             ];
@@ -661,6 +1013,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     public function deleteCurriculum(int $curriculumId): void
     {
         $this->assertAuthorized();
+        abort_unless($this->isAdminMode || RegisterQueryHelper::canDeleteCurricula(), 403, 'You do not have clearance to delete curricula.');
         $this->assertOwnsProgram($this->selectedProgramId);
 
         $row = DB::table('dcs_program_curricula')
@@ -1327,47 +1680,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 ]);
         }
 
-        // Equivalencies list & course dropdowns by curriculum
-        $equivalencies = collect();
-        $oldCurrCourses = collect();
-        $newCurrCourses = collect();
-        if ($this->selectedProgramId > 0 && Schema::hasTable('dcs_course_equivalencies')) {
-            $equivalencies = DB::table('dcs_course_equivalencies as e')
-                ->join('dcs_program_courses as oc', 'oc.id', '=', 'e.old_course_id')
-                ->join('dcs_program_courses as nc', 'nc.id', '=', 'e.new_course_id')
-                ->leftJoin('dcs_program_curricula as ocur', 'ocur.id', '=', 'oc.curriculum_id')
-                ->leftJoin('dcs_program_curricula as ncur', 'ncur.id', '=', 'nc.curriculum_id')
-                ->where('e.program_id', $this->selectedProgramId)
-                ->orderByDesc('e.id')
-                ->get([
-                    'e.id',
-                    'e.remarks',
-                    'oc.course_code as old_code',
-                    'oc.course_name as old_name',
-                    'ocur.curriculum_name as old_curriculum',
-                    'nc.course_code as new_code',
-                    'nc.course_name as new_name',
-                    'ncur.curriculum_name as new_curriculum',
-                ]);
-
-            if ($this->equivOldCurriculumId !== '') {
-                $q = DB::table('dcs_program_courses')
-                    ->where('program_id', $this->selectedProgramId)
-                    ->where('curriculum_id', (int) $this->equivOldCurriculumId)
-                    ->orderBy('course_code')->orderBy('course_name');
-                SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses');
-                $oldCurrCourses = $q->get(['id', 'course_code', 'course_name', 'year_level']);
-            }
-            if ($this->equivNewCurriculumId !== '') {
-                $q = DB::table('dcs_program_courses')
-                    ->where('program_id', $this->selectedProgramId)
-                    ->where('curriculum_id', (int) $this->equivNewCurriculumId)
-                    ->orderBy('course_code')->orderBy('course_name');
-                SettingsRecycleHelper::applyNotDeleted($q, 'dcs_program_courses');
-                $newCurrCourses = $q->get(['id', 'course_code', 'course_name', 'year_level']);
-            }
-        }
-
         $selectedCurriculum = $curricula->firstWhere('id', $this->selectedCurriculumId);
 
         $activeSyRow = Schema::hasTable('dcs_school_years')
@@ -1393,31 +1705,98 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $copySourceCurricula = collect();
         $copySourceCourseCounts = [];
         $copySourceCourses = collect();
-        if ($this->showCurriculumModal && ! $this->editingCurriculumId) {
-            $copyPid = (int) ($this->currCopyProgramId ?: $this->selectedProgramId);
-            if ($copyPid > 0) {
-                $copySourceCurricula = $this->programCurricula($copyPid);
-                if ($copySourceCurricula->isNotEmpty()) {
-                    $cCntQ = DB::table('dcs_program_courses')
-                        ->where('program_id', $copyPid)
-                        ->whereIn('curriculum_id', $copySourceCurricula->pluck('id')->all());
-                    SettingsRecycleHelper::applyNotDeleted($cCntQ, 'dcs_program_courses');
-                    $copySourceCourseCounts = $cCntQ
-                        ->selectRaw('curriculum_id, COUNT(*) as total')
-                        ->groupBy('curriculum_id')
-                        ->pluck('total', 'curriculum_id')
-                        ->map(fn ($v) => (int) $v)
-                        ->all();
-                }
-                $copyCid = (int) $this->currCopyFromId;
-                if ($copyCid > 0) {
-                    $copySourceCourses = $this->loadCopySourceCourses($copyPid, $copyCid);
-                }
+        $copyCatalog = [];
+        if ($this->showCurriculumModal && ! $this->editingCurriculumId && $programs->isNotEmpty()) {
+            $progIds = $programs->pluck('id')->map(fn ($v) => (int) $v)->all();
+            $allCurrs = Schema::hasTable('dcs_program_curricula')
+                ? DB::table('dcs_program_curricula')
+                    ->whereIn('program_id', $progIds)
+                    ->whereNull('deleted_at')
+                    ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
+                    ->orderByDesc('is_default_for_new')
+                    ->orderByDesc('effective_year')
+                    ->orderByDesc('id')
+                    ->get(['id', 'program_id', 'curriculum_name'])
+                : collect();
+            $currIds = $allCurrs->pluck('id')->map(fn ($v) => (int) $v)->all();
+            $allCopyCourses = collect();
+            if ($currIds !== []) {
+                $cq = DB::table('dcs_program_courses as pc')
+                    ->leftJoin('dcs_semesters as s', 's.id', '=', 'pc.semester_id')
+                    ->whereIn('pc.curriculum_id', $currIds);
+                SettingsRecycleHelper::applyNotDeleted($cq, 'dcs_program_courses', 'pc');
+                $allCopyCourses = $cq
+                    ->orderByRaw("CASE pc.year_level
+                        WHEN '1st Year' THEN 1
+                        WHEN '2nd Year' THEN 2
+                        WHEN '3rd Year' THEN 3
+                        WHEN '4th Year' THEN 4
+                        WHEN '5th Year' THEN 5
+                        ELSE 99 END")
+                    ->orderBy('pc.semester_id')
+                    ->orderBy('pc.course_type')
+                    ->orderBy('pc.course_code')
+                    ->orderBy('pc.course_name')
+                    ->get([
+                        'pc.id',
+                        'pc.curriculum_id',
+                        'pc.course_code',
+                        'pc.course_name',
+                        'pc.year_level',
+                        'pc.course_type',
+                        'pc.semester_id',
+                        's.semester_name',
+                    ]);
             }
+            $coursesByCurr = $allCopyCourses->groupBy('curriculum_id');
+            $currsByProg = $allCurrs->groupBy('program_id');
+            foreach ($programs as $prog) {
+                $pid = (int) $prog->id;
+                $pLabel = ($prog->program_code ?: $prog->program_name)
+                    . ($prog->program_code && $prog->program_name ? ' — ' . $prog->program_name : '');
+                $pCurrs = ($currsByProg->get($pid) ?? collect())->map(function ($cur) use ($coursesByCurr) {
+                    $list = ($coursesByCurr->get((int) $cur->id) ?? collect())->map(fn ($c) => [
+                        'id' => (int) $c->id,
+                        'code' => (string) ($c->course_code ?? ''),
+                        'name' => (string) ($c->course_name ?? ''),
+                        'year' => (string) ($c->year_level ?: 'Unassigned'),
+                        'semId' => (int) ($c->semester_id ?? 0),
+                        'sem' => (string) ($c->semester_name ?: 'No Semester'),
+                        'type' => (string) ($c->course_type ?: 'Major'),
+                        'groupKey' => ($c->year_level ?: 'Unassigned') . ', ' . ($c->semester_name ?: 'No Semester'),
+                    ])->values()->all();
+
+                    return [
+                        'id' => (string) $cur->id,
+                        'name' => (string) $cur->curriculum_name,
+                        'courses' => $list,
+                    ];
+                })->values()->all();
+                $copyCatalog[(string) $pid] = [
+                    'id' => (string) $pid,
+                    'code' => (string) ($prog->program_code ?: $prog->program_name),
+                    'label' => $pLabel,
+                    'curricula' => $pCurrs,
+                ];
+            }
+        }
+
+        // Unify all feedback banners with the standard floating DCS toast used across Admin DCS & Office Intake
+        if ($this->flashSuccess !== '') {
+            $this->dispatch('dcs-toast', message: $this->flashSuccess, type: 'success');
+            $this->flashSuccess = '';
+        }
+        if ($this->flashError !== '') {
+            $this->dispatch('dcs-toast', message: $this->flashError, type: 'error');
+            $this->flashError = '';
         }
 
         return [
             'colleges' => $this->isAdminMode ? $this->allColleges() : collect(),
+            'canManagePrograms' => $this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(),
+            'canManageSchoolYears' => $this->isAdminMode || RegisterQueryHelper::canManageSchoolYears(),
+            'canDeleteCurricula' => $this->isAdminMode || RegisterQueryHelper::canDeleteCurricula(),
+            'schoolYears' => $this->schoolYearsList(),
             'programs' => $programs,
             'curricula' => $curricula,
             'selectedCurriculum' => $selectedCurriculum,
@@ -1425,15 +1804,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             'copySourceCurricula' => $copySourceCurricula,
             'copySourceCourseCounts' => $copySourceCourseCounts,
             'copySourceCourses' => $copySourceCourses,
+            'copyCatalog' => $copyCatalog,
             'activeSyLabel' => $activeSyLabel,
             'cohortServingByCurriculum' => $cohortServingByCurriculum,
             'semesters' => $semesters,
             'yearLevels' => $yearLevels,
             'courseTypes' => $courseTypes,
             'courses' => $courses,
-            'equivalencies' => $equivalencies,
-            'oldCurrCourses' => $oldCurrCourses,
-            'newCurrCourses' => $newCurrCourses,
         ];
     }
 }; ?>
@@ -1443,7 +1820,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 <div class="ofi-inner ofi-inner-wide ofi-cur-shell">
     <header class="ofi-cur-hdr">
         <div class="ofi-cur-hdr-main">
-            <h1>Curriculum Versions &amp; Course Catalog</h1>
+            <h1>Program &amp; Course Catalog</h1>
             <p class="ofi-cur-sub">
                 @if($isAdminMode)
                     Admin DCS — manage current and previous-year curricula and courses across all colleges.
@@ -1480,66 +1857,69 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         @endif
     </header>
 
-    @if($flashSuccess !== '')
-        <div class="ofi-cur-alert is-ok">
-            <i class="fa-solid fa-circle-check"></i>
-            <span>{{ $flashSuccess }}</span>
-        </div>
-    @endif
-    @if($flashError !== '')
-        <div class="ofi-cur-alert is-err">
-            <i class="fa-solid fa-triangle-exclamation"></i>
-            <span>{{ $flashError }}</span>
-        </div>
-    @endif
+    {{-- Notifications now use the unified floating DCS toast (<x-dcs.toast />) --}}
 
     @if($programs->isEmpty())
         <div class="ofi-cur-empty-card">
             <i class="fa-solid fa-graduation-cap"></i>
             <h3>No Programs Configured Yet</h3>
-            <p>Ask the System Administrator to add academic programs under <strong>{{ $collegeName }}</strong> in Admin Console → DCS Settings.</p>
+            @if(! empty($canManagePrograms))
+                <p>Add the first academic program under <strong>{{ $collegeName }}</strong> to start managing curricula and courses.</p>
+                <div style="margin-top:14px;">
+                    <button type="button" class="ofi-cur-btn is-primary" x-on:click="$dispatch('open-quick-add-program')">
+                        <i class="fa-solid fa-plus"></i> Add Program
+                    </button>
+                </div>
+            @else
+                <p>Ask the System Administrator to add academic programs under <strong>{{ $collegeName }}</strong> in Admin Console → DCS Settings.</p>
+            @endif
         </div>
     @else
         {{-- Program Tabs --}}
         <div class="ofi-cur-prog-bar" role="tablist" aria-label="College Programs">
             @foreach($programs as $prog)
-                <button
-                    type="button"
+                <div
+                    role="button"
+                    tabindex="0"
                     class="ofi-cur-prog-chip {{ $selectedProgramId === (int) $prog->id ? 'is-active' : '' }}"
                     wire:click="selectProgram({{ (int) $prog->id }})"
                     title="{{ $prog->program_name }}"
+                    style="position:relative;"
                 >
-                    <span class="ofi-cur-prog-code">{{ $prog->program_code ?: $prog->program_name }}</span>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
+                        <span class="ofi-cur-prog-code">{{ $prog->program_code ?: $prog->program_name }}</span>
+                        @if(! empty($canManagePrograms))
+                            <button
+                                type="button"
+                                class="ofi-cur-prog-edit-btn"
+                                x-on:click.stop="$dispatch('open-quick-edit-program', { id: {{ (int) $prog->id }}, code: {{ \Illuminate\Support\Js::from((string) ($prog->program_code ?? '')) }}, name: {{ \Illuminate\Support\Js::from((string) ($prog->program_name ?? '')) }} })"
+                                title="Edit program {{ $prog->program_code ?: $prog->program_name }}"
+                                style="border:none;background:transparent;color:inherit;opacity:0.65;cursor:pointer;padding:2px 4px;border-radius:4px;font-size:0.72rem;line-height:1;"
+                            >
+                                <i class="fa-solid fa-pen"></i>
+                            </button>
+                        @endif
+                    </div>
                     @if($prog->program_code && $prog->program_name)
                         <span class="ofi-cur-prog-name">{{ $prog->program_name }}</span>
                     @endif
-                </button>
+                </div>
             @endforeach
+            @if(! empty($canManagePrograms))
+                <button
+                    type="button"
+                    class="ofi-cur-prog-chip ofi-cur-prog-add"
+                    x-on:click="$dispatch('open-quick-add-program')"
+                    title="Add a new academic program under {{ $collegeName }}"
+                    style="border-style:dashed;color:#1d4ed8;background:#eff6ff;border-color:#93c5fd;justify-content:center;align-items:center;"
+                >
+                    <span class="ofi-cur-prog-code" style="color:#1d4ed8;"><i class="fa-solid fa-plus"></i> Add Program</span>
+                    <span class="ofi-cur-prog-name" style="color:#3b82f6;">Under {{ $collegeCode ?: $collegeName }}</span>
+                </button>
+            @endif
         </div>
 
-        {{-- Sub-tab switcher --}}
-        <div class="ofi-cur-subtabs">
-            <button
-                type="button"
-                class="ofi-cur-subtab {{ $activeSubTab === 'courses' ? 'is-active' : '' }}"
-                wire:click="$set('activeSubTab', 'courses')"
-            >
-                <i class="fa-solid fa-layer-group"></i> Curriculum Versions &amp; Courses
-            </button>
-            <button
-                type="button"
-                class="ofi-cur-subtab {{ $activeSubTab === 'equivalencies' ? 'is-active' : '' }}"
-                wire:click="$set('activeSubTab', 'equivalencies')"
-            >
-                <i class="fa-solid fa-right-left"></i> Course Equivalencies (Shifters / Transferees)
-                @if($equivalencies->count() > 0)
-                    <span class="ofi-cur-badge">{{ $equivalencies->count() }}</span>
-                @endif
-            </button>
-        </div>
-
-        @if($activeSubTab === 'courses')
-            {{-- Curriculum Version Strip --}}
+        {{-- Curriculum Version Strip --}}
             <section class="ofi-cur-card">
                 <div class="ofi-cur-card-head">
                     <div>
@@ -1547,6 +1927,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <p>Each curriculum version holds its own courses. Old versions stay in the database for 2nd–4th year and irregular students.</p>
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        @if(! empty($canManageSchoolYears))
+                            <button type="button" class="ofi-cur-btn is-secondary" x-on:click="$dispatch('open-quick-add-sy')" title="Add a new School Year (e.g. 2026-2027)">
+                                <i class="fa-regular fa-calendar-plus"></i> Add School Year
+                            </button>
+                        @endif
                         <button type="button" class="ofi-cur-btn is-secondary" wire:click="openCreateCurriculum(true)" title="Add a historical curriculum from an earlier year (e.g. 2018–2025)">
                             <i class="fa-solid fa-clock-rotate-left"></i> Add Previous-Year Curriculum
                         </button>
@@ -1624,14 +2009,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                         <i class="fa-solid {{ $isPhasedOut ? 'fa-rotate-left' : 'fa-box-archive' }}"></i>
                                         {{ $isPhasedOut ? 'Reactivate' : 'Phase Out' }}
                                     </button>
-                                    <button
-                                        type="button"
-                                        class="ofi-cur-mini-btn is-danger"
-                                        wire:click="askConfirm('deleteCurriculum', {{ (int) $cur->id }}, {{ \Illuminate\Support\Js::from($cur->curriculum_name) }})"
-                                        title="Delete curriculum version"
-                                    >
-                                        <i class="fa-solid fa-trash"></i>
-                                    </button>
+                                    @if(! empty($canDeleteCurricula))
+                                        <button
+                                            type="button"
+                                            class="ofi-cur-mini-btn is-danger"
+                                            wire:click="askConfirm('deleteCurriculum', {{ (int) $cur->id }}, {{ \Illuminate\Support\Js::from($cur->curriculum_name) }})"
+                                            title="Delete curriculum version"
+                                        >
+                                            <i class="fa-solid fa-trash"></i>
+                                        </button>
+                                    @endif
                                 </div>
                             </div>
                         @endforeach
@@ -1644,7 +2031,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 <section class="ofi-cur-card">
                     <div class="ofi-cur-card-head">
                         <div>
-                            <h2>Courses in {{ $selectedCurriculum->curriculum_name }}</h2>
+                            <h2>Course lists in {{ $selectedCurriculum->curriculum_name }}</h2>
                             <p>Showing {{ $courses->count() }} course(s) in this curriculum version.</p>
                         </div>
                         <div class="ofi-cur-head-actions">
@@ -1654,10 +2041,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                 </button>
                             @endif
                             <button type="button" class="ofi-cur-btn is-secondary" wire:click="openBulkAdd">
-                                <i class="fa-solid fa-list-check"></i> Bulk Add Courses
+                                <i class="fa-solid fa-list-check"></i> Bulk Add New Courses
                             </button>
                             <button type="button" class="ofi-cur-btn is-primary" wire:click="openAddCourse">
-                                <i class="fa-solid fa-plus"></i> Add Course
+                                <i class="fa-solid fa-plus"></i> Add New Course
                             </button>
                         </div>
                     </div>
@@ -1771,135 +2158,289 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     </div>
                 </section>
             @endif
-        @else
-            {{-- Course Equivalencies Tab --}}
-            <section class="ofi-cur-card">
-                <div class="ofi-cur-card-head">
-                    <div>
-                        <h2>Course Equivalencies (Shifters &amp; Transferees)</h2>
-                        <p>Map courses from an older curriculum to their equivalent courses in a newer curriculum (e.g. Old IT 101 = New CCS 101).</p>
-                    </div>
-                </div>
-
-                <div class="ofi-cur-equiv-form">
-                    <div class="ofi-cur-field">
-                        <label>Old Curriculum</label>
-                        <select wire:model.live="equivOldCurriculumId" class="ofi-cur-select">
-                            <option value="">Select old curriculum…</option>
-                            @foreach($curricula as $cur)
-                                <option value="{{ $cur->id }}">{{ $cur->curriculum_name }} ({{ $cur->status === 'phased_out' ? 'Phased Out' : 'Active' }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="ofi-cur-field">
-                        <label>Old Course</label>
-                        <select wire:model.live="equivOldCourseId" class="ofi-cur-select" @disabled($equivOldCurriculumId === '')>
-                            <option value="">Select old course…</option>
-                            @foreach($oldCurrCourses as $oc)
-                                <option value="{{ $oc->id }}">{{ $oc->course_code ? $oc->course_code . ' — ' : '' }}{{ $oc->course_name }} ({{ $oc->year_level }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="ofi-cur-field">
-                        <label>New Curriculum</label>
-                        <select wire:model.live="equivNewCurriculumId" class="ofi-cur-select">
-                            <option value="">Select new curriculum…</option>
-                            @foreach($curricula as $cur)
-                                <option value="{{ $cur->id }}">{{ $cur->curriculum_name }} ({{ $cur->status === 'phased_out' ? 'Phased Out' : 'Active' }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="ofi-cur-field">
-                        <label>Equivalent New Course</label>
-                        <select wire:model.live="equivNewCourseId" class="ofi-cur-select" @disabled($equivNewCurriculumId === '')>
-                            <option value="">Select new course…</option>
-                            @foreach($newCurrCourses as $nc)
-                                <option value="{{ $nc->id }}">{{ $nc->course_code ? $nc->course_code . ' — ' : '' }}{{ $nc->course_name }} ({{ $nc->year_level }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="ofi-cur-field" style="grid-column: 1 / -1;">
-                        <label>Remarks (optional)</label>
-                        <div style="display:flex;gap:10px;">
-                            <input type="text" wire:model="equivRemarks" class="ofi-cur-input" placeholder="e.g. Equivalent for shifters and transferees" style="flex:1;">
-                            <button type="button" class="ofi-cur-btn is-primary" wire:click="addEquivalency">
-                                <i class="fa-solid fa-link"></i> Add Mapping
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="ofi-cur-table-wrap" style="margin-top:16px;">
-                    <table class="ofi-cur-table">
-                        <thead>
-                            <tr>
-                                <th>Old Course (Old Curriculum)</th>
-                                <th style="width:40px;text-align:center;">&rarr;</th>
-                                <th>Equivalent New Course (New Curriculum)</th>
-                                <th>Remarks</th>
-                                <th style="width:70px;text-align:right;">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @forelse($equivalencies as $eq)
-                                <tr wire:key="eq-row-{{ $eq->id }}">
-                                    <td>
-                                        <strong>{{ $eq->old_code ? $eq->old_code . ' — ' : '' }}{{ $eq->old_name }}</strong>
-                                        <div class="ofi-cur-muted-sm">{{ $eq->old_curriculum }}</div>
-                                    </td>
-                                    <td style="text-align:center;color:#0d2a7a;font-weight:700;">=</td>
-                                    <td>
-                                        <strong>{{ $eq->new_code ? $eq->new_code . ' — ' : '' }}{{ $eq->new_name }}</strong>
-                                        <div class="ofi-cur-muted-sm">{{ $eq->new_curriculum }}</div>
-                                    </td>
-                                    <td>{{ $eq->remarks ?: '—' }}</td>
-                                    <td style="text-align:right;">
-                                        <button
-                                            type="button"
-                                            class="ofi-cur-mini-btn is-danger"
-                                            wire:click="askConfirm('deleteEquivalency', {{ (int) $eq->id }}, {{ \Illuminate\Support\Js::from(($eq->old_code ?: $eq->old_name) . ' = ' . ($eq->new_code ?: $eq->new_name)) }})"
-                                            title="Remove equivalency mapping"
-                                        >
-                                            <i class="fa-solid fa-trash"></i>
-                                        </button>
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="5" class="ofi-cur-td-empty">No course equivalencies mapped yet for this program.</td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        @endif
     @endif
 </div>
 </div>
 
+    {{-- Modal: Add / Edit College Program (Client-side Alpine modal for instant 0ms open/close & validation) --}}
+    @if(! empty($canManagePrograms))
+        @php
+            $existingProgramsClient = $programs->map(fn ($p) => [
+                'id' => (int) $p->id,
+                'code' => mb_strtolower(trim((string) ($p->program_code ?? ''))),
+                'name' => mb_strtolower(trim((string) ($p->program_name ?? ''))),
+            ])->values()->all();
+        @endphp
+        <div
+            wire:key="quick-add-program-modal-{{ $collegeId }}-{{ count($existingProgramsClient) }}"
+            x-data="{
+                open: @js((bool) $showProgramModal),
+                editId: 0,
+                code: '',
+                name: '',
+                error: '',
+                saving: false,
+                existing: @js($existingProgramsClient),
+                openModal(detail) {
+                    if (detail && Number(detail.id) > 0) {
+                        this.editId = Number(detail.id);
+                        this.code = String(detail.code || '');
+                        this.name = String(detail.name || '');
+                    } else {
+                        this.editId = 0;
+                        this.code = '';
+                        this.name = '';
+                    }
+                    this.error = '';
+                    this.saving = false;
+                    this.open = true;
+                    this.$nextTick(() => this.$refs.progCodeInput?.focus());
+                },
+                closeModal() {
+                    if (this.saving) return;
+                    this.open = false;
+                    this.error = '';
+                },
+                async submit() {
+                    if (this.saving) return;
+                    const c = String(this.code || '').trim().toUpperCase();
+                    const n = String(this.name || '').trim();
+                    if (!c) { this.error = 'Program code is required (e.g. BSIT, BSM, ABEL).'; this.$refs.progCodeInput?.focus(); return; }
+                    if (!n) { this.error = 'Program name is required.'; this.$refs.progNameInput?.focus(); return; }
+                    const cLow = c.toLowerCase();
+                    const nLow = n.toLowerCase();
+                    if (this.existing.some(p => Number(p.id) !== Number(this.editId) && ((p.code && p.code === cLow) || (p.name && p.name === nLow)))) {
+                        this.error = 'A program with that code or name already exists under this college.';
+                        return;
+                    }
+                    this.error = '';
+                    this.saving = true;
+                    try {
+                        const res = this.editId > 0
+                            ? await this.$wire.quickUpdateProgram(this.editId, c, n)
+                            : await this.$wire.quickSaveProgram(c, n);
+                        if (!res || !res.ok) {
+                            this.error = (res && res.error) ? res.error : 'Could not save program.';
+                            return;
+                        }
+                        if (this.editId > 0) {
+                            const found = this.existing.find(p => Number(p.id) === Number(this.editId));
+                            if (found) { found.code = cLow; found.name = nLow; }
+                        } else {
+                            this.existing.push({ id: Number(res.id || 0), code: cLow, name: nLow });
+                        }
+                        this.open = false;
+                    } catch (e) {
+                        this.error = 'Could not save program. Please try again.';
+                    } finally {
+                        this.saving = false;
+                    }
+                }
+            }"
+            x-on:open-quick-add-program.window="openModal(null)"
+            x-on:open-quick-edit-program.window="openModal($event.detail)"
+            x-on:keydown.escape.window="if (open) closeModal()"
+            x-show="open"
+            x-cloak
+            class="ofi-cur-modal-backdrop"
+            x-on:click.self="closeModal()"
+            style="display:none;"
+        >
+            <div class="ofi-cur-modal" style="max-width:480px;">
+                <div class="ofi-cur-modal-head">
+                    <h3>
+                        <i class="fa-solid fa-graduation-cap"></i>
+                        <span x-text="editId > 0 ? 'Edit Academic Program' : 'Add Academic Program'"></span>
+                    </h3>
+                    <button type="button" class="ofi-cur-modal-close" x-on:click="closeModal()">&times;</button>
+                </div>
+                <form x-on:submit.prevent="submit()">
+                    <div class="ofi-cur-modal-body">
+                        <p style="margin:0 0 12px;font-size:0.84rem;color:#64748b;">
+                            <span x-text="editId > 0 ? 'Editing under' : 'Adding under'"></span>
+                            <strong>{{ $collegeCode ? $collegeCode . ' — ' : '' }}{{ $collegeName }}</strong>.
+                        </p>
+                        <div class="ofi-cur-alert is-err" style="margin-bottom:12px;" x-show="error !== ''" x-cloak>
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <span x-text="error"></span>
+                        </div>
+                        <div class="ofi-cur-field" style="margin-bottom:12px;">
+                            <label>Program Code <span class="req">*</span></label>
+                            <input type="text" x-ref="progCodeInput" x-model="code" class="ofi-cur-input" placeholder="e.g. ABEL, BSAM, BSIT" maxlength="32" autocomplete="off">
+                        </div>
+                        <div class="ofi-cur-field">
+                            <label>Program Name <span class="req">*</span></label>
+                            <input type="text" x-ref="progNameInput" x-model="name" class="ofi-cur-input" placeholder="e.g. Bachelor of Arts in English Language Studies" maxlength="200" autocomplete="off">
+                        </div>
+                    </div>
+                    <div class="ofi-cur-modal-foot">
+                        <button type="button" class="ofi-cur-btn is-ghost" x-on:click="closeModal()" x-bind:disabled="saving">Cancel</button>
+                        <button type="submit" class="ofi-cur-btn is-primary" x-bind:disabled="saving">
+                            <i class="fa-solid" x-bind:class="saving ? 'fa-circle-notch fa-spin' : 'fa-check'"></i>
+                            <span x-text="saving ? 'Saving…' : (editId > 0 ? 'Save Changes' : 'Save Program')"></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- Modal: Quick Add School Year (Client-side Alpine modal, gated by Admin DCS or dcs_can_manage_school_years) --}}
+    @if(! empty($canManageSchoolYears))
+        @php
+            $existingSyClient = $schoolYears->map(fn ($sy) => mb_strtolower(trim((string) ($sy->school_year ?? ''))))->values()->all();
+        @endphp
+        <div
+            wire:key="quick-add-sy-modal-{{ count($existingSyClient) }}"
+            x-data="{
+                open: false,
+                sy: '',
+                error: '',
+                saving: false,
+                existing: @js($existingSyClient),
+                openModal() {
+                    this.sy = '';
+                    this.error = '';
+                    this.saving = false;
+                    this.open = true;
+                    this.$nextTick(() => this.$refs.syInput?.focus());
+                },
+                closeModal() {
+                    if (this.saving) return;
+                    this.open = false;
+                    this.error = '';
+                },
+                async submit() {
+                    if (this.saving) return;
+                    const val = String(this.sy || '').replace(/\s+/g, '').trim();
+                    const m = val.match(/^(19|20|21)\d{2}-(19|20|21)\d{2}$/);
+                    if (!m) { this.error = 'Enter a valid School Year like 2026-2027.'; this.$refs.syInput?.focus(); return; }
+                    const parts = val.split('-').map(Number);
+                    if (parts[1] !== parts[0] + 1) { this.error = 'End year must be ' + (parts[0] + 1) + ' (e.g. ' + parts[0] + '-' + (parts[0] + 1) + ').'; return; }
+                    if (this.existing.includes(val.toLowerCase())) { this.error = 'School Year ' + val + ' already exists.'; return; }
+                    this.error = '';
+                    this.saving = true;
+                    try {
+                        const res = await this.$wire.quickSaveSchoolYear(val);
+                        if (!res || !res.ok) {
+                            this.error = (res && res.error) ? res.error : 'Could not save school year.';
+                            return;
+                        }
+                        this.existing.push(val.toLowerCase());
+                        this.open = false;
+                    } catch (e) {
+                        this.error = 'Could not save school year. Please try again.';
+                    } finally {
+                        this.saving = false;
+                    }
+                }
+            }"
+            x-on:open-quick-add-sy.window="openModal()"
+            x-on:keydown.escape.window="if (open) closeModal()"
+            x-show="open"
+            x-cloak
+            class="ofi-cur-modal-backdrop"
+            style="display:none;z-index:10080;"
+            x-on:click.self="closeModal()"
+        >
+            <div class="ofi-cur-modal" style="max-width:440px;">
+                <div class="ofi-cur-modal-head">
+                    <h3><i class="fa-regular fa-calendar-plus"></i> Add School Year</h3>
+                    <button type="button" class="ofi-cur-modal-close" x-on:click="closeModal()">&times;</button>
+                </div>
+                <form x-on:submit.prevent="submit()">
+                    <div class="ofi-cur-modal-body">
+                        <div class="ofi-cur-alert is-err" style="margin-bottom:12px;" x-show="error !== ''" x-cloak>
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <span x-text="error"></span>
+                        </div>
+                        <div class="ofi-cur-field">
+                            <label>School Year <span class="ofi-req">*</span></label>
+                            <input type="text" x-ref="syInput" x-model="sy" class="ofi-cur-input" placeholder="e.g. 2026-2027 or 2018-2019" maxlength="20" autocomplete="off">
+                            <span style="font-size:11px;color:#64748b;margin-top:4px;display:block;">Format: YYYY-YYYY (consecutive years, e.g. 2025-2026).</span>
+                        </div>
+                    </div>
+                    <div class="ofi-cur-modal-foot">
+                        <button type="button" class="ofi-cur-btn is-ghost" x-on:click="closeModal()" x-bind:disabled="saving">Cancel</button>
+                        <button type="submit" class="ofi-cur-btn is-primary" x-bind:disabled="saving">
+                            <i class="fa-solid" x-bind:class="saving ? 'fa-circle-notch fa-spin' : 'fa-check'"></i>
+                            <span x-text="saving ? 'Saving…' : 'Save School Year'"></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
     {{-- Modal: Create / Edit Curriculum Version --}}
     @if($showCurriculumModal)
         @php
-            $copyCoursesSeed = $copySourceCourses->map(fn ($c) => [
-                'id' => (int) $c->id,
-                'code' => (string) ($c->course_code ?? ''),
-                'name' => (string) ($c->course_name ?? ''),
-                'year' => (string) ($c->year_level ?: 'Unassigned'),
-                'sem' => (string) ($c->semester_name ?: 'No Semester'),
-                'type' => (string) ($c->course_type ?: 'Major'),
-                'groupKey' => ($c->year_level ?: 'Unassigned') . ', ' . ($c->semester_name ?: 'No Semester'),
-            ])->values()->all();
-            $copySelectedSeed = array_values(array_map('intval', $currCopyCourseIds));
+            $semOptionsSeed = $semesters->map(fn ($s) => ['id' => (int) $s->id, 'name' => (string) $s->semester_name])->values()->all();
+            $yearOptionsSeed = array_values($yearLevels);
+            $typeOptionsSeed = array_values($courseTypes);
+            $initCopyProgId = (string) ($currCopyProgramId ?: $selectedProgramId);
+            $initCopyCurrId = (string) $currCopyFromId;
         @endphp
         <div
             class="ofi-cur-modal-backdrop"
             wire:click.self="$set('showCurriculumModal', false)"
-            wire:key="curr-modal-{{ $editingCurriculumId ? 'edit-' . $editingCurriculumId : 'new-' . $currCopyProgramId . '-' . $currCopyFromId }}"
+            wire:key="curr-modal-{{ $editingCurriculumId ? 'edit-' . $editingCurriculumId : 'new-' . $selectedProgramId }}"
             x-data="{
-                allCourses: @js($copyCoursesSeed),
-                selectedIds: @js($copySelectedSeed),
+                catalog: @js($copyCatalog),
+                copyProgId: @js($initCopyProgId),
+                copyCurrId: @js($initCopyCurrId),
+                allCourses: [],
+                selectedIds: [],
+                semOptions: @js($semOptionsSeed),
+                yearOptions: @js($yearOptionsSeed),
+                typeOptions: @js($typeOptionsSeed),
                 search: '',
+                init() {
+                    this.loadCurrentCourses();
+                },
+                currentProgramObj() {
+                    return this.catalog[String(this.copyProgId)] || null;
+                },
+                availableCurricula() {
+                    const p = this.currentProgramObj();
+                    return p ? p.curricula : [];
+                },
+                currentCurriculumObj() {
+                    return this.availableCurricula().find(c => String(c.id) === String(this.copyCurrId)) || null;
+                },
+                sourceBannerLabel() {
+                    const p = this.currentProgramObj();
+                    const c = this.currentCurriculumObj();
+                    if (!p || !c) return '';
+                    return p.code + ' — ' + c.name;
+                },
+                loadCurrentCourses() {
+                    const cur = this.currentCurriculumObj();
+                    this.search = '';
+                    if (!cur) {
+                        this.allCourses = [];
+                        this.selectedIds = [];
+                        return;
+                    }
+                    this.allCourses = cur.courses.map(c => ({
+                        ...c,
+                        origCode: c.code,
+                        origName: c.name,
+                        origYear: c.year,
+                        origSemId: c.semId,
+                        origType: c.type,
+                        editing: false,
+                    }));
+                    this.selectedIds = this.allCourses.map(c => c.id);
+                },
+                onSourceProgramChange() {
+                    const currs = this.availableCurricula();
+                    this.copyCurrId = currs.length ? String(currs[0].id) : '';
+                    this.loadCurrentCourses();
+                },
+                onSourceCurriculumChange() {
+                    this.loadCurrentCourses();
+                },
                 filteredCourses() {
                     const q = this.search.trim().toLowerCase();
                     if (!q) return this.allCourses;
@@ -1947,94 +2488,153 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 clearVisible() {
                     const rm = new Set(this.filteredCourses().map(c => c.id));
                     this.selectedIds = this.selectedIds.filter(id => !rm.has(id));
+                },
+                isModified(c) {
+                    return c.code !== c.origCode || c.name !== c.origName || c.year !== c.origYear || Number(c.semId) !== Number(c.origSemId) || c.type !== c.origType;
+                },
+                syncGroupKey(c) {
+                    const sObj = this.semOptions.find(s => Number(s.id) === Number(c.semId));
+                    c.sem = sObj ? sObj.name : (c.sem || 'No Semester');
+                    c.groupKey = (c.year || 'Unassigned') + ', ' + c.sem;
+                },
+                editedOverrides() {
+                    const out = {};
+                    const selSet = new Set(this.selectedIds);
+                    this.allCourses.forEach(c => {
+                        if (!selSet.has(c.id) || !this.isModified(c)) return;
+                        out[String(c.id)] = {
+                            code: c.code,
+                            name: c.name,
+                            year: c.year,
+                            semId: Number(c.semId) || 0,
+                            type: c.type,
+                        };
+                    });
+                    return out;
                 }
             }"
         >
-            <div class="ofi-cur-modal {{ $editingCurriculumId ? '' : 'ofi-cur-modal-wide' }}">
+            <div class="ofi-cur-modal {{ $editingCurriculumId ? '' : 'ofi-cur-modal-xl' }}">
                 <div class="ofi-cur-modal-head">
                     <div>
                         <h3>{{ $editingCurriculumId ? 'Edit Curriculum Version' : 'New Curriculum Version' }}</h3>
                         @if(! $editingCurriculumId)
-                            <p class="ofi-cur-modal-sub">Create a new curriculum version and optionally pick which courses to copy from any program in your college.</p>
+                            <p class="ofi-cur-modal-sub">Select a School Year, optionally pick courses to copy from any program in your college, and edit any copied course inline before saving.</p>
                         @endif
                     </div>
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showCurriculumModal', false)">&times;</button>
                 </div>
                 <div class="ofi-cur-modal-body">
+                    @php
+                        $selectedCurrSyObj = $currSchoolYearId !== '' ? $schoolYears->firstWhere('id', (int) $currSchoolYearId) : null;
+                        $selectedCurrSyLabel = trim((string) ($selectedCurrSyObj->school_year ?? ''));
+                    @endphp
                     <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
                             <label>Curriculum Name <span class="ofi-req">*</span></label>
-                            <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Curriculum 2018">
+                            @if($selectedCurrSyLabel !== '')
+                                <div style="display:flex;align-items:stretch;width:100%;border:1.5px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#ffffff;">
+                                    <input type="text" wire:model="currName" class="ofi-cur-input" style="border:none;border-radius:0;flex:1;min-width:0;box-shadow:none;" placeholder="e.g. BSIT Course Catalog">
+                                    <span title="Automatically locked to the selected School Year" style="display:inline-flex;align-items:center;gap:5px;padding:0 12px;background:#f1f5f9;border-left:1px solid #cbd5e1;color:#334155;font-size:12.5px;font-weight:700;white-space:nowrap;user-select:none;">
+                                        <i class="fa-solid fa-lock" style="font-size:10px;color:#64748b;" aria-hidden="true"></i>
+                                        <span>for S/Y {{ $selectedCurrSyLabel }}</span>
+                                    </span>
+                                </div>
+                            @else
+                                <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Course Catalog">
+                            @endif
                         </div>
                         <div class="ofi-cur-field">
-                            <label>Effective Year</label>
-                            <input type="number" wire:model="currEffectiveYear" class="ofi-cur-input" placeholder="e.g. 2018 or {{ date('Y') }}" min="1950" max="2100">
-                            <span style="font-size:11px;color:#64748b;margin-top:3px;display:block;">Enter any current or previous year (1950–2100) to register historical curricula.</span>
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                <label style="margin:0;">School Year @if(! $editingCurriculumId)<span class="ofi-req">*</span>@endif</label>
+                                @if(! empty($canManageSchoolYears))
+                                    <button type="button" class="ofi-cur-mini-btn" style="padding:2px 8px;font-size:11px;" x-on:click="$dispatch('open-quick-add-sy')">
+                                        <i class="fa-solid fa-plus"></i> Add School Year
+                                    </button>
+                                @endif
+                            </div>
+                            <select wire:model.live="currSchoolYearId" class="ofi-cur-select">
+                                <option value="">{{ $editingCurriculumId ? 'Baseline (no specific S/Y)' : 'Select School Year…' }}</option>
+                                @foreach($schoolYears as $sy)
+                                    <option value="{{ $sy->id }}">S/Y {{ $sy->school_year }}</option>
+                                @endforeach
+                            </select>
                         </div>
                     </div>
 
-                    <div class="ofi-cur-field">
-                        <label>Status</label>
-                        <select wire:model.live="currStatus" class="ofi-cur-select">
-                            <option value="active">Active (current or ongoing cohort)</option>
-                            <option value="phased_out">Phased Out / Historical (previous years)</option>
-                        </select>
-                    </div>
+                    @if($editingCurriculumId)
+                        <div class="ofi-cur-field">
+                            <label>Status</label>
+                            <select wire:model.live="currStatus" class="ofi-cur-select">
+                                <option value="active">Active (current or ongoing cohort)</option>
+                                <option value="phased_out">Phased Out / Historical (previous years)</option>
+                            </select>
+                        </div>
+                    @endif
 
                     @if(! $editingCurriculumId)
                         <div class="ofi-cur-copy-panel">
                             <div class="ofi-cur-copy-panel-head">
                                 <span class="ofi-cur-copy-title"><i class="fa-solid fa-copy"></i> Copy Courses From Existing Curriculum (optional)</span>
-                                <span class="ofi-cur-copy-sub">Old curriculum stays untouched.</span>
+                                <span class="ofi-cur-copy-sub">Old curriculum stays untouched. Click the pencil icon on any checked course to edit it before copying.</span>
                             </div>
 
                             <div class="ofi-cur-grid-2">
                                 <div class="ofi-cur-field">
-                                    <label>Source Program</label>
-                                    <select wire:model.live="currCopyProgramId" class="ofi-cur-select">
+                                    <label>Copy From Program</label>
+                                    <select x-model="copyProgId" @change="onSourceProgramChange()" class="ofi-cur-select">
                                         @foreach($programs as $prog)
                                             <option value="{{ $prog->id }}">{{ $prog->program_code ?: $prog->program_name }}{{ $prog->program_code && $prog->program_name ? ' — ' . $prog->program_name : '' }}</option>
                                         @endforeach
                                     </select>
                                 </div>
                                 <div class="ofi-cur-field">
-                                    <label>Source Curriculum</label>
-                                    <select wire:model.live="currCopyFromId" class="ofi-cur-select">
+                                    <label>Copy From Curriculum</label>
+                                    <select x-model="copyCurrId" @change="onSourceCurriculumChange()" class="ofi-cur-select">
                                         <option value="">Start empty (do not copy)</option>
-                                        @foreach($copySourceCurricula as $cur)
-                                            <option value="{{ $cur->id }}">{{ $cur->curriculum_name }} ({{ $copySourceCourseCounts[(int) $cur->id] ?? 0 }} courses)</option>
-                                        @endforeach
+                                        <template x-for="cur in availableCurricula()" :key="cur.id">
+                                            <option :value="cur.id" x-text="cur.name + ' (' + cur.courses.length + ' courses)'"></option>
+                                        </template>
                                     </select>
                                 </div>
                             </div>
 
-                            @if($currCopyFromId !== '' && $copySourceCourses->isNotEmpty())
-                                <div class="ofi-cur-copy-picker">
-                                    <div class="ofi-cur-copy-toolbar">
-                                        <div class="ofi-cur-copy-search-wrap">
-                                            <i class="fa-solid fa-magnifying-glass"></i>
-                                            <input type="search" x-model="search" class="ofi-cur-input ofi-cur-copy-search" placeholder="Search course code, name, or year level…">
-                                        </div>
-                                        <div class="ofi-cur-copy-actions">
-                                            <span class="ofi-cur-copy-count">
-                                                <strong x-text="selectedIds.length"></strong> / <span x-text="allCourses.length"></span> selected
-                                            </span>
-                                            <button type="button" class="ofi-cur-mini-btn" @click="selectAllVisible()">Select all</button>
-                                            <button type="button" class="ofi-cur-mini-btn" @click="clearVisible()">Clear</button>
-                                        </div>
+                            <div class="ofi-cur-copy-picker" x-show="copyCurrId !== '' && allCourses.length > 0" x-cloak>
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:#eff6ff;border-bottom:1px solid #bfdbfe;font-size:0.78rem;color:#1e3a8a;font-weight:600;">
+                                    <span>
+                                        <i class="fa-solid fa-book-open" style="margin-right:5px;color:#2563eb;"></i>
+                                        Showing courses from: <strong x-text="sourceBannerLabel()"></strong>
+                                    </span>
+                                    <span style="color:#475569;font-weight:500;">
+                                        <strong x-text="allCourses.length"></strong> total
+                                    </span>
+                                </div>
+                                <div class="ofi-cur-copy-toolbar">
+                                    <div class="ofi-cur-copy-search-wrap">
+                                        <i class="fa-solid fa-magnifying-glass"></i>
+                                        <input type="search" x-model="search" class="ofi-cur-input ofi-cur-copy-search" placeholder="Search course code, name, or year level…">
                                     </div>
+                                    <div class="ofi-cur-copy-actions">
+                                        <span class="ofi-cur-copy-count">
+                                            <strong x-text="selectedIds.length"></strong> / <span x-text="allCourses.length"></span> selected
+                                        </span>
+                                        <button type="button" class="ofi-cur-mini-btn" @click="selectAllVisible()">Select all</button>
+                                        <button type="button" class="ofi-cur-mini-btn" @click="clearVisible()">Clear</button>
+                                    </div>
+                                </div>
 
-                                    <div class="ofi-cur-copy-list">
-                                        <template x-for="grp in groupedFiltered()" :key="grp.label">
-                                            <div class="ofi-cur-copy-group">
-                                                <label class="ofi-cur-copy-group-head">
-                                                    <input type="checkbox" :checked="isGroupAllSelected(grp.items)" @change="toggleGroup(grp.items)">
-                                                    <span class="ofi-cur-copy-group-lbl" x-text="grp.label"></span>
-                                                    <span class="ofi-cur-copy-group-cnt" x-text="grp.items.length + (grp.items.length === 1 ? ' course' : ' courses')"></span>
-                                                </label>
-                                                <div class="ofi-cur-copy-rows">
-                                                    <template x-for="c in grp.items" :key="c.id">
-                                                        <label class="ofi-cur-copy-row" :class="isSelected(c.id) ? 'is-checked' : ''">
+                                <div class="ofi-cur-copy-list" style="max-height:360px;">
+                                    <template x-for="grp in groupedFiltered()" :key="grp.label">
+                                        <div class="ofi-cur-copy-group">
+                                            <label class="ofi-cur-copy-group-head">
+                                                <input type="checkbox" :checked="isGroupAllSelected(grp.items)" @change="toggleGroup(grp.items)">
+                                                <span class="ofi-cur-copy-group-lbl" x-text="grp.label"></span>
+                                                <span class="ofi-cur-copy-group-cnt" x-text="grp.items.length + (grp.items.length === 1 ? ' course' : ' courses')"></span>
+                                            </label>
+                                            <div class="ofi-cur-copy-rows">
+                                                <template x-for="c in grp.items" :key="c.id">
+                                                    <div class="ofi-cur-copy-row-wrap">
+                                                        <div class="ofi-cur-copy-row" :class="isSelected(c.id) ? 'is-checked' : ''">
                                                             <input type="checkbox" :checked="isSelected(c.id)" @change="toggleOne(c.id)">
                                                             <span
                                                                 class="ofi-cur-type-pill"
@@ -2047,20 +2647,51 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                                                 x-text="c.type"
                                                             ></span>
                                                             <span class="ofi-cur-code" x-text="c.code || '—'"></span>
-                                                            <span class="ofi-cur-copy-cname" x-text="c.name"></span>
-                                                        </label>
-                                                    </template>
-                                                </div>
+                                                            <span class="ofi-cur-copy-cname" x-text="c.name" @click="toggleOne(c.id)" style="cursor:pointer;flex:1;"></span>
+                                                            <span class="ofi-cur-copy-edited-badge" x-show="isModified(c)" x-cloak>Edited</span>
+                                                            <button
+                                                                type="button"
+                                                                class="ofi-cur-mini-btn"
+                                                                x-show="isSelected(c.id)"
+                                                                @click.prevent.stop="c.editing = !c.editing"
+                                                                :title="c.editing ? 'Done editing' : 'Edit copied course'"
+                                                                style="padding:3px 8px;font-size:11px;"
+                                                            >
+                                                                <i class="fa-solid" :class="c.editing ? 'fa-check' : 'fa-pen'"></i>
+                                                            </button>
+                                                        </div>
+                                                        <div class="ofi-cur-copy-inline-edit" x-show="c.editing && isSelected(c.id)" x-cloak>
+                                                            <input type="text" x-model="c.code" class="ofi-cur-input" placeholder="Code" style="width:110px;">
+                                                            <input type="text" x-model="c.name" class="ofi-cur-input" placeholder="Course Name" style="flex:1;min-width:180px;">
+                                                            <select x-model="c.year" @change="syncGroupKey(c)" class="ofi-cur-select" style="width:118px;">
+                                                                <template x-for="yl in yearOptions" :key="yl">
+                                                                    <option :value="yl" x-text="yl"></option>
+                                                                </template>
+                                                            </select>
+                                                            <select x-model.number="c.semId" @change="syncGroupKey(c)" class="ofi-cur-select" style="width:136px;">
+                                                                <template x-for="sm in semOptions" :key="sm.id">
+                                                                    <option :value="sm.id" x-text="sm.name"></option>
+                                                                </template>
+                                                            </select>
+                                                            <select x-model="c.type" class="ofi-cur-select" style="width:124px;">
+                                                                <template x-for="tp in typeOptions" :key="tp">
+                                                                    <option :value="tp" x-text="tp"></option>
+                                                                </template>
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                </template>
                                             </div>
-                                        </template>
-                                        <div class="ofi-cur-copy-empty" x-show="filteredCourses().length === 0">
-                                            No courses match your search.
                                         </div>
+                                    </template>
+                                    <div class="ofi-cur-copy-empty" x-show="filteredCourses().length === 0">
+                                        No courses match your search.
                                     </div>
                                 </div>
-                            @elseif($currCopyFromId !== '')
-                                <div class="ofi-cur-copy-empty">This curriculum version has no courses yet.</div>
-                            @endif
+                            </div>
+                            <div class="ofi-cur-copy-empty" x-show="copyCurrId !== '' && allCourses.length === 0" x-cloak>
+                                This curriculum version has no courses yet.
+                            </div>
                         </div>
                     @endif
 
@@ -2075,8 +2706,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 </div>
                 <div class="ofi-cur-modal-foot ofi-cur-modal-foot-between">
                     <div>
-                        @if(! $editingCurriculumId && $currCopyFromId !== '' && $copySourceCourses->isNotEmpty())
-                            <span class="ofi-cur-bulk-summary">
+                        @if(! $editingCurriculumId)
+                            <span class="ofi-cur-bulk-summary" x-show="copyCurrId !== '' && allCourses.length > 0" x-cloak>
                                 Will copy <strong x-text="selectedIds.length"></strong>
                                 <span x-text="selectedIds.length === 1 ? 'course' : 'courses'"></span>
                             </span>
@@ -2090,7 +2721,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                             @if($editingCurriculumId)
                                 wire:click="saveCurriculum"
                             @else
-                                @click="$wire.saveCurriculum(selectedIds)"
+                                @click="$wire.saveCurriculum(selectedIds, editedOverrides(), Number(copyProgId) || 0, Number(copyCurrId) || 0)"
                             @endif
                         >
                             <i class="fa-solid fa-check"></i> {{ $editingCurriculumId ? 'Save Changes' : 'Create Curriculum' }}
@@ -2137,7 +2768,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         <div class="ofi-cur-modal-backdrop" wire:click.self="$set('showCourseModal', false)">
             <div class="ofi-cur-modal">
                 <div class="ofi-cur-modal-head">
-                    <h3>{{ $editingCourseId ? 'Edit Course' : 'Add Course' }}</h3>
+                    <h3>{{ $editingCourseId ? 'Edit Course' : 'Add New Course' }}</h3>
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showCourseModal', false)">&times;</button>
                 </div>
                 <div class="ofi-cur-modal-body">
@@ -2189,7 +2820,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 <div class="ofi-cur-modal-foot">
                     <button type="button" class="ofi-cur-btn is-secondary" wire:click="$set('showCourseModal', false)">Cancel</button>
                     <button type="button" class="ofi-cur-btn is-primary" wire:click="saveCourse">
-                        <i class="fa-solid fa-check"></i> {{ $editingCourseId ? 'Save Course' : 'Add Course' }}
+                        <i class="fa-solid fa-check"></i> {{ $editingCourseId ? 'Save Course' : 'Add New Course' }}
                     </button>
                 </div>
             </div>
@@ -2249,10 +2880,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 }
             }"
         >
-            <div class="ofi-cur-modal ofi-cur-modal-wide">
+            <div class="ofi-cur-modal ofi-cur-modal-xl">
                 <div class="ofi-cur-modal-head">
                     <div>
-                        <h3>Bulk Add Courses</h3>
+                        <h3>Bulk Add New Courses</h3>
                         <p class="ofi-cur-modal-sub">Add Major, GE, PE, and NSTP courses together in one save. Press <strong>Enter</strong> on Course Name to add another row.</p>
                     </div>
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showBulkModal', false)">&times;</button>
@@ -2551,6 +3182,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 .ofi-cur-modal { width: 100%; max-width: 560px; max-height: 90vh; display: flex; flex-direction: column; background: #fff; border-radius: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3); overflow: hidden; }
 .ofi-cur-modal.ofi-cur-modal-wide { max-width: 780px; }
 .ofi-cur-modal.ofi-cur-modal-xl { max-width: 1040px; }
+.ofi-cur-copy-row-wrap { border-bottom: 1px solid #f1f5f9; }
+.ofi-cur-copy-row-wrap:last-child { border-bottom: none; }
+.ofi-cur-copy-edited-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
+.ofi-cur-copy-inline-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 10px 34px; background: #f8fafc; border-top: 1px dashed #cbd5e1; }
+.ofi-cur-copy-inline-edit .ofi-cur-input,
+.ofi-cur-copy-inline-edit .ofi-cur-select { padding: 5px 8px; font-size: 0.78rem; min-height: 32px; }
 .ofi-cur-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
 .ofi-cur-modal-head h3 { margin: 0; font-size: 1.04rem; font-weight: 700; color: #0f172a; line-height: 1.3; }
 .ofi-cur-modal-sub { margin: 3px 0 0; font-size: 0.79rem; color: #64748b; line-height: 1.4; }

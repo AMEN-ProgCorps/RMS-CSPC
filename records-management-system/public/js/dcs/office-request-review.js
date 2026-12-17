@@ -184,7 +184,8 @@
         if (notifyMeta && editUnlocked) notifyMeta.hidden = true;
         if (check) {
             check.disabled = !!editUnlocked || !printNotified;
-            check.title = !printNotified ? 'Notify the office in Step 1 first before confirming receipt.' : '';
+            check.title = '';
+            check.closest('[data-ofi-receive-label]')?.classList.toggle('is-disabled', check.disabled);
         }
         if (receiveWait) receiveWait.hidden = !!editUnlocked || printNotified;
     }
@@ -238,6 +239,7 @@
         if (recvCheck && panel.getAttribute('data-edit-unlocked') !== '1') {
             recvCheck.disabled = false;
             recvCheck.title = '';
+            recvCheck.closest('[data-ofi-receive-label]')?.classList.remove('is-disabled');
         }
         const recvWait = panel.querySelector('[data-ofi-receive-wait]');
         if (recvWait) recvWait.hidden = true;
@@ -266,6 +268,7 @@
         if (check && !editUnlocked) {
             check.disabled = false;
             check.title = '';
+            check.closest('[data-ofi-receive-label]')?.classList.remove('is-disabled');
         }
         if (receiveWait) receiveWait.hidden = true;
         if (unlockReason) unlockReason.disabled = true;
@@ -702,8 +705,27 @@
                         ? (Object.values(data.errors).flat()[0] || null)
                         : null)
                     || 'Could not open registration. Refresh this page and try again.';
+                const msgStr = String(message);
                 busy = false;
-                showPanelError(String(message));
+                if (/already\s+(been\s+)?(proceeded|registered)/i.test(msgStr)) {
+                    const overlay = root.querySelector('[data-ofi-lock-overlay]');
+                    const lockTitle = root.querySelector('[data-ofi-lock-title]');
+                    const lockMsg = root.querySelector('[data-ofi-lock-msg]');
+                    if (actionError) { actionError.hidden = true; actionError.textContent = ''; }
+                    if (proceed) proceed.disabled = true;
+                    if (lockTitle) {
+                        lockTitle.textContent = /already\s+registered/i.test(msgStr)
+                            ? 'Already Registered'
+                            : 'Already Proceeded to Registration';
+                    }
+                    if (lockMsg) lockMsg.textContent = msgStr;
+                    if (overlay) {
+                        overlay.hidden = false;
+                        root.classList.add('is-actions-locked');
+                        return;
+                    }
+                }
+                showPanelError(msgStr);
                 resetProceedButton();
                 return;
             }
@@ -725,6 +747,10 @@
                 'dcs_office_intake_pending',
                 JSON.stringify({ type: landedType, id: Number(landedId) })
             );
+            localStorage.setItem('dcs_req_locked_' + landedType + '_' + Number(landedId), String(Date.now()));
+            if (proceedType && proceedId) {
+                localStorage.setItem('dcs_req_locked_' + proceedType + '_' + Number(proceedId), String(Date.now()));
+            }
         } catch (_) { /* ignore */ }
 
         if (!navigateSameOrigin(registerUrl)) {
@@ -787,6 +813,69 @@
     root.addEventListener('ofi-pair-sync', function () {
         syncProceed(isReceived());
     });
+
+    // Real-time live lock overlay: detects when another user or tab proceeds to registration
+    // without requiring the user to click Proceed or reload the page.
+    (function setupLiveLockWatcher() {
+        const overlay = root.querySelector('[data-ofi-lock-overlay]');
+        if (!overlay) return;
+        const watchType = (root.getAttribute('data-proceed-type') || root.getAttribute('data-intake-type') || '').toLowerCase();
+        const watchId = Number(root.getAttribute('data-proceed-id') || root.getAttribute('data-intake-id') || 0);
+        if (!watchType || !watchId) return;
+
+        const lockTitle = root.querySelector('[data-ofi-lock-title]');
+        const lockMsg = root.querySelector('[data-ofi-lock-msg]');
+        const storageKey = 'dcs_req_locked_' + watchType + '_' + watchId;
+        const statusUrl = '/dcs/api/requests/' + encodeURIComponent(watchType) + '/' + encodeURIComponent(String(watchId)) + '/lock-status';
+        let pollTimer = null;
+
+        function triggerLiveLock(titleText, msgText) {
+            if (actionError) { actionError.hidden = true; actionError.textContent = ''; }
+            if (proceed) proceed.disabled = true;
+            if (lockTitle && titleText) lockTitle.textContent = titleText;
+            if (lockMsg && msgText) lockMsg.textContent = msgText;
+            overlay.hidden = false;
+            root.classList.add('is-actions-locked');
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        }
+
+        async function checkLockNow() {
+            if (!overlay.hidden || proceeding || window.__ofiProceedLock) return;
+            if (document.visibilityState === 'hidden') return;
+            try {
+                const resp = await fetch(statusUrl, {
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                });
+                if (!resp.ok) return;
+                const d = await resp.json().catch(function () { return {}; });
+                if (d && d.locked) {
+                    triggerLiveLock(
+                        d.title || 'Already Proceeded to Registration',
+                        d.message || 'This request has already been proceeded to registration.'
+                    );
+                }
+            } catch (_) { /* ignore transient network errors */ }
+        }
+
+        // Check immediately on load (catches already-proceeded requests) and poll every 3s while visible
+        checkLockNow();
+        pollTimer = setInterval(checkLockNow, 3000);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') checkLockNow();
+        });
+        window.addEventListener('storage', function (ev) {
+            if (ev.key === storageKey && ev.newValue) {
+                triggerLiveLock(
+                    'Already Proceeded to Registration',
+                    'This request has already been proceeded to registration in another tab.'
+                );
+            }
+        });
+    })();
     }
 
     function syncPairPanels(sourceType, received) {

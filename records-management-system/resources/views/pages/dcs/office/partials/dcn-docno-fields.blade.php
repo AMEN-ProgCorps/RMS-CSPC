@@ -15,6 +15,9 @@ DCS file: DCN finder. The office types the current document number, title, and o
     $reviseNo = old('finderReviseNo', $initialReviseNo ?? '');
     $docType = old('finderDocType', $initialDocType ?? '');
     $storedNo = trim((string) old('documentNo', $confirmed ? $finderNo : ($initialDocNo ?? '')));
+    $isNonOriginatingOld = old('finderIsNonOriginating', !empty($initialIsNonOriginating) ? '1' : '') === '1';
+    $originalOfficesOld = trim((string) old('finderOriginalOffices', $initialOriginalOffices ?? ''));
+    $nonOriginReasonOld = (string) old('nonOriginRevisionReason', $initialNonOriginReason ?? '');
 @endphp
 <section class="reg-card ofi-dcn-finder-card{{ $confirmed ? ' is-selected' : '' }}">
     <div class="reg-card-header">
@@ -81,6 +84,35 @@ DCS file: DCN finder. The office types the current document number, title, and o
                     <dd id="dcnSelectedRev">{{ $reviseNo !== '' && $reviseNo !== null ? 'Rev ' . $reviseNo . ' · Latest' : 'Latest' }}</dd>
                 </div>
             </dl>
+
+            <div id="dcnNonOriginReasonBox" class="ofi-non-origin-reason-box" @if(! ($confirmed && $isNonOriginatingOld)) hidden @endif>
+                <div class="ofi-non-origin-reason-head">
+                    <span class="ofi-non-origin-reason-icon" aria-hidden="true">
+                        <i class="fa-solid fa-shield-halved"></i>
+                    </span>
+                    <div>
+                        <div class="ofi-non-origin-reason-title">
+                            Non-Originating Office Revision
+                            <span class="ofi-non-origin-reason-pill">Document Controller Approval Required</span>
+                        </div>
+                        <p class="ofi-non-origin-reason-sub">
+                            This document was originally created by <strong id="dcnNonOriginOfficeLabel">{{ $originalOfficesOld !== '' ? $originalOfficesOld : 'another office' }}</strong>.
+                            Explain why your office is requesting this revision so the Document Controller can review and approve it.
+                        </p>
+                    </div>
+                </div>
+                <div class="reg-field" style="margin:0;">
+                    <label for="dcnNonOriginRevisionReason">Reason for non-originating revision <span class="ofi-req">*</span></label>
+                    <textarea
+                        id="dcnNonOriginRevisionReason"
+                        name="nonOriginRevisionReason"
+                        rows="3"
+                        maxlength="2000"
+                        placeholder="e.g., Our office now handles this process / updating operational procedure as coordinated with the originating office…"
+                        @if($confirmed && $isNonOriginatingOld) required @endif
+                    >{{ $nonOriginReasonOld }}</textarea>
+                </div>
+            </div>
         </div>
 
         <input type="hidden" id="dcnFinderDocumentNo" name="finderDocumentNo" value="{{ $finderNo }}">
@@ -91,5 +123,7 @@ DCS file: DCN finder. The office types the current document number, title, and o
         <input type="hidden" id="dcnDocNoConfirmed" name="documentNoConfirmed" value="{{ $confirmed ? '1' : '' }}">
         <input type="hidden" id="dcnFinderReviseNo" name="finderReviseNo" value="{{ $reviseNo }}">
         <input type="hidden" id="dcnFinderDocType" name="finderDocType" value="{{ $docType }}">
+        <input type="hidden" id="dcnFinderIsNonOriginating" name="finderIsNonOriginating" value="{{ $isNonOriginatingOld ? '1' : '' }}">
+        <input type="hidden" id="dcnFinderOriginalOffices" name="finderOriginalOffices" value="{{ $originalOfficesOld }}">
     </div>
 </section>

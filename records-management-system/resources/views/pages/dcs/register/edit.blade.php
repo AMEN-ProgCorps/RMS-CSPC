@@ -10091,7 +10091,7 @@ async function seedExistingSyllabiGroups() {
         const availCheckbox = firstRow.querySelector('.syllabi-merged-availability');
         const availHidden = firstRow.querySelector('.syllabi-merged-availability-hidden');
         const copiesInput = firstRow.querySelector('.syllabi-merged-copies');
-        const pagesInput = firstRow.querySelector('.syllabi-merged-pages');
+        const pagesInput = firstRow.querySelector('.syllabi-row-pages, .syllabi-merged-pages');
 
         fillSyllabiCatalogCourseFields(firstRow, {
             course_name: group.course_name || '',
@@ -10127,6 +10127,7 @@ async function seedExistingSyllabiGroups() {
             const data = group.rows[idx];
             if (!data) return;
 
+            setVal(tr, 'syllabiNoPages[]', data.no_pages ?? (idx === 0 ? group.no_pages : ''));
             setVal(tr, 'syllabiDateReceived[]', data.date_received);
             setVal(tr, 'syllabiTimeReceived[]', data.time_received);
             setVal(tr, 'syllabiDrfNo[]', data.drf_no);
@@ -10437,8 +10438,9 @@ window.syncSyllabiDrfRow = function (tr) {
  */
 function buildSyllabiPerRowCells(uid) {
     return `
-        <td class="col-step1 col-date"><input type="date" name="syllabiDateReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')"></td>
-        <td class="col-step1 col-time"><input type="time" name="syllabiTimeReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')"></td>
+        <td class="col-step1 col-pages"><input type="number" name="syllabiNoPages[]" min="0" placeholder="0" class="syllabi-row-pages" oninput="updateSyllabiTotals()"></td>
+        <td class="col-step1 col-date"><input type="date" name="syllabiDateReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')" onchange="cascadeSyllabiReceived(this, 'syllabiDateReceived[]')"></td>
+        <td class="col-step1 col-time"><input type="time" name="syllabiTimeReceived[]" oninput="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')" onchange="cascadeSyllabiReceived(this, 'syllabiTimeReceived[]')"></td>
 
         <td class="col-step2 syllabi-check-cell">
             <input type="hidden" name="syllabiDrfAvailability[]" value="not available" class="syllabi-hidden-toggle">
@@ -10459,11 +10461,22 @@ function buildSyllabiPerRowCells(uid) {
 }
 
 /** Set value only when the field is empty and editable. Never overwrites existing values. */
-function stampEmpty(el, value) {
+function isCompleteSyllabiDate(val) {
+    return /^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(String(val || '').trim());
+}
+function isCompleteSyllabiTime(val) {
+    return /^\d{2}:\d{2}(:\d{2})?$/.test(String(val || '').trim());
+}
+
+function stampEmpty(el, value, allowAutoSynced = false) {
     if (!el || el.disabled || el.readOnly) return false;
-    if ((el.value || '').trim() !== '') return false;
+    const cur = (el.value || '').trim();
+    if (cur !== '' && !(allowAutoSynced && el.dataset.autoSynced === '1')) return false;
     if (value == null || String(value).trim() === '') return false;
+    if (el.type === 'date' && !isCompleteSyllabiDate(value)) return false;
+    if (el.type === 'time' && !isCompleteSyllabiTime(value)) return false;
     el.value = value;
+    el.dataset.autoSynced = '1';
     return true;
 }
 
@@ -10515,11 +10528,16 @@ function propagateReceivedToEmptyRows(source) {
     const tbody = document.getElementById('syllabiTableBody');
     if (!tbody) return;
 
+    const allowAuto = !!filled.allowAutoSynced;
     tbody.querySelectorAll('tr[data-uid]').forEach(tr => {
         if (filled.row && tr === filled.row) return;
         if (!syllabiGroupIsAvailable(tr.dataset.group)) return;
-        if (filled.date) stampEmpty(tr.querySelector('input[name="syllabiDateReceived[]"]'), filled.date);
-        if (filled.time) stampEmpty(tr.querySelector('input[name="syllabiTimeReceived[]"]'), filled.time);
+        if (filled.date && isCompleteSyllabiDate(filled.date)) {
+            stampEmpty(tr.querySelector('input[name="syllabiDateReceived[]"]'), filled.date, allowAuto);
+        }
+        if (filled.time && isCompleteSyllabiTime(filled.time)) {
+            stampEmpty(tr.querySelector('input[name="syllabiTimeReceived[]"]'), filled.time, allowAuto);
+        }
     });
 }
 
@@ -10781,13 +10799,31 @@ window.syncSyllabiAvailability = function (groupId) {
 };
 
 /** When a date/time changes, copy into other empty available rows only — never overwrite. */
-window.cascadeSyllabiReceived = function (input) {
+window.cascadeSyllabiReceived = function (input, fieldName) {
     const sourceRow = input?.closest('tr');
     if (!sourceRow) return;
+    input.dataset.autoSynced = '0';
+    const isDate = fieldName === 'syllabiDateReceived[]' || input.name === 'syllabiDateReceived[]';
+    const isTime = fieldName === 'syllabiTimeReceived[]' || input.name === 'syllabiTimeReceived[]';
+    const val = (input.value || '').trim();
+    if (isDate) {
+        if (!isCompleteSyllabiDate(val)) return;
+        propagateReceivedToEmptyRows({ date: val, time: '', row: sourceRow, allowAutoSynced: true });
+        return;
+    }
+    if (isTime) {
+        if (!isCompleteSyllabiTime(val)) return;
+        propagateReceivedToEmptyRows({ date: '', time: val, row: sourceRow, allowAutoSynced: true });
+        return;
+    }
     const date = (sourceRow.querySelector('input[name="syllabiDateReceived[]"]')?.value || '').trim();
     const time = (sourceRow.querySelector('input[name="syllabiTimeReceived[]"]')?.value || '').trim();
-    if (!date && !time) return;
-    propagateReceivedToEmptyRows({ date, time, row: sourceRow });
+    propagateReceivedToEmptyRows({
+        date: isCompleteSyllabiDate(date) ? date : '',
+        time: isCompleteSyllabiTime(time) ? time : '',
+        row: sourceRow,
+        allowAutoSynced: true,
+    });
 };
 
 /**
@@ -10853,10 +10889,6 @@ function buildSyllabiGroupFirstRow(groupId, rowspan) {
                 class="syllabi-merged-copies" oninput="handleCopiesChange(this)">
         </td>
         ${buildSyllabiFacultyTd(uid)}
-        <td class="col-step1 col-pages" rowspan="${rowspan}">
-            <input type="number" name="syllabiNoPages[]" min="0" placeholder="0"
-                class="syllabi-merged-pages" oninput="syncSyllabiMergedFields('${groupId}')">
-        </td>
         ${buildSyllabiPerRowCells(uid)}
         <td class="col-pinned col-actions" rowspan="${rowspan}">
             <button type="button" class="reg-row-del" onclick="removeSyllabiGroup('${groupId}')" title="Remove course">
@@ -10892,7 +10924,6 @@ function buildSyllabiContinuationRow(groupId, copyNo) {
         <input type="hidden" name="syllabiYearLevel[]" class="syllabi-mirror-year">
         <input type="hidden" name="syllabiAvailability[]" value="0" class="syllabi-mirror-availability">
         <input type="hidden" name="syllabiCopies[]" class="syllabi-mirror-copies">
-        <input type="hidden" name="syllabiNoPages[]" class="syllabi-mirror-pages">
     `;
 
     tr.innerHTML = buildSyllabiFacultyTd(uid, mirrors) + buildSyllabiPerRowCells(uid);
@@ -10921,7 +10952,6 @@ window.syncSyllabiMergedFields = function (groupId) {
     const availHidden = firstRow.querySelector('.syllabi-merged-availability-hidden');
     availHidden.value = availCheckbox.checked ? 'available' : 'not available';
     const copiesVal = firstRow.querySelector('.syllabi-merged-copies').value;
-    const pagesVal = firstRow.querySelector('.syllabi-merged-pages')?.value || '';
 
     const courseDisplay = firstRow.querySelector('.syllabi-merged-course-display');
     const codeDisplay = firstRow.querySelector('.syllabi-merged-code-display');
@@ -10944,14 +10974,12 @@ window.syncSyllabiMergedFields = function (groupId) {
             const my = row.querySelector('.syllabi-mirror-year');
             const ma = row.querySelector('.syllabi-mirror-availability');
             const mp = row.querySelector('.syllabi-mirror-copies');
-            const mpg = row.querySelector('.syllabi-mirror-pages');
             if (mc) mc.value = courseVal;
             if (mpid) mpid.value = programIdVal;
             if (mcode) mcode.value = codeVal;
             if (my) my.value = yearVal;
             if (ma) ma.value = availHidden.value;
             if (mp) mp.value = copiesVal;
-            if (mpg) mpg.value = pagesVal;
         });
 
     updateSyllabiTotals();
@@ -11066,7 +11094,7 @@ function updateSyllabiTotals() {
     if (copiesEl) copiesEl.textContent = totalCopies;
 
     let totalPages = 0;
-    document.querySelectorAll('#syllabiTableBody tr:not(.is-year-filtered-out) .syllabi-merged-pages').forEach(inp => {
+    document.querySelectorAll('#syllabiTableBody tr:not(.is-year-filtered-out) .syllabi-row-pages, #syllabiTableBody tr:not(.is-year-filtered-out) .syllabi-merged-pages').forEach(inp => {
         totalPages += parseInt(inp.value) || 0;
     });
     const pagesEl = document.getElementById('totalSyllabiPages');

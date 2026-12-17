@@ -1,26 +1,24 @@
-# Records Inventory and Appraisal (NAP Form 1)
-Encode and appraise office records in accordance with the National Archives of the Philippines (NAP) standards to establish official disposition retention periods.
+# Inventory and Appraisal (Add Records — NAP Form 1)
+> Purpose: Register office record series with descriptive, volume, location, access, and retention appraisal details for NAP Form 1 compilation.
 
-> [!NOTE]
-> All submitted records undergo appraisal evaluation before being compiled into the official Records Disposition Schedule (NAP Form 2) and requesting disposal authority (NAP Form 3).
+## Choose the Entry Mode
+- **Single Mode (`.single`)**: Default mode for encoding one individual inventory and appraisal record.
+- **Batch Mode (`.batch`)**: Encode a grouped set of records spanning multiple years/periods with automatic yearly period and volume breakdown.
+- **Multi Mode (`.multi`)**: Add multiple distinct records under the same Record Series with different descriptions, dates, and volumes.
+- **Hyper Mode (`.hyper`)**: Multi-box bulk creation combining all tools—stack multiple independent Boxes (each with its own Record Series and its own Single, Batch, or Multi tool), clone common settings across boxes, and submit or save drafts for all boxes together atomically.
 
-## Record Series Selection
-- **Record Series Title**: Select an official NAP series or enter a customized series name representing the group of related records.
-- **Series Type / Classification**: Choose whether the series falls under General Records Schedule (GRS) or Agency-Specific Records Schedule (RDS).
-- **Subsections / Sub-series**: Specify child record series or specific form titles if applicable.
-
-## Record Description & Volume
-- **Period / Years Covered**: The inclusive date range from earliest to latest record in the series (e.g., 2020 - 2023).
-- **Description**: Detailed description of the documents included, specific forms, purpose, and content.
-- **Volume**: Estimated bulk of records quantified by folder count, box count, linear meters, or megabytes/gigabytes for digital files.
-- **Records Medium**: Medium format (Paper, Electronic / Digital, Microform, Audio-Visual).
-- **Restriction**: Classification of access (Open Access, Restricted, Confidential, or Privileged).
-
-## Retention Period & Appraisal
-- **Time Value**: Archival value designation (Permanent / Historical vs Temporary / Disposable).
-- **Utility Values**: Administrative, Fiscal, Legal, or Research utility reasons for retaining the records.
-- **Active & Storage Period**: Number of years maintained in the active office space and in secondary storage/warehouse before disposition.
-- **Disposition Provision**: The planned final action upon retention expiration (Disposal / Destruction, Permanent Transfer to NAP Archive, or Indefinite Retention).
+## Complete the Form
+- **1. Record Series Title**: Select an official Record Series or add a new series title. Consult **References** (CSPC RDS / NAP GRDS) when uncertain.
+- **2. Description**: Describe the records clearly and specifically so other staff and reviewers can identify them.
+- **3. Period Covered / Date Covered**: Specify the inclusive date or period covered by the records (or configure the yearly range in Batch Mode).
+- **4. Volume Amount & Unit**: Enter the volume using the required unit (e.g., boxes, folders, papers); configured unit conversions apply automatically.
+- **5. Records Medium**: Choose the format of the records (e.g., Paper, Electronic/Digital, Microform).
+- **6. Restriction / Access**: Select the proper access classification (e.g., Restricted, Confidential, Open Access). Do not mark a record public just to complete the form.
+- **7. Records Location**: Enter the exact cabinet, shelf, drawer, or storage location so staff can retrieve the physical or stored record.
+- **8. Frequency of Use**: Choose how often the record is accessed (e.g., Daily, Monthly, Annually).
+- **9. Duplicate Offices & Spread (Optional)**: Select duplicate offices with visibility to the record, and enable **Spread to Duplicate Offices** if incoming Record Requests should be dispatched to them.
+- **10. Upload Supporting File (Optional)**: Attach a required supporting file and verify it is the correct document.
+- **11. Verify & Create / Save Draft**: Click **Create Record** to open the **Record Verification & Print Preview** modal (showing the NAP Form 1 layout—or the grouped Hyper Mode Bulk Summary when in Hyper Mode), review all entries, and confirm **Create Record** or **Save as Draft**.
 
 > [!TIP]
-> You can save progress at any time using **Save as Draft** and resume later under the **Draft > Inventory and Appraisal** menu without losing entered data.
+> Check **Draft > Inventory and Appraisal** or **Pending** after saving to confirm your entry appears accurately before further processing.

@@ -1,19 +1,17 @@
-# Advanced Scanner Console
-High-speed document intake console supporting physical barcode scanner guns, camera-based barcode/QR scanning, continuous batch processing, and instant workflow routing.
+# QR Codes & DTS Scanner Console
+> Purpose: Scan printed transaction QR codes or enter control numbers manually to retrieve routing status and perform receive/forward actions.
 
-> [!NOTE]
-> Ensure the cursor is focused inside the scan input field or enable **Auto-Action** mode for hands-free barcode gun scanning.
+## Using the Scanner Console
+- **Open Scanner**: Launch **Scanner** from the RMS Portal or click the floating scanner shortcut in DTS.
+- **Camera QR Scanner**: Position the document's printed QR code clearly inside the camera viewfinder and let the console read it automatically.
+- **Manual Input**: Type the complete **Control Number** or **QR Code** in the input box and click **Search**.
+- **Review Matched Transaction**: Verify that the returned transaction details match the physical document before taking any receive or forward action.
+- **Console Controls**: Use **Reset Scanner**, **Expand Full Window**, or **Minimize** to fit your workstation workflow.
 
-## Scanning Modes
-- **Hardware Barcode Gun**: Plug-and-play USB or Bluetooth laser scanner support. Barcodes are instantly decoded upon scan.
-- **Webcam / Camera Scanner**: Activate the device camera to scan QR codes and 1D barcodes directly on screen.
-- **Continuous Mode**: Keep the scanner listening for back-to-back documents without requiring manual confirmation between items.
-
-## Instant Workflow Actions
-- **Auto-Receive**: Automatically accept incoming documents upon barcode scan without clicking confirmation.
-- **Auto-Forward**: Move received documents directly to the next scheduled recipient unit.
-- **Return for Revision**: Flag documents with missing attachments or incorrect endorsements.
-- **Complete Transaction**: Mark documents as officially finalized upon arrival at the final archival destination.
+## Viewing & Printing a Transaction QR Code
+- **Open QR Dialog**: From any transaction's **View** dossier, select **View QR** to display the QR code and its text code, then click **Print QR Code**.
+- **Adjust Print Layout**: Toggle **Include Code** to show or hide the text code below the QR, choose the QR **Size** (**Small**, **Medium**, or **Big**), set **Orientation** (Portrait/Landscape), and drag to reposition the QR on the page if needed.
+- **Reset or Print**: Click **Reset Position** to restore the default placement, **Confirm & Print** to print, or **Cancel** to close without printing.
 
 > [!TIP]
-> Use Continuous Mode when receiving morning courier deliveries or batch inter-office memorandum distributions.
+> Always verify that the control number on the printed QR slip matches the physical document before attaching and routing it.

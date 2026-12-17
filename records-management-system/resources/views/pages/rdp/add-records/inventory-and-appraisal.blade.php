@@ -1,5 +1,6 @@
 <?php
 
+use App\Traits\WithRdpHyperMode;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
@@ -11,7 +12,7 @@ use Illuminate\Support\Str;
 use Carbon\Carbon;
 
 new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends Component {
-    use WithFileUploads;
+    use WithFileUploads, WithRdpHyperMode;
 
     // Series Modal Hierarchy State
     public bool $showSeriesModal = false;
@@ -293,6 +294,24 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
     }
 
     /**
+     * Toggles file viewing access ON or OFF for all selected duplicate offices.
+     */
+    public function toggleAllDuplicateFileView(): void
+    {
+        if (empty($this->duplicate_offices)) {
+            return;
+        }
+
+        $allEnabled = collect($this->duplicate_offices)
+            ->every(fn ($code) => !empty($this->duplicate_file_view[$code]));
+
+        $targetState = !$allEnabled;
+        foreach ($this->duplicate_offices as $code) {
+            $this->duplicate_file_view[$code] = $targetState;
+        }
+    }
+
+    /**
      * Toggles the batch duplicate file view setting or state.
      *
      * @param int $bIdx
@@ -305,6 +324,37 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         if (isset($this->batchItems[$bIdx])) {
             $curr = $this->batchItems[$bIdx]['duplicate_file_view'][$code] ?? false;
             $this->batchItems[$bIdx]['duplicate_file_view'][$code] = !$curr;
+        }
+    }
+
+    /**
+     * Toggles file viewing access ON or OFF for all selected duplicate offices of a Multi Mode item.
+     */
+    public function toggleAllBatchDuplicateFileView(int $bIdx): void
+    {
+        if (!isset($this->batchItems[$bIdx]) || empty($this->batchItems[$bIdx]['duplicate_offices'])) {
+            return;
+        }
+
+        $offices = $this->batchItems[$bIdx]['duplicate_offices'];
+        $fileMap = $this->batchItems[$bIdx]['duplicate_file_view'] ?? [];
+        $allEnabled = collect($offices)->every(fn ($code) => !empty($fileMap[$code]));
+
+        $targetState = !$allEnabled;
+        foreach ($offices as $code) {
+            $this->batchItems[$bIdx]['duplicate_file_view'][$code] = $targetState;
+        }
+    }
+
+    /**
+     * Toggles file viewing access ON or OFF for all selected offices in the Duplicate Offices Modal.
+     */
+    public function toggleAllModalDuplicateFileView(): void
+    {
+        if ($this->duplicateModalBatchIndex !== null) {
+            $this->toggleAllBatchDuplicateFileView($this->duplicateModalBatchIndex);
+        } else {
+            $this->toggleAllDuplicateFileView();
         }
     }
 
@@ -412,6 +462,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      */
     public function openVerificationModal(): void
     {
+        if ($this->isHyperMode) {
+            if (!$this->validateAllHyperBoxes()) {
+                return;
+            }
+            $this->showVerificationModal = true;
+            return;
+        }
+
         if (!$this->validateRecordData()) {
             return;
         }
@@ -4152,8 +4210,14 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      * Persists draft changes to the database.
      * @return void
      */
-    public function saveDraft(): void
+    public function saveDraft(bool $inHyperBulk = false): void
     {
+        if ($this->isHyperMode && !$inHyperBulk) {
+            $this->isSavingDraft = true;
+            $this->executeHyperSaveDraft();
+            return;
+        }
+
         $this->isSavingDraft = true;
 
         if ($this->dcsAdminForward) {
@@ -4163,25 +4227,30 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             return;
         }
 
-        $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
-        if (!$rateCheck['allowed']) {
-            $this->isSavingDraft = false;
-            $this->errorMessage = $rateCheck['message'];
-            $this->dispatch('scroll-to-top');
-            return;
-        }
+        if (!$inHyperBulk) {
+            $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
+            if (!$rateCheck['allowed']) {
+                $this->isSavingDraft = false;
+                $this->errorMessage = $rateCheck['message'];
+                $this->dispatch('scroll-to-top');
+                return;
+            }
 
-        if (!$this->validateRecordData()) {
-            $this->isSavingDraft = false;
-            return;
-        }
+            if (!$this->validateRecordData()) {
+                $this->isSavingDraft = false;
+                return;
+            }
 
-        $this->clearMessages();
+            $this->clearMessages();
+        }
 
         try {
             DB::beginTransaction();
             if (!$this->claimOfficeIntake()) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('This office already created the record for this document.');
+                }
                 $this->isSavingDraft = false;
                 $this->errorMessage = 'This office already created the record for this document.';
                 $this->dispatch('scroll-to-top');
@@ -4194,6 +4263,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             );
             if ($userOfficeCode === null || $userOfficeCode === '') {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.');
+                }
                 $this->isSavingDraft = false;
                 $this->errorMessage = 'Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.';
                 $this->dispatch('scroll-to-top');
@@ -4367,6 +4439,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
             if (empty($filteredItems) && !empty($alreadyDrafted)) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    return;
+                }
                 $this->isSavingDraft = false;
                 $this->showVerificationModal = false;
                 $this->resetFormFields();
@@ -4517,6 +4592,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 \App\Services\RdpIntakeService::afterDcsRequestAppraised($draftAppraisedRequestId);
             }
 
+            if ($inHyperBulk) {
+                return;
+            }
+
             $count = count($itemsToProcess);
             $this->showVerificationModal = false;
             $this->resetFormFields();
@@ -4527,10 +4606,15 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             $this->dispatch('scroll-to-top');
         } catch (\Exception $e) {
             DB::rollBack();
+            if ($inHyperBulk) {
+                throw $e;
+            }
             $this->errorMessage = 'Failed to save draft: ' . $e->getMessage();
             $this->dispatch('scroll-to-top');
         } finally {
-            $this->isSavingDraft = false;
+            if (!$inHyperBulk) {
+                $this->isSavingDraft = false;
+            }
         }
     }
 
@@ -4538,8 +4622,13 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
      * Creates a new record record.
      * @return void
      */
-    public function createRecord(): void
+    public function createRecord(bool $inHyperBulk = false): void
     {
+        if ($this->isHyperMode && !$inHyperBulk) {
+            $this->executeHyperCreate();
+            return;
+        }
+
         if ($this->dcsAdminForward) {
             $this->errorMessage = 'Forward this appraisal to the offices. Each office creates its own record after it enters Records Location.';
             $this->dispatch('scroll-to-top');
@@ -4552,23 +4641,28 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             return;
         }
 
-        $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
-        if (!$rateCheck['allowed']) {
-            $this->errorMessage = $rateCheck['message'];
-            $this->dispatch('scroll-to-top');
-            return;
-        }
+        if (!$inHyperBulk) {
+            $rateCheck = \App\Services\RateLimiterService::check('rdp_create');
+            if (!$rateCheck['allowed']) {
+                $this->errorMessage = $rateCheck['message'];
+                $this->dispatch('scroll-to-top');
+                return;
+            }
 
-        if (!$this->validateRecordData()) {
-            return;
-        }
+            if (!$this->validateRecordData()) {
+                return;
+            }
 
-        $this->clearMessages();
+            $this->clearMessages();
+        }
 
         try {
             DB::beginTransaction();
             if (!$this->claimOfficeIntake()) {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('This office already created the record for this document.');
+                }
                 $this->errorMessage = 'This office already created the record for this document.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -4580,6 +4674,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             );
             if ($userOfficeCode === null || $userOfficeCode === '') {
                 DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.');
+                }
                 $this->errorMessage = 'Your account office is not linked to an active office in the system. Ask Admin to fix your office assignment.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -4687,6 +4784,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 $batchVol = $this->getBatchTotalVolumeFormatted();
                 if ($this->isAppraising && empty($batchVol)) {
                     DB::rollBack();
+                    if ($inHyperBulk) {
+                        throw new \RuntimeException('Please input volume for the periods covered.');
+                    }
                     $this->errorMessage = 'Please input volume for the periods covered.';
                     $this->dispatch('scroll-to-top');
                     return;
@@ -4730,6 +4830,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             }
 
             if (empty($itemsToProcess)) {
+                DB::rollBack();
+                if ($inHyperBulk) {
+                    throw new \RuntimeException('Please provide at least one record subject/description.');
+                }
                 $this->errorMessage = 'Please provide at least one record subject/description.';
                 $this->dispatch('scroll-to-top');
                 return;
@@ -5013,6 +5117,10 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                 }
             }
 
+            if ($inHyperBulk) {
+                return;
+            }
+
             $count = count($itemsToProcess);
             if ($isSpread) {
                 $officeCount = count($validCollective);
@@ -5030,6 +5138,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
         } catch (\Exception $e) {
             DB::rollBack();
+            if ($inHyperBulk) {
+                throw $e;
+            }
             $this->errorMessage = 'Failed to create record: ' . $e->getMessage();
             $this->dispatch('scroll-to-top');
         }
@@ -5278,11 +5389,16 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                         {{-- Entry Mode Split Dropdown Button --}}
                         <div x-data="{ modeOpen: false }" @click.outside="modeOpen = false" style="position: relative; display: inline-flex; vertical-align: middle; z-index: 50;">
                             @php
-                                $isSingle = $entryMode === 'single';
-                                $isBatch = $entryMode === 'batch';
-                                $isMulti = $entryMode === 'multi';
+                                $isHyper = (bool) $isHyperMode;
+                                $isSingle = !$isHyper && $entryMode === 'single';
+                                $isBatch = !$isHyper && $entryMode === 'batch';
+                                $isMulti = !$isHyper && $entryMode === 'multi';
 
-                                if ($isBatch) {
+                                if ($isHyper) {
+                                    $btnBg = '#6d28d9';
+                                    $btnHoverBg = '#5b21b6';
+                                    $btnLabel = 'Hyper Mode (' . count($hyperBoxes) . ' ' . \Illuminate\Support\Str::plural('Box', count($hyperBoxes)) . ')';
+                                } elseif ($isBatch) {
                                     $btnBg = '#059669';
                                     $btnHoverBg = '#047857';
                                     $btnLabel = 'Batch Mode';
@@ -5342,7 +5458,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             <div class="ia-mode-menu" x-show="modeOpen" x-cloak>
                                 <button type="button"
                                         class="ia-mode-option is-single {{ $isSingle ? 'is-active' : '' }}"
-                                        wire:click="switchToSingleMode"
+                                        wire:click="setActiveHyperBoxTool('single')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">
@@ -5370,7 +5486,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                                 <button type="button"
                                         class="ia-mode-option is-batch {{ $isBatch ? 'is-active' : '' }}"
-                                        wire:click="switchToBatchMode"
+                                        wire:click="setActiveHyperBoxTool('batch')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">
@@ -5398,7 +5514,7 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                                 <button type="button"
                                         class="ia-mode-option is-multi {{ $isMulti ? 'is-active' : '' }}"
-                                        wire:click="switchToMultiMode"
+                                        wire:click="setActiveHyperBoxTool('multi')"
                                         @click="modeOpen = false">
                                     <span class="ia-mode-option-main">
                                         <span class="ia-mode-option-icon" aria-hidden="true">
@@ -5421,6 +5537,31 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                     </span>
                                     <span class="ia-mode-option-tag">.multi</span>
                                 </button>
+
+                                <button type="button"
+                                        class="ia-mode-option is-hyper {{ $isHyper ? 'is-active' : '' }}"
+                                        wire:click="switchToHyperMode"
+                                        @click="modeOpen = false">
+                                    <span class="ia-mode-option-main">
+                                        <span class="ia-mode-option-icon" aria-hidden="true" style="color: #7c3aed;">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                                            </svg>
+                                        </span>
+                                        <span class="ia-mode-option-copy">
+                                            <span class="ia-mode-option-title">
+                                                <span>Hyper Mode</span>
+                                                @if($isHyper)
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                                                        <polyline points="20 6 9 17 4 12"></polyline>
+                                                    </svg>
+                                                @endif
+                                            </span>
+                                            <span class="ia-mode-option-desc">Bulk multi-box creation combining all tools</span>
+                                        </span>
+                                    </span>
+                                    <span class="ia-mode-option-tag" style="color: #7c3aed;">.hyper</span>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -5428,6 +5569,9 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
             </div>
 
             <div style="padding: 28px 32px;">
+                @if($isHyperMode)
+                    @include('pages.rdp.add-records.partials.hyper-mode-bar')
+                @endif
                 <!-- Record Series Title -->
                 <div class="ia-form-row" wire:key="ia-row-series">
                     <span class="ia-label ia-label-required">Record Series Title</span>
@@ -5628,34 +5772,154 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                                 <!-- Duplicate Offices for this Batch Item -->
                                 <div style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #cbd5e1;" wire:click.outside="$set('batchItems.{{ $bIdx }}.showDuplicateDropdown', false)">
                                     <label style="font-size: 12px; font-weight: 700; color: #334155; display: block; margin-bottom: 6px;">Duplicate</label>
-                                    @if(!empty($bItem['duplicate_offices']))
-                                        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
-                                            @foreach($bItem['duplicate_offices'] as $dIdx => $offCode)
-                                                @php
-                                                    $offObj = collect($officesList)->firstWhere('office_code', $offCode);
-                                                    $offName = $offObj->office_name ?? $offCode;
-                                                    $itemCanView = !empty($bItem['duplicate_file_view'][$offCode]);
-                                                @endphp
-                                                <span style="display: inline-flex; align-items: center; gap: 6px; background-color: #ffffff; color: #1e293b; border: 1.5px solid {{ $itemCanView ? '#86efac' : '#cbd5e1' }}; padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;">
-                                                    <span><strong>{{ $offCode }}</strong> — {{ $offName }}</span>
-                                                    <button type="button" 
-                                                            wire:click="toggleBatchDuplicateFileView({{ $bIdx }}, '{{ $offCode }}')" 
-                                                            title="{{ $itemCanView ? 'File viewing allowed for ' . $offCode . ' (Click to disable)' : 'File viewing blocked for ' . $offCode . ' (Click to allow)' }}"
-                                                            style="display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 9999px; font-size: 10px; font-weight: 700; cursor: pointer; border: 1px solid {{ $itemCanView ? '#059669' : '#94a3b8' }}; background: {{ $itemCanView ? '#ecfdf5' : '#f8fafc' }}; color: {{ $itemCanView ? '#047857' : '#64748b' }};">
-                                                        @if($itemCanView)
-                                                            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                                                            <span>View: ON</span>
-                                                        @else
-                                                            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                                                            <span>View: OFF</span>
-                                                        @endif
+                                    @php
+                                        $batchOfficeLookup = collect($officesList)->mapWithKeys(fn($o) => [$o->office_code => $o->office_name])->toArray();
+                                    @endphp
+                                    <div
+                                        x-data="{
+                                            offices: @entangle('batchItems.' . $bIdx . '.duplicate_offices'),
+                                            fileView: @entangle('batchItems.' . $bIdx . '.duplicate_file_view'),
+                                            officeNames: @js($batchOfficeLookup),
+                                            dupOpen: false,
+                                            dupFilter: '',
+                                            get list() {
+                                                return Array.isArray(this.offices) ? this.offices : [];
+                                            },
+                                            get viewMap() {
+                                                return (this.fileView && !Array.isArray(this.fileView) && typeof this.fileView === 'object') ? this.fileView : {};
+                                            },
+                                            get count() {
+                                                return this.list.length;
+                                            },
+                                            get viewOnCount() {
+                                                const m = this.viewMap;
+                                                return this.list.filter(c => !!m[c]).length;
+                                            },
+                                            get allViewOn() {
+                                                return this.count > 0 && this.viewOnCount === this.count;
+                                            },
+                                            get previewText() {
+                                                return this.list.slice(0, 3).join(', ');
+                                            },
+                                            get moreCount() {
+                                                return Math.max(0, this.count - 3);
+                                            },
+                                            get filteredList() {
+                                                const q = this.dupFilter.trim().toLowerCase();
+                                                if (!q) return this.list;
+                                                return this.list.filter(c => {
+                                                    const name = (this.officeNames[c] || c).toLowerCase();
+                                                    return c.toLowerCase().includes(q) || name.includes(q);
+                                                });
+                                            },
+                                            nameOf(code) {
+                                                return this.officeNames[code] || code;
+                                            },
+                                            canView(code) {
+                                                return !!this.viewMap[code];
+                                            },
+                                            toggleFileView(code) {
+                                                const next = Object.assign({}, this.viewMap);
+                                                next[code] = !next[code];
+                                                this.fileView = next;
+                                            },
+                                            toggleAllFileView() {
+                                                if (this.count === 0) return;
+                                                const target = !this.allViewOn;
+                                                const next = Object.assign({}, this.viewMap);
+                                                this.list.forEach(c => { next[c] = target; });
+                                                this.fileView = next;
+                                            },
+                                            removeOffice(code) {
+                                                this.offices = this.list.filter(c => c !== code);
+                                                const next = Object.assign({}, this.viewMap);
+                                                delete next[code];
+                                                this.fileView = next;
+                                            },
+                                            clearAll() {
+                                                this.offices = [];
+                                                this.fileView = {};
+                                                this.dupOpen = false;
+                                                this.dupFilter = '';
+                                            }
+                                        }"
+                                        x-show="count > 0"
+                                        x-cloak
+                                    >
+                                        <!-- Collapsed / Dropdown Mode (> 5 offices) -->
+                                        <div x-show="count > 5" style="margin-bottom: 8px; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff; box-shadow: 0 1px 2px rgba(15,23,42,0.04); overflow: hidden;">
+                                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; background: #f8fafc; cursor: pointer; user-select: none;" @click="dupOpen = !dupOpen">
+                                                <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;">
+                                                    <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; background: #2563eb; color: #ffffff; padding: 2px 8px; border-radius: 999px; flex-shrink: 0;" x-text="count + ' Offices'"></span>
+                                                    <span
+                                                        :style="{ color: viewOnCount > 0 ? '#047857' : '#64748b', backgroundColor: viewOnCount > 0 ? '#ecfdf5' : '#f1f5f9', borderColor: viewOnCount > 0 ? '#a7f3d0' : '#e2e8f0' }"
+                                                        style="font-size: 10.5px; font-weight: 700; border: 1px solid #e2e8f0; padding: 1px 7px; border-radius: 999px; flex-shrink: 0;"
+                                                        x-text="'File Access: ' + viewOnCount + '/' + count"
+                                                    ></span>
+                                                    <span style="font-size: 11.5px; color: #475569; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                        <span x-text="previewText"></span>
+                                                        <span x-show="moreCount > 0" style="color: #94a3b8;" x-text="' +' + moreCount + ' more'"></span>
+                                                    </span>
+                                                </div>
+                                                <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;" @click.stop>
+                                                    <button type="button"
+                                                            @click="toggleAllFileView()"
+                                                            :style="{ borderColor: allViewOn ? '#10b981' : '#cbd5e1', backgroundColor: allViewOn ? '#ecfdf5' : '#ffffff', color: allViewOn ? '#047857' : '#334155' }"
+                                                            style="border: 1px solid #cbd5e1; padding: 2px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 700; cursor: pointer;"
+                                                            x-text="allViewOn ? 'View All: ON' : 'View All: OFF'"></button>
+                                                    <button type="button" @click="clearAll()" style="border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; padding: 2px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 700; cursor: pointer;">Clear</button>
+                                                    <button type="button" @click="dupOpen = !dupOpen" style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">
+                                                        <span x-text="dupOpen ? 'Hide' : 'Show'"></span>
+                                                        <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" :style="{ transform: dupOpen ? 'rotate(180deg)' : 'rotate(0deg)' }" style="transition: transform 0.15s;"><polyline points="6 9 12 15 18 9"></polyline></svg>
                                                     </button>
-                                                    <button type="button" wire:click="removeBatchDuplicateOffice({{ $bIdx }}, {{ $dIdx }})" style="border: none; background: none; color: #94a3b8; cursor: pointer; font-weight: 900; font-size: 13px; line-height: 1; padding: 0 2px;">&times;</button>
-                                                </span>
-                                            @endforeach
-                                            <button type="button" wire:click="clearBatchDuplicateOffices({{ $bIdx }})" class="ia-btn ia-btn-secondary" style="padding: 2px 8px; font-size: 10.5px; height: 24px; align-self: center;">Clear</button>
+                                                </div>
+                                            </div>
+
+                                            <div x-show="dupOpen" x-cloak style="padding: 10px 11px; border-top: 1px solid #e2e8f0; background: #f8fafc;">
+                                                <div style="position: relative; margin-bottom: 8px;">
+                                                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.2" style="position: absolute; left: 9px; top: 50%; transform: translateY(-50%); pointer-events: none;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                                    <input type="text" x-model="dupFilter" placeholder="Filter selected offices..." style="width: 100%; height: 30px; padding: 4px 10px 4px 29px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 11.5px; background: #ffffff; color: #0f172a; box-sizing: border-box; outline: none;">
+                                                </div>
+                                                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; max-height: 215px; overflow-y: auto; padding-right: 2px;">
+                                                    <template x-for="offCode in filteredList" :key="'bdup-' + offCode">
+                                                        <div :style="{ borderColor: canView(offCode) ? '#86efac' : '#e2e8f0', borderLeftColor: canView(offCode) ? '#10b981' : '#cbd5e1' }"
+                                                             style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #cbd5e1; padding: 6px 8px; border-radius: 7px; min-width: 0;">
+                                                            <div style="display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;" :title="offCode + ' — ' + nameOf(offCode)">
+                                                                <span style="font-size: 10.5px; font-weight: 800; color: #1e3a8a; background: #eff6ff; padding: 2px 6px; border-radius: 5px; flex-shrink: 0;" x-text="offCode"></span>
+                                                                <span style="font-size: 11.5px; font-weight: 500; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" x-text="nameOf(offCode)"></span>
+                                                            </div>
+                                                            <div style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                                                                <button type="button"
+                                                                        @click="toggleFileView(offCode)"
+                                                                        :style="{ borderColor: canView(offCode) ? '#10b981' : '#cbd5e1', backgroundColor: canView(offCode) ? '#ecfdf5' : '#f8fafc', color: canView(offCode) ? '#047857' : '#64748b' }"
+                                                                        style="border: 1px solid #cbd5e1; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; cursor: pointer;"
+                                                                        x-text="canView(offCode) ? 'View: ON' : 'View: OFF'"></button>
+                                                                <button type="button" @click="removeOffice(offCode)" style="border: none; background: transparent; color: #94a3b8; cursor: pointer; font-weight: 700; font-size: 14px; line-height: 1; padding: 0 3px; border-radius: 4px;" title="Remove">&times;</button>
+                                                            </div>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </div>
                                         </div>
-                                    @endif
+
+                                        <!-- Inline Mode (1 to 5 offices) -->
+                                        <div x-show="count <= 5" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
+                                            <template x-for="offCode in list" :key="'bdup-sm-' + offCode">
+                                                <span :style="{ borderColor: canView(offCode) ? '#86efac' : '#cbd5e1' }"
+                                                      style="display: inline-flex; align-items: center; gap: 6px; background-color: #ffffff; color: #1e293b; border: 1.5px solid #cbd5e1; padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;">
+                                                    <span><strong x-text="offCode"></strong> — <span x-text="nameOf(offCode)"></span></span>
+                                                    <button type="button"
+                                                            @click="toggleFileView(offCode)"
+                                                            :style="{ borderColor: canView(offCode) ? '#059669' : '#94a3b8', backgroundColor: canView(offCode) ? '#ecfdf5' : '#f8fafc', color: canView(offCode) ? '#047857' : '#64748b' }"
+                                                            style="display: inline-flex; align-items: center; gap: 3px; border: 1px solid #94a3b8; padding: 1px 6px; border-radius: 9999px; font-size: 10px; font-weight: 700; cursor: pointer;"
+                                                            x-text="canView(offCode) ? 'View: ON' : 'View: OFF'"></button>
+                                                    <button type="button" @click="removeOffice(offCode)" style="border: none; background: none; color: #94a3b8; cursor: pointer; font-weight: 900; font-size: 13px; line-height: 1; padding: 0 2px;">&times;</button>
+                                                </span>
+                                            </template>
+                                            <button type="button" @click="toggleAllFileView()" class="ia-btn ia-btn-secondary" :style="allViewOn ? { borderColor: '#10b981', color: '#047857', backgroundColor: '#ecfdf5' } : {}" style="padding: 2px 8px; font-size: 10.5px; height: 24px; align-self: center;" x-text="allViewOn ? 'View All: ON' : 'View All: OFF'"></button>
+                                            <button type="button" @click="clearAll()" class="ia-btn ia-btn-secondary" style="padding: 2px 8px; font-size: 10.5px; height: 24px; align-self: center;">Clear</button>
+                                        </div>
+                                    </div>
 
                                     <div style="display: flex; align-items: center; gap: 8px;">
                                         <button type="button" 
@@ -6202,37 +6466,158 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             </label>
                         </div>
 
-                        @if(count($duplicate_offices) > 0)
-                            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-                                @foreach($duplicate_offices as $index => $offCode)
-                                    @php
-                                        $offObj = collect($officesList)->firstWhere('office_code', $offCode);
-                                        $offName = $offObj->office_name ?? $offCode;
-                                        $canView = !empty($duplicate_file_view[$offCode]);
-                                    @endphp
-                                    <div style="display: inline-flex; align-items: center; gap: 8px; background-color: #ffffff; color: #1e293b; border: 1.5px solid {{ $canView ? '#86efac' : '#cbd5e1' }}; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
-                                        <span><strong>{{ $offCode }}</strong> — {{ $offName }}</span>
-                                        
-                                        <!-- Per-office File Viewing Toggle (Off by default) -->
-                                        <button type="button" 
-                                                wire:click="toggleDuplicateFileView('{{ $offCode }}')" 
-                                                title="{{ $canView ? 'File viewing allowed for ' . $offCode . ' (Click to disable)' : 'File viewing blocked for ' . $offCode . ' (Click to allow)' }}"
-                                                style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 9999px; font-size: 10.5px; font-weight: 700; cursor: pointer; border: 1px solid {{ $canView ? '#059669' : '#94a3b8' }}; background: {{ $canView ? '#ecfdf5' : '#f8fafc' }}; color: {{ $canView ? '#047857' : '#64748b' }}; transition: all 0.15s ease;">
-                                            @if($canView)
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                                                <span>View File: ON</span>
-                                            @else
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                                                <span>View File: OFF</span>
-                                            @endif
-                                        </button>
-
-                                        <button type="button" wire:click="removeDuplicateOffice({{ $index }})" style="border: none; background: none; color: #94a3b8; cursor: pointer; font-weight: 900; font-size: 15px; line-height: 1; padding: 0 2px;" title="Remove office">&times;</button>
+                        @php
+                            $dupOfficeLookup = collect($officesList)->mapWithKeys(fn($o) => [$o->office_code => $o->office_name])->toArray();
+                        @endphp
+                        <div
+                            x-data="{
+                                offices: @entangle('duplicate_offices'),
+                                fileView: @entangle('duplicate_file_view'),
+                                officeNames: @js($dupOfficeLookup),
+                                dupOpen: false,
+                                dupFilter: '',
+                                get list() {
+                                    return Array.isArray(this.offices) ? this.offices : [];
+                                },
+                                get viewMap() {
+                                    return (this.fileView && !Array.isArray(this.fileView) && typeof this.fileView === 'object') ? this.fileView : {};
+                                },
+                                get count() {
+                                    return this.list.length;
+                                },
+                                get viewOnCount() {
+                                    const m = this.viewMap;
+                                    return this.list.filter(c => !!m[c]).length;
+                                },
+                                get allViewOn() {
+                                    return this.count > 0 && this.viewOnCount === this.count;
+                                },
+                                get previewText() {
+                                    return this.list.slice(0, 3).join(', ');
+                                },
+                                get moreCount() {
+                                    return Math.max(0, this.count - 3);
+                                },
+                                get filteredList() {
+                                    const q = this.dupFilter.trim().toLowerCase();
+                                    if (!q) return this.list;
+                                    return this.list.filter(c => {
+                                        const name = (this.officeNames[c] || c).toLowerCase();
+                                        return c.toLowerCase().includes(q) || name.includes(q);
+                                    });
+                                },
+                                nameOf(code) {
+                                    return this.officeNames[code] || code;
+                                },
+                                canView(code) {
+                                    return !!this.viewMap[code];
+                                },
+                                toggleFileView(code) {
+                                    const next = Object.assign({}, this.viewMap);
+                                    next[code] = !next[code];
+                                    this.fileView = next;
+                                },
+                                toggleAllFileView() {
+                                    if (this.count === 0) return;
+                                    const target = !this.allViewOn;
+                                    const next = Object.assign({}, this.viewMap);
+                                    this.list.forEach(c => { next[c] = target; });
+                                    this.fileView = next;
+                                },
+                                removeOffice(code) {
+                                    this.offices = this.list.filter(c => c !== code);
+                                    const next = Object.assign({}, this.viewMap);
+                                    delete next[code];
+                                    this.fileView = next;
+                                },
+                                clearAll() {
+                                    this.offices = [];
+                                    this.fileView = {};
+                                    this.dupOpen = false;
+                                    this.dupFilter = '';
+                                }
+                            }"
+                            x-show="count > 0"
+                            x-cloak
+                        >
+                            <!-- Collapsed / Dropdown Mode (> 5 offices) -->
+                            <div x-show="count > 5" style="margin-bottom: 10px; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff; box-shadow: 0 1px 3px rgba(15,23,42,0.05); overflow: hidden;">
+                                <!-- Header -->
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: #f8fafc; cursor: pointer; user-select: none;" @click="dupOpen = !dupOpen">
+                                    <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;">
+                                        <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 800; background: #2563eb; color: #ffffff; padding: 2px 9px; border-radius: 999px; flex-shrink: 0;" x-text="count + ' Selected Offices'"></span>
+                                        <span
+                                            :style="{ color: viewOnCount > 0 ? '#047857' : '#64748b', backgroundColor: viewOnCount > 0 ? '#ecfdf5' : '#f1f5f9', borderColor: viewOnCount > 0 ? '#a7f3d0' : '#e2e8f0' }"
+                                            style="font-size: 11px; font-weight: 700; border: 1px solid #e2e8f0; padding: 2px 8px; border-radius: 999px; flex-shrink: 0;"
+                                            x-text="'File Access: ' + viewOnCount + ' / ' + count"
+                                        ></span>
+                                        <span style="font-size: 12px; color: #475569; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                            <span x-text="previewText"></span>
+                                            <span x-show="moreCount > 0" style="color: #94a3b8;" x-text="' +' + moreCount + ' more'"></span>
+                                        </span>
                                     </div>
-                                @endforeach
-                                <button type="button" wire:click="clearDuplicateOffices" class="ia-btn ia-btn-secondary" style="padding: 2px 10px; font-size: 11px; height: 26px; align-self: center;">Clear All</button>
+                                    <div style="display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;" @click.stop>
+                                        <button type="button"
+                                                @click="toggleAllFileView()"
+                                                :title="allViewOn ? 'Disable file viewing for all selected offices' : 'Allow file viewing for all selected offices'"
+                                                :style="{ borderColor: allViewOn ? '#10b981' : '#cbd5e1', backgroundColor: allViewOn ? '#ecfdf5' : '#ffffff', color: allViewOn ? '#047857' : '#334155' }"
+                                                style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #cbd5e1; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                                                x-text="allViewOn ? 'View File All: ON' : 'View File All: OFF'"></button>
+                                        <button type="button" @click="clearAll()" style="border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">Clear All</button>
+                                        <button type="button" @click="dupOpen = !dupOpen" style="display: inline-flex; align-items: center; gap: 5px; border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700; cursor: pointer;">
+                                            <span x-text="dupOpen ? 'Hide List' : 'Show List'"></span>
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" :style="{ transform: dupOpen ? 'rotate(180deg)' : 'rotate(0deg)' }" style="transition: transform 0.15s;"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- 2-Column Structured Grid Body (100% client-side) -->
+                                <div x-show="dupOpen" x-cloak style="padding: 12px 14px; border-top: 1px solid #e2e8f0; background: #f8fafc;">
+                                    <div style="position: relative; margin-bottom: 10px;">
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.2" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                        <input type="text" x-model="dupFilter" placeholder="Filter selected duplicate offices by code or name..." style="width: 100%; height: 34px; padding: 5px 12px 5px 32px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; background: #ffffff; color: #0f172a; box-sizing: border-box; outline: none;">
+                                    </div>
+                                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 7px; max-height: 250px; overflow-y: auto; padding-right: 4px;">
+                                        <template x-for="offCode in filteredList" :key="'dup-' + offCode">
+                                            <div :style="{ borderColor: canView(offCode) ? '#86efac' : '#e2e8f0', borderLeftColor: canView(offCode) ? '#10b981' : '#cbd5e1' }"
+                                                 style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #ffffff; border: 1px solid #e2e8f0; border-left: 3px solid #cbd5e1; padding: 7px 10px; border-radius: 8px; min-width: 0; transition: border-color 0.15s;">
+                                                <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;" :title="offCode + ' — ' + nameOf(offCode)">
+                                                    <span style="font-size: 11px; font-weight: 800; color: #1e3a8a; background: #eff6ff; padding: 2px 7px; border-radius: 5px; flex-shrink: 0;" x-text="offCode"></span>
+                                                    <span style="font-size: 12px; font-weight: 500; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" x-text="nameOf(offCode)"></span>
+                                                </div>
+                                                <div style="display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;">
+                                                    <button type="button"
+                                                            @click="toggleFileView(offCode)"
+                                                            :title="canView(offCode) ? 'File viewing allowed for ' + offCode + ' (Click to disable)' : 'File viewing blocked for ' + offCode + ' (Click to allow)'"
+                                                            :style="{ borderColor: canView(offCode) ? '#10b981' : '#cbd5e1', backgroundColor: canView(offCode) ? '#ecfdf5' : '#f8fafc', color: canView(offCode) ? '#047857' : '#64748b' }"
+                                                            style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #cbd5e1; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer;"
+                                                            x-text="canView(offCode) ? 'View: ON' : 'View: OFF'"></button>
+                                                    <button type="button" @click="removeOffice(offCode)" style="border: none; background: transparent; color: #94a3b8; cursor: pointer; font-weight: 700; font-size: 15px; line-height: 1; padding: 1px 4px; border-radius: 5px;" title="Remove office">&times;</button>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
                             </div>
-                        @endif
+
+                            <!-- Inline Mode (1 to 5 offices) -->
+                            <div x-show="count <= 5" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                                <template x-for="offCode in list" :key="'dup-sm-' + offCode">
+                                    <div :style="{ borderColor: canView(offCode) ? '#86efac' : '#cbd5e1' }"
+                                         style="display: inline-flex; align-items: center; gap: 8px; background-color: #ffffff; color: #1e293b; border: 1.5px solid #cbd5e1; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
+                                        <span><strong x-text="offCode"></strong> — <span x-text="nameOf(offCode)"></span></span>
+                                        <button type="button"
+                                                @click="toggleFileView(offCode)"
+                                                :style="{ borderColor: canView(offCode) ? '#059669' : '#94a3b8', backgroundColor: canView(offCode) ? '#ecfdf5' : '#f8fafc', color: canView(offCode) ? '#047857' : '#64748b' }"
+                                                style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #94a3b8; padding: 2px 7px; border-radius: 9999px; font-size: 10.5px; font-weight: 700; cursor: pointer;"
+                                                x-text="canView(offCode) ? 'View File: ON' : 'View File: OFF'"></button>
+                                        <button type="button" @click="removeOffice(offCode)" style="border: none; background: none; color: #94a3b8; cursor: pointer; font-weight: 900; font-size: 15px; line-height: 1; padding: 0 2px;" title="Remove office">&times;</button>
+                                    </div>
+                                </template>
+                                <button type="button" @click="toggleAllFileView()" class="ia-btn ia-btn-secondary" :style="allViewOn ? { borderColor: '#10b981', color: '#047857', backgroundColor: '#ecfdf5' } : {}" style="padding: 2px 10px; font-size: 11px; height: 26px; align-self: center;" x-text="allViewOn ? 'View File All: ON' : 'View File All: OFF'"></button>
+                                <button type="button" @click="clearAll()" class="ia-btn ia-btn-secondary" style="padding: 2px 10px; font-size: 11px; height: 26px; align-self: center;">Clear All</button>
+                            </div>
+                        </div>
 
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <button type="button" 
@@ -6586,26 +6971,103 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
         </div>
     @endif
 
-    <!-- ═══════ Duplicate Offices Modal ═══════ -->
+    <!-- ═══════ Duplicate Offices Modal (Client-Side Alpine.js) ═══════ -->
     @if($showDuplicateModal)
         @php
             $isBatchItem = $duplicateModalBatchIndex !== null;
-            $modalCurOffices = $isBatchItem 
-                ? ($batchItems[$duplicateModalBatchIndex]['duplicate_offices'] ?? [])
-                : $duplicate_offices;
-            $modalCurFileViews = $isBatchItem 
-                ? ($batchItems[$duplicateModalBatchIndex]['duplicate_file_view'] ?? [])
-                : $duplicate_file_view;
-            $mSearchLower = strtolower(trim($duplicateModalSearch));
-            $modalOfficesList = collect($officesList)->filter(function($off) use ($mSearchLower) {
-                if (empty($mSearchLower)) return true;
-                return str_contains(strtolower($off->office_code), $mSearchLower) ||
-                       str_contains(strtolower($off->office_name), $mSearchLower);
-            });
-            $selectedCount = count($modalCurOffices);
-            $withViewCount = collect($modalCurOffices)->filter(fn($c) => !empty($modalCurFileViews[$c]))->count();
+            $officesProp = $isBatchItem
+                ? ('batchItems.' . $duplicateModalBatchIndex . '.duplicate_offices')
+                : 'duplicate_offices';
+            $fileViewProp = $isBatchItem
+                ? ('batchItems.' . $duplicateModalBatchIndex . '.duplicate_file_view')
+                : 'duplicate_file_view';
+            $modalAllOfficesPayload = collect($officesList)->map(fn($off) => [
+                'code' => (string) $off->office_code,
+                'name' => (string) $off->office_name,
+            ])->values()->all();
         @endphp
-        <div class="ia-modal-overlay" wire:click.self="closeDuplicateModal" style="z-index: 10000;">
+        <div
+            class="ia-modal-overlay"
+            wire:click.self="closeDuplicateModal"
+            style="z-index: 10000;"
+            x-data="{
+                selected: @entangle($officesProp),
+                fileView: @entangle($fileViewProp),
+                @if(!$isBatchItem)
+                spread: @entangle('spreadToDuplicateOffices'),
+                @endif
+                allOffices: @js($modalAllOfficesPayload),
+                search: '',
+                get list() {
+                    return Array.isArray(this.selected) ? this.selected : [];
+                },
+                get viewMap() {
+                    return (this.fileView && !Array.isArray(this.fileView) && typeof this.fileView === 'object') ? this.fileView : {};
+                },
+                get filteredOffices() {
+                    const q = this.search.trim().toLowerCase();
+                    if (!q) return this.allOffices;
+                    return this.allOffices.filter(o =>
+                        o.code.toLowerCase().includes(q) || o.name.toLowerCase().includes(q)
+                    );
+                },
+                get selectedCount() {
+                    return this.list.length;
+                },
+                get withViewCount() {
+                    const m = this.viewMap;
+                    return this.list.filter(c => !!m[c]).length;
+                },
+                get allViewOn() {
+                    return this.selectedCount > 0 && this.withViewCount === this.selectedCount;
+                },
+                isSelected(code) {
+                    return this.list.includes(code);
+                },
+                canView(code) {
+                    return this.isSelected(code) && !!this.viewMap[code];
+                },
+                toggleOffice(code) {
+                    const cur = this.list;
+                    const nextView = Object.assign({}, this.viewMap);
+                    if (cur.includes(code)) {
+                        this.selected = cur.filter(c => c !== code);
+                        delete nextView[code];
+                    } else {
+                        this.selected = [...cur, code];
+                        if (nextView[code] === undefined) nextView[code] = false;
+                    }
+                    this.fileView = nextView;
+                },
+                toggleFileView(code) {
+                    if (!this.isSelected(code)) return;
+                    const nextView = Object.assign({}, this.viewMap);
+                    nextView[code] = !nextView[code];
+                    this.fileView = nextView;
+                },
+                selectAllFiltered() {
+                    const cur = new Set(this.list);
+                    const nextView = Object.assign({}, this.viewMap);
+                    this.filteredOffices.forEach(o => {
+                        cur.add(o.code);
+                        if (nextView[o.code] === undefined) nextView[o.code] = false;
+                    });
+                    this.selected = Array.from(cur);
+                    this.fileView = nextView;
+                },
+                clearAll() {
+                    this.selected = [];
+                    this.fileView = {};
+                },
+                toggleAllFileView() {
+                    if (this.selectedCount === 0) return;
+                    const target = !this.allViewOn;
+                    const nextView = Object.assign({}, this.viewMap);
+                    this.list.forEach(c => { nextView[c] = target; });
+                    this.fileView = nextView;
+                }
+            }"
+        >
             <div class="ia-modal-card" style="width: 660px; max-width: 95vw; border-radius: 14px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.25);">
                 <div class="ia-modal-header" style="padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0;">
                     <div>
@@ -6625,110 +7087,96 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
 
                 <div class="ia-modal-body" style="padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; max-height: 65vh; overflow-y: auto;">
                     @if(!$isBatchItem)
-                        <!-- Master Spread Toggle -->
+                        <!-- Master Spread Toggle (Client-Side Instant) -->
                         <div style="display: flex; align-items: center; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
                             <div style="display: flex; flex-direction: column;">
                                 <div style="display: flex; align-items: center; gap: 8px;">
                                     <span style="font-size: 13px; font-weight: 700; color: #1e293b;">Spread to Duplicate Offices (Office Collective)</span>
-                                    <span style="font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase; {{ $spreadToDuplicateOffices ? 'background: #dcfce7; color: #15803d; border: 1px solid #86efac;' : 'background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1;' }}">
-                                        {{ $spreadToDuplicateOffices ? 'Spread: ON' : 'Spread: OFF' }}
-                                    </span>
+                                    <span
+                                        :style="{ backgroundColor: spread ? '#dcfce7' : '#f1f5f9', color: spread ? '#15803d' : '#64748b', borderColor: spread ? '#86efac' : '#cbd5e1' }"
+                                        style="font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 9999px; border: 1px solid #cbd5e1; text-transform: uppercase;"
+                                        x-text="spread ? 'Spread: ON' : 'Spread: OFF'"
+                                    ></span>
                                 </div>
                                 <span style="font-size: 11px; color: #64748b; margin-top: 2px;">
                                     Dispatches incoming Record Requests to duplicate offices upon record creation.
                                 </span>
                             </div>
                             <label style="position: relative; display: inline-block; width: 42px; height: 22px; margin: 0; cursor: pointer; flex-shrink: 0;">
-                                <input type="checkbox" wire:model.live="spreadToDuplicateOffices" style="opacity: 0; width: 0; height: 0;">
-                                <span style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: {{ $spreadToDuplicateOffices ? '#10b981' : '#cbd5e1' }}; transition: .25s; border-radius: 22px;"></span>
-                                <span style="position: absolute; content: ''; height: 16px; width: 16px; left: {{ $spreadToDuplicateOffices ? '22px' : '4px' }}; bottom: 3px; background-color: white; transition: .25s; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,0.25);"></span>
+                                <input type="checkbox" x-model="spread" style="opacity: 0; width: 0; height: 0;">
+                                <span :style="{ backgroundColor: spread ? '#10b981' : '#cbd5e1' }" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #cbd5e1; transition: .2s; border-radius: 22px;"></span>
+                                <span :style="{ left: spread ? '22px' : '4px' }" style="position: absolute; content: ''; height: 16px; width: 16px; left: 4px; bottom: 3px; background-color: white; transition: .2s; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,0.25);"></span>
                             </label>
                         </div>
                     @endif
 
-                    <!-- Search & Quick Selection Actions -->
+                    <!-- Search & Quick Selection Actions (Client-Side Instant) -->
                     <div style="display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
                         <div style="position: relative; flex: 1; min-width: 220px;">
-                            <input type="text" 
-                                   class="ia-input" 
-                                   wire:model.live.debounce.150ms="duplicateModalSearch" 
+                            <input type="text"
+                                   class="ia-input"
+                                   x-model="search"
                                    placeholder="Search office by code or name..."
                                    style="width: 100%; font-size: 13px; padding-left: 12px; box-sizing: border-box;">
                         </div>
                         <div style="display: flex; gap: 6px;">
-                            <button type="button" wire:click="selectAllModalDuplicateOffices" class="ia-btn ia-btn-secondary" style="font-size: 11px; height: 32px; padding: 0 10px;">Select All</button>
-                            <button type="button" wire:click="clearAllModalDuplicateOffices" class="ia-btn ia-btn-secondary" style="font-size: 11px; height: 32px; padding: 0 10px;">Clear All</button>
+                            <button type="button" @click="selectAllFiltered()" class="ia-btn ia-btn-secondary" style="font-size: 11px; height: 32px; padding: 0 10px;">Select All</button>
+                            <button type="button" @click="clearAll()" class="ia-btn ia-btn-secondary" style="font-size: 11px; height: 32px; padding: 0 10px;">Clear All</button>
                         </div>
                     </div>
 
-                    <!-- Selected Count Badge -->
-                    <div style="display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; font-size: 12.5px; color: #1e40af; font-weight: 600;">
-                        <span>Selected Duplicates: <strong>{{ $selectedCount }}</strong> {{ \Illuminate\Support\Str::plural('office', $selectedCount) }}</span>
-                        <span style="font-size: 11.5px; color: #2563eb; font-weight: 700;">
-                            {{ $withViewCount }} with file viewing access
-                        </span>
+                    <!-- Selected Count Badge + View File All Toggle -->
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; font-size: 12.5px; color: #1e40af; font-weight: 600;">
+                        <span>Selected Duplicates: <strong x-text="selectedCount"></strong> <span x-text="selectedCount === 1 ? 'office' : 'offices'"></span></span>
+                        <div style="display: inline-flex; align-items: center; gap: 8px;">
+                            <span style="font-size: 11.5px; color: #2563eb; font-weight: 700;" x-text="withViewCount + ' with file viewing access'"></span>
+                            <button type="button"
+                                    x-show="selectedCount > 0"
+                                    @click="toggleAllFileView()"
+                                    :style="{ borderColor: allViewOn ? '#059669' : '#94a3b8', backgroundColor: allViewOn ? '#ecfdf5' : '#ffffff', color: allViewOn ? '#047857' : '#334155' }"
+                                    style="border: 1px solid #94a3b8; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                                    x-text="allViewOn ? 'View File All: ON' : 'View File All: OFF'"></button>
+                        </div>
                     </div>
 
-                    <!-- Offices List -->
+                    <!-- Offices List (100% Client-Side Rendered) -->
                     <div style="display: flex; flex-direction: column; gap: 6px; border: 1px solid #e2e8f0; border-radius: 8px; max-height: 290px; overflow-y: auto; padding: 6px;">
-                        @forelse($modalOfficesList as $off)
-                            @php
-                                $isOffSelected = in_array($off->office_code, $modalCurOffices, true);
-                                $offCanView = $isOffSelected && !empty($modalCurFileViews[$off->office_code]);
-                            @endphp
-                            <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 6px; border: 1px solid {{ $isOffSelected ? '#bfdbfe' : '#f1f5f9' }}; background: {{ $isOffSelected ? '#f8fafc' : '#ffffff' }}; transition: background 0.15s ease;">
-                                <div style="display: flex; align-items: center; gap: 10px; cursor: pointer; flex: 1;"
-                                     wire:click="toggleModalDuplicateOffice('{{ $off->office_code }}')">
-                                    <input type="checkbox" 
-                                           {{ $isOffSelected ? 'checked' : '' }} 
-                                           style="cursor: pointer; pointer-events: none; width: 16px; height: 16px; accent-color: #2563eb;">
-                                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                        <span style="font-size: 11px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 4px;">
-                                            {{ $off->office_code }}
-                                        </span>
-                                        <span style="font-size: 12.5px; font-weight: 600; color: #1e293b;">
-                                            {{ $off->office_name }}
-                                        </span>
+                        <template x-for="off in filteredOffices" :key="'moff-' + off.code">
+                            <div :style="{ borderColor: isSelected(off.code) ? '#bfdbfe' : '#f1f5f9', backgroundColor: isSelected(off.code) ? '#f8fafc' : '#ffffff' }"
+                                 style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 6px; border: 1px solid #f1f5f9; background-color: #ffffff; transition: background 0.1s ease;">
+                                <div style="display: flex; align-items: center; gap: 10px; cursor: pointer; flex: 1; min-width: 0;"
+                                     @click="toggleOffice(off.code)">
+                                    <input type="checkbox"
+                                           :checked="isSelected(off.code)"
+                                           style="cursor: pointer; pointer-events: none; width: 16px; height: 16px; accent-color: #2563eb; flex-shrink: 0;">
+                                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0;">
+                                        <span style="font-size: 11px; font-weight: 800; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 4px; flex-shrink: 0;" x-text="off.code"></span>
+                                        <span style="font-size: 12.5px; font-weight: 600; color: #1e293b;" x-text="off.name"></span>
                                     </div>
                                 </div>
 
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    @if($isOffSelected)
-                                        <!-- Per-office File Viewing Toggle (Off by default) -->
-                                        <button type="button" 
-                                                wire:click="toggleModalFileView('{{ $off->office_code }}')" 
-                                                title="{{ $offCanView ? 'File viewing allowed (Click to disable)' : 'File viewing blocked (Click to allow)' }}"
-                                                style="display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid {{ $offCanView ? '#059669' : '#94a3b8' }}; background: {{ $offCanView ? '#ecfdf5' : '#ffffff' }}; color: {{ $offCanView ? '#047857' : '#64748b' }}; transition: all 0.15s ease;">
-                                            @if($offCanView)
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                                                <span>View File: ON</span>
-                                            @else
-                                                <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                                                <span>View File: OFF</span>
-                                            @endif
-                                        </button>
-                                        <span style="font-size: 11.5px; font-weight: 700; color: #2563eb;">✓ Added</span>
-                                    @else
-                                        <button type="button" 
-                                                wire:click="toggleModalDuplicateOffice('{{ $off->office_code }}')" 
-                                                class="ia-btn ia-btn-ghost" 
-                                                style="padding: 2px 8px; font-size: 11px; height: 26px; color: #64748b;">
-                                            + Add
-                                        </button>
-                                    @endif
+                                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                                    <template x-if="isSelected(off.code)">
+                                        <button type="button"
+                                                @click.stop="toggleFileView(off.code)"
+                                                :title="canView(off.code) ? 'File viewing allowed (Click to disable)' : 'File viewing blocked (Click to allow)'"
+                                                :style="{ borderColor: canView(off.code) ? '#059669' : '#94a3b8', backgroundColor: canView(off.code) ? '#ecfdf5' : '#ffffff', color: canView(off.code) ? '#047857' : '#64748b' }"
+                                                style="display: inline-flex; align-items: center; gap: 4px; border: 1px solid #94a3b8; padding: 3px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                                                x-text="canView(off.code) ? 'View File: ON' : 'View File: OFF'"></button>
+                                    </template>
                                 </div>
                             </div>
-                        @empty
-                            <div style="text-align: center; padding: 24px; font-size: 12.5px; color: #64748b;">
-                                No matching active offices found.
-                            </div>
-                        @endforelse
+                        </template>
+
+                        <div x-show="filteredOffices.length === 0" style="text-align: center; padding: 24px; font-size: 12.5px; color: #64748b;">
+                            No matching active offices found.
+                        </div>
                     </div>
                 </div>
 
                 <div class="ia-modal-footer" style="padding: 14px 22px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;">
                     <span style="font-size: 12px; color: #64748b; font-weight: 500;">
-                        <strong>{{ $selectedCount }}</strong> {{ \Illuminate\Support\Str::plural('office', $selectedCount) }} selected
+                        <strong x-text="selectedCount"></strong> <span x-text="selectedCount === 1 ? 'office' : 'offices'"></span> selected
                     </span>
                     <button type="button" wire:click="closeDuplicateModal" class="ia-btn ia-btn-primary" style="height: 36px; padding: 0 18px; font-size: 12.5px; background: #2563eb; border-color: #2563eb;">
                         Done
@@ -7016,6 +7464,42 @@ new #[Layout('layouts.rdp')] #[Title('Inventory and Appraisal')] class extends C
                             <span style="background: #dbeafe; color: #1d4ed8; font-weight: 700; font-size: 11px; padding: 4px 8px; border-radius: 6px; white-space: nowrap;">
                                 {{ count($effectiveSpreadList) }} {{ \Illuminate\Support\Str::plural('Office', count($effectiveSpreadList)) }}
                             </span>
+                        </div>
+                    @endif
+
+                    @if($isHyperMode)
+                        @php
+                            $verHyperSummary = $this->getHyperBoxesSummary();
+                            $verHyperTotal = collect($verHyperSummary)->sum('record_count');
+                        @endphp
+                        <div style="background: #faf5ff; border: 1.5px solid #d8b4fe; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+                                <div style="font-size: 13px; font-weight: 800; color: #5b21b6; display: flex; align-items: center; gap: 6px;">
+                                    <i class="fa-solid fa-bolt"></i>
+                                    Hyper Mode Bulk Summary ({{ count($verHyperSummary) }} {{ \Illuminate\Support\Str::plural('Box', count($verHyperSummary)) }} &bull; {{ $verHyperTotal }} Total {{ \Illuminate\Support\Str::plural('Record', $verHyperTotal) }})
+                                </div>
+                                <span style="font-size: 11px; color: #6d28d9; font-weight: 600;">All boxes will be saved together atomically</span>
+                            </div>
+                            <table style="width: 100%; border-collapse: collapse; font-size: 12px; background: #ffffff; border-radius: 8px; overflow: hidden; border: 1px solid #e9d5ff;">
+                                <thead>
+                                    <tr style="background: #f3e8ff; color: #4c1d95; text-align: left;">
+                                        <th style="padding: 7px 10px;">Box</th>
+                                        <th style="padding: 7px 10px;">Tool</th>
+                                        <th style="padding: 7px 10px;">Record Series</th>
+                                        <th style="padding: 7px 10px; text-align: right;">Records</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach($verHyperSummary as $hBox)
+                                        <tr style="border-top: 1px solid #f3e8ff;">
+                                            <td style="padding: 7px 10px; font-weight: 700; color: #1e293b;">Box #{{ $hBox['number'] }}</td>
+                                            <td style="padding: 7px 10px; text-transform: uppercase; font-size: 11px; font-weight: 700; color: #6d28d9;">{{ $hBox['mode'] }}</td>
+                                            <td style="padding: 7px 10px; color: #0f172a; font-weight: 600;">{{ $hBox['series_title'] ?: '—' }}</td>
+                                            <td style="padding: 7px 10px; text-align: right; font-weight: 700; color: #1e293b;">{{ $hBox['record_count'] }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
                         </div>
                     @endif
 

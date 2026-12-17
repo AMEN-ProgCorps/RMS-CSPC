@@ -1,19 +1,14 @@
 # Internal Transactions
-Monitor, track, forward, receive, and inspect all internal documents routed through your office.
-
-> [!NOTE]
-> Transactions marked in bold or with pending badges require immediate review or forward action by your office personnel.
+> Purpose: Monitor, search, filter, receive, forward, and export internal CSPC document transactions routed through your office.
 
 ## Filter & Search Tools
-- **Status Filter**: Toggle between Pending, In-Transit, Received, Completed, and Archived records.
-- **Search Bar**: Search by Tracking Code, Document Subject, Originating Unit, or Requestor Name.
-- **Date Range**: Filter transactions issued or received within specific academic or calendar terms.
+- **Priority & Status Filters**: Narrow transactions by Priority, Status (Standby, Ongoing, Completed, Cancelled), and Date Range.
+- **Search Bar**: Search by Control Number, QR Code, Subject, Originating Office, or Requestor Name.
+- **Display & Export**: Switch between Table and Grid views, select specific rows or **Select All**, and click **Export** to generate and print reports.
 
-## Table Columns & Actions
-- **Tracking Code**: Click any tracking number to open the **Transaction Details Modal** with complete audit history and timeline.
-- **Document Subject**: Displays the title and category of the communication.
-- **Current Office**: Highlights which office currently holds physical custody of the document.
-- **Action Buttons**: Quickly Receive, Forward, Release, or Print barcode slips directly from the row actions.
+## Row Actions & Details
+- **View Dossier**: Click **View** on any row to inspect Subject & Core Information, **Timeline View** / **Table View** audit trail, Copy Furnished offices, and **View QR** / **Print QR Code**.
+- **Workflow Actions**: Receive incoming documents, Forward to the next station, or return **For Revision** (when authorized—do not confuse For Revision with Forward).
 
 > [!TIP]
-> Use the multi-select checkboxes to perform batch actions such as receiving or forwarding multiple incoming files simultaneously.
+> Always verify the control number and printed QR code against the physical document before completing a receive or forward action.

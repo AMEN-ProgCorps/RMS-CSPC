@@ -1,10 +1,10 @@
-# Master Records Lifecycle Report
-Comprehensive university-wide ledger visualizing the complete lifecycle status of all physical and electronic documents across departments.
+# Generalized Records — Master Lifecycle Report
+> Purpose: View a unified lifecycle matrix across NAP Form 1 (Inventory & Appraisal), NAP Form 2 (Disposition Schedule), and NAP Form 3 (Disposal Authority).
+
+## Using the Master Lifecycle View
+- **Search & Filter**: Filter records by keyword, office, retention type (Temporary vs Permanent), or lifecycle stage.
+- **Audit End-to-End Status**: Track each record series from initial inventory appraisal through active/storage retention to disposal eligibility.
+- **Export & Print**: Preview and export summary reports according to RFIU audit requirements.
 
 > [!NOTE]
-> The lifecycle tracks documents through four primary stages: Creation/Active Use, Secondary Storage, Permanent Retention, or Disposal Authorization.
-
-## Lifecycle Metrics & Analytics
-- **Stage Distribution**: Visual breakdown of records currently Active, in Storage, or Eligible for Disposal.
-- **Office Compliance**: Monitor departmental submission rates and appraisal timeliness.
-- **Archival Ingestion Rate**: Track digital file bundles and storage consumption over academic years.
+> Permanent records remain preserved in the lifecycle matrix and are never queued for disposal under NAP Form 3.

@@ -1,16 +1,12 @@
 # List of External Transactions
-Monitor and administer all incoming endorsements, audit communications, agency requests, and outgoing dispatches involving external entities.
+> Purpose: Search, filter, monitor, and export external document transactions logged from outside CSPC.
 
-> [!NOTE]
-> Physical couriers, receipt confirmations, and external reference stamps should be cross-checked before releasing or archiving external records.
+## Filtering & Searching
+- **Priority, Status & Date Range**: Filter transactions by priority, status, and **From / To** date range.
+- **Search & View Mode**: Search by control number, external source office, or subject, and toggle between **Table** and **Grid** views.
 
-## Search & Filters
-- **Agency Search**: Filter transactions by external agency name, partner university, LGU, or contractor.
-- **Reference Code**: Search by the external entity's original communication or tracking reference number.
-- **Status Filter**: View In-Transit, Received, For Action, Complied, or Dispatched transactions.
+## Selecting & Exporting Reports
+- **Select & Export**: Select individual rows or **Select All**, click **Export**, configure output format, columns, routing steps, and signatories, then click **Generate and Print** to print or save as PDF.
 
-## Table Columns & Actions
-- **Control Tracking Code**: Click to view the full routing history and audit trail in the **Transaction Details Modal**.
-- **External Sender**: Displays the outside institution and liaison representative.
-- **Assigned University Office**: Shows the internal CSPC unit responsible for processing or compliance.
-- **Row Actions**: Quickly Receive, Forward, or Print barcode slips.
+> [!TIP]
+> Confirm your filters and preview the generated report before printing or saving as PDF.

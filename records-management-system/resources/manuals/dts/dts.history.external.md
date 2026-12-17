@@ -1,14 +1,9 @@
-# External Transactions History & Archive
-Historical audit ledger of all closed, complied, and finalized transactions with external government and private institutions.
+# External Transaction History
+> Purpose: Review a chronological audit trail of external document movements, actions, offices, and timestamps.
+
+## Reviewing History
+- **Filter & Sort**: Apply date-range filters, sort by newest or oldest, and search by control number, source office, or subject.
+- **Verify Audit Trail**: Confirm each office action, release/receive timestamp, and final disposition status.
 
 > [!NOTE]
-> Physical courier airway bills, external delivery slips, and final acknowledgment letters are indexed here for COA audit compliance.
-
-## Audit Search
-- **External Agency**: Look up past transactions involving specific government departments, LGUs, or vendors.
-- **Reference Code**: Search by historical external reference number or control sequence.
-- **Date Completed**: Filter transactions concluded within specific audit periods.
-
-## Archival Data
-- **Delivery Confirmation**: Recorded recipient signature and dispatch timestamp.
-- **Archival Package**: Access scanned transmittal manifests and official responses.
+> Use Transaction History to verify external transmittal timelines and resolve routing inquiries.

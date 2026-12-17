@@ -1444,6 +1444,19 @@ All course types use college + program (per-program catalog).
         const collegeName = selectText(collegeSel) || 'this college';
         const semesterName = selectText(semesterSel) || 'this semester';
 
+        const setRecurLink = function (regItem, targetSyId) {
+            if (!linkEl) return;
+            const baseHref = linkEl.dataset.baseHref || linkEl.getAttribute('href') || '';
+            if (!linkEl.dataset.baseHref) linkEl.dataset.baseHref = baseHref;
+            try {
+                const u = new URL(baseHref, window.location.origin);
+                if (regItem && regItem.document_no) u.searchParams.set('recur_doc_no', String(regItem.document_no));
+                if (regItem && regItem.request_id) u.searchParams.set('recur_request_id', String(regItem.request_id));
+                if (targetSyId) u.searchParams.set('target_sy_id', String(targetSyId));
+                linkEl.setAttribute('href', u.pathname + u.search);
+            } catch (_) {}
+        };
+
         // Case 1: An earlier S/Y is already registered for this College + Course Type + Semester → must use Recurring DRF.
         const earlierReg = selStart !== null
             ? regList.find(function (r) { return Number(r.start_year || 0) < selStart; })
@@ -1454,6 +1467,7 @@ All course types use college + program (per-program catalog).
                 textEl.textContent = 'A registered document already exists for ' + collegeName + ' (' + courseType + ', ' + semesterName
                     + ', S/Y ' + earlierReg.school_year + '). To request S/Y ' + syLabel + ', please use Recurring DRF instead of New DRF.';
             }
+            setRecurLink(earlierReg, schoolYearId);
             if (linkEl) linkEl.hidden = false;
             box.hidden = false;
             box.style.display = 'flex';
@@ -1469,14 +1483,15 @@ All course types use college + program (per-program catalog).
                 return isCourseTakenForSelectedYear(String(c.id), c._program_id);
             });
             if (progIds.length > 0 && (allCoursesAlreadyRegistered || allTaken)) {
-                const hasSameSyReg = regList.some(function (r) { return String(r.school_year_id) === schoolYearId; });
+                const sameSyReg = regList.find(function (r) { return String(r.school_year_id) === schoolYearId; }) || null;
                 if (titleEl) titleEl.textContent = 'All courses for S/Y ' + syLabel + ' are already requested or registered';
                 if (textEl) {
                     textEl.textContent = 'Every course for ' + collegeName + ' (' + courseType + ', ' + semesterName + ', S/Y ' + syLabel
                         + ') is already requested or registered. Check "Allow additional faculty submission" below if submitting for another faculty.'
-                        + (hasSameSyReg ? ' Or use Recurring DRF for the next school year.' : '');
+                        + (sameSyReg ? ' Or use Recurring DRF for the next school year.' : '');
                 }
-                if (linkEl) linkEl.hidden = !hasSameSyReg;
+                if (sameSyReg) setRecurLink(sameSyReg, '');
+                if (linkEl) linkEl.hidden = !sameSyReg;
                 box.hidden = false;
                 box.style.display = 'flex';
                 form.classList.add('is-new-syl-blocked');

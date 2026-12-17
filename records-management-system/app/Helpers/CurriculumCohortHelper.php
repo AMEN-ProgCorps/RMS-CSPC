@@ -143,7 +143,7 @@ class CurriculumCohortHelper
             $activeCurricula,
             fn ($c) => isset($c['effective_year']) && (int) $c['effective_year'] > 0
         ));
-        if ($datedCount < 2) {
+        if ($datedCount < 1) {
             foreach ($activeCurricula as $c) {
                 $map[(int) $c['id']] = $yearLevels;
             }

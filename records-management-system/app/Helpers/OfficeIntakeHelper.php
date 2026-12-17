@@ -8533,7 +8533,7 @@ class OfficeIntakeHelper
         $regQ = DB::table('dcs_syllabi as s')
             ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
             ->leftJoin(
-                DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
+                DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status, doc_no FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
                 'ml.request_id',
                 '=',
                 's.request_id'
@@ -9407,7 +9407,7 @@ class OfficeIntakeHelper
             ->join('dcs_school_years as sy', 'sy.id', '=', 's.school_year_id')
             ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
             ->leftJoin(
-                DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
+                DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status, doc_no FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
                 'ml.request_id',
                 '=',
                 's.request_id'
@@ -9429,13 +9429,15 @@ class OfficeIntakeHelper
             });
         }
 
-        $rows = $q->distinct()->get([
+        $rows = $q->orderByDesc('dr.id')->get([
             's.college_id',
             's.semester_id',
             's.school_year_id',
             'sy.school_year',
             'pc.course_type',
             'dr.sub_type_id',
+            'dr.id as request_id',
+            'ml.doc_no as document_no',
         ]);
 
         foreach ($rows as $row) {
@@ -9465,6 +9467,8 @@ class OfficeIntakeHelper
                     'school_year_id' => $syId,
                     'school_year' => $syLabel,
                     'start_year' => $range[0],
+                    'request_id' => (int) ($row->request_id ?? 0),
+                    'document_no' => trim((string) ($row->document_no ?? '')),
                 ];
             }
         }

@@ -377,6 +377,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         return ['ok' => true, 'id' => $newId, 'school_year' => $sy];
     }
 
+    private function stripCurriculumSySuffix(string $name): string
+    {
+        $clean = trim($name);
+        $clean = (string) preg_replace('/\s*(?:\bfor\s+)?\bS\/Y\s*\d{4}(?:\s*[-–—]\s*\d{4,6})?\s*$/iu', '', $clean);
+
+        return trim($clean);
+    }
+
     public function updatedCurrSchoolYearId(): void
     {
         $syId = (int) $this->currSchoolYearId;
@@ -401,11 +409,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             $code = trim((string) ($prog->program_code ?? $prog->program_name ?? 'Program'));
             $this->currProgramCode = $code;
         }
-        $trimmed = trim($this->currName);
-        if (preg_match('/\bS\/Y\s*\d{4}\s*[-–—]\s*\d{4}\b/i', $trimmed)) {
-            $this->currName = (string) preg_replace('/\bS\/Y\s*\d{4}\s*[-–—]\s*\d{4}\b/i', "S/Y {$syLabel}", $trimmed);
-        } elseif (! $this->editingCurriculumId && ($trimmed === '' || str_contains($trimmed, 'Course Catalog') || str_contains($trimmed, 'Curriculum '))) {
-            $this->currName = "{$code} Course Catalog for S/Y {$syLabel}";
+        $base = $this->stripCurriculumSySuffix($this->currName);
+        if ($base === '' && ! $this->editingCurriculumId) {
+            $this->currName = "{$code} Course Catalog";
+        } else {
+            $this->currName = $base;
         }
     }
 
@@ -696,9 +704,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             ? \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel)
             : ($forPreviousYear ? ((int) date('Y') - 1) : (int) date('Y'));
 
-        $this->currName = $syLabel !== ''
-            ? "{$code} Course Catalog for S/Y {$syLabel}"
-            : ($code . ' Course Catalog');
+        $this->currName = $code . ' Course Catalog';
         $this->currEffectiveYear = $derivedYear !== null ? (string) $derivedYear : (string) date('Y');
         $this->currStatus = 'active';
         $this->currCopyProgramId = (string) $this->selectedProgramId;
@@ -730,7 +736,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             return;
         }
         $this->editingCurriculumId = (int) $row->id;
-        $this->currName = (string) $row->curriculum_name;
         $this->currEffectiveYear = $row->effective_year !== null ? (string) $row->effective_year : '';
         $this->currSchoolYearId = '';
         if ($row->effective_year !== null && Schema::hasTable('dcs_school_years')) {
@@ -743,6 +748,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 }
             }
         }
+        $rawCurrName = (string) $row->curriculum_name;
+        $this->currName = $this->currSchoolYearId !== ''
+            ? ($this->stripCurriculumSySuffix($rawCurrName) ?: $rawCurrName)
+            : $rawCurrName;
         $this->currStatus = in_array((string) ($row->status ?? 'active'), ['active', 'phased_out'], true)
             ? (string) $row->status
             : 'active';
@@ -789,9 +798,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
 
         $effYear = null;
+        $syLabel = '';
         if ($selectedSyId > 0 && Schema::hasTable('dcs_school_years')) {
-            $syLabel = (string) (DB::table('dcs_school_years')->where('id', $selectedSyId)->value('school_year') ?? '');
+            $syLabel = trim((string) (DB::table('dcs_school_years')->where('id', $selectedSyId)->value('school_year') ?? ''));
             $effYear = \App\Helpers\CurriculumCohortHelper::parseSchoolYearStart($syLabel);
+        }
+        if ($syLabel !== '') {
+            $baseName = $this->stripCurriculumSySuffix($name);
+            if ($baseName === '') {
+                $this->flashError = 'Curriculum name is required.';
+
+                return;
+            }
+            $name = "{$baseName} for S/Y {$syLabel}";
         }
         if ($effYear !== null && ($effYear < 1950 || $effYear > 2100)) {
             $this->flashError = 'Effective year must be a valid 4-digit year.';
@@ -2506,10 +2525,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     <button type="button" class="ofi-cur-modal-close" wire:click="$set('showCurriculumModal', false)">&times;</button>
                 </div>
                 <div class="ofi-cur-modal-body">
+                    @php
+                        $selectedCurrSyObj = $currSchoolYearId !== '' ? $schoolYears->firstWhere('id', (int) $currSchoolYearId) : null;
+                        $selectedCurrSyLabel = trim((string) ($selectedCurrSyObj->school_year ?? ''));
+                    @endphp
                     <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
                             <label>Curriculum Name <span class="ofi-req">*</span></label>
-                            <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Course Catalog for S/Y 2026-2027">
+                            @if($selectedCurrSyLabel !== '')
+                                <div style="display:flex;align-items:stretch;width:100%;border:1.5px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#ffffff;">
+                                    <input type="text" wire:model="currName" class="ofi-cur-input" style="border:none;border-radius:0;flex:1;min-width:0;box-shadow:none;" placeholder="e.g. BSIT Course Catalog">
+                                    <span title="Automatically locked to the selected School Year" style="display:inline-flex;align-items:center;gap:5px;padding:0 12px;background:#f1f5f9;border-left:1px solid #cbd5e1;color:#334155;font-size:12.5px;font-weight:700;white-space:nowrap;user-select:none;">
+                                        <i class="fa-solid fa-lock" style="font-size:10px;color:#64748b;" aria-hidden="true"></i>
+                                        <span>for S/Y {{ $selectedCurrSyLabel }}</span>
+                                    </span>
+                                </div>
+                            @else
+                                <input type="text" wire:model="currName" class="ofi-cur-input" placeholder="e.g. BSIT Course Catalog">
+                            @endif
                         </div>
                         <div class="ofi-cur-field">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">

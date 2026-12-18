@@ -1,11 +1,12 @@
-# NAP Form 2 Report (Records Disposition Schedule)
-Generate and export the formal university Records Disposition Schedule matrix detailing statutory retention periods and disposal provisions.
+# NAP Form 2 — Records Disposition Schedule Report
+> Purpose: Review, filter, edit (when authorized), preview, and compile official NAP Form 2 retention schedules for confirmed record series.
+
+## Reviewing NAP Form 2
+- **Search & Filter**: Use the search field, **Retention Type** filter, and **Assigned Office** filter to locate specific record series.
+- **Verify Retention Periods**: Inspect **Active**, **Storage**, and **Total** retention values. Permanent series are automatically excluded from disposal.
+- **Expand or Collapse**: Use **Expand All** or **Collapse All** to inspect child subsections or view a concise summary.
+- **Print Preview**: Inspect the official NAP Form 2 schedule layout before printing or distributing.
+- **Create or Edit (Authorized Only)**: Use **Create** or **Edit** controls only when authorized and ensure all changes match an approved CSPC or NAP schedule.
 
 > [!NOTE]
-> Form 2 requires formal board approval and submission to the National Archives of the Philippines (NAP) for executive accreditation.
-
-## Schedule Matrix
-- **Item Series Number**: Official indexing code for each record group.
-- **Record Series Title & Description**: Scope of records covered under the schedule item.
-- **Retention Periods**: Breakdown of active office years, storage years, and total retention duration.
-- **Disposal Provisions**: Planned action upon expiration (e.g., Shredding, Archival Transfer, Permanent Retention).
+> An approved retention schedule in NAP Form 2 defines retention periods, but does not by itself grant authority to destroy records—a formal NAP Form 3 request and approval are still required.

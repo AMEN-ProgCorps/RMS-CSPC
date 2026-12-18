@@ -1,19 +1,14 @@
 # List of Internal Transactions
-Monitor, track, forward, receive, and inspect all internal documents routed through your office.
+> Purpose: Search, filter, monitor, and export internal document transactions created by your account or office.
 
-> [!NOTE]
-> Transactions marked in bold or with pending badges require immediate review or forward action by your office personnel.
+## Filtering & Searching
+- **Priority & Status Filters**: Narrow the list by **Priority** and **Status** (e.g., Standby, Ongoing, Completed, Cancelled).
+- **Date Range & Sorting**: Set **From** and **To** dates and sort by newest/oldest or ongoing-first modifiers.
+- **Keyword Search & Display**: Search by control number, QR code, originator, or subject, and switch between **Table** and **Grid** views.
 
-## Filter & Search Tools
-- **Status Filter**: Toggle between Pending, In-Transit, Received, Completed, and Archived records.
-- **Search Bar**: Search by Tracking Code, Document Subject, Originating Unit, or Requestor Name.
-- **Date Range**: Filter transactions issued or received within specific academic or calendar terms.
-
-## Table Columns & Actions
-- **Tracking Code**: Click any tracking number to open the **Transaction Details Modal** with complete audit history and timeline.
-- **Document Subject**: Displays the title and category of the communication.
-- **Current Office**: Highlights which office currently holds physical custody of the document.
-- **Action Buttons**: Quickly Receive, Forward, Release, or Print barcode slips directly from the row actions.
+## Selecting & Exporting Reports
+- **Select Rows**: Check individual transaction rows or use **Select All** to choose which items to include.
+- **Export Report**: Click **Export**, choose the output format, customize included columns, routing steps, and signatories, then click **Generate and Print** to review and print or save as PDF.
 
 > [!TIP]
-> Use the multi-select checkboxes to perform batch actions such as receiving or forwarding multiple incoming files simultaneously.
+> Apply your status and date-range filters before exporting so the report includes only the transactions under review.

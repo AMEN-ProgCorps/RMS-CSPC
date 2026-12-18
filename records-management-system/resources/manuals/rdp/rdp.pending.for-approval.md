@@ -1,10 +1,11 @@
-# Records Pending for Approval
-Review, evaluate, and formally approve or return records inventory appraisal submissions from university departments.
+# Pending — For Approval
+> Purpose: Review and process NAP Forms 1, 2, and 3 that require authorized RFIU or administrative approval.
 
-> [!NOTE]
-> This console is restricted to Records Officers and authorized disposition committee administrators.
+## Approval Review Steps
+- **Filter & Search**: Filter pending approval items by **All**, **NAP Form 1**, **NAP Form 2**, or **NAP Form 3** and search by series or office.
+- **Inspect Full Form**: Select **View** to audit all included records, retention periods, and attached documentation.
+- **Approve or Return (Authorized Only)**: Perform approval actions only when authorized by your role and RFIU guidelines.
+- **Verify Print Output**: Use **Print** only when the form is finalized and verified for completeness.
 
-## Appraisal Evaluation
-- **Verify Classification**: Cross-examine proposed record series against official NAP General Records Schedules.
-- **Audit Retention Periods**: Confirm that active and storage years comply with national archives regulations.
-- **Approval Actions**: Approve for inclusion into official NAP Form 2 or return with compliance findings.
+> [!WARNING]
+> Only authorized approvers should finalize pending NAP Forms; verify retention schedules and eligibility before granting approval.

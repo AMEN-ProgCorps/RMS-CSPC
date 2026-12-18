@@ -1,19 +1,20 @@
-# Document Tracking System Dashboard
-The central operations portal for tracking, receiving, processing, and monitoring all document flows routed through your office.
+# Document Tracking System (DTS v2.0)
+> Purpose: Create document transactions and monitor their real-time movement through predefined or authorized CSPC office routes.
+
+## DTS Navigation Areas
+- **My Transactions**: Transactions associated with your signed-in user or office that you are handling or created.
+- **Incoming Transactions**: Transactions routed to your user or office that require receiving action.
+- **Received Transactions**: Transactions already received by your office, ready for review, forwarding, or revision return.
+- **Forwarded Transactions**: Transactions already sent onward to the next office in the routing path.
+- **Create Transaction**: Register a new Internal, External, Application Letter, or Issuance document for routing.
+- **List of Transactions**: Search, filter, sort, and export created transactions with customizable report columns and signatories.
+- **Transaction History**: Chronological audit trail of movements, actions, offices, and timestamps.
+- **Logbook**: Official office hard-copy and electronic transaction logbook register.
+
+## Workspace Controls
+- **Category Tabs**: Switch between **All Records**, **Internal**, and **External** views.
+- **Search & Timeline**: Use the search bar to locate transactions by control number or subject, inspect the visual step timeline and elapsed days, and select **View** for full transaction details.
+- **Scanner Shortcut**: Open the floating **Scanner Console** button at the bottom-right corner at any time to scan QR codes or enter control numbers manually.
 
 > [!NOTE]
-> Incoming documents appear automatically in real-time as soon as the previous office forwards them.
-
-## Workflow Tabs
-- **Incoming Tab**: All pending documents currently en route or awaiting receipt by your office personnel.
-- **My Transactions**: Documents originally created or filed by members of your office.
-- **Received**: Active documents physically received and currently undergoing evaluation or action in your office.
-- **Forwarded**: Documents your office has completed and released to subsequent recipient units.
-
-## Layout & View Options
-- **Table View**: Compact data-dense table with sorting, search, and batch operation checkboxes.
-- **Card / Box View**: Grid view displaying visual workflow badges and summary chips.
-- **Group by Office**: Group incoming records by their sender office for prioritized batch processing.
-
-> [!TIP]
-> Click any row or control number to open the **Transaction Details Modal** and see the complete timeline history.
+> The DTS navigation items and transaction actions available to you depend on your assigned role permissions.

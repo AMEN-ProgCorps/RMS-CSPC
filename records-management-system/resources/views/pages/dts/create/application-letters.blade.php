@@ -1,4 +1,6 @@
 <?php
+use App\Traits\WithDtsCfPresets;
+use App\Traits\WithDtsCustomFlowManager;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
@@ -7,7 +9,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Application Letter')] class extends Component {
-    use WithFileUploads;
+    use WithFileUploads, WithDtsCfPresets, WithDtsCustomFlowManager;
+
+    protected function getCustomFlowUseType(): string
+    {
+        return 'application';
+    }
 
     public $uploadedFile = null;
     public bool $enableCreationAttachment = true;
@@ -360,6 +367,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
         }
 
         $this->allowCustomFlowScopeSelection = \App\Helpers\DtsFlowHelper::isScopeSelectionAllowed();
+        $this->loadCfPresets();
     }
 
     /**
@@ -876,10 +884,13 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
             return;
         }
 
+        $this->editingCustomFlowId = null;
+        $this->customFlowListSearch = '';
         $this->customFlowDocType = '';
         $this->customFlowSequence = [];
         $this->customFlowSelectedOffice = '';
         $this->customFlowFor = $this->allowCustomFlowScopeSelection ? 'user' : 'office';
+        $this->loadUserCustomFlows();
         $this->showCustomFlowModal = true;
     }
 
@@ -963,6 +974,45 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
 
         try {
             DB::transaction(function () {
+                if ($this->editingCustomFlowId !== null) {
+                    $user = auth()->user();
+                    $isSadm = (bool) ($user?->permissions?->is_sadm ?? false);
+                    $existing = DB::table('dts_transaction_flow')
+                        ->where('id', $this->editingCustomFlowId)
+                        ->where('is_active', true)
+                        ->where('flow_code', 'like', 'FLOW-CUSTOM-%')
+                        ->first();
+
+                    if (!$existing) {
+                        throw new \RuntimeException('Custom flow not found.');
+                    }
+                    if (!$isSadm && (int) $existing->added_by !== (int) ($user?->id ?? 0)) {
+                        throw new \RuntimeException('You do not have permission to edit this custom flow.');
+                    }
+
+                    DB::table('dts_transaction_flow')
+                        ->where('id', $existing->id)
+                        ->update([
+                            'flow_name' => trim($this->customFlowDocType),
+                            'flow_for' => $this->customFlowFor,
+                        ]);
+
+                    DB::table('dts_sequence_list')
+                        ->where('control_id', $existing->id)
+                        ->delete();
+
+                    foreach ($this->customFlowSequence as $rank => $officeCode) {
+                        DB::table('dts_sequence_list')->insert([
+                            'control_id' => $existing->id,
+                            'sequence_ranking' => $rank + 1,
+                            'office_code' => $officeCode,
+                        ]);
+                    }
+
+                    $this->transaction_flow = $existing->flow_code;
+                    return;
+                }
+
                 $maxId = DB::table('dts_transaction_flow')->max('id') ?? 0;
                 $flowId = $maxId + 1;
                 $flowCode = 'FLOW-CUSTOM-' . time() . '-' . rand(100, 999);
@@ -991,35 +1041,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                 $this->transaction_flow = $flowCode;
             });
 
-            // Reload flows list
-            $userOfficeId = auth()->user()?->details?->office_id;
-            $this->flows = DB::table('dts_transaction_flow')
-                ->where('is_active', true)
-                ->whereIn('flow_use', ['application', 'none'])
-                ->where('flow_name', 'not like', 'Flow for %')
-                ->where(function($query) use ($userOfficeId) {
-                    $query->where('flow_for', 'system')
-                          ->orWhere(function($q) {
-                              $q->where('flow_for', 'user')
-                                ->where('added_by', auth()->id());
-                          });
-                    if ($userOfficeId) {
-                        $query->orWhere(function($q) use ($userOfficeId) {
-                            $q->where('flow_for', 'office')
-                              ->whereExists(function($sub) use ($userOfficeId) {
-                                  $sub->select(DB::raw(1))
-                                      ->from(\Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details')
-                                      ->whereColumn('account_id', 'dts_transaction_flow.added_by')
-                                      ->where('office_id', $userOfficeId);
-                              });
-                        });
-                    }
-                })
-                ->orderBy('flow_name')
-                ->get()
-                ->map(fn($f) => (array)$f)
-                ->toArray();
-
+            $this->reloadPageFlows();
+            $this->loadUserCustomFlows();
+            $this->editingCustomFlowId = null;
             $this->showCustomFlowModal = false;
             $this->updatedTransactionFlow($this->transaction_flow);
 
@@ -1994,212 +2018,11 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                         </div>
                         </div>
 
-                        <!-- Copy Furnished Selector Box (Below Flow Diagram) -->
-                        <div
-                            class="dts-cf-box"
-                            x-data="{
-                                selected: @entangle('cf_selected_offices'),
-                                originOffice: @entangle('originating_office'),
-                                allOffices: @js(array_merge([['office_code' => 'ALL', 'office_name' => 'All Office']], $offices)),
-                                clusters: @js($officeClusters),
-                                activeClusters: [],
-                                openClusters: {},
-                                search: '',
-                                dropdownOpen: false,
-                                officeName(code) {
-                                    const found = this.allOffices.find(o => o.office_code === code);
-                                    return found ? found.office_name : code;
-                                },
-                                clusterMemberCodes(cluster) {
-                                    return (cluster.offices || [])
-                                        .map(o => o.office_code)
-                                        .filter(c => c !== this.originOffice);
-                                },
-                                selectedMembersOf(clusterCode) {
-                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
-                                    if (!cl) return [];
-                                    const sel = this.selected || [];
-                                    return (cl.offices || []).filter(o => sel.includes(o.office_code));
-                                },
-                                get activeClusterObjects() {
-                                    return this.activeClusters
-                                        .map(cc => this.clusters.find(c => c.cluster_code === cc))
-                                        .filter(cl => cl && this.selectedMembersOf(cl.cluster_code).length > 0);
-                                },
-                                get standaloneOffices() {
-                                    const clusteredCodes = new Set();
-                                    this.activeClusterObjects.forEach(cl => {
-                                        this.selectedMembersOf(cl.cluster_code).forEach(o => clusteredCodes.add(o.office_code));
-                                    });
-                                    return (this.selected || []).filter(code => !clusteredCodes.has(code));
-                                },
-                                get filteredClusters() {
-                                    const q = this.search.trim().toLowerCase();
-                                    return this.clusters.filter(cl => {
-                                        if (this.activeClusters.includes(cl.cluster_code) && this.selectedMembersOf(cl.cluster_code).length > 0) {
-                                            return false;
-                                        }
-                                        if (this.clusterMemberCodes(cl).length === 0) return false;
-                                        if (!q) return true;
-                                        return (cl.cluster_name || '').toLowerCase().includes(q)
-                                            || (cl.cluster_code || '').toLowerCase().includes(q)
-                                            || 'cluster'.includes(q);
-                                    });
-                                },
-                                get filteredOffices() {
-                                    const sel = this.selected || [];
-                                    const q = this.search.trim().toLowerCase();
-                                    return this.allOffices.filter(o => {
-                                        if (sel.includes(o.office_code) || o.office_code === this.originOffice) return false;
-                                        if (!q) return true;
-                                        return (o.office_code || '').toLowerCase().includes(q)
-                                            || (o.office_name || '').toLowerCase().includes(q);
-                                    });
-                                },
-                                selectCluster(cl) {
-                                    const codes = this.clusterMemberCodes(cl);
-                                    if (codes.length === 0) return;
-                                    const merged = Array.from(new Set([...(this.selected || []), ...codes]));
-                                    this.selected = merged;
-                                    if (!this.activeClusters.includes(cl.cluster_code)) {
-                                        this.activeClusters = [...this.activeClusters, cl.cluster_code];
-                                    }
-                                    this.openClusters = { ...this.openClusters, [cl.cluster_code]: false };
-                                    this.search = '';
-                                    this.dropdownOpen = false;
-                                },
-                                toggleClusterOpen(clusterCode) {
-                                    this.openClusters = {
-                                        ...this.openClusters,
-                                        [clusterCode]: !this.openClusters[clusterCode]
-                                    };
-                                },
-                                removeCluster(clusterCode) {
-                                    const cl = this.clusters.find(c => c.cluster_code === clusterCode);
-                                    const toRemove = new Set((cl ? cl.offices : []).map(o => o.office_code));
-                                    this.activeClusters = this.activeClusters.filter(cc => cc !== clusterCode);
-                                    const keepCodes = new Set();
-                                    this.activeClusters.forEach(cc => {
-                                        const other = this.clusters.find(c => c.cluster_code === cc);
-                                        if (other) (other.offices || []).forEach(o => keepCodes.add(o.office_code));
-                                    });
-                                    this.selected = (this.selected || []).filter(code => !toRemove.has(code) || keepCodes.has(code));
-                                },
-                                selectOffice(code) {
-                                    if (!code || (this.selected || []).includes(code)) return;
-                                    this.selected = [...(this.selected || []), code];
-                                    this.search = '';
-                                    this.dropdownOpen = false;
-                                },
-                                removeOffice(code) {
-                                    this.selected = (this.selected || []).filter(c => c !== code);
-                                    this.activeClusters = this.activeClusters.filter(cc => this.selectedMembersOf(cc).length > 0);
-                                }
-                            }"
-                        >
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
-                                <label class="input-label" style="margin: 0;">Copy Furnished Offices</label>
-                                <span x-show="(selected || []).length > 0" class="dts-cf-count-pill" x-text="(selected || []).length + ((selected || []).length === 1 ? ' office' : ' offices')" style="display: none;"></span>
-                            </div>
-
-                            <!-- Search Input + Unified Clusters & Offices Dropdown (First) -->
-                            <div style="position: relative;" @click.outside="dropdownOpen = false">
-                                <input type="text"
-                                    x-model="search"
-                                    x-on:focus="dropdownOpen = true"
-                                    x-on:input="dropdownOpen = true"
-                                    class="text-input dts-full-input"
-                                    placeholder="Search office, cluster, or code..."
-                                    autocomplete="off"
-                                    style="font-size: 12.5px; padding: 7px 10px;"
-                                >
-
-                                <div x-show="dropdownOpen" class="dts-custom-dropdown" style="top: 38px; max-height: 220px; display: none;">
-                                    <!-- Office Clusters Section -->
-                                    <template x-if="filteredClusters.length > 0">
-                                        <div>
-                                            <div class="dts-dropdown-header">Office Clusters</div>
-                                            <template x-for="cl in filteredClusters" :key="'cl-' + cl.cluster_code">
-                                                <button type="button"
-                                                    class="dts-dropdown-item"
-                                                    x-on:click="selectCluster(cl)"
-                                                    style="width: 100%; text-align: left; border: none; background: none; font-size: 12px;"
-                                                >
-                                                    <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
-                                                        <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11px; flex-shrink: 0;"></i>
-                                                        <strong x-text="cl.cluster_name" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></strong>
-                                                    </span>
-                                                    <span class="dts-cf-dd-pill" x-text="clusterMemberCodes(cl).length + ' offices'"></span>
-                                                </button>
-                                            </template>
-                                        </div>
-                                    </template>
-
-                                    <!-- Individual Offices Section -->
-                                    <template x-if="filteredOffices.length > 0">
-                                        <div>
-                                            <div class="dts-dropdown-header" :style="filteredClusters.length > 0 ? 'border-top: 1px solid #e2e8f0;' : ''">Offices</div>
-                                            <template x-for="off in filteredOffices" :key="'off-' + off.office_code">
-                                                <button type="button"
-                                                    class="dts-dropdown-item"
-                                                    x-on:click="selectOffice(off.office_code)"
-                                                    style="width: 100%; text-align: left; border: none; background: none; font-size: 12px; display: block;"
-                                                >
-                                                    <strong x-text="off.office_code"></strong> - <span x-text="off.office_name"></span>
-                                                </button>
-                                            </template>
-                                        </div>
-                                    </template>
-
-                                    <div x-show="filteredClusters.length === 0 && filteredOffices.length === 0" class="dts-dropdown-empty" style="padding: 8px 12px; font-size: 12px;">
-                                        No matching offices or clusters found.
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Selected Clusters (Expandable Dropdown Labels, Below Search) -->
-                            <div x-show="activeClusterObjects.length > 0" class="dts-cf-cluster-list" style="display: none; margin-top: 10px; margin-bottom: 0;">
-                                <template x-for="cl in activeClusterObjects" :key="cl.cluster_code">
-                                    <div class="dts-cf-cluster-card">
-                                        <div class="dts-cf-cluster-header">
-                                            <button type="button" class="dts-cf-cluster-toggle" x-on:click="toggleClusterOpen(cl.cluster_code)">
-                                                <i class="fa-solid fa-layer-group" style="color: #2563eb; font-size: 11.5px;"></i>
-                                                <span class="dts-cf-cluster-name" x-text="cl.cluster_name"></span>
-                                                <span class="dts-cf-cluster-count" x-text="selectedMembersOf(cl.cluster_code).length + ' ' + (selectedMembersOf(cl.cluster_code).length === 1 ? 'office' : 'offices')"></span>
-                                                <i class="fa-solid fa-chevron-down dts-cf-cluster-chevron" :class="{ 'is-open': openClusters[cl.cluster_code] }"></i>
-                                            </button>
-                                            <button type="button" class="dts-cf-cluster-remove" x-on:click="removeCluster(cl.cluster_code)" title="Remove cluster">&times;</button>
-                                        </div>
-
-                                        <!-- Expanded Member Offices List -->
-                                        <div x-show="openClusters[cl.cluster_code]" class="dts-cf-cluster-members" style="display: none;">
-                                            <template x-for="off in selectedMembersOf(cl.cluster_code)" :key="off.office_code">
-                                                <div class="dts-cf-cluster-member-row">
-                                                    <div style="min-width: 0; display: flex; align-items: center; gap: 6px;">
-                                                        <span class="dts-cf-member-code" x-text="off.office_code"></span>
-                                                        <span class="dts-cf-member-name" x-text="off.office_name"></span>
-                                                    </div>
-                                                    <button type="button" class="dts-cf-member-del" x-on:click="removeOffice(off.office_code)" title="Exclude this office">&times;</button>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-
-                            <!-- Selected Standalone Offices (Below Search) -->
-                            <div x-show="standaloneOffices.length > 0" class="dts-cf-standalone-list" style="display: none;">
-                                <template x-for="code in standaloneOffices" :key="code">
-                                    <span class="badge dts-cf-badge">
-                                        <span x-text="officeName(code)"></span>
-                                        <button type="button" x-on:click="removeOffice(code)" style="border: none; background: none; color: inherit; cursor: pointer; font-weight: bold; font-size: 13px; padding: 0 2px; line-height: 1;">&times;</button>
-                                    </span>
-                                </template>
-                            </div>
-                            @error('cf_selected_offices')
-                                <span class="error-msg" style="color: #dc2626; font-size: 12px; margin-top: 4px; display: block;">{{ $message }}</span>
-                            @enderror
-                        </div>
+                        @include('components.dts.cf-selector', [
+                            'originEntangle' => 'originating_office',
+                            'excludeHub' => false,
+                            'showSelectAllButtons' => false,
+                        ])
                     </div>
                 </div>
 
@@ -3232,6 +3055,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
     <!-- Custom Flow Creator Modal -->
     @if($showCustomFlowModal)
         <div style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px; font-family: 'Inter', sans-serif;">
+            <div class="dts-custom-flow-dual-wrap">
             <div style="background: #ffffff; border-radius: 16px; width: 100%; max-width: 620px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e2e8f0; animation: modalEnter 0.3s ease-out;">
                 <!-- Header -->
                 <div style="padding: 18px 24px; border-bottom: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; background: #fafafa;">
@@ -3240,8 +3064,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                             <i class="fa-solid fa-route" style="font-size: 14px;"></i>
                         </div>
                         <div>
-                            <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #0f172a;">Create Custom Flow</h3>
-                            <span style="font-size: 11.5px; color: #64748b;">Build a custom routing sequence for your documents</span>
+                            <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #0f172a;">{{ $editingCustomFlowId ? 'Edit Custom Flow' : 'Create Custom Flow' }}</h3>
+                            <span style="font-size: 11.5px; color: #64748b;">{{ $editingCustomFlowId ? 'Update the name, visibility, or routing sequence of this custom flow' : 'Build a custom routing sequence for your documents' }}</span>
                         </div>
                     </div>
                     <button type="button" wire:click="$set('showCustomFlowModal', false)" style="background: none; border: none; color: #94a3b8; font-size: 20px; cursor: pointer; padding: 4px; line-height: 1; outline: none; transition: color 0.15s;" onmouseover="this.style.color='#475569'" onmouseout="this.style.color='#94a3b8'">&times;</button>
@@ -3334,9 +3158,14 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
 
                 <!-- Footer -->
                 <div style="padding: 16px 24px; border-top: 1px solid #f1f5f9; display: flex; justify-content: flex-end; gap: 12px; background: #fafafa;">
+                    @if($editingCustomFlowId)
+                        <button type="button" wire:click="cancelEditCustomFlow" style="margin-right: auto; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 8px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;">+ New Flow</button>
+                    @endif
                     <button type="button" wire:click="$set('showCustomFlowModal', false)" style="background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#ffffff'">Cancel</button>
-                    <button type="button" wire:click="saveCustomFlow" style="background: #10b981; border: none; color: #ffffff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.backgroundColor='#059669'" onmouseout="this.style.backgroundColor='#10b981'">Save & Select Flow</button>
+                    <button type="button" wire:click="saveCustomFlow" style="background: #10b981; border: none; color: #ffffff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s;" onmouseover="this.style.backgroundColor='#059669'" onmouseout="this.style.backgroundColor='#10b981'">{{ $editingCustomFlowId ? 'Update & Select Flow' : 'Save & Select Flow' }}</button>
                 </div>
+            </div>
+            @include('components.dts.custom-flow-list-panel')
             </div>
         </div>
         <style>
@@ -3698,6 +3527,9 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
             }
         </script>
     @endif
+
+    <!-- Copy Furnished Preset Modal -->
+    @include('components.dts.cf-preset-modal')
 
     <!-- Dynamic QR Code Print Modal -->
     @include('components.dts.qr-print-modal')

@@ -1,9 +1,10 @@
-# Draft Records Disposition Schedules
-Manage uncommitted disposition schedule definitions, customized retention brackets, and series rules before submitting for university review.
+# Draft — Records and Disposition Schedule
+> Purpose: Review, edit, and finalize saved Record Series Disposition Schedule drafts before submitting them to NAP Form 2.
+
+## Working with Schedule Drafts
+- **Search & Filter**: Locate saved retention schedule drafts by record series title or date.
+- **Review Retention Details**: Click **View** to verify Permanent status, Active Period, Storage Period, calculated Total Period, subsections, and remarks.
+- **Finalize & Submit**: Complete any missing schedule details and submit to **NAP Form 2** once verified against official references.
 
 > [!NOTE]
-> Ensure all legal provisions and COA/NAP references are properly cited before publishing drafts into official university policy.
-
-## Draft Configuration
-- **Edit Schedule**: Update active/storage retention periods, legal remarks, or subsection hierarchies.
-- **Preview Schedule Table**: Review how the final NAP Form 2 document layout will appear before submission.
+> Schedule drafts remain editable until submitted to NAP Form 2 for verification.

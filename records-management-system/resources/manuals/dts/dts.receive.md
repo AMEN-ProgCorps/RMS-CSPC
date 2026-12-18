@@ -1,13 +1,11 @@
-# Quick Receive Console
-Dedicated intake interface for rapid physical document acceptance, barcode validation, and custody receipt logging.
+# Receive Transaction
+> Purpose: Acknowledge physical and digital arrival of a routed transaction at your office station.
 
-> [!NOTE]
-> Physical custody transfers legally to your unit the moment a document is confirmed received.
-
-## Intake Process
-- **Enter Tracking Barcode**: Scan or manually enter the transaction sequence number from the document slip.
-- **Verify Subject & Origin**: Confirm that the physical document in hand matches the screen description.
-- **Confirm Receipt**: Press Enter or click **Receive** to stamp arrival timestamp into the system.
+## Steps to Receive
+- **Identify the Document**: Confirm the control number, subject, and originating office match the physical document presented to your office.
+- **Verify Routing Station**: Ensure your office is the current designated step in the routing sequence.
+- **Complete Receive Action**: Select **Receive** and wait for the system confirmation message before moving to the next document.
+- **Check Received Queue**: Confirm the document now appears in **Received Transactions** ready for review, forwarding, or revision return.
 
 > [!TIP]
-> If a barcode is smudged or unreadable, type the printed control number directly into the search field.
+> For faster intake at busy receiving desks, use the **Scanner Console** with a camera or handheld QR scanner.

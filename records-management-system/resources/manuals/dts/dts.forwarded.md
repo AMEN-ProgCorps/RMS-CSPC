@@ -1,13 +1,10 @@
-# Forwarded Documents
-Review all documents that have been processed and released from your office to subsequent departments.
+# Forwarded Transactions
+> Purpose: Confirm and monitor documents your office has already forwarded to the next station in the routing path.
+
+## Reviewing Forwarded Documents
+- **Verify Dispatch**: Check that forwarded documents appear here with the updated destination office, timestamp, and status.
+- **Track Ongoing Progress**: Select **View** to inspect the live **Timeline View** or **Table View** and see whether the receiving office has acknowledged the document.
+- **Search & Filter**: Filter by **All Records**, **Internal**, or **External**, or search by control number or subject to verify a specific release.
 
 > [!NOTE]
-> Once a document is forwarded, custody transfers to the destination office. You can track their acknowledgment and progress from here.
-
-## Tracking & Logs
-- **Destination Office**: Shows the target department assigned to take the next action.
-- **Forwarded Timestamp**: Exact date and time the document was released by your staff.
-- **Receipt Status**: Displays whether the destination unit has physically accepted the incoming item.
-
-> [!TIP]
-> If a document was forwarded to the wrong office by mistake, you can recall it before the destination office confirms receipt.
+> Once forwarded, the receiving office is notified automatically and must scan or receive the transaction before advancing it further.

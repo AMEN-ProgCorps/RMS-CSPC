@@ -1,15 +1,11 @@
-# Internal Transactions History & Audit Archive
-Historical archive of completed, archived, and finalized internal university transactions.
+# Internal Transaction History
+> Purpose: Review a chronological audit record of internal document movements, actions, handling offices, and timestamps.
+
+## Reviewing History
+- **Set Date Range**: Use the date filter to narrow historical movements to the period under review.
+- **Sort by Date**: Switch between newest-to-oldest or oldest-to-newest ordering when available.
+- **Search**: Enter a control number or subject keyword to locate a specific transaction.
+- **Verify Audit Trail**: Confirm the exact order of office actions, recorded movements, and timestamps for each entry.
 
 > [!NOTE]
-> Completed records are retained in accordance with university document retention schedules and cannot be modified or altered.
-
-## Filter & Export Tools
-- **Fiscal / Academic Year**: Filter completed records by academic semester or calendar year.
-- **Search by Origin / Destination**: Audit movement routes across colleges and administrative divisions.
-- **Export Data**: Generate and download printable audit manifests or spreadsheet reports.
-
-## Information Displayed
-- **Full Routing Log**: Permanent timestamped ledger of every office that processed the document.
-- **Final Action & Resolution**: Recorded outcome, signature dates, and archival notes.
-- **Digital Attachment Archive**: Access archived PDF scans and supporting document files.
+> Transaction History preserves completed, forwarded, and cancelled movement records for institutional accountability and audit verification.

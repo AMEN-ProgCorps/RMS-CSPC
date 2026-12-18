@@ -1,11 +1,11 @@
-# NAP Form 3 Report (Request for Authority to Dispose of Records)
-Compile eligible expired records and generate the official application for disposal authority submitted to the National Archives of the Philippines.
+# NAP Form 3 — Request for Authority to Dispose of Records
+> Purpose: Prepare formal NAP Form 3 disposal authority requests for expired temporary records transferred from NAP Form 1.
 
-> [!NOTE]
-> Physical destruction of government records without an approved NAP Form 3 and presence of an official NAP witness constitutes a legal violation under RA 9470.
+## Prepare a NAP Form 3 Request
+- **Review Eligible Records**: Open **Reports > NAP Form 3**, filter by office or search by subject, and use **Expand All** / **Collapse All** to verify that listed items are genuinely eligible for disposal under the approved retention schedule.
+- **Inspect Print Preview**: Click **Print Preview** to audit item numbers, record series titles, periods covered, and retention provisions complied with.
+- **Create Disposal Form**: Select eligible records and click **Create Disposal Form** to compile the formal request following RFIU procedure.
+- **Retain Approval Evidence**: Keep official National Archives authorization and institutional approval records on file.
 
-## Disposal Application Details
-- **Eligible Expired Records**: Records whose total retention period (active + storage) has officially elapsed.
-- **Volume & Weight**: Estimated bulk (cubic meters, box count, or kilograms) intended for destruction.
-- **Mode of Disposal**: Proposed destruction method (e.g., Shredding, Pulping, Recycling, or Incineration).
-- **COA Clearance**: Verification that no pending audit queries or court proceedings affect the listed records.
+> [!WARNING]
+> The retention schedule itself does NOT grant permission to destroy records. Do not destroy any physical or digital records based solely on a generated form or elapsed retention period—always wait for formal National Archives authority and follow institutional disposal procedures.

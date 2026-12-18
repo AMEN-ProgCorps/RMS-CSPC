@@ -401,150 +401,178 @@ All course types use college + program (per-program catalog).
             }
 
             const slots = ensureBatchSlots(cid, autoTitle);
+            const firstIdx = globalIdx;
+            globalIdx += slots.length;
+
+            const card = document.createElement('div');
+            card.className = 'ofi-batch-drf-card';
+            card.dataset.courseId = cid;
+
+            const head = document.createElement('div');
+            head.className = 'ofi-batch-drf-card-head';
+            const badge = document.createElement('span');
+            badge.className = 'ofi-batch-drf-badge';
+            badge.textContent = slots.length > 1
+                ? ('DRF #' + (firstIdx + 1) + '–' + (firstIdx + slots.length))
+                : ('DRF #' + (firstIdx + 1));
+            head.appendChild(badge);
+            if (slots.length > 1) {
+                const facBadge = document.createElement('span');
+                facBadge.className = 'ofi-batch-faculty-num';
+                facBadge.textContent = slots.length + ' faculty · ' + slots.length + ' DRFs';
+                head.appendChild(facBadge);
+            }
+            if (year) {
+                const yr = document.createElement('span');
+                yr.className = 'ofi-batch-year';
+                yr.style.marginLeft = '0';
+                yr.textContent = year;
+                head.appendChild(yr);
+            }
+            const courseTitle = document.createElement('span');
+            courseTitle.className = 'ofi-batch-drf-course';
+            courseTitle.textContent = (code ? (code + ' — ') : '') + cname;
+            head.appendChild(courseTitle);
+            card.appendChild(head);
+
+            if (existingOrigs.length > 0) {
+                const existBanner = document.createElement('div');
+                existBanner.className = 'ofi-batch-existing-banner';
+                existBanner.innerHTML = '<i class="fa-solid fa-circle-info" aria-hidden="true"></i> ';
+                const txt = document.createElement('span');
+                txt.textContent = 'Existing submission(s) for this course: ' + existingOrigs.join(', ') + ' — enter a different faculty originator below.';
+                existBanner.appendChild(txt);
+                card.appendChild(existBanner);
+            }
+
+            const hiddenCourseId = document.createElement('input');
+            hiddenCourseId.type = 'hidden';
+            hiddenCourseId.name = 'courseIds[]';
+            hiddenCourseId.value = cid;
+            card.appendChild(hiddenCourseId);
+
+            const fields = document.createElement('div');
+            fields.className = 'ofi-batch-drf-fields';
+
+            // Shared Document Title (mirrored into each faculty's DRF)
+            const titleWrap = document.createElement('div');
+            titleWrap.className = 'ofi-batch-drf-full';
+            const titleLbl = document.createElement('label');
+            titleLbl.innerHTML = 'Document Title <span class="ofi-req">*</span>';
+            const titleIn = document.createElement('input');
+            titleIn.type = 'text';
+            titleIn.required = true;
+            titleIn.className = 'ofi-batch-shared-title';
+            titleIn.placeholder = 'Enter document title';
+            titleIn.value = slots[0].title || autoTitle || '';
+            titleWrap.appendChild(titleLbl);
+            titleWrap.appendChild(titleIn);
+            fields.appendChild(titleWrap);
+
+            const titleHiddens = [];
+
+            // Originators — one input per faculty (each becomes its own DRF)
+            const origWrap = document.createElement('div');
+            origWrap.className = 'ofi-batch-drf-full';
+            const origLbl = document.createElement('label');
+            origLbl.innerHTML = 'Originator' + (slots.length > 1 ? 's' : '') + ' <span class="ofi-req">*</span>'
+                + (slots.length > 1 ? ' <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#64748b;">— each faculty is saved & printed as a separate DRF</span>' : '');
+            origWrap.appendChild(origLbl);
+
+            const origList = document.createElement('div');
+            origList.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
             slots.forEach(function (st, slotIdx) {
-                const idx = globalIdx++;
-                const card = document.createElement('div');
-                card.className = 'ofi-batch-drf-card' + (slotIdx > 0 ? ' is-extra-faculty' : '');
-                card.dataset.courseId = cid;
-                card.dataset.slotIndex = String(slotIdx);
-
-                const head = document.createElement('div');
-                head.className = 'ofi-batch-drf-card-head';
-
-                const badge = document.createElement('span');
-                badge.className = 'ofi-batch-drf-badge';
-                badge.textContent = 'DRF #' + (idx + 1);
-                head.appendChild(badge);
-
-                if (slots.length > 1) {
-                    const facBadge = document.createElement('span');
-                    facBadge.className = 'ofi-batch-faculty-num';
-                    facBadge.textContent = 'Faculty #' + (slotIdx + 1);
-                    head.appendChild(facBadge);
-                }
-
-                if (year) {
-                    const yr = document.createElement('span');
-                    yr.className = 'ofi-batch-year';
-                    yr.style.marginLeft = '0';
-                    yr.textContent = year;
-                    head.appendChild(yr);
-                }
-
-                const courseTitle = document.createElement('span');
-                courseTitle.className = 'ofi-batch-drf-course';
-                courseTitle.textContent = (code ? (code + ' — ') : '') + cname;
-                head.appendChild(courseTitle);
-
-                if (slotIdx === 0) {
-                    const addFacBtn = document.createElement('button');
-                    addFacBtn.type = 'button';
-                    addFacBtn.className = 'ofi-batch-add-faculty-btn';
-                    addFacBtn.innerHTML = '<i class="fa-solid fa-user-plus" aria-hidden="true"></i> + Another faculty';
-                    addFacBtn.title = 'Add a separate DRF for another faculty teaching this same course';
-                    addFacBtn.addEventListener('click', function () {
-                        slots.push({
-                            title: autoTitle,
-                            titleManual: false,
-                            originator: '',
-                            description: '',
-                        });
-                        renderBatchDrfCards();
-                    });
-                    head.appendChild(addFacBtn);
-                } else {
-                    const rmFacBtn = document.createElement('button');
-                    rmFacBtn.type = 'button';
-                    rmFacBtn.className = 'ofi-batch-rm-faculty-btn';
-                    rmFacBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i> Remove';
-                    rmFacBtn.addEventListener('click', function () {
-                        slots.splice(slotIdx, 1);
-                        renderBatchDrfCards();
-                    });
-                    head.appendChild(rmFacBtn);
-                }
-
-                card.appendChild(head);
-
-                if (existingOrigs.length > 0) {
-                    const existBanner = document.createElement('div');
-                    existBanner.className = 'ofi-batch-existing-banner';
-                    existBanner.innerHTML = '<i class="fa-solid fa-circle-info" aria-hidden="true"></i> ';
-                    const txt = document.createElement('span');
-                    txt.textContent = 'Existing submission(s) for this course: ' + existingOrigs.join(', ') + ' — enter a different faculty originator below.';
-                    existBanner.appendChild(txt);
-                    card.appendChild(existBanner);
-                }
+                const idx = firstIdx + slotIdx;
+                const row = document.createElement('div');
+                row.className = 'ofi-batch-orig-row';
+                row.style.cssText = 'display:flex;align-items:center;gap:8px;';
 
                 const hiddenCid = document.createElement('input');
                 hiddenCid.type = 'hidden';
                 hiddenCid.name = 'batchItems[' + idx + '][course_id]';
                 hiddenCid.value = cid;
-                card.appendChild(hiddenCid);
+                row.appendChild(hiddenCid);
 
-                if (slotIdx === 0) {
-                    const hiddenCourseId = document.createElement('input');
-                    hiddenCourseId.type = 'hidden';
-                    hiddenCourseId.name = 'courseIds[]';
-                    hiddenCourseId.value = cid;
-                    card.appendChild(hiddenCourseId);
+                const hiddenTitle = document.createElement('input');
+                hiddenTitle.type = 'hidden';
+                hiddenTitle.name = 'batchItems[' + idx + '][drfTitle]';
+                hiddenTitle.value = titleIn.value;
+                titleHiddens.push(hiddenTitle);
+                row.appendChild(hiddenTitle);
+
+                if (slots.length > 1) {
+                    const num = document.createElement('span');
+                    num.className = 'ofi-batch-faculty-num';
+                    num.style.flexShrink = '0';
+                    num.textContent = 'Faculty #' + (slotIdx + 1);
+                    row.appendChild(num);
                 }
 
-                const fields = document.createElement('div');
-                fields.className = 'ofi-batch-drf-fields';
-
-                // Document Title
-                const titleWrap = document.createElement('div');
-                titleWrap.className = 'ofi-batch-drf-full';
-                const titleLbl = document.createElement('label');
-                titleLbl.innerHTML = 'Document Title <span class="ofi-req">*</span>';
-                const titleIn = document.createElement('input');
-                titleIn.type = 'text';
-                titleIn.name = 'batchItems[' + idx + '][drfTitle]';
-                titleIn.required = true;
-                titleIn.placeholder = 'Enter document title';
-                titleIn.value = st.title || autoTitle || '';
-                titleIn.addEventListener('input', function () {
-                    st.title = this.value;
-                    st.titleManual = this.value.trim() !== '' && this.value.trim() !== buildTitleForCourseName(cname, pName, cName);
-                });
-                titleWrap.appendChild(titleLbl);
-                titleWrap.appendChild(titleIn);
-                fields.appendChild(titleWrap);
-
-                // Originator
-                const origWrap = document.createElement('div');
-                origWrap.className = 'ofi-batch-drf-full';
-                const origLbl = document.createElement('label');
-                origLbl.innerHTML = 'Originator <span class="ofi-req">*</span>';
+                const inWrap = document.createElement('div');
+                inWrap.style.cssText = 'flex:1;min-width:0;position:relative;';
                 const origIn = document.createElement('input');
                 origIn.type = 'text';
                 origIn.name = 'batchItems[' + idx + '][originatorName]';
                 origIn.required = true;
                 origIn.dataset.ofiCourseId = cid;
-                if (Array.isArray(existingOrigs) && existingOrigs.length > 0) {
+                if (existingOrigs.length > 0) {
                     origIn.dataset.ofiExistingOriginators = JSON.stringify(existingOrigs);
                 }
                 origIn.placeholder = slotIdx > 0 ? 'Enter another faculty / originator' : 'Enter or select faculty / originator (separate with comma if shared)';
                 origIn.value = st.originator || '';
-                origIn.addEventListener('input', function () {
-                    st.originator = this.value;
-                });
-                origWrap.appendChild(origLbl);
-                origWrap.appendChild(origIn);
+                origIn.addEventListener('input', function () { st.originator = this.value; });
+                inWrap.appendChild(origIn);
+                row.appendChild(inWrap);
                 if (typeof window.ofiAttachOriginatorAutocomplete === 'function') {
                     window.ofiAttachOriginatorAutocomplete(origIn);
                 }
-                fields.appendChild(origWrap);
 
-                card.appendChild(fields);
-                batchDrfCards.appendChild(card);
+                if (slotIdx > 0) {
+                    const rmFacBtn = document.createElement('button');
+                    rmFacBtn.type = 'button';
+                    rmFacBtn.className = 'ofi-batch-rm-faculty-btn';
+                    rmFacBtn.title = 'Remove this faculty';
+                    rmFacBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+                    rmFacBtn.addEventListener('click', function () {
+                        slots.splice(slotIdx, 1);
+                        renderBatchDrfCards();
+                    });
+                    row.appendChild(rmFacBtn);
+                }
+                origList.appendChild(row);
             });
+
+            origWrap.appendChild(origList);
+
+            const addFacBtn = document.createElement('button');
+            addFacBtn.type = 'button';
+            addFacBtn.className = 'ofi-batch-add-faculty-btn';
+            addFacBtn.style.cssText = 'margin-top:8px;align-self:flex-start;';
+            addFacBtn.innerHTML = '<i class="fa-solid fa-user-plus" aria-hidden="true"></i> Add another faculty';
+            addFacBtn.title = 'Add another originator — saved and printed as a separate DRF for this same course';
+            addFacBtn.addEventListener('click', function () {
+                slots.push({ title: titleIn.value, titleManual: !!slots[0].titleManual, originator: '', description: '' });
+                renderBatchDrfCards();
+                const rows = batchDrfCards.querySelectorAll('.ofi-batch-drf-card[data-course-id="' + cid + '"] input[name$="[originatorName]"]');
+                if (rows.length) rows[rows.length - 1].focus();
+            });
+            origWrap.appendChild(addFacBtn);
+            fields.appendChild(origWrap);
+
+            titleIn.addEventListener('input', function () {
+                const v = this.value;
+                const manual = v.trim() !== '' && v.trim() !== buildTitleForCourseName(cname, pName, cName);
+                slots.forEach(function (st) { st.title = v; st.titleManual = manual; });
+                titleHiddens.forEach(function (h) { h.value = v; });
+            });
+
+            card.appendChild(fields);
+            batchDrfCards.appendChild(card);
         });
 
         if (batchDrfsSub) {
-            batchDrfsSub.textContent = globalIdx + ' separate DRF' + (globalIdx === 1 ? '' : 's') + ' will be created — fill in the title and originator for each (use "+ Another faculty" for separate syllabi on the same course).';
+            batchDrfsSub.textContent = globalIdx + ' separate DRF' + (globalIdx === 1 ? '' : 's') + ' will be created — one per originator. Use "Add another faculty" to add another originator for the same course; each is saved and printed as a separate DRF.';
         }
     }
 
@@ -555,14 +583,12 @@ All course types use college + program (per-program catalog).
             if (!selectedBatchIds.has(cid)) return;
             const auto = buildTitleForCourseName(c.course_name, c._program_name, c._college_name);
             const slots = ensureBatchSlots(cid, auto);
-            const cards = batchDrfCards ? batchDrfCards.querySelectorAll('.ofi-batch-drf-card[data-course-id="' + cid + '"]') : [];
-            cards.forEach(function (card, sIdx) {
-                const st = slots[sIdx];
-                if (st && !st.titleManual && auto) {
-                    const input = card.querySelector('input[name$="[drfTitle]"]');
-                    if (input) input.value = auto;
-                }
-            });
+            const card = batchDrfCards ? batchDrfCards.querySelector('.ofi-batch-drf-card[data-course-id="' + cid + '"]') : null;
+            if (!card || !auto || (slots[0] && slots[0].titleManual)) return;
+            slots.forEach(function (st) { st.title = auto; });
+            const shared = card.querySelector('.ofi-batch-shared-title');
+            if (shared) shared.value = auto;
+            card.querySelectorAll('input[name$="[drfTitle]"]').forEach(function (h) { h.value = auto; });
         });
     }
 

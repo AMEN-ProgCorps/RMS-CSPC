@@ -234,11 +234,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                             </a>
                                         @endif
                                         @if(\App\Helpers\OfficeIntakeHelper::officeMayPrintIntake($row))
-                                            <a href="{{ route('dcs.office.drf.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}">
+                                            <a href="{{ route('dcs.office.drf.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}"
+                                                @if(! ($isReviewer ?? false) && empty($row->is_registered))
+                                                    data-print-watch data-print-locked="0" data-intake-type="drf" data-intake-id="{{ $row->id }}" data-print-url="{{ route('dcs.office.drf.print', $row->id, false) }}"
+                                                @endif>
                                                 <i class="fa-solid fa-print"></i><span>Print</span>
                                             </a>
                                         @else
-                                            <span class="ofi-print-locked ofi-icon-action is-locked" data-print-locked data-intake-type="drf" data-intake-id="{{ $row->id }}" data-print-url="{{ route('dcs.office.drf.print', $row->id, false) }}" title="Print stays locked until RFIU notifies you to print and sign.">
+                                            <span class="ofi-print-locked ofi-icon-action is-locked" data-print-watch data-print-locked="1" data-intake-type="drf" data-intake-id="{{ $row->id }}" data-print-url="{{ route('dcs.office.drf.print', $row->id, false) }}" title="Print stays locked until RFIU notifies you to print and sign.">
                                                 <i class="fa-solid fa-print"></i><span>Locked</span>
                                             </span>
                                         @endif

@@ -892,6 +892,56 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </section>
 
+        @if(\App\Services\DcsGovernanceService::isClientNotificationsMuted())
+            @php
+                $isFromOfficeIntakeReg = (
+                    in_array(request()->query('intake'), ['drf', 'dcn'], true)
+                    && ctype_digit((string) request()->query('intake_id'))
+                ) || ! empty($formRequestPrefill['id']);
+            @endphp
+            <section class="reg-backfill-banner{{ $isFromOfficeIntakeReg ? ' is-live' : '' }}" id="regBackfillLiveBanner">
+                <input type="hidden" name="live_distribution_present" value="1">
+                <div class="reg-backfill-info">
+                    <i class="fa-solid {{ $isFromOfficeIntakeReg ? 'fa-bullhorn' : 'fa-clock-rotate-left' }}" id="regBackfillLiveIcon" aria-hidden="true"></i>
+                    <div>
+                        <span class="reg-backfill-title" id="regBackfillLiveTitle">
+                            {{ $isFromOfficeIntakeReg ? 'Live Distribution Enabled (Office Request)' : 'Historical Backfill Mode Active' }}
+                        </span>
+                        <span class="reg-backfill-desc" id="regBackfillLiveDesc">
+                            {{ $isFromOfficeIntakeReg
+                                ? 'This document will notify receiving offices and appear in Office Intake Incoming immediately, even while Historical Backfill Mode is on.'
+                                : 'Notifications and Office Intake Incoming are muted for historical encoding. Turn on Live Distribution if this document must be distributed to offices right now.' }}
+                        </span>
+                    </div>
+                </div>
+                <label class="reg-backfill-toggle" for="liveDistributionBypass">
+                    <input type="checkbox" id="liveDistributionBypass" name="live_distribution" value="1" @checked($isFromOfficeIntakeReg)>
+                    <span>Live Distribution (Notify &amp; show in Office Incoming now)</span>
+                </label>
+            </section>
+            <script>
+            (function () {
+                const cb = document.getElementById('liveDistributionBypass');
+                const banner = document.getElementById('regBackfillLiveBanner');
+                const icon = document.getElementById('regBackfillLiveIcon');
+                const title = document.getElementById('regBackfillLiveTitle');
+                const desc = document.getElementById('regBackfillLiveDesc');
+                if (!cb || !banner) return;
+                function syncBackfillBanner() {
+                    const live = !!cb.checked;
+                    banner.classList.toggle('is-live', live);
+                    if (icon) icon.className = 'fa-solid ' + (live ? 'fa-bullhorn' : 'fa-clock-rotate-left');
+                    if (title) title.textContent = live ? 'Live Distribution Enabled' : 'Historical Backfill Mode Active';
+                    if (desc) desc.textContent = live
+                        ? 'This document will notify receiving offices and appear in Office Intake Incoming immediately, even while Historical Backfill Mode is on.'
+                        : 'Notifications and Office Intake Incoming are muted for historical encoding. Turn on Live Distribution if this document must be distributed to offices right now.';
+                }
+                cb.addEventListener('change', syncBackfillBanner);
+                window.__syncBackfillLiveBanner = syncBackfillBanner;
+            })();
+            </script>
+        @endif
+
         <!-- ═══ FORM ACTIONS ═══ -->
         <section class="reg-actions" id="formActions" style="display: none;">
             <div class="reg-actions-left">
@@ -6313,11 +6363,51 @@ function createSourceUnitWidget(opts) {
             dropdown.style.display = 'block';
             return;
         }
+        const isOriginatorWidget = opts.key === 'masterlistOriginator';
         dropdown.innerHTML = filtered.map(o => {
             const extra = o.office_code ? ' (' + o.office_code + ')' : '';
-            return `<div onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${o[labelKey]}${extra}</div>`;
+            const labelHtml = escapeHtml(o[labelKey]) + escapeHtml(extra);
+            if (!isOriginatorWidget) {
+                return `<div onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${labelHtml}</div>`;
+            }
+            const safeVal = escapeHtml(o[labelKey]).replace(/'/g, '&#39;');
+            return `<div class="reg-reldocs-sugg-row">`
+                + `<span class="reg-reldocs-sugg-pick" onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${labelHtml}</span>`
+                + `<button type="button" class="reg-reldocs-sugg-remove" title="Remove suggestion" aria-label="Remove suggestion ${safeVal}" onmousedown="event.preventDefault(); event.stopPropagation(); window.__dismissAdminOriginator('${safeVal}', '${opts.inputId}')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`
+                + `</div>`;
         }).join('');
         dropdown.style.display = 'block';
+    }
+
+    if (opts.key === 'masterlistOriginator' && !window.__dismissAdminOriginator) {
+        window.__dismissAdminOriginator = function (name, inputId) {
+            const target = String(name || '').trim().toLowerCase();
+            if (!target) return;
+            for (let i = allOriginators.length - 1; i >= 0; i--) {
+                if (String(allOriginators[i]?.originator_name || '').trim().toLowerCase() === target) {
+                    allOriginators.splice(i, 1);
+                }
+            }
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+                || document.querySelector('input[name="_token"]')?.value
+                || '';
+            fetch('/dcs/office/suggestions/dismiss', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': csrf,
+                },
+                body: JSON.stringify({ kind: 'originator', value: name }),
+                credentials: 'same-origin',
+            }).catch(() => {});
+            const inp = document.getElementById(inputId);
+            if (inp) {
+                handleSearch(inp);
+                inp.focus();
+            }
+        };
     }
 
     /**
@@ -15081,18 +15171,57 @@ window.handleSearch = function (input, resultsId, bodyId, totalId) {
     const dropdown = document.getElementById(resultsId);
     if (!dropdown) return;
 
+    const rawQ = String(input.value || '').trim();
     const selected = new Set(getSelectedOfficeIds(bodyId));
-    const filtered = filterOffices(input.value)
+    const filtered = filterOffices(rawQ)
         .filter((o) => !selected.has(String(o.office_id)));
 
-    if (input.value.trim().length < 1 || filtered.length === 0) {
+    if (rawQ.length < 1) {
         dropdown.style.display = "none";
         return;
     }
 
-    dropdown.innerHTML = filtered
-        .map(o => '<div onclick="addOffice(' + Number(o.office_id) + ", '" + escapeHtml(o.office_name).replace(/'/g, '&#39;') + "', '" + bodyId + "', '" + totalId + "', '" + resultsId + "')\">" + escapeHtml(o.office_name) + '</div>')
-        .join("");
+    if (filtered.length === 0) {
+        dropdown.innerHTML = '<div class="reg-office-sugg-empty"><i class="fa-regular fa-building" aria-hidden="true"></i><span>No matching offices found</span></div>';
+        dropdown.style.display = "block";
+        return;
+    }
+
+    const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const highlight = (text) => {
+        const str = String(text || '');
+        if (!rawQ) return escapeHtml(str);
+        const re = new RegExp('(' + escRe(rawQ) + ')', 'ig');
+        return str.split(re).map((part, idx) => (
+            idx % 2 === 1
+                ? '<mark class="reg-office-sugg-mark">' + escapeHtml(part) + '</mark>'
+                : escapeHtml(part)
+        )).join('');
+    };
+
+    const headHtml = '<div class="reg-office-sugg-head">'
+        + '<span>Suggested offices</span>'
+        + '<span class="reg-office-sugg-count">' + filtered.length + ' ' + (filtered.length === 1 ? 'match' : 'matches') + '</span>'
+        + '</div>';
+
+    const itemsHtml = filtered.map((o) => {
+        const safeJsName = escapeHtml(o.office_name).replace(/'/g, '&#39;');
+        const codeHtml = o.office_code
+            ? '<span class="reg-office-sugg-code">' + highlight(o.office_code) + '</span>'
+            : '';
+        return '<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); addOffice(' + Number(o.office_id) + ", '" + safeJsName + "', '" + bodyId + "', '" + totalId + "', '" + resultsId + "')\">"
+            + '<span class="reg-office-sugg-left">'
+            + '<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-building"></i></span>'
+            + '<span class="reg-office-sugg-name">' + highlight(o.office_name) + '</span>'
+            + '</span>'
+            + '<span class="reg-office-sugg-right">'
+            + codeHtml
+            + '<span class="reg-office-sugg-add" aria-hidden="true"><i class="fa-solid fa-plus"></i></span>'
+            + '</span>'
+            + '</button>';
+    }).join('');
+
+    dropdown.innerHTML = headHtml + '<div class="reg-office-sugg-list">' + itemsHtml + '</div>';
     dropdown.style.display = "block";
 };
 

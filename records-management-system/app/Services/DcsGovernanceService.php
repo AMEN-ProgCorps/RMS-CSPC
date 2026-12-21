@@ -184,6 +184,13 @@ class DcsGovernanceService
         } catch (\Throwable) {
             // Non-fatal.
         }
+        try {
+            if (class_exists(\App\Helpers\OfficeIntakeHelper::class)) {
+                \App\Helpers\OfficeIntakeHelper::bumpOfficeInventoryCache();
+            }
+        } catch (\Throwable) {
+            // Non-fatal.
+        }
     }
 
     public static function isIntakeFrozen(): bool
@@ -211,7 +218,45 @@ class DcsGovernanceService
 
     public static function isOfficeSelfPrintAllowed(): bool
     {
+        try {
+            if (Schema::hasTable('sys_system_settings')) {
+                $raw = DB::table('sys_system_settings')
+                    ->where('key', self::KEY_OFFICE_SELF_PRINT_ENABLED)
+                    ->value('value');
+                if ($raw !== null) {
+                    return in_array(strtolower(trim((string) $raw)), ['1', 'true', 'yes', 'on'], true);
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to cached config.
+        }
+
         return (bool) (self::config()['office_self_print_enabled'] ?? false);
+    }
+
+    /**
+     * Ensures dcs_document_requests.is_historical_backfill exists so live/backfill
+     * separation works immediately even before running artisan migrate.
+     */
+    public static function ensureHistoricalBackfillColumn(): bool
+    {
+        if (isset(self::$ensured['dcs_document_requests.is_historical_backfill'])) {
+            return self::$ensured['dcs_document_requests.is_historical_backfill'];
+        }
+        try {
+            if (! Schema::hasTable('dcs_document_requests')) {
+                return self::$ensured['dcs_document_requests.is_historical_backfill'] = false;
+            }
+            if (! Schema::hasColumn('dcs_document_requests', 'is_historical_backfill')) {
+                Schema::table('dcs_document_requests', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->boolean('is_historical_backfill')->default(false)->index();
+                });
+            }
+
+            return self::$ensured['dcs_document_requests.is_historical_backfill'] = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill');
+        } catch (\Throwable) {
+            return self::$ensured['dcs_document_requests.is_historical_backfill'] = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill');
+        }
     }
 
     public static function isDateEditRequestEnabled(): bool

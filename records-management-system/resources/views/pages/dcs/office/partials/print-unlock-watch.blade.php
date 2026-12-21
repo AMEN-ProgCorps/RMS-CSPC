@@ -8,7 +8,7 @@ DCS file: Polls dcs.api.office-intake.print-ready and unlocks Print and/or Edit 
 Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist.
 --}}
 @php
-    $watchPrint = ! ($canPrint ?? false);
+    $watchPrint = ! ($isRegistered ?? false) && ! ($isIntakeReviewer ?? false);
     $watchEdit = ! ($canEdit ?? false) && ! ($isRegistered ?? false) && ! ($isIntakeReviewer ?? false);
 @endphp
 @if($watchPrint || $watchEdit)
@@ -23,6 +23,10 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
     }
     function actionsContainer() {
         return document.getElementById('ofiShowActions');
+    }
+    function isPrintWatched() {
+        var node = printControl();
+        return !!(node && node.getAttribute('data-print-url'));
     }
     function isPrintLocked() {
         var node = printControl();
@@ -46,9 +50,15 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
         var printUrl = node.getAttribute('data-print-url');
         if (!printUrl) return;
         var link = document.createElement('a');
+        link.id = 'ofiPrintControl';
         link.href = printUrl;
         link.target = '_blank';
         link.className = 'reg-btn reg-btn-save';
+        link.setAttribute('data-locked', '0');
+        link.setAttribute('data-intake-id', node.getAttribute('data-intake-id') || '');
+        link.setAttribute('data-status-url', node.getAttribute('data-status-url') || '');
+        link.setAttribute('data-print-url', printUrl);
+        link.setAttribute('data-lock-title', node.getAttribute('data-lock-title') || 'Print stays locked until RFIU notifies you to print and sign.');
         link.innerHTML = '<i class="fa-solid fa-print"></i> Print form';
         node.replaceWith(link);
         var hint = document.getElementById('ofiPrintHint');
@@ -69,6 +79,21 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
                 banner.parentNode.insertBefore(alertEl, banner);
             }
         }
+    }
+    function lockPrint(node) {
+        var printUrl = node.getAttribute('data-print-url') || '';
+        var lockTitle = node.getAttribute('data-lock-title') || 'Print stays locked until RFIU notifies you to print and sign.';
+        var span = document.createElement('span');
+        span.id = 'ofiPrintControl';
+        span.className = 'reg-btn reg-btn-save ofi-print-locked';
+        span.title = lockTitle;
+        span.setAttribute('data-locked', '1');
+        span.setAttribute('data-intake-id', node.getAttribute('data-intake-id') || '');
+        span.setAttribute('data-status-url', node.getAttribute('data-status-url') || '');
+        span.setAttribute('data-print-url', printUrl);
+        span.setAttribute('data-lock-title', lockTitle);
+        span.innerHTML = '<i class="fa-solid fa-print"></i> Print form';
+        node.replaceWith(span);
     }
     function unlockEdit(box, reasonInfo) {
         box.setAttribute('data-edit-locked', '0');
@@ -109,9 +134,9 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
     }
     async function tick() {
         if (typeof document !== 'undefined' && document.hidden) return;
-        var needPrint = isPrintLocked();
+        var watchPrint = isPrintWatched();
         var needEdit = isEditLocked();
-        if (!needPrint && !needEdit) {
+        if (!watchPrint && !needEdit) {
             clearTimer();
             return;
         }
@@ -136,8 +161,14 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
             var statuses = (data && data.statuses && typeof data.statuses === 'object') ? data.statuses : {};
             var curStatus = statuses[intakeId] || null;
 
-            if (needPrint && pNode && ready.indexOf(intakeId) !== -1) {
-                unlockPrint(pNode, printRemarks[intakeId] || null);
+            if (watchPrint && pNode) {
+                var isReady = ready.indexOf(intakeId) !== -1;
+                var lockedNow = pNode.getAttribute('data-locked') === '1';
+                if (isReady && lockedNow) {
+                    unlockPrint(pNode, printRemarks[intakeId] || null);
+                } else if (!isReady && !lockedNow) {
+                    lockPrint(pNode);
+                }
             }
             if (needEdit && aBox && editReady.indexOf(intakeId) !== -1) {
                 unlockEdit(aBox, editReasons[intakeId] || null);
@@ -159,14 +190,11 @@ Pauses while the tab is hidden. The route must stay on EnforceDcsIntakeAllowlist
                 clearTimer();
                 return;
             }
-            if (!isPrintLocked() && !isEditLocked()) {
-                clearTimer();
-            }
         } catch (e) {}
     }
 
     document.addEventListener('visibilitychange', function () {
-        if (!isPrintLocked() && !isEditLocked()) {
+        if (!isPrintWatched() && !isEditLocked()) {
             clearTimer();
             return;
         }

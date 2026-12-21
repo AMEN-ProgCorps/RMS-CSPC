@@ -3974,7 +3974,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                             <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Active</span>
                                         @endif
                                     </span>
-                                    <span class="setting-desc">Silences DCS registration and distribution notifications to receiving offices while encoding historical records (e.g. 2013–present). Obsolete/superseded revisions and document stamping never send notifications to client offices.</span>
+                                    <span class="setting-desc">Silences DCS registration and distribution notifications to receiving offices and hides registered distributions from Office Intake Incoming while encoding historical records (e.g. 2013–present). When disabled, only latest registered documents appear in Office Intake Incoming (obsolete and superseded revisions are never shown).</span>
                                 </div>
                                 <label class="switch" style="flex-shrink: 0;">
                                     <input type="checkbox" wire:model.live="dcsMuteClientNotifications">

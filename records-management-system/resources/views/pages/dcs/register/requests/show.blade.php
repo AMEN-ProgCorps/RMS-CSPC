@@ -287,7 +287,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <div class="ofi-completed-summary-card" role="status">
                         <div class="ofi-completed-summary-head">
                             <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                            <strong>{{ ! empty($payload['isRegistered']) ? 'Registered in Masterlist' : 'Proceeded to Registration' }}</strong>
+                            <strong>{{ ! empty($payload['isRegistered']) ? 'Already Registered & Controlled' : 'Proceeded to Registration' }}</strong>
                         </div>
                         @if(! empty($payload['completedAt']))
                             <p class="ofi-completed-summary-meta">
@@ -317,6 +317,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $panelPairId = (int) ($panel['pairId'] ?? 0);
                     $panelReceived = ! empty($ap['received']);
                     $panelNotified = ! empty($ap['printNotified']);
+                    $panelSelfPrintActive = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed();
+                    $panelPrintGateMet = $panelNotified || $panelSelfPrintActive;
                     $panelEditUnlocked = ! empty($ap['editUnlocked']);
                     $panelNonOriginStatus = (string) ($ap['nonOriginStatus'] ?? '');
                     $panelNonOriginPending = $panelNonOriginStatus === 'pending';
@@ -325,8 +327,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     $panelNonOriginBlocked = $panelNonOriginPending || $panelNonOriginRejected;
                     $panelNonOriginDcnId = $panelType === 'dcn' ? (int) ($ap['id'] ?? 0) : ($panelPairType === 'dcn' ? $panelPairId : 0);
                     $panelPairPending = empty($panel['pairReceived']) && ($panel['pairLabel'] ?? '') !== '';
-                    $panelPairNotifyPending = empty($panel['pairNotified']) && ($panel['pairLabel'] ?? '') !== '';
-                    $panelCanProceed = ! $panelNonOriginBlocked && $panelReceived && $panelNotified && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
+                    $panelPairNotifyPending = ! $panelSelfPrintActive && empty($panel['pairNotified']) && ($panel['pairLabel'] ?? '') !== '';
+                    $panelCanProceed = ! $panelNonOriginBlocked && $panelReceived && $panelPrintGateMet && ! $panelEditUnlocked && ! $panelPairPending && ! $panelPairNotifyPending && ! empty($ap['canRegister']) && ! empty($panel['registerUrl']);
                 @endphp
                 <aside class="ofi-request-actions" data-ofi-actions data-preview-key="{{ $panel['key'] }}"
                     @if($panel['key'] !== 'all' && $panel['key'] !== $activePreviewKey) hidden @endif
@@ -343,12 +345,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     data-pair-received="{{ $panelPairPending ? '0' : '1' }}"
                     data-pair-notified="{{ $panelPairNotifyPending ? '0' : '1' }}"
                     data-pair-label="{{ $panel['pairLabel'] ?? '' }}"
-                    data-print-notified="{{ $panelNotified ? '1' : '0' }}"
+                    data-print-notified="{{ $panelPrintGateMet ? '1' : '0' }}"
                     data-edit-unlocked="{{ $panelEditUnlocked ? '1' : '0' }}"
                 >
                     <div class="ofi-request-actions-head">
                         <h2>{{ $panelDisplayLabel }} actions</h2>
-                        <p>Notify the office when {{ $panelIsPaired ? 'these forms are' : 'this ' . $panelDisplayLabel . ' is' }} correct, confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed to registration.</p>
+                        @if($panelSelfPrintActive)
+                            <p>Office Self-Print is enabled. Confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed directly to registration.</p>
+                        @else
+                            <p>Notify the office when {{ $panelIsPaired ? 'these forms are' : 'this ' . $panelDisplayLabel . ' is' }} correct, confirm you have the signed hard {{ $panelIsPaired ? 'copies' : 'copy' }}, then proceed to registration.</p>
+                        @endif
                     </div>
                     @php
                         $panelTrail = \App\Helpers\OfficeIntakeHelper::getIntakeTrail($panelType, (int) ($ap['id'] ?? $id));
@@ -489,6 +495,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     @endif
 
+                    @unless($panelSelfPrintActive)
                     <div class="ofi-request-step" data-ofi-notify-block>
                         <div class="ofi-request-step-num" aria-hidden="true">1</div>
                         <div class="ofi-request-step-body">
@@ -522,16 +529,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </p>
                         </div>
                     </div>
+                    @endunless
 
                     <div class="ofi-request-step">
-                        <div class="ofi-request-step-num" aria-hidden="true">2</div>
+                        <div class="ofi-request-step-num" aria-hidden="true">{{ $panelSelfPrintActive ? '1' : '2' }}</div>
                         <div class="ofi-request-step-body">
-                            <label class="ofi-receive-check {{ (! $panelNotified || $panelEditUnlocked || $panelNonOriginBlocked) ? 'is-disabled' : '' }}" data-ofi-receive-label>
+                            <label class="ofi-receive-check {{ (! $panelPrintGateMet || $panelEditUnlocked || $panelNonOriginBlocked) ? 'is-disabled' : '' }}" data-ofi-receive-label>
                                 <input
                                     type="checkbox"
                                     data-ofi-received
                                     @checked($panelReceived)
-                                    @disabled(! $panelNotified || $panelEditUnlocked || $panelNonOriginBlocked)
+                                    @disabled(! $panelPrintGateMet || $panelEditUnlocked || $panelNonOriginBlocked)
                                 >
                                 <span>I have received the signed {{ $panelDisplayLabel }} and verified that the data matches this submission.</span>
                             </label>
@@ -546,7 +554,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
 
                     <div class="ofi-request-step ofi-unlock-block" data-ofi-unlock-block @if($panelReceived) hidden @endif>
-                        <div class="ofi-request-step-num" aria-hidden="true">3</div>
+                        <div class="ofi-request-step-num" aria-hidden="true">{{ $panelSelfPrintActive ? '2' : '3' }}</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-unlock-label">Return for correction</label>
                             <textarea

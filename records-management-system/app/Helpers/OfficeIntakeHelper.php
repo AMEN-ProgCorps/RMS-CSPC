@@ -11365,8 +11365,9 @@ class OfficeIntakeHelper
                 422,
                 'Wait for the submitting office to edit and resubmit this form before registration.'
             );
+            $selfPrintBypass = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() || ! empty($lockedRow->office_printed_at);
             abort_if(empty($receivedAt), 422, 'Confirm receipt of the signed '.strtoupper($type).' first to unlock registration.');
-            abort_if(empty($printNotifiedAt), 422, 'Notify the submitting office that this form is correct before registration.');
+            abort_if(empty($printNotifiedAt) && ! $selfPrintBypass, 422, 'Notify the submitting office that this form is correct before registration.');
 
             if ($type === 'dcn') {
                 $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
@@ -13072,7 +13073,8 @@ class OfficeIntakeHelper
             422,
             'Wait for the submitting office to edit and resubmit this form before confirming receipt.'
         );
-        if (self::hasColumnCached($table, 'rfio_print_notified_at')) {
+        $selfPrintBypass = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() || ! empty($record->office_printed_at);
+        if (self::hasColumnCached($table, 'rfio_print_notified_at') && ! $selfPrintBypass) {
             abort_if(
                 empty($record->rfio_print_notified_at),
                 422,
@@ -14209,6 +14211,22 @@ class OfficeIntakeHelper
 
         if ($receiptFilter === 'all' || $officeId < 1) {
             return;
+        }
+        // While Historical Backfill / Mute Client Notifications is enabled, hide only documents
+        // tagged as historical backfill; live/urgent distributions still appear in Office Incoming.
+        if (($receiptFilter === 'pending' || $keepAwaitingAppraisal) && \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+            if (self::hasColumnCached('dcs_document_requests', 'is_historical_backfill')) {
+                $query->whereNotExists(function ($q) {
+                    $q->select(DB::raw(1))
+                        ->from('dcs_document_requests as dr_bf')
+                        ->whereColumn('dr_bf.id', 'ml.request_id')
+                        ->where('dr_bf.is_historical_backfill', true);
+                });
+            } else {
+                $query->whereRaw('1 = 0');
+
+                return;
+            }
         }
         if (! self::hasColumnCached('dcs_distribution_offices', 'office_received_at')) {
             if ($receiptFilter === 'received') {

@@ -38,16 +38,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'approved' => 'Approved by Document Controller',
             'completed' => 'Completed & registered',
         ];
-        $trail = $logs->map(function ($log) use ($actionLabels) {
+        $eventTypeMap = [
+            'remarks_sent' => 'returned_for_correction',
+            'resubmitted' => 'correction_applied',
+            'proceeded' => 'proceeded_to_registration',
+            'completed' => 'registered',
+        ];
+        $trail = $logs->map(function ($log) use ($actionLabels, $eventTypeMap) {
+            $formattedAt = $log->created_at
+                ? \Carbon\Carbon::parse($log->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                : '';
+            $action = (string) ($log->action ?? '');
             return [
-                'action' => $log->action,
-                'label' => $actionLabels[$log->action] ?? ucfirst($log->action),
-                'actor' => $log->actor_name,
-                'at' => $log->created_at
-                    ? \Carbon\Carbon::parse($log->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
-                    : '',
-                'note' => $log->message,
-                'details' => [],
+                'event_type' => $eventTypeMap[$action] ?? $action,
+                'action' => $action,
+                'label' => $actionLabels[$action] ?? ucfirst($action),
+                'actor_name' => $log->actor_name,
+                'created_at' => $formattedAt,
+                'reason' => trim((string) ($log->message ?? '')),
+                'changes' => [],
             ];
         })->values()->all();
 
@@ -158,12 +167,34 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 </div>
             </section>
 
-            @php $isProceeded = !empty($req->proceeded_at) && $st !== 'completed'; @endphp
+            @php
+                $isProceeded = !empty($req->proceeded_at) && $st !== 'completed';
+                $completedAtVal = $req->completed_at ?? $req->registered_at ?? $req->updated_at ?? null;
+            @endphp
             <aside class="ofi-request-actions {{ $isProceeded ? 'is-locked-overlay' : '' }}" id="flbActionsAside" style="align-self:start;position:relative;">
                 <div class="ofi-request-actions-head">
-                    <h2>{{ $kindLabel }} actions</h2>
-                    <p>Review the template link, send remarks to <strong>{{ $submitter['office'] }}</strong> if revisions are needed, or proceed to registration once ready.</p>
+                    @if($st === 'completed')
+                        <h2>Request completed</h2>
+                        <p>This {{ strtolower($kindLabel) }} request has already been registered and controlled.</p>
+                    @else
+                        <h2>{{ $kindLabel }} actions</h2>
+                        <p>Review the template link, send remarks to <strong>{{ $submitter['office'] }}</strong> if revisions are needed, or proceed to registration once ready.</p>
+                    @endif
                 </div>
+
+                @if($st === 'completed')
+                    <div class="ofi-completed-summary-card" role="status">
+                        <div class="ofi-completed-summary-head">
+                            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                            <strong>Already Registered &amp; Controlled</strong>
+                        </div>
+                        @if(! empty($completedAtVal))
+                            <p class="ofi-completed-summary-meta">
+                                Registered on {{ \Carbon\Carbon::parse($completedAtVal)->timezone('Asia/Manila')->format('M d, Y g:i A') }}
+                            </p>
+                        @endif
+                    </div>
+                @endif
 
                 @include('pages.dcs.office.partials.request-trail-card', [
                     'trail' => $trail,
@@ -339,13 +370,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </p>
                         </div>
                     </div>
-                @else
-                    <div class="ofi-alert ok" role="status" style="margin:0;">
-                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                        This {{ strtolower($kindLabel) }} request has been registered and completed.
-                    </div>
                 @endif
 
+                @if($st !== 'completed')
                 <div class="ofi-actions-lock-overlay" id="flbLockOverlay" @if(! $isProceeded) hidden @endif role="status">
                     <div class="ofi-actions-lock-card">
                         <div class="ofi-actions-lock-ico" aria-hidden="true"><i class="fa-solid fa-lock"></i></div>
@@ -361,6 +388,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
                 </div>
+                @endif
             </aside>
         </div>
     </div>
@@ -505,7 +533,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         } catch (_) {}
     }
 
-    if (lockOverlay && lockOverlay.hidden) {
+    const isAlreadyCompleted = @js($st === 'completed');
+
+    if (!isAlreadyCompleted && lockOverlay && lockOverlay.hidden) {
         lockPollTimer = setInterval(checkLiveLockStatus, 3000);
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') checkLiveLockStatus();

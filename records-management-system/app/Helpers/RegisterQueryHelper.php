@@ -11143,15 +11143,18 @@ class RegisterQueryHelper
                 ->values()
                 ->all(),
             'originators' => (function () {
+                $hidden = class_exists(\App\Helpers\OfficeIntakeHelper::class)
+                    ? \App\Helpers\OfficeIntakeHelper::hiddenSuggestionKeys('originator')
+                    : [];
                 $seen = [];
                 $list = [];
-                $push = static function (?string $raw, int $id = 0) use (&$seen, &$list): void {
+                $push = static function (?string $raw, int $id = 0) use (&$seen, &$list, $hidden): void {
                     $name = trim((string) $raw);
                     if ($name === '') {
                         return;
                     }
                     $key = mb_strtolower($name);
-                    if (isset($seen[$key])) {
+                    if (isset($hidden[$key]) || isset($seen[$key])) {
                         return;
                     }
                     $seen[$key] = true;

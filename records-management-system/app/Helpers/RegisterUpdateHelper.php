@@ -1006,17 +1006,21 @@ class RegisterUpdateHelper
             $holdForAppraisal = (string) $request->input('open_appraisal') === '1';
             $mlRevStatus = strtolower(trim((string) ($ml->revision_status ?? 'latest')));
             $isLatestRevision = $mlRevStatus === '' || $mlRevStatus === 'latest';
+            $isBackfillDoc = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill')
+                && (bool) DB::table('dcs_document_requests')->where('id', $requestId)->value('is_historical_backfill');
+            $allowNotify = ! \App\Services\DcsGovernanceService::isClientNotificationsMuted() || ! $isBackfillDoc;
             // On edit, notify ONLY newly added distribution offices (array_diff against previous offices);
             // existing offices and edits without new distribution offices are never re-notified.
-            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && $allowNotify) {
                 $notifyDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
                 $notifyTitle = trim((string) $savedTitle);
                 $revNo = isset($ml->revise_no) ? (int) $ml->revise_no : null;
                 $actorAccountId = (int) (auth()->id() ?? 0);
                 $notifyTitleOrNull = $notifyTitle !== '' ? $notifyTitle : null;
                 $notifyRequestId = (int) $requestId;
-                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId) {
-                    if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                $bypassMute = ! $isBackfillDoc;
+                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId, $bypassMute) {
+                    if (! $bypassMute && \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
                         return;
                     }
                     $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
@@ -1035,7 +1039,8 @@ class RegisterUpdateHelper
                             $notifyDocNo,
                             $notifyTitleOrNull,
                             $revNo,
-                            $actorAccountId > 0 ? $actorAccountId : null
+                            $actorAccountId > 0 ? $actorAccountId : null,
+                            $bypassMute
                         );
                     }
                 });

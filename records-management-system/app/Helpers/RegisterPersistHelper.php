@@ -2290,6 +2290,17 @@ class RegisterPersistHelper
             if (Schema::hasColumn('dcs_document_requests', 'appraisal_opt_in')) {
                 $requestRow['appraisal_opt_in'] = ! $saveAsDraft && (string) $request->input('open_appraisal') === '1';
             }
+            $isMutedBackfill = \App\Services\DcsGovernanceService::isClientNotificationsMuted();
+            $hasOfficeIntakeOrigin = (
+                in_array((string) $request->input('office_intake_type'), ['drf', 'dcn'], true)
+                && (int) $request->input('office_intake_id') > 0
+            ) || (int) $request->input('form_request_id') > 0;
+            $liveDistributionBypass = (string) $request->input('live_distribution') === '1'
+                || ($hasOfficeIntakeOrigin && (string) $request->input('live_distribution_present') !== '1');
+            $isHistoricalBackfill = $isMutedBackfill && ! $liveDistributionBypass;
+            if (\App\Services\DcsGovernanceService::ensureHistoricalBackfillColumn()) {
+                $requestRow['is_historical_backfill'] = $isHistoricalBackfill;
+            }
             $requestId = DB::table('dcs_document_requests')->insertGetId(array_filter($requestRow, fn ($v) => $v !== null));
 
             $docTypeId = $request->doc_type_id;
@@ -2891,9 +2902,11 @@ class RegisterPersistHelper
                     : 'latest';
                 $isLatestRevision = $savedRevStatus === '' || $savedRevStatus === 'latest';
 
-                if ($isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
-                    app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
-                        if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                $allowClientNotify = ! $isHistoricalBackfill;
+                $bypassMute = $liveDistributionBypass;
+                if ($isLatestRevision && $allowClientNotify) {
+                    app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo, $bypassMute) {
+                        if (! $bypassMute && \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
                             return;
                         }
                         // Fail-safe: confirm the request committed cleanly, is not draft/deleted, and is still latest.
@@ -2913,7 +2926,8 @@ class RegisterPersistHelper
                                 $notifyDocNo,
                                 $notifyTitle,
                                 $revNo,
-                                $actorAccountId > 0 ? $actorAccountId : null
+                                $actorAccountId > 0 ? $actorAccountId : null,
+                                $bypassMute
                             );
                         }
 
@@ -2926,7 +2940,8 @@ class RegisterPersistHelper
                                 $registrarName,
                                 $notifyDocNo,
                                 $notifyRequestId,
-                                $revNo
+                                $revNo,
+                                $bypassMute
                             );
                         }
                     });

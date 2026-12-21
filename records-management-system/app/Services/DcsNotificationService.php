@@ -174,9 +174,10 @@ class DcsNotificationService
         string $registrarName,
         string $docNo,
         int $requestId,
-        ?int $revNo = null
+        ?int $revNo = null,
+        bool $bypassMute = false
     ): void {
-        if (DcsGovernanceService::isClientNotificationsMuted()) {
+        if (! $bypassMute && DcsGovernanceService::isClientNotificationsMuted()) {
             return;
         }
         $name = static::displayName($registrarName);
@@ -198,9 +199,10 @@ class DcsNotificationService
         string $docNo,
         ?string $docTitle = null,
         ?int $revNo = null,
-        ?int $excludeAccountId = null
+        ?int $excludeAccountId = null,
+        bool $bypassMute = false
     ): void {
-        if (DcsGovernanceService::isClientNotificationsMuted()) {
+        if (! $bypassMute && DcsGovernanceService::isClientNotificationsMuted()) {
             return;
         }
         $docNo = trim($docNo);

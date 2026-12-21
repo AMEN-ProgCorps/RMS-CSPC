@@ -1652,6 +1652,11 @@ Route::middleware(['auth'])
                 return OfficeIntakeHelper::updateDrf($request, $id);
             })->whereNumber('id')->name('office.drf.update');
 
+            // Dismiss suggested originator / signatory (Prepared By) autocomplete entries
+            Route::post('/office/suggestions/dismiss', function (Request $request) {
+                return OfficeIntakeHelper::dismissSuggestion($request);
+            })->name('office.suggestions.dismiss');
+
             // Post-registration / controlled date-only edit request + Admin approval workflow
             Route::post('/office/{type}/{id}/date-edit/request', function (Request $request, string $type, int $id) {
                 return OfficeIntakeHelper::requestDateEdit($request, $type, $id);

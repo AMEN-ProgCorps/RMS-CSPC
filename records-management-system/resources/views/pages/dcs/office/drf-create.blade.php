@@ -256,10 +256,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @if(($fromDcnId ?? 0) > 0)
                 <input type="hidden" name="from_dcn" value="{{ $fromDcnId }}">
             @endif
+            @php
+                $dupRecur = ($isRecurring ?? false) && is_array($prefill['recurDoc'] ?? null) ? $prefill['recurDoc'] : [];
+                $recurInitialConfirmed = ($isRecurring ?? false)
+                    && (old('documentNoConfirmed') === '1' || ! empty($dupRecur['docNo']));
+            @endphp
             @if($isRecurring ?? false)
-                @php
-                    $dupRecur = is_array($prefill['recurDoc'] ?? null) ? $prefill['recurDoc'] : [];
-                @endphp
                 @include('pages.dcs.office.partials.drf-recur-fields', [
                     'initialMasterlistId' => $dupRecur['masterlistId'] ?? '',
                     'initialRequestId' => $dupRecur['requestId'] ?? '',
@@ -270,7 +272,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     'initialDocType' => $dupRecur['docType'] ?? '',
                     'initialConfirmed' => ! empty($dupRecur['docNo']),
                 ])
+                <div id="ofiRecurDocGateBanner" class="ofi-doc-gate-banner" role="status" @if($recurInitialConfirmed) hidden @endif>
+                    <i class="fa-solid fa-lock" aria-hidden="true"></i>
+                    <div>
+                        <strong>Select a document first</strong>
+                        <span>Search and select the registered document above before filling out the Recurring Document Request Form.</span>
+                    </div>
+                </div>
             @endif
+            <fieldset id="ofiRecurFormFieldset" class="ofi-doc-gate-fieldset" @if(($isRecurring ?? false) && ! $recurInitialConfirmed) disabled inert @endif>
             <section class="reg-card" id="section-1">
                 <div class="reg-card-header">
                     <span>Document Request Form{{ ($isRecurring ?? false) ? ' · Recurring' : '' }}</span>
@@ -559,6 +569,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <i class="fa-solid fa-lock"></i> Save (cannot edit later)
                 </button>
             </div>
+            </fieldset>
         </form>
     </div>
 

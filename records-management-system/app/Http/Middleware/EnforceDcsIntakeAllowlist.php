@@ -61,6 +61,7 @@ class EnforceDcsIntakeAllowlist
         'dcs.office.form-requests.resubmit',
         'dcs.office.date-edit.request',
         'dcs.office.date-edit.apply',
+        'dcs.office.suggestions.dismiss',
         'dcs.api.office.originators',
         'dcs.api.office.revisable-documents',
         'dcs.api.office-intake.print-ready',

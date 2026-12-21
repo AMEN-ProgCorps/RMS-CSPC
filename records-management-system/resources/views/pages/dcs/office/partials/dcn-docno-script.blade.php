@@ -102,12 +102,32 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         }
     }
 
+    function setFormLocked(isLocked) {
+        const fs = document.getElementById('ofiDcnFormFieldset');
+        const banner = document.getElementById('ofiDcnDocGateBanner');
+        if (fs) {
+            fs.disabled = !!isLocked;
+            if (isLocked) {
+                fs.setAttribute('inert', '');
+            } else {
+                fs.removeAttribute('inert');
+            }
+        }
+        if (banner) {
+            banner.hidden = !isLocked;
+        }
+    }
+
     function lockFinder(locked) {
         if (searchArea) searchArea.hidden = locked;
         if (findBtn) findBtn.hidden = locked;
         if (finderCard) finderCard.classList.toggle('is-selected', locked);
         if (selectedBox) selectedBox.hidden = !locked;
-        if (!locked) {
+        if (locked) {
+            const canUnlock = confirmed.value === '1' && !duplicateMessage;
+            setFormLocked(!canUnlock);
+        } else {
+            setFormLocked(true);
             updateNonOriginReasonUi(false, '');
             window.dispatchEvent(new CustomEvent('dcn-doc-cleared'));
         }
@@ -236,20 +256,44 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         window.dispatchEvent(new CustomEvent('dcn-open-request-changed', {
             detail: { blocked: duplicateMessage !== '', message: duplicateMessage },
         }));
+        if (selectedBox) selectedBox.classList.toggle('is-blocked', duplicateMessage !== '');
+        if (duplicateMessage !== '') {
+            setFormLocked(true);
+        }
         const box = document.getElementById('dcnSelectedDuplicate');
         if (!box) return;
         box.hidden = duplicateMessage === '';
-        box.innerHTML = '';
-        if (duplicateMessage !== '') {
-            const msgSpan = document.createElement('span');
-            msgSpan.textContent = duplicateMessage;
-            box.appendChild(msgSpan);
+        if (duplicateMessage === '') return;
+
+        const titleEl = document.getElementById('dcnSelectedDuplicateTitle');
+        const pillEl = document.getElementById('dcnSelectedDuplicatePill');
+        const textEl = document.getElementById('dcnSelectedDuplicateText');
+        const linkEl = document.getElementById('dcnSelectedDuplicateLink');
+        const linkLabelEl = document.getElementById('dcnSelectedDuplicateLinkLabel');
+
+        if (pillEl) {
+            pillEl.textContent = duplicateRequestType === 'non_origin_blocked'
+                ? 'Restricted'
+                : (duplicateRequestType === 'recurring_drf' ? 'Pending Recurring DRF' : 'Pending DCN');
+        }
+        if (titleEl) {
+            titleEl.textContent = duplicateRequestType === 'non_origin_blocked'
+                ? 'Revision not allowed for this document'
+                : 'Cannot start a Document Change Notice';
+        }
+        if (textEl) {
+            textEl.textContent = duplicateMessage;
+        }
+        if (linkEl) {
             if (duplicateRequestUrl) {
-                const link = document.createElement('a');
-                link.href = duplicateRequestUrl;
-                link.textContent = duplicateRequestType === 'recurring_drf' ? ' Open existing DRF →' : ' Open existing DCN →';
-                link.style.cssText = 'margin-left:8px;font-weight:700;text-decoration:underline;color:inherit;white-space:nowrap;';
-                box.appendChild(link);
+                linkEl.hidden = false;
+                linkEl.href = duplicateRequestUrl;
+                if (linkLabelEl) {
+                    linkLabelEl.textContent = duplicateRequestType === 'recurring_drf' ? 'Open Recurring DRF' : 'Open DCN';
+                }
+            } else {
+                linkEl.hidden = true;
+                linkEl.removeAttribute('href');
             }
         }
     }
@@ -445,6 +489,9 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         const blockedByPolicy = data.open_request_type === 'non_origin_blocked';
         confirmed.value = blockedByPolicy ? '' : '1';
         storedNo.value = blockedByPolicy ? '' : canonicalNo;
+        if (!blockedByPolicy && !data.open_request_message) {
+            setFormLocked(false);
+        }
         if (reviseInput) reviseInput.value = data.revise_no != null && data.revise_no !== '' ? String(data.revise_no) : '';
         if (typeInput) typeInput.value = data.doc_type || '';
         finderNo.value = data.document_no ? String(data.document_no).trim() : '';

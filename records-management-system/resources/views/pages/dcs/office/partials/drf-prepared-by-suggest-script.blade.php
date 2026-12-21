@@ -4,6 +4,28 @@
     const entries = Array.isArray(data.entries) ? data.entries : [];
     const allDesignations = Array.isArray(data.designations) ? data.designations : [];
     if (!entries.length && !allDesignations.length) return;
+    const dismissUrl = @json(route('dcs.office.suggestions.dismiss', absolute: false));
+
+    function getCsrfToken() {
+        return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+            || document.querySelector('input[name="_token"]')?.value
+            || '';
+    }
+
+    function persistDismiss(kind, value) {
+        if (!dismissUrl || !value) return;
+        fetch(dismissUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({ kind: kind, value: value }),
+            credentials: 'same-origin',
+        }).catch(() => {});
+    }
 
     const nameInput = document.getElementById('preparedByName');
     const desigInput = document.getElementById('preparedByDesignation');
@@ -121,6 +143,9 @@
         list.setAttribute('role', 'listbox');
 
         visible.forEach((item) => {
+            const row = document.createElement('div');
+            row.className = 'ofi-prep-dd-row';
+
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'ofi-prep-dd-item';
@@ -141,7 +166,30 @@
                 hideBox(nameBox);
                 hideBox(desigBox);
             });
-            list.appendChild(btn);
+
+            const rem = document.createElement('button');
+            rem.type = 'button';
+            rem.className = 'ofi-prep-dd-remove';
+            rem.title = 'Remove suggestion';
+            rem.setAttribute('aria-label', 'Remove suggested signatory ' + item.name);
+            rem.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            rem.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const targetKey = norm(item.name) + '|' + norm(item.designation);
+                for (let i = entries.length - 1; i >= 0; i--) {
+                    if ((norm(entries[i].name) + '|' + norm(entries[i].designation)) === targetKey) {
+                        entries.splice(i, 1);
+                    }
+                }
+                persistDismiss('prepared_by_entry', String(item.name || '') + '|' + String(item.designation || ''));
+                renderNameSuggestions();
+                nameInput.focus();
+            });
+
+            row.appendChild(btn);
+            row.appendChild(rem);
+            list.appendChild(row);
         });
 
         nameBox.appendChild(list);
@@ -204,6 +252,9 @@
         list.setAttribute('role', 'listbox');
 
         visible.forEach((desig) => {
+            const row = document.createElement('div');
+            row.className = 'ofi-prep-dd-row';
+
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'ofi-prep-dd-item';
@@ -215,7 +266,35 @@
                 fireUpdate(desigInput);
                 hideBox(desigBox);
             });
-            list.appendChild(btn);
+
+            const rem = document.createElement('button');
+            rem.type = 'button';
+            rem.className = 'ofi-prep-dd-remove';
+            rem.title = 'Remove suggestion';
+            rem.setAttribute('aria-label', 'Remove suggested designation ' + desig);
+            rem.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+            rem.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const target = norm(desig);
+                for (let i = allDesignations.length - 1; i >= 0; i--) {
+                    if (norm(allDesignations[i]) === target) {
+                        allDesignations.splice(i, 1);
+                    }
+                }
+                entries.forEach((entry) => {
+                    if (norm(entry.designation) === target) {
+                        entry.designation = '';
+                    }
+                });
+                persistDismiss('prepared_by_designation', desig);
+                renderDesignationSuggestions();
+                desigInput.focus();
+            });
+
+            row.appendChild(btn);
+            row.appendChild(rem);
+            list.appendChild(row);
         });
 
         desigBox.appendChild(list);

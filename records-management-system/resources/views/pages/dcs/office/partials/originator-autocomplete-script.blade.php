@@ -9,6 +9,38 @@
 (function () {
     const catalog = @json($ofiOriginatorCatalog);
     if (!Array.isArray(catalog) || !catalog.length) return;
+    const dismissUrl = @json(route('dcs.office.suggestions.dismiss', absolute: false));
+
+    function getCsrfToken() {
+        return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+            || document.querySelector('input[name="_token"]')?.value
+            || '';
+    }
+
+    function persistDismissOriginator(name) {
+        if (!dismissUrl || !name) return;
+        fetch(dismissUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': getCsrfToken(),
+            },
+            body: JSON.stringify({ kind: 'originator', value: name }),
+            credentials: 'same-origin',
+        }).catch(function () {});
+    }
+
+    function removeFromCatalog(name) {
+        const target = String(name || '').trim().toLowerCase();
+        for (let i = catalog.length - 1; i >= 0; i--) {
+            if (String(catalog[i] || '').trim().toLowerCase() === target) {
+                catalog.splice(i, 1);
+            }
+        }
+        persistDismissOriginator(name);
+    }
 
     function attachOriginatorAutocomplete(input) {
         if (!input || input.dataset.ofiOriginAcBound === '1') return;
@@ -101,6 +133,9 @@
             list.appendChild(head);
 
             names.forEach(function (name, idx) {
+                const row = document.createElement('div');
+                row.className = 'ofi-origin-ac-row';
+
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'ofi-origin-ac-item';
@@ -115,7 +150,24 @@
                     activeIdx = idx;
                     highlightActive();
                 });
-                list.appendChild(btn);
+
+                const rem = document.createElement('button');
+                rem.type = 'button';
+                rem.className = 'ofi-origin-ac-remove';
+                rem.title = 'Remove suggestion';
+                rem.setAttribute('aria-label', 'Remove suggestion ' + name);
+                rem.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+                rem.addEventListener('mousedown', function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    removeFromCatalog(name);
+                    updateSuggestions();
+                    input.focus();
+                });
+
+                row.appendChild(btn);
+                row.appendChild(rem);
+                list.appendChild(row);
             });
             list.hidden = false;
         }

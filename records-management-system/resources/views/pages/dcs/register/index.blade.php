@@ -10497,7 +10497,7 @@ function collectMissingFields() {
             const no = row.querySelector('input[name="documentNo[]"]');
             if ((title && title.value.trim()) || (no && no.value.trim())) hasRevision = true;
         });
-        if (!hasRevision) missing.push("DCN: At least one revision document");
+        if (!hasRevision) missing.push("Document Change Notice: At least one revision document");
     }
 
     if (sectionVisible("section-3")) {
@@ -10548,7 +10548,7 @@ function collectMissingFields() {
         checkText("Distribution", "distributionTime", "Distribution Time");
         checkText("Distribution", "distributionRemarks", "Remarks");
         if (document.querySelectorAll("#distBody input[type='hidden']").length === 0) {
-            missing.push("Distribution: At least one office");
+            missing.push("Document Distribution: At least one office");
         }
     }
 
@@ -10896,11 +10896,24 @@ window.confirmSave = function () {
         const i = m.indexOf(':');
         return (i > -1 ? m.slice(i + 1) : m).trim().toLowerCase();
     }));
+    const reviewedSections = new Set(
+        [...reviewContent.querySelectorAll('.review-section-title')]
+            .map((el) => el.textContent.trim().toLowerCase())
+    );
+    const sectionAlias = {
+        drf: 'document request form',
+        dcn: 'document change notice',
+        masterlist: 'masterlist',
+        distribution: 'document distribution',
+    };
     const fromForm = collectMissingFields().filter((m) => {
         const i = m.indexOf(':');
+        const rawSec = (i > -1 ? m.slice(0, i) : '').trim().toLowerCase();
         const field = (i > -1 ? m.slice(i + 1) : m).trim();
         if (/^keywords$/i.test(field)) return false;
         if (/at least one|pick the document|context/i.test(field)) return true;
+        const canonicalSec = sectionAlias[rawSec] || rawSec;
+        if (reviewedSections.has(canonicalSec)) return false;
         return !coveredFields.has(field.toLowerCase());
     });
     const missing = [...new Set([...fromReview, ...fromForm])];
@@ -11154,7 +11167,10 @@ function buildMasterlistReview(reviewContent) {
     if (!s3 || s3.style.display === "none") return;
 
     const f = document.getElementById("uploadScannedCopy").files;
-    addReviewSection(reviewContent, "Masterlist Registration", [
+    const scannedCopyVal = f.length > 0
+        ? f[0].name
+        : (typeof hasMasterlistScannedCopy === 'function' && hasMasterlistScannedCopy() ? 'Existing file attached' : null);
+    addReviewSection(reviewContent, "Masterlist", [
         { label: "Doc No.", value: getInputVal("masterlistDocNo") },
         { label: "Title", value: getInputVal("masterlistDocTitle") },
         { label: "Deadline", value: isDeadlineNotApplicable() ? "N/A" : (formatInputDate("deadlineOfSubmission") || null) },
@@ -11163,12 +11179,12 @@ function buildMasterlistReview(reviewContent) {
         { label: "Time Spent", value: document.getElementById("masterlistTimeSpentDisplay").value || null },
         { label: "Effectivity", value: formatInputDate("masterlistEffectivityDate") || null },
         { label: "Revision No.", value: getInputVal("masterlistRevisionNo") || "0" },
-        { label: "Pages", value: getInputVal("masterlistNoOfPages") },
+        { label: "No. of Pages", value: getInputVal("masterlistNoOfPages") },
         { label: "Originator", value: window.__sourceWidgets.masterlistOriginator?.selected.length > 0 ? window.__sourceWidgets.masterlistOriginator.selected.map(o => o.label).join(', ') : null },
         { label: "Source Unit", value: window.__sourceWidgets.masterlist?.selected.length > 0 ? window.__sourceWidgets.masterlist.selected.map(i => i.label).join(', ') : null },
         { label: "Keywords", value: getInputVal("keywords"), optional: true },
         { label: "Related Docs", value: relatedDocsSelected.length > 0 ? relatedDocsSelected.map(d => d.doc_title).join(', ') : null, optional: true },
-        { label: "File", value: f.length > 0 ? f[0].name : null, isFile: true },
+        { label: "Scanned Copy", value: scannedCopyVal, isFile: true },
     ]);
 }
 

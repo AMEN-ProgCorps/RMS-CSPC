@@ -70,6 +70,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dcsIntakeFreezeEnabled = false;
     public bool $dcsMuteClientNotifications = false;
     public bool $dcsOfficeSelfPrintEnabled = false;
+    public bool $dcsDateEditRequestEnabled = false;
     public string $dcsServicingGeCollegeId = '';
     public string $dcsServicingPeCollegeId = '';
     public string $dcsServicingNstpCollegeId = '';
@@ -715,6 +716,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $this->dcsIntakeFreezeEnabled = (bool) $dcsGov['intake_freeze_enabled'];
         $this->dcsMuteClientNotifications = (bool) ($dcsGov['mute_client_notifications_enabled'] ?? false);
         $this->dcsOfficeSelfPrintEnabled = (bool) ($dcsGov['office_self_print_enabled'] ?? false);
+        $this->dcsDateEditRequestEnabled = (bool) ($dcsGov['date_edit_request_enabled'] ?? false);
         $servicingMap = \App\Services\DcsGovernanceService::courseTypeServicingMap();
         $this->dcsServicingGeCollegeId = $servicingMap['GE Courses'] ? (string) $servicingMap['GE Courses'] : '';
         $this->dcsServicingPeCollegeId = $servicingMap['PE Courses'] ? (string) $servicingMap['PE Courses'] : '';
@@ -2330,6 +2332,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
                     \App\Services\DcsGovernanceService::KEY_MUTE_CLIENT_NOTIFS => $this->dcsMuteClientNotifications,
                     \App\Services\DcsGovernanceService::KEY_OFFICE_SELF_PRINT_ENABLED => $this->dcsOfficeSelfPrintEnabled,
+                    \App\Services\DcsGovernanceService::KEY_DATE_EDIT_REQUEST_ENABLED => $this->dcsDateEditRequestEnabled,
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_MESSAGE => mb_substr(trim($this->dcsIntakeFreezeMessage), 0, 300),
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_DCN_ALLOWED => $this->dcsNonOriginDcnAllowed,
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_APPROVAL_REQUIRED => $this->dcsNonOriginApprovalRequired,
@@ -3995,6 +3998,26 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                 </div>
                                 <label class="switch" style="flex-shrink: 0;">
                                     <input type="checkbox" wire:model.live="dcsOfficeSelfPrintEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Allow Office Intake Date Edit Requests (DRF &amp; DCN)</span>
+                                        @if($dcsDateEditRequestEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Enabled</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">When enabled, Office Intake users can see the Request Date Edit button on controlled/registered DRFs and DCNs to request Admin approval for a date-only correction. When disabled, the button is hidden from office forms.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsDateEditRequestEnabled">
                                     <span class="slider"></span>
                                 </label>
                             </div>

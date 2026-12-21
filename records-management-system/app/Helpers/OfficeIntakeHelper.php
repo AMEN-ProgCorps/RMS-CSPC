@@ -2492,6 +2492,8 @@ class OfficeIntakeHelper
             $names[] = $clean;
         };
 
+        $hidden = self::hiddenSuggestionKeys('originator');
+
         try {
             $hasOriginators = self::hasTableCached('dcs_originators');
 
@@ -2514,6 +2516,9 @@ class OfficeIntakeHelper
                     foreach ($fq->pluck('faculty_name') as $n) {
                         $push($n);
                     }
+                }
+                if ($hidden !== []) {
+                    $names = array_values(array_filter($names, static fn (string $n): bool => ! isset($hidden[mb_strtolower($n)])));
                 }
                 usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
 
@@ -2638,6 +2643,10 @@ class OfficeIntakeHelper
                         }
                     }
                 }
+            }
+
+            if ($hidden !== []) {
+                $names = array_values(array_filter($names, static fn (string $n): bool => ! isset($hidden[mb_strtolower($n)])));
             }
 
             usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
@@ -4372,8 +4381,7 @@ class OfficeIntakeHelper
         $label = trim($no.($title !== '' ? ' — '.$title : ''));
 
         return 'A Document Change Notice for '.($label !== '' ? $label : 'this document')
-            .' is already submitted and has not been registered by RFIU yet (DCN #'.(int) $row->id
-            .'). Wait until it is registered before submitting another revision.';
+            .' is already submitted and has not been registered by RFIU yet. Wait until it is registered before submitting another revision.';
     }
 
     /**
@@ -15404,11 +15412,14 @@ class OfficeIntakeHelper
             }
         }
 
+        $dateEditFeatureEnabled = \App\Services\DcsGovernanceService::isDateEditRequestEnabled();
+
         return [
             'status' => $status,
             'isControlled' => $isControlledOrPrinted,
+            'featureEnabled' => $dateEditFeatureEnabled,
             'currentDateYmd' => $currentDateYmd,
-            'canRequest' => ! $isReviewer && $isControlledOrPrinted && ! in_array($status, ['pending', 'approved'], true),
+            'canRequest' => $dateEditFeatureEnabled && ! $isReviewer && $isControlledOrPrinted && ! in_array($status, ['pending', 'approved'], true),
             'canReview' => self::canReviewDateEdit($record),
             'canApply' => $status === 'approved',
             'reason' => trim((string) ($record->date_edit_reason ?? '')),
@@ -15432,6 +15443,11 @@ class OfficeIntakeHelper
     public static function requestDateEdit(\Illuminate\Http\Request $request, string $type, int $id)
     {
         self::assertCanAccessIntake();
+        abort_unless(
+            \App\Services\DcsGovernanceService::isDateEditRequestEnabled(),
+            403,
+            'Date edit requests are currently disabled by the Administrator.'
+        );
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $table = $type === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
@@ -15690,29 +15706,45 @@ class OfficeIntakeHelper
         $regRequestId = (int) ($record->registered_request_id ?? 0);
         if ($regRequestId > 0) {
             if ($type === 'drf') {
-                if (self::hasTableCached('dcs_document_requests') && self::hasColumnCached('dcs_document_requests', 'drf_date')) {
-                    DB::table('dcs_document_requests')
-                        ->where('id', $regRequestId)
-                        ->update(['drf_date' => $newDate, 'updated_at' => $now]);
+                if (self::hasTableCached('dcs_document_request_form') && self::hasColumnCached('dcs_document_request_form', 'drf_date')) {
+                    $drfPayload = ['drf_date' => $newDate];
+                    if (self::hasColumnCached('dcs_document_request_form', 'updated_at')) {
+                        $drfPayload['updated_at'] = $now;
+                    }
+                    DB::table('dcs_document_request_form')
+                        ->where('request_id', $regRequestId)
+                        ->update($drfPayload);
                 }
-                if (self::hasTableCached('dcs_syllabi_drfs') && self::hasColumnCached('dcs_syllabi_drfs', 'drf_date')) {
+                if (
+                    self::hasTableCached('dcs_syllabi_drf')
+                    && self::hasColumnCached('dcs_syllabi_drf', 'drf_date')
+                    && self::hasTableCached('dcs_syllabi')
+                ) {
                     $courseIds = self::drfBatchCourseIds($id, $record);
-                    $sylQ = DB::table('dcs_syllabi_drfs as sd')
-                        ->join('dcs_syllabi_courses as sc', 'sc.id', '=', 'sd.syllabi_course_id')
-                        ->where('sc.request_id', $regRequestId);
-                    if ($courseIds !== [] && self::hasColumnCached('dcs_syllabi_courses', 'course_id')) {
-                        $sylQ->whereIn('sc.course_id', $courseIds);
+                    $sylQ = DB::table('dcs_syllabi_drf as sd')
+                        ->join('dcs_syllabi as s', 's.id', '=', 'sd.syllabi_id')
+                        ->where('s.request_id', $regRequestId);
+                    if ($courseIds !== [] && self::hasColumnCached('dcs_syllabi', 'course_id')) {
+                        $sylQ->whereIn('s.course_id', $courseIds);
                     }
                     $sdIds = $sylQ->pluck('sd.id')->all();
                     if ($sdIds !== []) {
-                        DB::table('dcs_syllabi_drfs')->whereIn('id', $sdIds)->update(['drf_date' => $newDate]);
+                        $sdPayload = ['drf_date' => $newDate];
+                        if (self::hasColumnCached('dcs_syllabi_drf', 'updated_at')) {
+                            $sdPayload['updated_at'] = $now;
+                        }
+                        DB::table('dcs_syllabi_drf')->whereIn('id', $sdIds)->update($sdPayload);
                     }
                 }
             } else {
-                if (self::hasTableCached('dcs_document_change_notices') && self::hasColumnCached('dcs_document_change_notices', 'dcn_date')) {
-                    DB::table('dcs_document_change_notices')
+                if (self::hasTableCached('dcs_document_change_notice') && self::hasColumnCached('dcs_document_change_notice', 'dcn_date')) {
+                    $dcnPayload = ['dcn_date' => $newDate];
+                    if (self::hasColumnCached('dcs_document_change_notice', 'updated_at')) {
+                        $dcnPayload['updated_at'] = $now;
+                    }
+                    DB::table('dcs_document_change_notice')
                         ->where('request_id', $regRequestId)
-                        ->update(['dcn_date' => $newDate, 'updated_at' => $now]);
+                        ->update($dcnPayload);
                 }
             }
         }
@@ -16029,6 +16061,8 @@ class OfficeIntakeHelper
             : ['drf.prepared_by_name'];
 
         $rows = $q->orderByDesc('drf.id')->limit(300)->get($cols);
+        $hiddenEntries = self::hiddenSuggestionKeys('prepared_by_entry', $resolvedOfficeId > 0 ? $resolvedOfficeId : null);
+        $hiddenDesigs = self::hiddenSuggestionKeys('prepared_by_designation', $resolvedOfficeId > 0 ? $resolvedOfficeId : null);
 
         $entries = [];
         $seenEntries = [];
@@ -16043,7 +16077,7 @@ class OfficeIntakeHelper
 
             if ($name !== '') {
                 $entryKey = mb_strtolower($name).'|'.mb_strtolower($desig);
-                if (! isset($seenEntries[$entryKey]) && count($entries) < 40) {
+                if (! isset($hiddenEntries[$entryKey]) && ! isset($seenEntries[$entryKey]) && count($entries) < 40) {
                     $seenEntries[$entryKey] = true;
                     $entries[] = [
                         'name' => $name,
@@ -16054,7 +16088,7 @@ class OfficeIntakeHelper
 
             if ($desig !== '') {
                 $desigKey = mb_strtolower($desig);
-                if (! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
+                if (! isset($hiddenDesigs[$desigKey]) && ! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
                     $seenDesigs[$desigKey] = true;
                     $designations[] = $desig;
                 }
@@ -16065,6 +16099,135 @@ class OfficeIntakeHelper
             'entries' => $entries,
             'designations' => $designations,
         ];
+    }
+
+    /**
+     * Ensures the table storing user/office-dismissed autocomplete suggestions exists.
+     */
+    private static function ensureHiddenSuggestionsTable(): bool
+    {
+        $table = 'dcs_office_hidden_suggestions';
+        try {
+            if (! Schema::hasTable($table)) {
+                Schema::create($table, function (\Illuminate\Database\Schema\Blueprint $t) {
+                    $t->bigIncrements('id');
+                    $t->unsignedBigInteger('office_id')->default(0);
+                    $t->unsignedBigInteger('user_id')->default(0);
+                    $t->string('kind', 32);
+                    $t->char('value_hash', 40);
+                    $t->text('value_key');
+                    $t->timestamp('created_at')->nullable();
+                    $t->unique(['office_id', 'user_id', 'kind', 'value_hash'], 'dcs_ofi_hidden_sugg_uniq');
+                    $t->index(['kind', 'office_id', 'user_id'], 'dcs_ofi_hidden_sugg_lookup');
+                });
+            }
+
+            return true;
+        } catch (\Throwable) {
+            return Schema::hasTable($table);
+        }
+    }
+
+    /**
+     * Returns a lowercase key map of suggestions dismissed by the current user/office.
+     *
+     * @return array<string, bool>
+     */
+    public static function hiddenSuggestionKeys(string $kind, ?int $officeId = null): array
+    {
+        $table = 'dcs_office_hidden_suggestions';
+        try {
+            if (! Schema::hasTable($table)) {
+                return [];
+            }
+            $resolvedOfficeId = ($officeId !== null && $officeId > 0)
+                ? $officeId
+                : (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+            $userId = (int) auth()->id();
+            if ($resolvedOfficeId < 1 && $userId < 1) {
+                return [];
+            }
+
+            $q = DB::table($table)->where('kind', $kind);
+            if ($resolvedOfficeId > 0 && $userId > 0) {
+                $q->where(function ($scope) use ($resolvedOfficeId, $userId) {
+                    $scope->where('office_id', $resolvedOfficeId)
+                        ->orWhere('user_id', $userId);
+                });
+            } elseif ($resolvedOfficeId > 0) {
+                $q->where('office_id', $resolvedOfficeId);
+            } else {
+                $q->where('user_id', $userId);
+            }
+
+            $map = [];
+            foreach ($q->pluck('value_key') as $key) {
+                $k = mb_strtolower(trim((string) $key));
+                if ($k !== '') {
+                    $map[$k] = true;
+                }
+            }
+
+            return $map;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Dismisses (hides) a suggested Originator or Signatory (Prepared By) item for the current user/office.
+     */
+    public static function dismissSuggestion(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
+    {
+        self::assertCanAccessIntake();
+
+        $validated = $request->validate([
+            'kind' => 'required|string|in:originator,prepared_by_entry,prepared_by_designation',
+            'value' => 'required|string|max:600',
+        ]);
+
+        $kind = (string) $validated['kind'];
+        $rawValue = (string) $validated['value'];
+        if ($kind === 'prepared_by_entry') {
+            $parts = explode('|', $rawValue, 2);
+            $name = preg_replace('/\s+/', ' ', trim((string) ($parts[0] ?? ''))) ?? '';
+            $desig = preg_replace('/\s+/', ' ', trim((string) ($parts[1] ?? ''))) ?? '';
+            $valueKey = mb_strtolower($name).'|'.mb_strtolower($desig);
+        } else {
+            $clean = preg_replace('/\s+/', ' ', trim($rawValue)) ?? '';
+            $valueKey = mb_strtolower($clean);
+        }
+
+        if ($valueKey === '' || $valueKey === '|') {
+            return response()->json(['ok' => false, 'message' => 'Invalid suggestion value.'], 422);
+        }
+
+        if (! self::ensureHiddenSuggestionsTable()) {
+            return response()->json(['ok' => false, 'message' => 'Unable to persist dismissal.'], 500);
+        }
+
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        $userId = (int) auth()->id();
+        $hash = sha1($valueKey);
+
+        try {
+            DB::table('dcs_office_hidden_suggestions')->updateOrInsert(
+                [
+                    'office_id' => $officeId,
+                    'user_id' => $userId,
+                    'kind' => $kind,
+                    'value_hash' => $hash,
+                ],
+                [
+                    'value_key' => $valueKey,
+                    'created_at' => now(),
+                ]
+            );
+        } catch (\Throwable) {
+            // Non-fatal if already exists under concurrent request.
+        }
+
+        return response()->json(['ok' => true]);
     }
 
     /**

@@ -95,6 +95,72 @@
         [data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
             background: #64748b;
         }
+        /* Clickable toggle-switch rows in Admin Console */
+        .setting-item:has(> label.switch),
+        .setting-item:has(> div > label.switch) {
+            cursor: pointer;
+            margin-left: -12px;
+            margin-right: -12px;
+            padding-left: 12px !important;
+            padding-right: 12px !important;
+            border-radius: 10px;
+            transition: background-color 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+        }
+        .permission-toggle-item:has(label.switch),
+        .status-toggle-box:has(label.switch),
+        .m-metric-card:has(label.switch) {
+            cursor: pointer;
+            transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+        }
+        .setting-item:has(> label.switch):hover,
+        .setting-item:has(> div > label.switch):hover {
+            background-color: rgba(37, 99, 235, 0.055);
+            box-shadow: inset 3px 0 0 #2563eb, inset 0 0 0 1px rgba(59, 130, 246, 0.22);
+        }
+        .setting-item:has(> label.switch):hover .setting-title,
+        .setting-item:has(> div > label.switch):hover .setting-title {
+            color: #0d2a7a;
+        }
+        .permission-toggle-item:has(label.switch):hover,
+        .status-toggle-box:has(label.switch):hover,
+        .m-metric-card:has(label.switch):hover {
+            background-color: rgba(37, 99, 235, 0.055);
+            border-color: rgba(59, 130, 246, 0.42);
+            box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+        }
+        .setting-item:has(label.switch):hover label.switch .slider,
+        .permission-toggle-item:has(label.switch):hover label.switch .slider,
+        .status-toggle-box:has(label.switch):hover label.switch .slider,
+        .m-metric-card:has(label.switch):hover label.switch .slider {
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+        }
+        [data-theme="dark"] .setting-item:has(> label.switch):hover,
+        [data-theme="dark"] .setting-item:has(> div > label.switch):hover {
+            background-color: rgba(59, 130, 246, 0.11);
+            box-shadow: inset 3px 0 0 #60a5fa, inset 0 0 0 1px rgba(96, 165, 250, 0.28);
+        }
+        [data-theme="dark"] .setting-item:has(> label.switch):hover .setting-title,
+        [data-theme="dark"] .setting-item:has(> div > label.switch):hover .setting-title {
+            color: #93c5fd;
+        }
+        [data-theme="dark"] .permission-toggle-item:has(label.switch):hover,
+        [data-theme="dark"] .status-toggle-box:has(label.switch):hover,
+        [data-theme="dark"] .m-metric-card:has(label.switch):hover {
+            background-color: rgba(59, 130, 246, 0.12);
+            border-color: rgba(96, 165, 250, 0.45);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+        }
+        [data-theme="dark"] .setting-item:has(label.switch):hover label.switch .slider,
+        [data-theme="dark"] .permission-toggle-item:has(label.switch):hover label.switch .slider,
+        [data-theme="dark"] .status-toggle-box:has(label.switch):hover label.switch .slider,
+        [data-theme="dark"] .m-metric-card:has(label.switch):hover label.switch .slider {
+            box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.28);
+        }
+        .setting-item:has(label.switch) input:not([type="checkbox"]),
+        .setting-item:has(label.switch) select,
+        .setting-item:has(label.switch) textarea {
+            cursor: auto;
+        }
     </style>
     <x-ui-viewport-scaler />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
@@ -169,6 +235,46 @@
     @endauth
     <x-rms-error />
     @stack('scripts')
+    <script>
+    (function () {
+        if (window.__adminSwitchRowClickBound) return;
+        window.__adminSwitchRowClickBound = true;
+
+        const INTERACTIVE_SELECTOR = 'label.switch, input, select, textarea, button, a, summary, [contenteditable="true"], [role="button"], [data-no-row-toggle]';
+        const ROW_SELECTOR = '.setting-item, .permission-toggle-item, .status-toggle-box, .m-metric-card, .toggle-row, .toggle-card, .pref-toggle-row';
+
+        document.addEventListener('click', function (e) {
+            if (e.defaultPrevented || e.button !== 0) return;
+            const target = e.target;
+            if (!(target instanceof Element)) return;
+            if (target.closest(INTERACTIVE_SELECTOR)) return;
+
+            const sel = window.getSelection ? String(window.getSelection() || '').trim() : '';
+            if (sel.length > 0) return;
+
+            let container = target.closest(ROW_SELECTOR);
+            if (!container) {
+                let p = target.parentElement;
+                for (let depth = 0; depth < 3 && p; depth++, p = p.parentElement) {
+                    const directSwitches = p.querySelectorAll(':scope > label.switch');
+                    if (directSwitches.length === 1) {
+                        container = p;
+                        break;
+                    }
+                }
+            }
+            if (!container) return;
+
+            const switches = container.querySelectorAll('label.switch input[type="checkbox"]');
+            if (switches.length !== 1) return;
+
+            const checkbox = switches[0];
+            if (!checkbox || checkbox.disabled) return;
+
+            checkbox.click();
+        });
+    })();
+    </script>
     @livewireScripts
 </body>
 </html>

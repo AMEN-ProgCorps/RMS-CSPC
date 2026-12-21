@@ -175,8 +175,11 @@ Route::get('/auth/google/callback', function () use ($resolveGoogleSsoCredential
             }
         }
 
+        $unregisteredCacheKey = 'rms_unregistered_login:' . sha1($email);
+
         if (!$accountDetail) {
             $logSecurityEvent(2, null); // Failed Login
+            \Illuminate\Support\Facades\Cache::put($unregisteredCacheKey, true, now()->addDays(30));
 
             return redirect('/')->with('error', "No registered RMS account found for '{$email}'. Please contact your administrator.");
         }
@@ -187,6 +190,15 @@ Route::get('/auth/google/callback', function () use ($resolveGoogleSsoCredential
             $logSecurityEvent(2, $accountDetail->account_id); // Failed Login
 
             return redirect('/')->with('error', 'Your account is deactivated. Please contact your administrator.');
+        }
+
+        // If this user previously attempted login before the admin registered their account,
+        // show a one-time confirmation notice on the login page first; the next login enters the portal.
+        if (\Illuminate\Support\Facades\Cache::pull($unregisteredCacheKey)) {
+            return redirect('/')->with(
+                'account_ready',
+                "Your RMS account for '{$email}' has been registered by the administrator. Please click Login with Google again to access the portal."
+            );
         }
 
         // Authenticate user

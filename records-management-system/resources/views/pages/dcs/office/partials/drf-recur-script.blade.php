@@ -956,15 +956,17 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 const queryStr = preDocNo !== '' ? preDocNo : String(preReqId);
                 if (searchInput && preDocNo !== '') searchInput.value = preDocNo;
                 setStatus('Loading registered document for recurring request…', true);
-                fetch(searchUrl + '?q=' + encodeURIComponent(queryStr) + '&mode=recur', {
+                fetch(searchUrl + '?q=' + encodeURIComponent(queryStr) + '&purpose=recur', {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     credentials: 'same-origin',
                 })
                     .then(function (r) { return r.ok ? r.json() : null; })
                     .then(function (payload) {
-                        const list = Array.isArray(payload && payload.matches)
+                        const list = Array.isArray(payload && payload.matches) && payload.matches.length
                             ? payload.matches
-                            : (Array.isArray(payload && payload.documents) ? payload.documents : (payload && payload.match ? [payload.match] : []));
+                            : (Array.isArray(payload && payload.suggestions) && payload.suggestions.length
+                                ? payload.suggestions
+                                : (payload && payload.found === true && payload.document_no ? [payload] : []));
                         let picked = null;
                         if (preReqId > 0) {
                             picked = list.find(function (m) { return Number(m.request_id || 0) === preReqId; }) || null;

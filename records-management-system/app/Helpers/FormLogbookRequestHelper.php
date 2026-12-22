@@ -880,6 +880,184 @@ class FormLogbookRequestHelper
         ];
     }
 
+    /**
+     * Suggests the next per-office controlled Document No. for a Form or Logbook request
+     * based on the submitting office's existing controlled forms/logbooks in Masterlist.
+     *
+     * @return array{suggested: string, office_count: int, office_label: string, kind_plural: string}|null
+     */
+    public static function suggestDocumentNo(object $row): ?array
+    {
+        $kind = strtolower(trim((string) ($row->request_kind ?? 'form')));
+        $isLogbook = $kind === 'logbook';
+        $kindPlural = $isLogbook ? 'logbooks' : 'forms';
+
+        $officeId = (int) ($row->office_id ?? 0);
+        if ($officeId < 1 && ! empty($row->created_by)) {
+            $detailsTable = Schema::hasTable('sys_account_details')
+                ? 'sys_account_details'
+                : (Schema::hasTable('account_details') ? 'account_details' : null);
+            if ($detailsTable) {
+                $officeId = (int) (DB::table($detailsTable)->where('account_id', (int) $row->created_by)->value('office_id') ?? 0);
+            }
+        }
+        $officeCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', self::officeCodeForRequest($row)) ?? '');
+        $officeLabel = self::officeNameForRequest($row);
+
+        // Resolve Forms or Logbook doc_type_id
+        $docTypeId = 0;
+        if (Schema::hasTable('dcs_doc_types')) {
+            $needle = $isLogbook ? 'logbook' : 'forms';
+            $docTypeId = (int) (DB::table('dcs_doc_types')
+                ->whereNull('parent_id')
+                ->whereRaw('LOWER(TRIM(doc_type_name)) = ?', [$needle])
+                ->value('id') ?? 0);
+            if ($docTypeId < 1) {
+                $docTypeId = (int) (DB::table('dcs_doc_types')
+                    ->whereNull('parent_id')
+                    ->whereRaw('LOWER(TRIM(doc_type_name)) LIKE ?', ['%' . ($isLogbook ? 'logbook' : 'form') . '%'])
+                    ->orderBy('id')
+                    ->value('id') ?? 0);
+            }
+        }
+
+        // Gather this office's existing controlled Forms/Logbooks in Masterlist
+        $officeDocNos = [];
+        if (
+            $officeId > 0
+            && $docTypeId > 0
+            && Schema::hasTable('dcs_masterlist_registration')
+            && Schema::hasTable('dcs_document_requests')
+            && Schema::hasTable('dcs_masterlist_source_offices')
+        ) {
+            $q = DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->join('dcs_masterlist_source_offices as mso', 'mso.masterlist_id', '=', 'ml.id')
+                ->where('mso.office_id', $officeId)
+                ->where('dr.doc_type_id', $docTypeId)
+                ->whereNotNull('ml.doc_no')
+                ->whereRaw("TRIM(ml.doc_no) <> ''");
+            if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+                $q->whereNull('dr.deleted_at');
+            }
+            if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+                $q->where(function ($d) {
+                    $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                });
+            }
+            $seen = [];
+            foreach ($q->pluck('ml.doc_no') as $dn) {
+                $clean = trim((string) $dn);
+                $low = mb_strtolower($clean);
+                if ($clean === '' || $low === 'n/a' || isset($seen[$low])) {
+                    continue;
+                }
+                $seen[$low] = true;
+                $officeDocNos[] = $clean;
+            }
+        }
+
+        $officeCount = count($officeDocNos);
+
+        // Gather all taken doc numbers for this doc type (Masterlist + pending Form/Logbook assignments)
+        $takenMap = [];
+        if ($docTypeId > 0) {
+            foreach (DocumentNumberSeriesHelper::liveDocNos($docTypeId, null) as $dn) {
+                $low = mb_strtolower(trim((string) $dn));
+                if ($low !== '') {
+                    $takenMap[$low] = true;
+                }
+            }
+        }
+        if (self::tableReady() && Schema::hasColumn(self::TABLE, 'assigned_doc_no')) {
+            $pendingAssigned = DB::table(self::TABLE)
+                ->where('id', '!=', (int) ($row->id ?? 0))
+                ->whereIn('status', ['pending', 'returned'])
+                ->whereNotNull('assigned_doc_no')
+                ->whereRaw("TRIM(assigned_doc_no) <> ''")
+                ->pluck('assigned_doc_no');
+            foreach ($pendingAssigned as $dn) {
+                $low = mb_strtolower(trim((string) $dn));
+                if ($low !== '') {
+                    $takenMap[$low] = true;
+                }
+            }
+        }
+
+        // Detect existing office series prefix & max number if this office already has controlled forms/logbooks
+        $seriesStats = [];
+        foreach ($officeDocNos as $dn) {
+            $parsed = DocumentNumberSeriesHelper::parseDocNo($dn);
+            if (! $parsed || $parsed['number'] === null || $parsed['series'] === '') {
+                continue;
+            }
+            $sKey = DocumentNumberSeriesHelper::seriesKey($parsed['series']);
+            if (! isset($seriesStats[$sKey])) {
+                $seriesStats[$sKey] = [
+                    'series' => $parsed['series'],
+                    'count' => 0,
+                    'max' => 0,
+                    'width' => 2,
+                ];
+            }
+            $seriesStats[$sKey]['count']++;
+            $seriesStats[$sKey]['max'] = max($seriesStats[$sKey]['max'], (int) $parsed['number']);
+            $seriesStats[$sKey]['width'] = max($seriesStats[$sKey]['width'], (int) $parsed['width']);
+        }
+
+        $chosenSeries = '';
+        $nextNum = $officeCount + 1;
+        $width = 2;
+
+        if ($seriesStats !== []) {
+            uasort($seriesStats, static function (array $a, array $b) use ($officeCode): int {
+                $aHasCode = $officeCode !== '' && stripos($a['series'], $officeCode) !== false ? 1 : 0;
+                $bHasCode = $officeCode !== '' && stripos($b['series'], $officeCode) !== false ? 1 : 0;
+                if ($aHasCode !== $bHasCode) {
+                    return $bHasCode <=> $aHasCode;
+                }
+                if ($a['count'] !== $b['count']) {
+                    return $b['count'] <=> $a['count'];
+                }
+
+                return $b['max'] <=> $a['max'];
+            });
+            $top = reset($seriesStats);
+            $chosenSeries = (string) $top['series'];
+            $nextNum = (int) $top['max'] + 1;
+            $width = max(2, (int) $top['width']);
+        } else {
+            $basePrefix = trim((string) (\App\Services\DcsGovernanceService::config()['doc_no_prefix'] ?? 'CSPC-'));
+            if ($basePrefix === '') {
+                $basePrefix = 'CSPC-';
+            }
+            if (! str_ends_with($basePrefix, '-')) {
+                $basePrefix .= '-';
+            }
+            $kindSeg = $isLogbook ? 'LB-' : 'F-';
+            $chosenSeries = $officeCode !== ''
+                ? ($basePrefix . $kindSeg . $officeCode . '-')
+                : ($basePrefix . $kindSeg);
+            $nextNum = $officeCount + 1;
+            $width = 2;
+        }
+
+        $suggested = DocumentNumberSeriesHelper::formatDocNo($chosenSeries, $nextNum, $width);
+        $guard = 0;
+        while (isset($takenMap[mb_strtolower($suggested)]) && $guard < 500) {
+            $nextNum++;
+            $suggested = DocumentNumberSeriesHelper::formatDocNo($chosenSeries, $nextNum, $width);
+            $guard++;
+        }
+
+        return [
+            'suggested' => $suggested,
+            'office_count' => $officeCount,
+            'office_label' => $officeLabel,
+            'kind_plural' => $kindPlural,
+        ];
+    }
+
     private static function formatAdminQueueRows(Collection $rows, bool $completed): Collection
     {
         if ($rows->isEmpty()) {

@@ -1693,6 +1693,28 @@ class OfficeIntakeHelper
                     ->orWhere($alias.'.non_origin_approval_status', '!=', 'rejected');
             });
         }
+        // DCNs created with "Also create a DRF" checked must not appear in Admin Requests
+        // until the office actually submits the paired DRF.
+        if (
+            ! $isDrf
+            && ! $completedOnly
+            && self::hasColumnCached($table, 'expects_drf')
+            && self::hasTableCached('dcs_office_intake_drf')
+            && self::hasColumnCached('dcs_office_intake_drf', 'source_office_dcn_id')
+        ) {
+            $query->where(function ($q) use ($alias) {
+                $q->where($alias.'.expects_drf', false)
+                    ->orWhereNull($alias.'.expects_drf')
+                    ->orWhereExists(function ($sub) use ($alias) {
+                        $sub->select(DB::raw(1))
+                            ->from('dcs_office_intake_drf as paired_drf')
+                            ->whereColumn('paired_drf.source_office_dcn_id', $alias.'.id');
+                        if (self::hasColumnCached('dcs_office_intake_drf', 'deleted_at')) {
+                            $sub->whereNull('paired_drf.deleted_at');
+                        }
+                    });
+            });
+        }
         if ($isDrf && self::hasColumnCached($table, 'source_office_dcn_id') && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
             $query->whereNotExists(function ($q) use ($alias) {
                 $q->select(DB::raw(1))
@@ -7952,6 +7974,30 @@ class OfficeIntakeHelper
 
         $hit = self::signatoryTemplate($formKind, $docTypeKind, $docTypeId, null, false, true, $collegeId, $normCluster, $normOffice);
         if (! is_array($hit)) {
+            if (strtolower($formKind) === 'dcn') {
+                $drfHit = self::signatoryTemplate('drf', $docTypeKind, $docTypeId, null, false, true, $collegeId, $normCluster, $normOffice);
+                $alwaysAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
+                if (is_array($drfHit) || is_array($alwaysAppr)) {
+                    $parts = [];
+                    if (is_array($drfHit)) {
+                        $rn = trim((string) ($drfHit['reviewed_by_name'] ?? ''));
+                        $an = trim((string) ($drfHit['approved_by_name'] ?? ''));
+                        $ad = trim((string) ($drfHit['approved_by_designation'] ?? ''));
+                        if ($rn !== '') {
+                            $parts[] = 'Reviewed by: '.$rn;
+                        }
+                        if ($an !== '' || $ad !== '') {
+                            $parts[] = 'Approved by: '.trim($an.($ad !== '' ? ' ('.$ad.')' : ''));
+                        }
+                    }
+                    if (is_array($alwaysAppr)) {
+                        $aaName = trim((string) ($alwaysAppr['name'] ?? ''));
+                        $aaPos = trim((string) ($alwaysAppr['position'] ?? ''));
+                        $parts[] = 'Always-Included Approver: '.trim($aaName.($aaPos !== '' ? ' ('.$aaPos.')' : ''));
+                    }
+                    return 'Inherits DRF signatories ('.implode(' · ', $parts).').';
+                }
+            }
             return 'No assignment for this scope or its parent — office intake will leave signatories blank.';
         }
 
@@ -10073,12 +10119,15 @@ class OfficeIntakeHelper
             : (RegisterQueryHelper::currentOfficeId() ?: ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null));
         $resolvedCluster = self::resolveOfficeClusterCode($resolvedOfficeId);
 
+        $dcnTemplate = null;
+        $drfTemplate = null;
+
         if ($kind === 'external' && (! $docTypeId || $docTypeId < 1) && (! $subTypeId || $subTypeId < 1)) {
             $externalId = self::catalogParentIdForKind('external');
-            if (! $externalId) {
-                return null;
+            if ($externalId) {
+                $drfTemplate = self::signatoryTemplate('drf', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
+                $dcnTemplate = self::signatoryTemplate('dcn', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
             }
-            $template = self::signatoryTemplate('dcn', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
         } else {
             $resolved = self::resolveIntakeCatalogSelection($docTypeId, $subTypeId);
             $lookupId = $resolved['sub_type_id'] ?: $resolved['doc_type_id'];
@@ -10086,38 +10135,76 @@ class OfficeIntakeHelper
                 // Fall back to kind parent (e.g. External whole type) when the row has no ids.
                 $lookupId = self::catalogParentIdForKind($kind);
             }
-            if (! $lookupId) {
-                return null;
+            if ($lookupId) {
+                $kind = in_array($docTypeKind, ['internal', 'external'], true)
+                    ? $docTypeKind
+                    : ($resolved['doc_type_kind'] ?? $kind);
+                $drfTemplate = self::signatoryTemplate('drf', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
+                $dcnTemplate = self::signatoryTemplate('dcn', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
             }
-            $kind = in_array($docTypeKind, ['internal', 'external'], true)
-                ? $docTypeKind
-                : ($resolved['doc_type_kind'] ?? $kind);
-            $template = self::signatoryTemplate('dcn', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
-        }
-
-        if (! is_array($template)) {
-            return null;
         }
 
         $reviewers = [];
-        foreach ((array) ($template['reviewers'] ?? []) as $row) {
-            $name = trim((string) (is_array($row) ? ($row['name'] ?? '') : $row));
-            if ($name !== '') {
-                $reviewers[] = ['name' => $name];
+        $seenRev = [];
+        $pushReviewer = static function (string $name) use (&$reviewers, &$seenRev): void {
+            $clean = trim($name);
+            if ($clean === '') {
+                return;
             }
-        }
+            $k = mb_strtolower($clean);
+            if (isset($seenRev[$k])) {
+                return;
+            }
+            $seenRev[$k] = true;
+            $reviewers[] = ['name' => $clean];
+        };
+
         $approvals = [];
-        foreach ((array) ($template['approvals'] ?? []) as $row) {
-            if (! is_array($row)) {
-                continue;
+        $seenAppr = [];
+        $pushApproval = static function (string $position, string $name) use (&$approvals, &$seenAppr): void {
+            $pos = trim($position);
+            $nm = trim($name);
+            if ($pos === '' && $nm === '') {
+                return;
             }
-            $position = trim((string) ($row['position'] ?? ''));
-            $name = trim((string) ($row['name'] ?? ''));
-            if ($position === '' && $name === '') {
-                continue;
+            $k = mb_strtolower($pos).'|'.mb_strtolower($nm);
+            if (isset($seenAppr[$k])) {
+                return;
             }
-            $approvals[] = ['position' => $position, 'name' => $name];
+            $seenAppr[$k] = true;
+            $approvals[] = ['position' => $pos, 'name' => $nm];
+        };
+
+        // 1) Prefer an explicit DCN template when configured for this scope (allows flexible DCN-only overrides).
+        if (is_array($dcnTemplate)) {
+            foreach ((array) ($dcnTemplate['reviewers'] ?? []) as $row) {
+                $pushReviewer((string) (is_array($row) ? ($row['name'] ?? '') : $row));
+            }
+            foreach ((array) ($dcnTemplate['approvals'] ?? []) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $pushApproval((string) ($row['position'] ?? ''), (string) ($row['name'] ?? ''));
+            }
+        } elseif (is_array($drfTemplate)) {
+            // 2) Otherwise auto-mirror the matching DRF template: Reviewed by (NAME ONLY) & Approved by.
+            $drfRevName = trim((string) ($drfTemplate['reviewed_by_name'] ?? ''));
+            if ($drfRevName !== '') {
+                $pushReviewer($drfRevName);
+            }
+            $drfApprName = trim((string) ($drfTemplate['approved_by_name'] ?? ''));
+            $drfApprDesig = trim((string) ($drfTemplate['approved_by_designation'] ?? ''));
+            if ($drfApprName !== '' || $drfApprDesig !== '') {
+                $pushApproval($drfApprDesig, $drfApprName);
+            }
         }
+
+        // 3) Always append the global Always-Included DCN Approver configured in DCS Settings.
+        $alwaysAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
+        if (is_array($alwaysAppr)) {
+            $pushApproval((string) ($alwaysAppr['position'] ?? ''), (string) ($alwaysAppr['name'] ?? ''));
+        }
+
         if ($reviewers === [] && $approvals === []) {
             return null;
         }

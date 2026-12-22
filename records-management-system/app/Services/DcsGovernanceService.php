@@ -17,6 +17,8 @@ class DcsGovernanceService
     public const KEY_MUTE_CLIENT_NOTIFS = 'dcs_mute_client_notifications_enabled';
     public const KEY_OFFICE_SELF_PRINT_ENABLED = 'dcs_office_self_print_enabled';
     public const KEY_DATE_EDIT_REQUEST_ENABLED = 'dcs_date_edit_request_enabled';
+    public const KEY_DCN_ALWAYS_APPROVAL_POSITION = 'dcs_dcn_always_approval_position';
+    public const KEY_DCN_ALWAYS_APPROVAL_NAME = 'dcs_dcn_always_approval_name';
     public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
 
     public const SERVICING_COURSE_TYPES = [
@@ -262,6 +264,43 @@ class DcsGovernanceService
     public static function isDateEditRequestEnabled(): bool
     {
         return (bool) (self::config()['date_edit_request_enabled'] ?? false);
+    }
+
+    /**
+     * Global approver that always appears in every DCN's Approvals section.
+     *
+     * @return array{position: string, name: string}|null
+     */
+    public static function dcnAlwaysApprover(): ?array
+    {
+        try {
+            if (! Schema::hasTable('sys_system_settings')) {
+                return null;
+            }
+            $rows = DB::table('sys_system_settings')
+                ->whereIn('key', [self::KEY_DCN_ALWAYS_APPROVAL_POSITION, self::KEY_DCN_ALWAYS_APPROVAL_NAME])
+                ->pluck('value', 'key');
+            $position = trim((string) ($rows[self::KEY_DCN_ALWAYS_APPROVAL_POSITION] ?? ''));
+            $name = trim((string) ($rows[self::KEY_DCN_ALWAYS_APPROVAL_NAME] ?? ''));
+            if ($position === '' && $name === '') {
+                return null;
+            }
+
+            return [
+                'position' => mb_substr($position, 0, 255),
+                'name' => mb_substr($name, 0, 255),
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    public static function setDcnAlwaysApprover(string $position, string $name, ?int $actorId = null): void
+    {
+        self::savePairs([
+            self::KEY_DCN_ALWAYS_APPROVAL_POSITION => mb_substr(trim($position), 0, 255),
+            self::KEY_DCN_ALWAYS_APPROVAL_NAME => mb_substr(trim($name), 0, 255),
+        ], $actorId);
     }
 
     public static function intakeFreezeMessage(): string

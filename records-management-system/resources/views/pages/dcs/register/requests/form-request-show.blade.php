@@ -64,6 +64,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'req' => $req,
             'trail' => $trail,
             'submitter' => FormLogbookRequestHelper::submitterSummary($req),
+            'docNoSuggestion' => FormLogbookRequestHelper::suggestDocumentNo($req),
         ];
     }
 }; ?>
@@ -274,10 +275,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         class="ofi-flb-assign-input"
                                         maxlength="150"
                                         autocomplete="off"
-                                        placeholder="Enter assigned document no."
+                                        placeholder="{{ !empty($docNoSuggestion['suggested']) ? ('e.g. ' . $docNoSuggestion['suggested']) : 'Enter assigned document no.' }}"
                                         value="{{ $req->assigned_doc_no ?? '' }}"
                                         @disabled($isSentState)
                                     >
+                                    @if(!empty($docNoSuggestion['suggested']))
+                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding:6px 9px;border-radius:8px;border:1px solid #bfdbfe;background:#eff6ff;font-size:0.75rem;color:#1e3a8a;">
+                                            <span style="min-width:0;line-height:1.35;">
+                                                Suggested: <strong>{{ $docNoSuggestion['suggested'] }}</strong>
+                                                <span style="color:#475569;">
+                                                    ({{ (int) ($docNoSuggestion['office_count'] ?? 0) }} controlled {{ (int) ($docNoSuggestion['office_count'] ?? 0) === 1 ? rtrim((string) ($docNoSuggestion['kind_plural'] ?? 'forms'), 's') : ($docNoSuggestion['kind_plural'] ?? 'forms') }} in {{ $docNoSuggestion['office_label'] ?? 'office' }})
+                                                </span>
+                                            </span>
+                                            @unless($isSentState)
+                                                <button
+                                                    type="button"
+                                                    style="flex-shrink:0;padding:3px 9px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#ffffff;font-size:0.72rem;font-weight:700;cursor:pointer;"
+                                                    onclick="(function(val){ var inp = document.getElementById('flbAssignedDocNo'); if (!inp || inp.disabled) return; inp.value = val; inp.focus(); inp.dispatchEvent(new Event('input', { bubbles: true })); })(@js($docNoSuggestion['suggested']))"
+                                                >
+                                                    Use
+                                                </button>
+                                            @endunless
+                                        </div>
+                                    @endif
                                 </div>
                                 <div class="ofi-flb-assign-field">
                                     <label for="flbAssignedEffDate">Effectivity Date</label>

@@ -298,6 +298,13 @@ class DocumentNumberSeriesHelper
 
             return $allocated[0] ?? null;
         }
+        // Lettered sub-item like CSPC-LB-CASHIER-02E or CSPC-LB-ACCTG-05a: continue the main sequence (03 / 06).
+        if ($parsed && $parsed['number'] !== null && $parsed['suffix'] !== '' && str_ends_with((string) $parsed['series'], '-')) {
+            $baseNext = self::formatDocNo((string) $parsed['series'], (int) $parsed['number'] + 1, max(2, (int) $parsed['width']));
+            $allocated = self::allocateNextFreeNumbers($baseNext, $docTypeId, $subTypeId, $excludeRequestId, 1);
+
+            return $allocated[0] ?? $baseNext;
+        }
 
         // Leaf prefix (17B): append after the highest member.
         $series = $typed;

@@ -32,9 +32,22 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
         abort_unless($allowed, 403, 'You do not have permission to access DCS Settings.');
 
         $this->signatoriesOnlyMode = request()->routeIs('admin.dcs.signatories*');
+        $alwaysDcnAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
+        $this->dcnAlwaysApprovalPosition = (string) ($alwaysDcnAppr['position'] ?? '');
+        $this->dcnAlwaysApprovalName = (string) ($alwaysDcnAppr['name'] ?? '');
         if ($this->signatoriesOnlyMode) {
             $this->loadSignatoryTemplateFields();
         }
+    }
+
+    public function saveDcnAlwaysApprover(): void
+    {
+        $pos = trim($this->dcnAlwaysApprovalPosition);
+        $name = trim($this->dcnAlwaysApprovalName);
+        \App\Services\DcsGovernanceService::setDcnAlwaysApprover($pos, $name, auth()->id() ? (int) auth()->id() : null);
+        $this->dcnAlwaysApprovalPosition = $pos;
+        $this->dcnAlwaysApprovalName = $name;
+        $this->dispatch('toast', message: ($pos === '' && $name === '') ? 'Cleared always-included DCN approver.' : 'Saved always-included DCN approver.', type: 'success');
     }
 
     public function toggleDocTypeActive(int $id): void
@@ -159,6 +172,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
     public string $sigReviewedByDesignation = '';
     public string $sigApprovedByName = '';
     public string $sigApprovedByDesignation = '';
+    public string $dcnAlwaysApprovalPosition = '';
+    public string $dcnAlwaysApprovalName = '';
     /** Recent list filter: all | parent:{id} | kind */
     public string $sigHistoryTab = 'all';
     /** Independent DRF / DCN chip filter for Recent signatories panel */
@@ -348,6 +363,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
         $this->sigClusterCode = count($cleanClusters) === 1 ? $cleanClusters[0] : '';
         $this->sigOfficeId = (count($cleanClusters) === 1 && (int) $officeId > 0) ? (string) (int) $officeId : '';
         $this->syncSigDocTypeKindFromCatalog();
+        if ($this->sigEditingId === null && $this->sigFormKind === 'dcn') {
+            $this->loadSignatoryTemplateFields();
+        }
     }
 
     /**
@@ -483,6 +501,39 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
         $this->sigApprovedByDesignation = '';
         $this->sigReviewers = [['name' => '']];
         $this->sigApprovals = [['position' => '', 'name' => '']];
+
+        // When configuring DCN signatories, mirror the matching DRF scope's Reviewed by (name only)
+        // and Approved by (designation + name) so the admin sees the inherited DRF signatories immediately.
+        if ($this->sigFormKind === 'dcn') {
+            $docTypeId = $this->resolvedSigDocTypeId();
+            $clusters = $this->resolvedSigClusterCodes();
+            $cluster = count($clusters) === 1 ? $clusters[0] : null;
+            $office = count($clusters) === 1 ? $this->resolvedSigOfficeId() : null;
+            if ($docTypeId && $docTypeId > 0) {
+                $drfTpl = OfficeIntakeHelper::signatoryTemplate(
+                    'drf',
+                    $this->sigDocTypeKind,
+                    $docTypeId,
+                    null,
+                    false,
+                    true,
+                    $this->resolvedSigCollegeId(),
+                    $cluster,
+                    $office
+                );
+                if (is_array($drfTpl)) {
+                    $revName = trim((string) ($drfTpl['reviewed_by_name'] ?? ''));
+                    if ($revName !== '') {
+                        $this->sigReviewers = [['name' => $revName]];
+                    }
+                    $apprName = trim((string) ($drfTpl['approved_by_name'] ?? ''));
+                    $apprDesig = trim((string) ($drfTpl['approved_by_designation'] ?? ''));
+                    if ($apprName !== '' || $apprDesig !== '') {
+                        $this->sigApprovals = [['position' => $apprDesig, 'name' => $apprName]];
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -5579,7 +5630,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
         <div class="panel-toolbar">
             <div>
                 <h2 class="sig-panel-title">Signatory assignments</h2>
-                <p class="panel-subtitle">Assign prepared / reviewed / approved names per Document Type (and sub-type). Syllabi and TOS/Rubrics are separated by college. Saving a new assignment for the same scope ends the previous one and applies the new names immediately.</p>
+                <p class="panel-subtitle">Assign prepared / reviewed / approved names per Document Type (and sub-type). Syllabi and TOS/Rubrics are separated by college. DRF Reviewed by (name only) and Approved by are automatically mirrored to DCN.</p>
             </div>
         </div>
         @if(!($signatoryTemplatesReady ?? false))
@@ -6027,6 +6078,21 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Settings')] class ex
                                                 <button type="button" class="icon-btn icon-btn-danger" wire:click="removeSigApprovalRow({{ $i }})" title="Remove" @disabled(count($sigApprovals) < 2)><i class="fa-solid fa-trash"></i></button>
                                             </div>
                                         @endforeach
+                                    </div>
+                                    <div style="margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1;">
+                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                                            <span style="font-size:0.76rem;font-weight:700;color:#0d2a7a;">
+                                                <i class="fa-solid fa-thumbtack" aria-hidden="true" style="margin-right:4px;"></i> Always-Included Approver (All DCNs)
+                                            </span>
+                                            <button type="button" class="sig-link-btn" wire:click="saveDcnAlwaysApprover" wire:loading.attr="disabled" wire:target="saveDcnAlwaysApprover">
+                                                <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save
+                                            </button>
+                                        </div>
+                                        <div class="sig-dcn-row sig-dcn-row-approval" style="grid-template-columns:28px 1fr 1fr;">
+                                            <span class="sig-dcn-index" title="Always appears on all DCNs"><i class="fa-solid fa-thumbtack" style="font-size:0.65rem;"></i></span>
+                                            <input class="st-input" id="dcnAlwaysApprovalPosition" type="text" wire:model="dcnAlwaysApprovalPosition" placeholder="Position (e.g. QMR / President)" maxlength="255" aria-label="Always-included DCN approver position">
+                                            <input class="st-input" id="dcnAlwaysApprovalName" type="text" wire:model="dcnAlwaysApprovalName" placeholder="Approver name" maxlength="255" aria-label="Always-included DCN approver name">
+                                        </div>
                                     </div>
                                 </div>
                             </div>

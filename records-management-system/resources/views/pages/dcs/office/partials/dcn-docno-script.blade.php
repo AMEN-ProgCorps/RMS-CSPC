@@ -102,6 +102,24 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         }
     }
 
+    function resetUnselectedFormState() {
+        const fs = document.getElementById('ofiDcnFormFieldset');
+        if (!fs) return;
+        ['dcnChkTitle', 'dcnChkRev', 'dcnChkEffDate', 'dcnChkOthers', 'ofiConfirmData', 'ofiAlsoCreateDrf'].forEach(function (id) {
+            const cb = document.getElementById(id);
+            if (!cb) return;
+            if (cb.checked) {
+                cb.checked = false;
+                cb.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+        fs.querySelectorAll('input[type="text"], input[type="date"], input[type="url"], textarea').forEach(function (el) {
+            if (el.readOnly || el.hasAttribute('data-keep-value')) return;
+            if (el.id === 'dcnDepartment' || el.name === 'department') return;
+            el.value = '';
+        });
+    }
+
     function setFormLocked(isLocked) {
         const fs = document.getElementById('ofiDcnFormFieldset');
         const banner = document.getElementById('ofiDcnDocGateBanner');
@@ -743,7 +761,16 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
     const hasSelectedDoc = storedNo.value.trim() !== ''
         || (finderMasterlistId && finderMasterlistId.value.trim() !== '')
         || finderTitle.value.trim() !== '';
-    if (confirmed.value === '1' && hasSelectedDoc) {
+    const navEntries = (window.performance && typeof window.performance.getEntriesByType === 'function')
+        ? window.performance.getEntriesByType('navigation')
+        : [];
+    const isBackNav = !!(navEntries && navEntries[0] && navEntries[0].type === 'back_forward');
+    if (isBackNav) {
+        clearMatch();
+        resetUnselectedFormState();
+        if (searchInput) searchInput.value = '';
+        setFormLocked(true);
+    } else if (confirmed.value === '1' && hasSelectedDoc) {
         showSelected({
             document_no: storedNo.value,
             current_title: finderTitle.value,
@@ -751,7 +778,23 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
             doc_type: typeInput ? typeInput.value : '',
             revise_no: reviseInput ? reviseInput.value : '',
         });
+    } else {
+        resetUnselectedFormState();
+        setFormLocked(true);
     }
+
+    window.addEventListener('pageshow', function (e) {
+        const navs = (window.performance && typeof window.performance.getEntriesByType === 'function')
+            ? window.performance.getEntriesByType('navigation')
+            : [];
+        const fromBack = !!(e.persisted || (navs && navs[0] && navs[0].type === 'back_forward'));
+        if (fromBack) {
+            clearMatch();
+            resetUnselectedFormState();
+            if (searchInput) searchInput.value = '';
+            setFormLocked(true);
+        }
+    });
 
     if (findBtn) findBtn.addEventListener('click', function () { findDocument(false); });
     if (searchInput) {

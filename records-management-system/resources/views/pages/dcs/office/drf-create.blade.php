@@ -199,6 +199,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'sigPrefill' => $sigPrefill,
             'sigTemplateMap' => $sigTemplateMap,
             'preparedBySuggestions' => OfficeIntakeHelper::preparedBySuggestionsForOffice($reqOfficeId > 0 ? $reqOfficeId : null),
+            'officeControlledDocsForRecurHint' => (! $isRecurring && $fromDcnId < 1)
+                ? OfficeIntakeHelper::officeControlledDocumentsForRecurHint($reqOfficeId > 0 ? $reqOfficeId : null)
+                : [],
             'syllabiCatalog' => OfficeIntakeHelper::officeDrfSyllabiCatalog(),
             'userOfficeId' => $office['id'],
             'userOfficeCode' => $office['code'],
@@ -259,7 +262,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @php
                 $dupRecur = ($isRecurring ?? false) && is_array($prefill['recurDoc'] ?? null) ? $prefill['recurDoc'] : [];
                 $recurInitialConfirmed = ($isRecurring ?? false)
-                    && (old('documentNoConfirmed') === '1' || ! empty($dupRecur['docNo']));
+                    && (old('documentNoConfirmed') === '1' || ! empty($dupRecur['docNo']) || ! empty($dupRecur['requestId']));
             @endphp
             @if($isRecurring ?? false)
                 @include('pages.dcs.office.partials.drf-recur-fields', [
@@ -270,7 +273,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     'initialFinderOriginator' => $dupRecur['originator'] ?? '',
                     'initialReviseNo' => $dupRecur['reviseNo'] ?? '',
                     'initialDocType' => $dupRecur['docType'] ?? '',
-                    'initialConfirmed' => ! empty($dupRecur['docNo']),
+                    'initialConfirmed' => ! empty($dupRecur['docNo']) || ! empty($dupRecur['requestId']),
                 ])
                 <div id="ofiRecurDocGateBanner" class="ofi-doc-gate-banner" role="status" @if($recurInitialConfirmed) hidden @endif>
                     <i class="fa-solid fa-lock" aria-hidden="true"></i>
@@ -425,6 +428,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <input type="text" id="drfTitle" name="drfTitle" value="{{ old('drfTitle', $prefill['drfTitle'] ?? '') }}" required placeholder="Enter document title">
                         @if($isRecurring ?? false)
                             <div id="drfSuggestTitle" class="ofi-suggest" hidden></div>
+                        @elseif(($fromDcnId ?? 0) < 1)
+                            <div id="ofiNewDrfRecurHint" class="ofi-recur-hint-card" hidden role="status"></div>
                         @endif
                     </div>
                     <div class="reg-field" id="ofiDrfSingleOriginatorWrap">
@@ -1157,8 +1162,196 @@ window.__ofiSourceConfigs = [
 })();
 </script>
 @include('pages.dcs.office.partials.drf-syllabi-context-script')
+@if(! empty($prefill['duplicate_syllabi_lock']))
+<script>
+(function () {
+    const dupLock = @json($prefill['duplicate_syllabi_lock']);
+    function applyDupLock() {
+        if (typeof window.__ofiApplyRecurringSyllabiLock === 'function') {
+            window.__ofiApplyRecurringSyllabiLock(dupLock);
+        }
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', applyDupLock);
+    } else {
+        applyDupLock();
+    }
+})();
+</script>
+@endif
 @include('pages.dcs.office.partials.originator-autocomplete-script')
 @include('pages.dcs.office.partials.drf-prepared-by-suggest-script')
+@if(! ($isRecurring ?? false) && ($fromDcnId ?? 0) < 1)
+<script>
+(function () {
+    const docs = @json($officeControlledDocsForRecurHint ?? []);
+    const titleInput = document.getElementById('drfTitle');
+    const hintBox = document.getElementById('ofiNewDrfRecurHint');
+    if (!titleInput || !hintBox || !Array.isArray(docs) || !docs.length) return;
+
+    const recurBaseUrl = @json(route('dcs.office.drf.create', ['mode' => 'recurring'], false));
+    const STOP_WORDS = new Set(['the', 'of', 'for', 'and', 'in', 'to', 'a', 'an', 'on', 'at', 'by', 'with', 'from', 'as', 'new']);
+
+    function normalizeBaseTitle(raw) {
+        let s = String(raw || '').toLowerCase();
+        // Strip school/academic/fiscal/calendar year tags & ranges (e.g. S/Y 2025-2026, FY 2025, 2024-2025, 2026)
+        s = s.replace(/\b(?:s\s*\/?\s*y|a\s*\/?\s*y|f\s*\/?\s*y|c\s*\/?\s*y|school\s+year|academic\s+year|fiscal\s+year|calendar\s+year)\.?\s*(?:19|20)\d{2}(?:\s*[-–—\/]\s*(?:19|20)?\d{2})?\b/gi, ' ');
+        s = s.replace(/\b(?:19|20)\d{2}\s*[-–—\/]\s*(?:19|20)?\d{2}\b/g, ' ');
+        s = s.replace(/\b(?:19|20)\d{2}\b/g, ' ');
+        // Strip semester / quarter markers
+        s = s.replace(/\b(?:1st|2nd|3rd|4th|first|second|third|fourth)\s+(?:sem(?:ester)?|quarter|qtr)\b/gi, ' ');
+        s = s.replace(/\b(?:midyear|mid-year|summer)\b/gi, ' ');
+        // Normalize punctuation & whitespace
+        s = s.replace(/[^a-z0-9]+/g, ' ').trim();
+        return s;
+    }
+
+    function meaningfulTokens(normStr) {
+        return normStr.split(' ').filter(function (w) {
+            return w.length >= 2 && !STOP_WORDS.has(w);
+        });
+    }
+
+    const indexed = docs.map(function (d) {
+        const base = normalizeBaseTitle(d.title);
+        return {
+            request_id: d.request_id,
+            doc_no: d.doc_no || '',
+            title: d.title || '',
+            revise_no: d.revise_no != null ? Number(d.revise_no) : 0,
+            base: base,
+            tokens: meaningfulTokens(base),
+        };
+    }).filter(function (d) { return d.base.length >= 4; });
+
+    if (!indexed.length) return;
+
+    function escHtml(s) {
+        return String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function buildRecurUrl(doc) {
+        const u = new URL(recurBaseUrl, window.location.origin);
+        u.searchParams.set('mode', 'recurring');
+        if (doc.request_id) u.searchParams.set('recur_request_id', String(doc.request_id));
+        if (doc.doc_no) u.searchParams.set('recur_doc_no', String(doc.doc_no));
+        return u.pathname + u.search;
+    }
+
+    let dismissedSignature = '';
+    let debounceTimer = null;
+
+    function isSyllabiVisible() {
+        const sylBlock = document.getElementById('ofiDrfSyllabiContextBlock');
+        return !!(sylBlock && !sylBlock.hidden);
+    }
+
+    function findMatches(rawTitle) {
+        const base = normalizeBaseTitle(rawTitle);
+        if (base.length < 5) return [];
+        const tokens = meaningfulTokens(base);
+        if (tokens.length < 2) return [];
+        const tokenSet = new Set(tokens);
+
+        const scored = [];
+        for (let i = 0; i < indexed.length; i++) {
+            const item = indexed[i];
+            if (item.base === base) {
+                scored.push({ item: item, score: 100 });
+                continue;
+            }
+            if (item.tokens.length < 2) continue;
+            let overlap = 0;
+            for (let j = 0; j < item.tokens.length; j++) {
+                if (tokenSet.has(item.tokens[j])) overlap++;
+            }
+            const minLen = Math.min(tokens.length, item.tokens.length);
+            const maxLen = Math.max(tokens.length, item.tokens.length);
+            const ratioMin = overlap / minLen;
+            const ratioMax = overlap / maxLen;
+            if (overlap >= 2 && ratioMin >= 0.85 && ratioMax >= 0.7) {
+                scored.push({ item: item, score: Math.round(ratioMax * 95) });
+            }
+        }
+        scored.sort(function (a, b) { return b.score - a.score; });
+        return scored.slice(0, 3).map(function (s) { return s.item; });
+    }
+
+    function evaluate() {
+        if (isSyllabiVisible()) {
+            hintBox.hidden = true;
+            hintBox.innerHTML = '';
+            return;
+        }
+        const raw = String(titleInput.value || '').trim();
+        const matches = findMatches(raw);
+        if (!matches.length) {
+            hintBox.hidden = true;
+            hintBox.innerHTML = '';
+            return;
+        }
+        const sig = matches.map(function (m) { return m.request_id; }).join(',');
+        if (dismissedSignature === sig) {
+            hintBox.hidden = true;
+            return;
+        }
+
+        const rowsHtml = matches.map(function (m) {
+            const url = buildRecurUrl(m);
+            const docNoBadge = m.doc_no
+                ? '<span class="ofi-recur-hint-badge">' + escHtml(m.doc_no) + '</span>'
+                : '';
+            const revBadge = '<span class="ofi-recur-hint-rev">Rev ' + escHtml(m.revise_no) + '</span>';
+            return ''
+                + '<div class="ofi-recur-hint-item">'
+                +   '<div class="ofi-recur-hint-meta">'
+                +     '<span class="ofi-recur-hint-doc-title">' + escHtml(m.title) + '</span>'
+                +     '<span class="ofi-recur-hint-pills">' + docNoBadge + revBadge + '</span>'
+                +   '</div>'
+                +   '<a href="' + escHtml(url) + '" class="ofi-recur-hint-switch">'
+                +     '<i class="fa-solid fa-rotate" aria-hidden="true"></i> Switch to Recurring DRF'
+                +   '</a>'
+                + '</div>';
+        }).join('');
+
+        hintBox.innerHTML = ''
+            + '<div class="ofi-recur-hint-head">'
+            +   '<div class="ofi-recur-hint-title-wrap">'
+            +     '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>'
+            +     '<div>'
+            +       '<strong>Similar controlled document already exists</strong>'
+            +       '<span>If this is a yearly or periodic update of an existing document, use Recurring DRF instead of New DRF.</span>'
+            +     '</div>'
+            +   '</div>'
+            +   '<button type="button" class="ofi-recur-hint-dismiss" aria-label="Dismiss notice" title="Dismiss">&times;</button>'
+            + '</div>'
+            + '<div class="ofi-recur-hint-list">' + rowsHtml + '</div>';
+
+        const dismissBtn = hintBox.querySelector('.ofi-recur-hint-dismiss');
+        if (dismissBtn) {
+            dismissBtn.addEventListener('click', function () {
+                dismissedSignature = sig;
+                hintBox.hidden = true;
+            });
+        }
+        hintBox.hidden = false;
+    }
+
+    titleInput.addEventListener('input', function () {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(evaluate, 180);
+    });
+    titleInput.addEventListener('blur', evaluate);
+    if (titleInput.value.trim().length >= 5) {
+        evaluate();
+    }
+})();
+</script>
+@endif
 @if($isRecurring ?? false)
     @include('pages.dcs.office.partials.drf-recur-script')
 @endif

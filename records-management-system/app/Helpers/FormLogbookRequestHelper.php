@@ -534,14 +534,18 @@ class FormLogbookRequestHelper
     /**
      * Atomically claims a Form & Logbook request for registration (prevents double-tab duplicate proceed).
      */
-    public static function beginRegister(int $id): JsonResponse
+    public static function beginRegister(int $id, ?Request $request = null): JsonResponse
     {
         $row = self::findAccessible($id, true);
         if (! $row) {
             return response()->json(['ok' => false, 'message' => 'Request not found.'], 404);
         }
 
-        $result = DB::transaction(function () use ($id): array {
+        $assignedDocNo = $request ? trim((string) $request->input('assignedDocNo', '')) : '';
+        $assignedEffDate = $request ? trim((string) $request->input('assignedEffectivityDate', '')) : '';
+        $assignedRevNo = $request ? trim((string) $request->input('assignedRevisionNo', '')) : '';
+
+        $result = DB::transaction(function () use ($id, $assignedDocNo, $assignedEffDate, $assignedRevNo): array {
             $locked = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
             if (! $locked) {
                 return ['status' => 404, 'message' => 'Request not found.'];
@@ -562,6 +566,15 @@ class FormLogbookRequestHelper
             $update = ['updated_at' => $now];
             if (Schema::hasColumn(self::TABLE, 'proceeded_at')) {
                 $update['proceeded_at'] = $now;
+            }
+            if ($assignedDocNo !== '' && Schema::hasColumn(self::TABLE, 'assigned_doc_no')) {
+                $update['assigned_doc_no'] = mb_substr($assignedDocNo, 0, 150);
+            }
+            if ($assignedEffDate !== '' && Schema::hasColumn(self::TABLE, 'assigned_effectivity_date')) {
+                $update['assigned_effectivity_date'] = $assignedEffDate;
+            }
+            if ($assignedRevNo !== '' && Schema::hasColumn(self::TABLE, 'assigned_revision_no')) {
+                $update['assigned_revision_no'] = mb_substr($assignedRevNo, 0, 40);
             }
             DB::table(self::TABLE)->where('id', $id)->update($update);
             self::appendLog($id, 'proceeded', 'Proceeded to Document Registration.', $actorId ?: null, $now);

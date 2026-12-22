@@ -1919,7 +1919,7 @@ Route::middleware(['auth'])
                 Route::post('/api/form-requests/{id}/complete', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::markCompleted($request, (int) $id))
                     ->whereNumber('id')
                     ->name('api.form-requests.complete');
-                Route::post('/api/form-requests/{id}/begin-register', fn ($id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id))
+                Route::post('/api/form-requests/{id}/begin-register', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id, $request))
                     ->whereNumber('id')
                     ->name('api.form-requests.begin-register');
                 Route::get('/api/requests/{type}/{id}/lock-status', fn (string $type, $id) => \App\Helpers\FormLogbookRequestHelper::lockStatusForRequest($type, (int) $id))

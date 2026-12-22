@@ -575,10 +575,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     method: 'POST',
                     headers: {
                         'X-CSRF-TOKEN': csrf,
+                        'Content-Type': 'application/json',
                         'Accept': 'application/json',
                         'X-Requested-With': 'XMLHttpRequest',
                     },
                     credentials: 'same-origin',
+                    body: JSON.stringify({
+                        assignedDocNo: (docNoEl ? docNoEl.value : '').trim(),
+                        assignedEffectivityDate: (effDateEl ? effDateEl.value : '').trim(),
+                        assignedRevisionNo: (revNoEl ? revNoEl.value : '').trim(),
+                    }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.status === 409 || data.already_proceeded) {

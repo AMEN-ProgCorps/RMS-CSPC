@@ -519,10 +519,51 @@ All course types use college + program (per-program catalog).
                 if (existingOrigs.length > 0) {
                     origIn.dataset.ofiExistingOriginators = JSON.stringify(existingOrigs);
                 }
-                origIn.placeholder = slotIdx > 0 ? 'Enter another faculty / originator' : 'Enter or select faculty / originator (separate with comma if shared)';
+                const suggestedOrig = String(st.suggestedOriginator || '').trim();
+                origIn.placeholder = suggestedOrig
+                    ? ('Press Tab to use: ' + suggestedOrig)
+                    : (slotIdx > 0 ? 'Enter another faculty / originator' : 'Enter or select faculty / originator (separate with comma if shared)');
                 origIn.value = st.originator || '';
-                origIn.addEventListener('input', function () { st.originator = this.value; });
+                origIn.addEventListener('input', function () {
+                    st.originator = this.value;
+                    if (suggPill) suggPill.hidden = !suggestedOrig || this.value.trim() !== '';
+                });
+                origIn.addEventListener('keydown', function (e) {
+                    if (e.key === 'Tab' && !e.shiftKey && this.value.trim() === '' && suggestedOrig) {
+                        e.preventDefault();
+                        this.value = suggestedOrig;
+                        st.originator = suggestedOrig;
+                        if (suggPill) suggPill.hidden = true;
+                        this.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                });
                 inWrap.appendChild(origIn);
+                let suggPill = null;
+                if (suggestedOrig) {
+                    suggPill = document.createElement('button');
+                    suggPill.type = 'button';
+                    suggPill.style.cssText = 'margin-top:5px;display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;font-size:0.73rem;font-weight:600;cursor:pointer;';
+                    suggPill.hidden = origIn.value.trim() !== '';
+                    const ico = document.createElement('i');
+                    ico.className = 'fa-regular fa-user';
+                    ico.setAttribute('aria-hidden', 'true');
+                    const txt = document.createElement('span');
+                    txt.textContent = 'Previous: ' + suggestedOrig;
+                    const hint = document.createElement('span');
+                    hint.style.cssText = 'opacity:0.75;font-weight:500;';
+                    hint.textContent = '· Tab or click';
+                    suggPill.appendChild(ico);
+                    suggPill.appendChild(txt);
+                    suggPill.appendChild(hint);
+                    suggPill.addEventListener('click', function () {
+                        origIn.value = suggestedOrig;
+                        st.originator = suggestedOrig;
+                        suggPill.hidden = true;
+                        origIn.focus();
+                        origIn.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                    inWrap.appendChild(suggPill);
+                }
                 row.appendChild(inWrap);
                 if (typeof window.ofiAttachOriginatorAutocomplete === 'function') {
                     window.ofiAttachOriginatorAutocomplete(origIn);
@@ -1714,6 +1755,7 @@ All course types use college + program (per-program catalog).
 
     window.__ofiApplyRecurringSyllabiLock = function (recurSyl) {
         if (!recurSyl || typeof recurSyl !== 'object') return;
+        const preservedBatch = new Set(selectedBatchIds);
         recurringSyllabiLock = recurSyl;
         if (block.hidden) {
             window.__ofiSyncSyllabiContext();
@@ -1748,7 +1790,9 @@ All course types use college + program (per-program catalog).
             if (schoolYearSel && recurSyl.next_school_year_id) {
                 schoolYearSel.value = String(recurSyl.next_school_year_id);
             }
-            rebuildCourses(false);
+            preservedBatch.forEach(function (cid) { selectedBatchIds.add(cid); });
+            const preserveSeededBatch = selectedBatchIds.size > 0;
+            rebuildCourses(preserveSeededBatch);
             applyModeUI(currentMode());
             syncRecurringSyllabiLockInputs();
         } finally {
@@ -1808,6 +1852,7 @@ All course types use college + program (per-program catalog).
                             title: String(item.drfTitle || ''),
                             titleManual: String(item.drfTitle || '').trim() !== '',
                             originator: String(item.originatorName || ''),
+                            suggestedOriginator: String(item.suggestedOriginator || ''),
                             description: String(item.descriptionReason || ''),
                         });
                     });
@@ -1842,6 +1887,7 @@ All course types use college + program (per-program catalog).
             ? String(batchSeedEl.value || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean)
             : [];
         seedBatchIds.forEach(function (cid) { selectedBatchIds.add(cid); });
+        const preservedSeedBatchIds = new Set(selectedBatchIds);
         if (!collegeId && !courseType) return;
         seeding = true;
         if (courseTypeSel && courseType) courseTypeSel.value = courseType;
@@ -1859,6 +1905,9 @@ All course types use college + program (per-program catalog).
         if (semesterSel) semesterSel.value = semesterId;
         rebuildSchoolYears(false);
         if (schoolYearSel && schoolYearId) schoolYearSel.value = schoolYearId;
+        // Restore seeded batch course selections before rebuilding course checkboxes
+        // (applyCourseTypeLayout(false) clears selectedBatchIds internally).
+        preservedSeedBatchIds.forEach(function (cid) { selectedBatchIds.add(cid); });
         rebuildCourses(true);
         if (courseSel && courseId) courseSel.value = courseId;
         applyModeUI(currentMode());

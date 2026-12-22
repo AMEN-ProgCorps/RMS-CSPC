@@ -8975,6 +8975,167 @@ body.ofi-modal-open {
     color: #fef3c7;
 }
 
+/* ── Smart Yearly / Recurring DRF Hint Banner on New DRF ── */
+.ofi-recur-hint-card {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #fcd34d;
+    background: #fffbeb;
+    color: #92400e;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.ofi-recur-hint-card[hidden] {
+    display: none !important;
+}
+.ofi-recur-hint-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.ofi-recur-hint-title-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    min-width: 0;
+}
+.ofi-recur-hint-title-wrap > i {
+    color: #d97706;
+    font-size: 0.95rem;
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+.ofi-recur-hint-title-wrap strong {
+    display: block;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #78350f;
+    margin-bottom: 2px;
+}
+.ofi-recur-hint-title-wrap span {
+    display: block;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: #92400e;
+}
+.ofi-recur-hint-dismiss {
+    border: none;
+    background: transparent;
+    color: #b45309;
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 6px;
+}
+.ofi-recur-hint-dismiss:hover {
+    background: rgba(217, 119, 6, 0.14);
+}
+.ofi-recur-hint-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.ofi-recur-hint-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid #fde68a;
+}
+.ofi-recur-hint-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+.ofi-recur-hint-doc-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.3;
+}
+.ofi-recur-hint-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.ofi-recur-hint-badge {
+    font-size: 0.71rem;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1d4ed8;
+}
+.ofi-recur-hint-rev {
+    font-size: 0.71rem;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+}
+.ofi-recur-hint-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 7px;
+    background: #0d2a7a;
+    color: #ffffff;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+.ofi-recur-hint-switch:hover {
+    background: #0a205e;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(13, 42, 122, 0.22);
+}
+[data-theme="dark"] .ofi-recur-hint-card {
+    background: rgba(217, 119, 6, 0.14);
+    border-color: rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+}
+[data-theme="dark"] .ofi-recur-hint-title-wrap strong {
+    color: #fef3c7;
+}
+[data-theme="dark"] .ofi-recur-hint-title-wrap span {
+    color: #fde68a;
+}
+[data-theme="dark"] .ofi-recur-hint-item {
+    background: #0f172a;
+    border-color: rgba(251, 191, 36, 0.28);
+}
+[data-theme="dark"] .ofi-recur-hint-doc-title {
+    color: #f8fafc;
+}
+[data-theme="dark"] .ofi-recur-hint-badge {
+    background: rgba(37, 99, 235, 0.22);
+    border-color: rgba(96, 165, 250, 0.4);
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-recur-hint-rev {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+
 .ofi-dcn-change-card {
     border: 1px solid #dbe4f0;
     border-radius: 10px;

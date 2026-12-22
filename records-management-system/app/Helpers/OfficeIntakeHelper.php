@@ -15955,9 +15955,13 @@ class OfficeIntakeHelper
         }
 
         $ctx = self::officeDrfSyllabiContextFromRow($drf);
-        $nextSy = self::nextSchoolYearOption(! empty($ctx['school_year_id']) ? (int) $ctx['school_year_id'] : null);
-        $targetSyId = $nextSy ? (int) $nextSy['id'] : (int) ($ctx['school_year_id'] ?? 0);
-        $targetSyLabel = $nextSy ? (string) $nextSy['label'] : '';
+        $prevSyId = ! empty($ctx['school_year_id']) ? (int) $ctx['school_year_id'] : 0;
+        $prevSyLabel = ($prevSyId > 0 && self::hasTableCached('dcs_school_years'))
+            ? trim((string) (DB::table('dcs_school_years')->where('id', $prevSyId)->value('school_year') ?? ''))
+            : '';
+        $nextSy = self::nextSchoolYearOption($prevSyId > 0 ? $prevSyId : null);
+        $targetSyId = $nextSy ? (int) $nextSy['id'] : $prevSyId;
+        $targetSyLabel = $nextSy ? (string) $nextSy['label'] : $prevSyLabel;
 
         $batchItems = self::drfBatchItems($sourceDrfId, $drf);
         $sourceCourseIds = self::drfBatchCourseIds($sourceDrfId, $drf);
@@ -15974,9 +15978,16 @@ class OfficeIntakeHelper
         $hasCourseSyCol = $hasCoursesTable && self::hasColumnCached('dcs_program_courses', 'school_year_id');
 
         if ($hasCoursesTable && $sourceCourseIds !== []) {
+            $oldCourseCols = ['id', 'program_id', 'semester_id', 'course_code', 'course_name'];
+            if ($hasCourseSyCol) {
+                $oldCourseCols[] = 'school_year_id';
+            }
+            if (self::hasColumnCached('dcs_program_courses', 'curriculum_id')) {
+                $oldCourseCols[] = 'curriculum_id';
+            }
             $oldCourses = DB::table('dcs_program_courses')
                 ->whereIn('id', $sourceCourseIds)
-                ->get(['id', 'program_id', 'semester_id', 'course_code', 'course_name'])
+                ->get($oldCourseCols)
                 ->keyBy('id');
 
             $originatorByOldCourse = [];
@@ -16000,7 +16011,11 @@ class OfficeIntakeHelper
                 }
 
                 $newCid = $oldCid;
-                if ($hasCourseSyCol && $targetSyId > 0 && $targetSyId !== (int) ($ctx['school_year_id'] ?? 0)) {
+                $oldCourseSy = $hasCourseSyCol ? (int) ($oldC->school_year_id ?? 0) : 0;
+                $oldCourseCurr = isset($oldC->curriculum_id) ? (int) $oldC->curriculum_id : 0;
+                // Curriculum-based / shared courses (curriculum_id set or school_year_id null/0) are reused directly across school years.
+                // Only remap legacy S/Y-bound courses when the source course itself is tied to an older school_year_id.
+                if ($hasCourseSyCol && $oldCourseCurr < 1 && $oldCourseSy > 0 && $targetSyId > 0 && $targetSyId !== $oldCourseSy) {
                     $matchQ = DB::table('dcs_program_courses')
                         ->where('program_id', $pid)
                         ->where('school_year_id', $targetSyId);
@@ -16021,8 +16036,6 @@ class OfficeIntakeHelper
                     }
                     if ($hit) {
                         $newCid = (int) $hit;
-                    } else {
-                        continue;
                     }
                 }
 
@@ -16030,7 +16043,8 @@ class OfficeIntakeHelper
                 $mappedBatchItems[] = [
                     'course_id' => $newCid,
                     'drfTitle' => '', // Auto-rebuilt with new School Year by JS
-                    'originatorName' => $originatorByOldCourse[$oldCid] ?? $fallbackOrig,
+                    'originatorName' => '',
+                    'suggestedOriginator' => $originatorByOldCourse[$oldCid] ?? $fallbackOrig,
                     'descriptionReason' => trim((string) ($drf->description_reason ?? '')),
                 ];
             }
@@ -16110,6 +16124,15 @@ class OfficeIntakeHelper
             'syllabi_course_id' => (int) ($mappedCourseIds[0] ?? 0),
             'syllabi_course_ids' => $mappedCourseIds,
             'syllabi_batch_items' => $mappedBatchItems,
+            'duplicate_syllabi_lock' => [
+                'course_type' => (string) ($ctx['course_type'] ?? ''),
+                'college_id' => (int) ($ctx['college_id'] ?? 0),
+                'program_ids' => array_values($mappedProgramIds),
+                'semester_id' => (int) ($ctx['semester_id'] ?? 0),
+                'school_year' => $prevSyLabel,
+                'next_school_year_id' => $targetSyId,
+                'next_school_year' => $targetSyLabel,
+            ],
             'recurDoc' => $recurDoc,
         ];
     }
@@ -16204,6 +16227,100 @@ class OfficeIntakeHelper
             'entries' => $entries,
             'designations' => $designations,
         ];
+    }
+
+    /**
+     * Returns latest registered documents associated with the given (or current) office
+     * so New DRF can detect yearly/periodic duplicates and offer a one-click switch to Recurring DRF.
+     *
+     * @return list<array{request_id: int, doc_no: string, title: string, revise_no: int}>
+     */
+    public static function officeControlledDocumentsForRecurHint(?int $officeId = null): array
+    {
+        $resolvedOfficeId = ($officeId !== null && $officeId > 0)
+            ? $officeId
+            : (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+
+        if (
+            $resolvedOfficeId < 1
+            || ! self::hasTableCached('dcs_masterlist_registration')
+            || ! self::hasTableCached('dcs_document_requests')
+        ) {
+            return [];
+        }
+
+        try {
+            $hasSource = self::hasTableCached('dcs_masterlist_source_offices');
+            $hasDist = self::hasTableCached('dcs_document_distribution') && self::hasTableCached('dcs_distribution_offices');
+            if (! $hasSource && ! $hasDist) {
+                return [];
+            }
+
+            $q = DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->whereNotNull('ml.doc_title')
+                ->whereRaw("TRIM(ml.doc_title) <> ''");
+
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $q->whereNull('dr.deleted_at');
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'is_draft')) {
+                $q->where(function ($d) {
+                    $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                });
+            }
+
+            RegisterQueryHelper::applyLatestRevisionStatus($q, 'ml');
+
+            $q->where(function ($scope) use ($resolvedOfficeId, $hasSource, $hasDist) {
+                if ($hasSource) {
+                    $scope->whereExists(function ($s) use ($resolvedOfficeId) {
+                        $s->select(DB::raw(1))
+                            ->from('dcs_masterlist_source_offices as mso')
+                            ->whereColumn('mso.masterlist_id', 'ml.id')
+                            ->where('mso.office_id', $resolvedOfficeId);
+                    });
+                }
+                if ($hasDist) {
+                    $method = $hasSource ? 'orWhereExists' : 'whereExists';
+                    $scope->{$method}(function ($d) use ($resolvedOfficeId) {
+                        $d->select(DB::raw(1))
+                            ->from('dcs_document_distribution as dd')
+                            ->join('dcs_distribution_offices as doff', 'doff.distribution_id', '=', 'dd.id')
+                            ->whereColumn('dd.request_id', 'ml.request_id')
+                            ->where('doff.office_id', $resolvedOfficeId);
+                    });
+                }
+            });
+
+            $rows = $q->orderByDesc('ml.id')
+                ->limit(300)
+                ->get(['ml.request_id', 'ml.doc_no', 'ml.doc_title', 'ml.revise_no']);
+
+            $out = [];
+            $seenReq = [];
+            foreach ($rows as $r) {
+                $reqId = (int) ($r->request_id ?? 0);
+                $title = trim((string) ($r->doc_title ?? ''));
+                if ($reqId < 1 || $title === '' || isset($seenReq[$reqId])) {
+                    continue;
+                }
+                $seenReq[$reqId] = true;
+                $out[] = [
+                    'request_id' => $reqId,
+                    'doc_no' => trim((string) ($r->doc_no ?? '')),
+                    'title' => $title,
+                    'revise_no' => $r->revise_no !== null ? (int) $r->revise_no : 0,
+                ];
+                if (count($out) >= 250) {
+                    break;
+                }
+            }
+
+            return $out;
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**

@@ -870,7 +870,7 @@ class RegisterUpdateHelper
                         $request->file('scanneddist'),
                         $uploadedFiles,
                         'distribution',
-                        RegisterPersistHelper::buildScanBasename($request, 'D&R', $request->input('distributionFormDate'))
+                        RegisterPersistHelper::buildScanBasename($request, 'D&R', $request->input('distributionFormDate') ?: $request->input('distributionDate'))
                     );
                 }
                 $distTimeSpent = null;
@@ -988,10 +988,20 @@ class RegisterUpdateHelper
             }
 
             // After commit: rename scan to match title (file I/O is not transactional).
-            try {
-                RegisterPersistHelper::syncSavedScanNamesAfterCommit($request, (int) $requestId);
-            } catch (\Throwable $e) {
-                Log::warning('Masterlist scan rename after update skipped: '.$e->getMessage());
+            // Skip synchronous Drive rename checks on drafts so draft saves return immediately.
+            if (! $saveAsDraft) {
+                try {
+                    RegisterPersistHelper::syncSavedScanNamesAfterCommit($request, (int) $requestId);
+                } catch (\Throwable $e) {
+                    Log::warning('Masterlist scan rename after update skipped: '.$e->getMessage());
+                }
+                if ($isDraftRecord && $savedMl) {
+                    try {
+                        DocumentStorageService::ensureCorrectLifecyclePlacement((int) $savedMl->id);
+                    } catch (\Throwable $e) {
+                        Log::warning('Lifecycle placement after publishing draft skipped: '.$e->getMessage());
+                    }
+                }
             }
 
             $savedTitle = RegisterPersistHelper::syncedDocTitle($request)

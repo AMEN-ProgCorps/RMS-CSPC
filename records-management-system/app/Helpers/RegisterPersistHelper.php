@@ -2681,9 +2681,8 @@ class RegisterPersistHelper
                         $request->file('scanneddist'),
                         $uploadedFiles,
                         'distribution',
-                        self::buildScanBasename($request, 'D&R', $request->input('distributionFormDate'))
+                        self::buildScanBasename($request, 'D&R', $request->input('distributionFormDate') ?: $request->input('distributionDate'))
                     );
-                    $uploadedFiles[] = $distFile;
                 }
 
                 $distTimeSpent = null;
@@ -2777,10 +2776,12 @@ class RegisterPersistHelper
                 }
             }
 
-            try {
-                self::syncSavedScanNamesAfterCommit($request, (int) $requestId);
-            } catch (\Throwable $e) {
-                \Log::warning('Scan rename after register skipped: '.$e->getMessage());
+            if (! $saveAsDraft) {
+                try {
+                    self::syncSavedScanNamesAfterCommit($request, (int) $requestId);
+                } catch (\Throwable $e) {
+                    \Log::warning('Scan rename after register skipped: '.$e->getMessage());
+                }
             }
 
             if (! self::isAutosaveRequest($request) && RegisterEditHistoryHelper::tableReady()) {
@@ -4499,6 +4500,7 @@ class RegisterPersistHelper
                 unset($update['revision_status']);
             }
             DB::table('dcs_masterlist_registration')->where('id', (int) $selected->id)->update($update);
+            DocumentStorageService::ensureCorrectLifecyclePlacement((int) $selected->id);
 
             if ($hasStack && $targetStackGroup !== '') {
                 // If this combined source document belonged to another stack_group,

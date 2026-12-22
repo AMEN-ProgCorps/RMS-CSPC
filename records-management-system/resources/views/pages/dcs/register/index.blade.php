@@ -6323,14 +6323,46 @@ function createSourceUnitWidget(opts) {
         // no separate summary element needed.
         const chipsEl = document.getElementById(opts.chipsId);
         if (chipsEl) {
-            chipsEl.innerHTML = selected.length === 0
-            ? '<div class="reg-reldocs-empty">Nothing selected yet</div>'
-            : selected.map(item => `
-                <div class="reg-inline-chip">
-                    <span>${escapeHtml(item.label)}</span>
-                    <button type="button" onclick="event.stopPropagation(); window.__sourceWidgets['${opts.key}'].removeItem('${escapeHtml(item.type)}','${escapeHtml(item.id)}')"><i class="fa-solid fa-xmark"></i></button>
-                </div>
-            `).join('');
+            const isOrig = opts.key === 'masterlistOriginator';
+            const panelTitle = isOrig ? 'Selected originators' : 'Selected source units';
+            const itemIcon = isOrig ? 'fa-regular fa-user' : 'fa-regular fa-building';
+            if (selected.length === 0) {
+                chipsEl.innerHTML = '<div class="reg-selected-empty"><i class="' + itemIcon + '" aria-hidden="true"></i><span>Nothing selected yet</span></div>';
+            } else {
+                const headHtml = '<div class="reg-office-sugg-head">'
+                    + '<span>' + panelTitle + '</span>'
+                    + '<span class="reg-office-sugg-count">' + selected.length + ' selected</span>'
+                    + '</div>';
+                const rowsHtml = selected.map(item => `
+                    <div class="reg-selected-item-row">
+                        <span class="reg-selected-item-left">
+                            <span class="reg-selected-item-icon" aria-hidden="true"><i class="${itemIcon}"></i></span>
+                            <span class="reg-selected-item-label">${escapeHtml(item.label)}</span>
+                        </span>
+                        <button type="button" class="reg-selected-item-remove" title="Remove" aria-label="Remove ${escapeHtml(item.label)}" onclick="event.stopPropagation(); window.__sourceWidgets['${opts.key}'].removeItem('${escapeHtml(item.type)}','${escapeHtml(item.id)}')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                    </div>
+                `).join('');
+                chipsEl.innerHTML = headHtml + '<div class="reg-selected-item-list">' + rowsHtml + '</div>';
+            }
+        }
+
+        const arrowBtn = opts.arrowId ? document.getElementById(opts.arrowId) : null;
+        if (arrowBtn) {
+            let badge = arrowBtn.querySelector('.reg-reldocs-count-badge');
+            if (selected.length > 0) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'reg-reldocs-count-badge';
+                    arrowBtn.insertBefore(badge, arrowBtn.firstChild);
+                }
+                badge.textContent = String(selected.length);
+                arrowBtn.classList.add('has-count');
+                arrowBtn.title = selected.length + ' selected — click to view';
+            } else {
+                if (badge) badge.remove();
+                arrowBtn.classList.remove('has-count');
+                arrowBtn.title = 'View selected';
+            }
         }
 
         if (window.__sourceOverlayConfigs[opts.key] && document.getElementById('universalSourceOverlay')) {
@@ -6364,18 +6396,45 @@ function createSourceUnitWidget(opts) {
             return;
         }
         const isOriginatorWidget = opts.key === 'masterlistOriginator';
-        dropdown.innerHTML = filtered.map(o => {
-            const extra = o.office_code ? ' (' + o.office_code + ')' : '';
-            const labelHtml = escapeHtml(o[labelKey]) + escapeHtml(extra);
+        const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const hlMatch = (text) => {
+            const str = String(text || '');
+            if (!q) return escapeHtml(str);
+            const re = new RegExp('(' + escRe(q) + ')', 'ig');
+            return str.split(re).map((part, idx) => (
+                idx % 2 === 1
+                    ? '<mark class="reg-office-sugg-mark">' + escapeHtml(part) + '</mark>'
+                    : escapeHtml(part)
+            )).join('');
+        };
+        const headHtml = '<div class="reg-office-sugg-head">'
+            + '<span>' + (isOriginatorWidget ? 'Suggested originators' : 'Suggested source units') + '</span>'
+            + '<span class="reg-office-sugg-count">' + filtered.length + ' ' + (filtered.length === 1 ? 'match' : 'matches') + '</span>'
+            + '</div>';
+        const itemsHtml = filtered.map(o => {
             if (!isOriginatorWidget) {
-                return `<div onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${labelHtml}</div>`;
+                const showCode = o.office_code && String(o.office_code).trim().toLowerCase() !== String(o[labelKey] || '').trim().toLowerCase();
+                const codeHtml = showCode ? '<span class="reg-office-sugg-code">' + hlMatch(o.office_code) + '</span>' : '';
+                return `<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">`
+                    + `<span class="reg-office-sugg-left">`
+                    + `<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-building"></i></span>`
+                    + `<span class="reg-office-sugg-name">${hlMatch(o[labelKey])}</span>`
+                    + `</span>`
+                    + `<span class="reg-office-sugg-right">${codeHtml}<span class="reg-office-sugg-add" aria-hidden="true"><i class="fa-solid fa-plus"></i></span></span>`
+                    + `</button>`;
             }
             const safeVal = escapeHtml(o[labelKey]).replace(/'/g, '&#39;');
             return `<div class="reg-reldocs-sugg-row">`
-                + `<span class="reg-reldocs-sugg-pick" onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${labelHtml}</span>`
+                + `<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">`
+                + `<span class="reg-office-sugg-left">`
+                + `<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-user"></i></span>`
+                + `<span class="reg-office-sugg-name">${hlMatch(o[labelKey])}</span>`
+                + `</span>`
+                + `</button>`
                 + `<button type="button" class="reg-reldocs-sugg-remove" title="Remove suggestion" aria-label="Remove suggestion ${safeVal}" onmousedown="event.preventDefault(); event.stopPropagation(); window.__dismissAdminOriginator('${safeVal}', '${opts.inputId}')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`
                 + `</div>`;
         }).join('');
+        dropdown.innerHTML = headHtml + '<div class="reg-office-sugg-list">' + itemsHtml + '</div>';
         dropdown.style.display = 'block';
     }
 

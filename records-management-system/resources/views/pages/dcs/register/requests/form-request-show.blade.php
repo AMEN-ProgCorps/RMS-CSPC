@@ -165,6 +165,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </a>
                         </div>
                     </div>
+
+                    @if(!empty($req->request_letter_path))
+                        <div class="ofi-flb-link-card" style="margin-top:12px;">
+                            <div style="min-width:0;flex:1;">
+                                <span class="ofi-flb-link-kicker">
+                                    <i class="fa-regular fa-file-pdf" aria-hidden="true"></i> Request Letter / Memo (PDF)
+                                </span>
+                                <div style="font-size:0.86rem;font-weight:600;word-break:break-word;margin-top:2px;">
+                                    {{ $req->request_letter_original_name ?: basename((string) $req->request_letter_path) }}
+                                </div>
+                            </div>
+                            <div class="ofi-flb-link-actions">
+                                <a href="{{ route('dcs.office.form-requests.request-letter', ['id' => $req->id, 'download' => 1], absolute: false) }}" class="ofi-flb-link-btn is-copy">
+                                    <i class="fa-solid fa-download" aria-hidden="true"></i> Download
+                                </a>
+                                <a href="{{ route('dcs.office.form-requests.request-letter', $req->id, absolute: false) }}" target="_blank" rel="noopener noreferrer" class="ofi-flb-link-btn is-open">
+                                    <i class="fa-regular fa-eye" aria-hidden="true"></i> View PDF
+                                </a>
+                            </div>
+                        </div>
+                    @endif
                 </div>
             </section>
 

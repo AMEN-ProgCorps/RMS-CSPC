@@ -1442,7 +1442,8 @@ function typeAllowsRevision(docTypeId, subTypeId) {
 }
 
 const ALLOWED_EXTENSIONS = ['pdf'];
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+const MAX_FILE_SIZE_MB = {{ max(1, min(200, (int) (\App\Services\DcsGovernanceService::config()['pdf_max_mb'] ?? 25))) }};
+const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
 const OCR_MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const CFG = window.APP_CONFIG || {};
@@ -1488,9 +1489,16 @@ function sanitizeFormFields(form) {
  * @param {*} file
  */
 function checkFile(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    if (!ALLOWED_EXTENSIONS.includes(ext)) return { valid: false, ext, reason: 'type' };
-    if (file.size > MAX_FILE_SIZE) return { valid: false, ext, reason: 'size', sizeMB: (file.size / (1024 * 1024)).toFixed(1) };
+    const name = String(file?.name || '');
+    const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+    const mime = String(file?.type || '').toLowerCase();
+    const isPdf = ALLOWED_EXTENSIONS.includes(ext) && (mime === '' || mime === 'application/pdf' || mime === 'application/x-pdf');
+    if (!isPdf) {
+        return { valid: false, ext: ext || 'unknown', reason: 'type' };
+    }
+    if (file.size > MAX_FILE_SIZE) {
+        return { valid: false, ext, reason: 'size', sizeMB: (file.size / (1024 * 1024)).toFixed(1) };
+    }
     return { valid: true, ext };
 }
 
@@ -1502,8 +1510,8 @@ function checkFile(file) {
  */
 function fileTypeErrorMessage(check, file) {
     return check.reason === 'type'
-        ? '"' + check.ext + '" is not allowed. Only scanned PDF files are accepted.'
-        : '"' + file.name + '" is ' + check.sizeMB + 'MB. Maximum file size is 200MB.';
+        ? '"' + (file?.name || check.ext) + '" is not a valid PDF file. Only scanned PDF (.pdf) files are accepted.'
+        : '"' + file.name + '" is ' + check.sizeMB + ' MB. Maximum allowed PDF size is ' + MAX_FILE_SIZE_MB + ' MB.';
 }
 
 /**
@@ -6075,6 +6083,12 @@ function initFileInputs() {
         const icon = container.querySelector('i');
         const label = container.querySelector('span');
         const originalText = label ? label.textContent : 'Choose scanned PDF';
+        if (!container.querySelector('.reg-upload-limit-pill')) {
+            const pill = document.createElement('em');
+            pill.className = 'reg-upload-limit-pill';
+            pill.textContent = 'PDF · Max ' + MAX_FILE_SIZE_MB + ' MB';
+            container.appendChild(pill);
+        }
         input.addEventListener('change', function () { processUploadAreaFile(this, container, icon, label, originalText); });
 
         container.addEventListener('dragover', function (e) { e.preventDefault(); container.classList.add('reg-upload-drag'); });
@@ -6124,9 +6138,18 @@ function processUploadAreaFile(input, container, icon, label, originalText) {
     const check = checkFile(file);
 
     if (!check.valid) {
-        showUploadFieldError(container, fileTypeErrorMessage(check, file));
+        const errMsg = fileTypeErrorMessage(check, file);
+        showUploadFieldError(container, errMsg);
         container.classList.add('reg-upload-error');
-        clearFileIcon(icon, label, originalText);
+        if (icon) {
+            icon.className = 'fa-solid fa-circle-exclamation';
+            icon.style.color = '#dc2626';
+        }
+        if (label) {
+            label.textContent = errMsg;
+            label.style.color = '#b91c1c';
+            label.style.fontWeight = '600';
+        }
         input.value = '';
         return;
     }
@@ -6325,16 +6348,24 @@ function resolveActiveSourceUnitItems(fields) {
  */
 function showUploadFieldError(container, message) {
     removeExistingError(container);
-    const parent = container.closest('.reg-field') || container.parentElement;
-    if (parent) {
-        const err = document.createElement('div');
-        err.className = 'reg-file-error';
-        err.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' + escapeHtml(message);
-        parent.appendChild(err);
+
+    const err = document.createElement('div');
+    err.className = 'reg-file-error';
+    err.setAttribute('role', 'alert');
+    err.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> <span>' + escapeHtml(message) + '</span>';
+
+    if (container && container.parentElement) {
+        container.insertAdjacentElement('afterend', err);
+    } else {
+        const parent = container?.closest('.reg-field') || container?.parentElement;
+        if (parent) parent.appendChild(err);
     }
-    container.style.animation = 'none';
-    container.offsetHeight;
-    container.style.animation = 'shake 0.4s ease';
+
+    if (container) {
+        container.style.animation = 'none';
+        container.offsetHeight;
+        container.style.animation = 'shake 0.4s ease';
+    }
 }
 
 /**
@@ -6540,7 +6571,7 @@ function processUploadCellFile(input, cell) {
     const file = input.files[0];
     const check = checkFile(file);
     if (!check.valid) {
-        showUploadFieldError(cell, 'Only scanned PDF files are accepted.');
+        showUploadFieldError(cell, fileTypeErrorMessage(check, file));
         clearFileIcon(icon, label, originalText);
         input.value = ''; return;
     }
@@ -6566,7 +6597,7 @@ function validateTableFile(input) {
     if (!check.valid) {
         const e = document.createElement('div'); e.className = 'reg-file-error';
         e.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' +
-            (check.reason === 'type' ? 'Only scanned PDF files are accepted.' : 'Max 10MB');
+            escapeHtml(fileTypeErrorMessage(check, file));
         td.appendChild(e); input.value = '';
     }
 }

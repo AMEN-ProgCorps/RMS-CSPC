@@ -41,7 +41,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endif
 
-        <form method="POST" action="{{ route('dcs.office.form-requests.store', absolute: false) }}" class="ofi-flb-form">
+        <form method="POST" action="{{ route('dcs.office.form-requests.store', absolute: false) }}" enctype="multipart/form-data" class="ofi-flb-form">
             @csrf
             <section class="reg-card ofi-flb-card">
                 <div class="reg-card-header">
@@ -142,6 +142,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         'subtitle' => 'Share a Google Docs / Drive / Sheets link so the Document Controller can review and comment on your proposed form or logbook.',
                         'required' => true,
                     ])
+
+                    @if(\App\Services\DcsGovernanceService::isFormRequestLetterUploadEnabled())
+                        @include('pages.dcs.office.partials.request-letter-field', [
+                            'inputId' => 'flbRequestLetter',
+                        ])
+                    @endif
                 </div>
             </section>
 

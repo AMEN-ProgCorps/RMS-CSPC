@@ -1701,6 +1701,8 @@ Route::middleware(['auth'])
                 ->whereNumber('id')->name('office.form-requests.update');
             Route::post('/office/form-requests/{id}/resubmit', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::resubmitApplied($request, (int) $id))
                 ->whereNumber('id')->name('office.form-requests.resubmit');
+            Route::get('/office/form-requests/{id}/request-letter', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::serveRequestLetter((int) $id, $request->boolean('download')))
+                ->whereNumber('id')->name('office.form-requests.request-letter');
             Volt::route('/office/form-requests/{id}', 'pages.dcs.office.form-requests-show')->whereNumber('id')->name('office.form-requests.show');
             Route::get('/office/dcn/{id}/print', function (int $id) {
                 OfficeIntakeHelper::assertCanAccessIntake();

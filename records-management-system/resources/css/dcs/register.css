@@ -1677,12 +1677,14 @@ body.dark-mode .reg-reldocs-count-badge {
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 44px;
-    border: 1.5px dashed var(--reg-border-strong);
-    border-radius: var(--reg-radius-sm);
-    padding: 0 16px;
+    min-height: 48px;
+    height: auto;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #f8fafc;
+    padding: 8px 14px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
     position: relative;
     overflow: hidden;
 }
@@ -1702,7 +1704,7 @@ body.dark-mode .reg-reldocs-count-badge {
 }
 
 .reg-upload span {
-    font-size: 0.82rem;
+    font-size: 0.83rem;
     color: var(--reg-text-subtle);
     white-space: nowrap;
     overflow: hidden;
@@ -1710,6 +1712,78 @@ body.dark-mode .reg-reldocs-count-badge {
     transition: all 0.2s ease;
     flex: 1;
     min-width: 0;
+}
+
+.reg-upload-limit-pill {
+    flex-shrink: 0;
+    font-style: normal;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    font-size: 0.71rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+}
+
+.reg-upload.reg-upload-success .reg-upload-limit-pill {
+    display: none;
+}
+
+.reg-upload.reg-upload-error {
+    border-style: solid;
+    border-color: #f87171;
+    background: #fef2f2;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.1);
+}
+
+.reg-upload.reg-upload-success {
+    border-style: solid;
+    border-color: #86efac;
+    background: #f0fdf4;
+}
+
+.reg-file-error {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 6px;
+    padding: 7px 11px;
+    border-radius: 8px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    font-size: 0.79rem;
+    font-weight: 600;
+}
+
+body.dark-mode .reg-upload {
+    background: rgba(30, 41, 59, 0.65);
+    border-color: #334155;
+}
+
+body.dark-mode .reg-upload.reg-upload-success {
+    background: rgba(20, 83, 45, 0.25);
+    border-color: #16a34a;
+}
+
+body.dark-mode .reg-upload.reg-upload-error {
+    background: rgba(127, 29, 29, 0.25);
+    border-color: #ef4444;
+}
+
+body.dark-mode .reg-upload-limit-pill {
+    background: rgba(59, 130, 246, 0.2);
+    color: #93c5fd;
+    border-color: rgba(96, 165, 250, 0.35);
+}
+
+body.dark-mode .reg-file-error {
+    background: rgba(127, 29, 29, 0.28);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fca5a5;
 }
 
 .reg-upload:hover {
@@ -1822,19 +1896,14 @@ body.dark-mode .reg-reldocs-count-badge {
     color: var(--reg-error);
 }
 
-/* Upload — inline error text */
+/* Upload — inline error text (primary banner styled above) */
 .reg-file-error {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.75rem;
-    color: var(--reg-error);
-    margin-top: 4px;
     animation: fadeSlideUp 0.2s ease;
 }
 
 .reg-file-error i {
-    font-size: 0.7rem;
+    font-size: 0.85rem;
+    flex-shrink: 0;
 }
 
 /* Soft OCR auto-fill hint (upload still succeeds) */

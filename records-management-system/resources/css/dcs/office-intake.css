@@ -11062,3 +11062,257 @@ body.ofi-modal-open {
         min-width: 0;
     }
 }
+
+/* ── Request Letter / Memo PDF Dropzone (Form & Logbook Requests) ── */
+.ofi-flb-letter-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.ofi-flb-letter-limit-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+
+.ofi-flb-file-native {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ofi-flb-dropzone {
+    position: relative;
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #f8fafc;
+    padding: 14px 16px;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ofi-flb-dropzone:hover,
+.ofi-flb-dropzone:focus-visible {
+    outline: none;
+    border-color: #2563eb;
+    background: #eff6ff;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+
+.ofi-flb-dropzone.is-dragover {
+    border-color: #1d4ed8;
+    background: #dbeafe;
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+
+.ofi-flb-dropzone.has-file {
+    border-style: solid;
+    border-color: #86efac;
+    background: #f0fdf4;
+}
+
+.ofi-flb-dropzone-empty,
+.ofi-flb-dropzone-selected {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.ofi-flb-dropzone-empty[hidden],
+.ofi-flb-dropzone-selected[hidden] {
+    display: none;
+}
+
+.ofi-flb-letter-icon {
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 1.05rem;
+}
+
+.ofi-flb-letter-icon.is-ready {
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.ofi-flb-letter-icon.is-saved {
+    background: #fee2e2;
+    color: #dc2626;
+}
+
+.ofi-flb-dropzone-copy {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ofi-flb-dropzone-copy strong {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #0f172a;
+    word-break: break-word;
+}
+
+.ofi-flb-dropzone-copy span {
+    font-size: 0.77rem;
+    color: #64748b;
+}
+
+.ofi-flb-browse-btn {
+    flex-shrink: 0;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #1e293b;
+    font-size: 0.78rem;
+    font-weight: 700;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.ofi-flb-dropzone:hover .ofi-flb-browse-btn {
+    border-color: #2563eb;
+    color: #1d4ed8;
+}
+
+.ofi-flb-clear-file {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid #bbf7d0;
+    background: #ffffff;
+    color: #64748b;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.ofi-flb-clear-file:hover {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+.ofi-flb-letter-existing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+}
+
+.ofi-flb-letter-existing-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.ofi-flb-letter-existing-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ofi-flb-letter-existing-kicker {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+}
+
+.ofi-flb-letter-existing-name {
+    font-size: 0.84rem;
+    color: #0f172a;
+    word-break: break-word;
+}
+
+.ofi-flb-letter-existing-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ofi-flb-letter-remove-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 0.77rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ofi-flb-letter-error {
+    margin-top: 6px;
+    padding: 7px 11px;
+    border-radius: 8px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    font-size: 0.79rem;
+    font-weight: 600;
+}
+
+[data-theme="dark"] .ofi-flb-dropzone,
+body.dark-mode .ofi-flb-dropzone {
+    background: rgba(30, 41, 59, 0.65);
+    border-color: #334155;
+}
+
+[data-theme="dark"] .ofi-flb-dropzone.has-file,
+body.dark-mode .ofi-flb-dropzone.has-file {
+    background: rgba(20, 83, 45, 0.25);
+    border-color: #16a34a;
+}
+
+[data-theme="dark"] .ofi-flb-dropzone-copy strong,
+body.dark-mode .ofi-flb-dropzone-copy strong,
+[data-theme="dark"] .ofi-flb-letter-existing-name,
+body.dark-mode .ofi-flb-letter-existing-name {
+    color: #f1f5f9;
+}
+
+[data-theme="dark"] .ofi-flb-browse-btn,
+body.dark-mode .ofi-flb-browse-btn,
+[data-theme="dark"] .ofi-flb-letter-existing,
+body.dark-mode .ofi-flb-letter-existing {
+    background: #1e293b;
+    border-color: #334155;
+    color: #e2e8f0;
+}

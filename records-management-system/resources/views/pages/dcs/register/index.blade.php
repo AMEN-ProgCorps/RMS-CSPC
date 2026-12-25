@@ -1462,7 +1462,8 @@ function currentTypeAllowsRevision() {
 
 
 const ALLOWED_EXTENSIONS = ['pdf'];
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+const MAX_FILE_SIZE_MB = {{ max(1, min(200, (int) (\App\Services\DcsGovernanceService::config()['pdf_max_mb'] ?? 25))) }};
+const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
 const OCR_MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 // ══════════════════════════════════════════════
@@ -1472,9 +1473,12 @@ const OCR_MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 /** Validate a File against the allowed extension / size rules. */
 function checkFile(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    if (!ALLOWED_EXTENSIONS.includes(ext)) {
-        return { valid: false, ext, reason: 'type' };
+    const name = String(file?.name || '');
+    const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+    const mime = String(file?.type || '').toLowerCase();
+    const isPdf = ALLOWED_EXTENSIONS.includes(ext) && (mime === '' || mime === 'application/pdf' || mime === 'application/x-pdf');
+    if (!isPdf) {
+        return { valid: false, ext: ext || 'unknown', reason: 'type' };
     }
     if (file.size > MAX_FILE_SIZE) {
         return { valid: false, ext, reason: 'size', sizeMB: (file.size / (1024 * 1024)).toFixed(1) };
@@ -1490,8 +1494,8 @@ function checkFile(file) {
  */
 function fileTypeErrorMessage(check, file) {
     return check.reason === 'type'
-        ? '"' + check.ext + '" is not allowed. Only scanned PDF files are accepted.'
-        : '"' + file.name + '" is ' + check.sizeMB + 'MB. Maximum file size is 200MB.';
+        ? '"' + (file?.name || check.ext) + '" is not a valid PDF file. Only scanned PDF (.pdf) files are accepted.'
+        : '"' + file.name + '" is ' + check.sizeMB + ' MB. Maximum allowed PDF size is ' + MAX_FILE_SIZE_MB + ' MB.';
 }
 
 /** Set a widget's icon to the pdf glyph for the given extension. */
@@ -7186,6 +7190,12 @@ function initFileInputs() {
         const icon = container.querySelector('i');
         const label = container.querySelector('span');
         const originalText = label ? label.textContent : 'Choose scanned PDF';
+        if (!container.querySelector('.reg-upload-limit-pill')) {
+            const pill = document.createElement('em');
+            pill.className = 'reg-upload-limit-pill';
+            pill.textContent = 'PDF · Max ' + MAX_FILE_SIZE_MB + ' MB';
+            container.appendChild(pill);
+        }
 
         input.addEventListener('change', function () {
             processUploadAreaFile(this, container, icon, label, originalText);
@@ -7253,9 +7263,18 @@ function processUploadAreaFile(input, container, icon, label, originalText) {
     const check = checkFile(file);
 
     if (!check.valid) {
-        showUploadFieldError(container, fileTypeErrorMessage(check, file));
+        const errMsg = fileTypeErrorMessage(check, file);
+        showUploadFieldError(container, errMsg);
         container.classList.add('reg-upload-error');
-        clearFileIcon(icon, label, originalText);
+        if (icon) {
+            icon.className = 'fa-solid fa-circle-exclamation';
+            icon.style.color = '#dc2626';
+        }
+        if (label) {
+            label.textContent = errMsg;
+            label.style.color = '#b91c1c';
+            label.style.fontWeight = '600';
+        }
         input.value = '';
         return;
     }
@@ -7675,17 +7694,23 @@ function showUploadPreview(container, file) {
 function showUploadFieldError(container, message) {
     removeExistingError(container);
 
-    const parent = container.closest('.reg-field') || container.parentElement;
-    if (parent) {
-        const err = document.createElement('div');
-        err.className = 'reg-file-error';
-        err.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' + escapeHtml(message);
-        parent.appendChild(err);
+    const err = document.createElement('div');
+    err.className = 'reg-file-error';
+    err.setAttribute('role', 'alert');
+    err.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> <span>' + escapeHtml(message) + '</span>';
+
+    if (container && container.parentElement) {
+        container.insertAdjacentElement('afterend', err);
+    } else {
+        const parent = container?.closest('.reg-field') || container?.parentElement;
+        if (parent) parent.appendChild(err);
     }
 
-    container.style.animation = 'none';
-    container.offsetHeight;
-    container.style.animation = 'shake 0.4s ease';
+    if (container) {
+        container.style.animation = 'none';
+        container.offsetHeight;
+        container.style.animation = 'shake 0.4s ease';
+    }
 }
 
 /** Soft OCR hint — does not mark the upload as failed. */
@@ -7784,7 +7809,7 @@ function processUploadCellFile(input, cell) {
     const check = checkFile(file);
 
     if (!check.valid) {
-        showUploadFieldError(cell, 'Only scanned PDF files are accepted.');
+        showUploadFieldError(cell, fileTypeErrorMessage(check, file));
         clearFileIcon(icon, label, originalText);
         input.value = '';
         return;
@@ -7819,7 +7844,7 @@ function validateTableFile(input) {
         const errDiv = document.createElement('div');
         errDiv.className = 'reg-file-error';
         errDiv.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' +
-            (check.reason === 'type' ? 'Only scanned PDF files are accepted.' : 'Max 10MB');
+            escapeHtml(fileTypeErrorMessage(check, file));
         td.appendChild(errDiv);
         input.value = '';
         return;

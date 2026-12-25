@@ -59,6 +59,7 @@ class EnforceDcsIntakeAllowlist
         'dcs.office.form-requests.edit',
         'dcs.office.form-requests.update',
         'dcs.office.form-requests.resubmit',
+        'dcs.office.form-requests.request-letter',
         'dcs.office.date-edit.request',
         'dcs.office.date-edit.apply',
         'dcs.office.suggestions.dismiss',

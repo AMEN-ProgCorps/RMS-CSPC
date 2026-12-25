@@ -36,6 +36,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $dateTo = '';
     public string $revNo = '';
     public int $page = 1;
+    public int $allLimit = 40;
     public string $notice = '';
     public bool $exportAllColumns = false;
     public string $customReportTitle = 'DOCUMENT MASTERLIST';
@@ -76,10 +77,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function updated($name): void
     {
-        if (in_array($name, ['page', 'notice', 'customReportOpen', 'customReportPreview', 'customReportTitle', 'customReportOrientation', 'customReportIncludeRevisions', 'customReportColumns', 'customReportError'], true) || str_starts_with((string) $name, 'customReportColumns.')) {
+        if (in_array($name, ['page', 'allLimit', 'notice', 'customReportOpen', 'customReportPreview', 'customReportTitle', 'customReportOrientation', 'customReportIncludeRevisions', 'customReportColumns', 'customReportError'], true) || str_starts_with((string) $name, 'customReportColumns.')) {
             return;
         }
         $this->page = 1;
+        $this->allLimit = 40;
     }
 
     /**
@@ -93,6 +95,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->docTypeId = $id;
         $this->page = 1;
+        $this->allLimit = 40;
     }
 
     /**
@@ -111,12 +114,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->dateTo = '';
         $this->revNo = '';
         $this->page = 1;
+        $this->allLimit = 40;
     }
 
     /** Apply deferred filter panel values (shows loading overlay). */
     public function applyFilters(): void
     {
         $this->page = 1;
+        $this->allLimit = 40;
+    }
+
+    /** Load next batch for ALL tab infinite scroll. */
+    public function loadMoreAll(): void
+    {
+        $this->allLimit = min(5000, max(40, $this->allLimit) + 40);
     }
 
     /**
@@ -1039,7 +1050,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             })->values();
 
             $total = $groups->count();
-            $perPage = ($this->docTypeId === 'all' || $this->docTypeId === '') ? 40 : 20;
+            $isAllTab = ($this->docTypeId === 'all' || $this->docTypeId === '');
+            if ($paginate && $isAllTab) {
+                $data = $groups->values()->all();
+                if ($usedLight) {
+                    $data = $this->hydrateListingPage($data);
+                }
+
+                return [
+                    'data' => $data,
+                    'total' => $total,
+                    'shown' => count($data),
+                    'is_all_unpaginated' => true,
+                    'page' => 1,
+                    'per_page' => max(1, $total),
+                    'last_page' => 1,
+                    'category_totals' => $typeCounters,
+                ];
+            }
+
+            $perPage = 20;
             $lastPage = max(1, (int) ceil($total / $perPage));
             $page = min(max(1, $this->page), $lastPage);
 
@@ -1054,6 +1084,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return [
                 'data' => $data,
                 'total' => $total,
+                'shown' => count($data),
+                'is_all_unpaginated' => false,
                 'page' => $paginate ? $page : 1,
                 'per_page' => $paginate ? $perPage : $total,
                 'last_page' => $paginate ? $lastPage : 1,
@@ -1907,6 +1939,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     visible: @js($visibleGroups),
     forceDistributionOpen: @js($forceDistributionOpen),
     categories: {{ json_encode($categoryState) }},
+    expandingCats: {},
+    _catGhostTimers: {},
+    expandingRevs: {},
+    _revGhostTimers: {},
     expandedRevs: {},
     openCourses: {},
     collapsedCoursePrograms: {},
@@ -2612,32 +2648,47 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     },
     toggleCategory(slug) {
         const willExpand = !this.categories[slug];
+        if (this._catGhostTimers[slug]) {
+            clearTimeout(this._catGhostTimers[slug]);
+            delete this._catGhostTimers[slug];
+        }
         if (willExpand) {
-            this.withTableBusy('Expanding category…', 'Showing documents in this group.', () => {
-                // New object so Alpine always notices the change.
+            this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: true });
+            this._catGhostTimers[slug] = setTimeout(() => {
+                delete this._catGhostTimers[slug];
+                this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: false });
                 this.categories = Object.assign({}, this.categories, { [slug]: true });
                 this.applyCategoryVisibility();
                 // Re-assert column hide attrs so newly shown rows honor data-vis-*.
                 this.paintVisibilityDom();
                 this.paintOpenDom();
                 this.persistExpand();
-            });
+            }, 280);
             return;
         }
+        this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: false });
         this.categories = Object.assign({}, this.categories, { [slug]: false });
         this.applyCategoryVisibility();
         this.persistExpand();
     },
     toggleRev(id) {
         const willExpand = !this.expandedRevs[id];
+        if (this._revGhostTimers[id]) {
+            clearTimeout(this._revGhostTimers[id]);
+            delete this._revGhostTimers[id];
+        }
         if (willExpand) {
-            this.withTableBusy('Expanding revisions…', 'Showing older revisions for this document.', () => {
+            this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: true });
+            this._revGhostTimers[id] = setTimeout(() => {
+                delete this._revGhostTimers[id];
+                this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: false });
                 this.expandedRevs = Object.assign({}, this.expandedRevs, { [id]: true });
                 this.applyCategoryVisibility();
                 this.persistExpand();
-            });
+            }, 260);
             return;
         }
+        this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: false });
         this.expandedRevs = Object.assign({}, this.expandedRevs, { [id]: false });
         this.applyCategoryVisibility();
         this.persistExpand();
@@ -2818,8 +2869,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    <section class="db-table-wrap" wire:loading.class="is-loading" wire:target="setType,applyFilters,resetFilters,goToPage,search" :class="{ 'is-loading': tableBusy }">
-        <div class="dcs-loading-overlay" wire:loading.class="is-visible" wire:target="setType,applyFilters,resetFilters,goToPage,search">
+    <section class="db-table-wrap" wire:loading.class="is-loading" wire:target="applyFilters,resetFilters,goToPage,search" :class="{ 'is-loading': tableBusy }">
+        <div class="dcs-loading-overlay" wire:loading.class="is-visible" wire:target="applyFilters,resetFilters,goToPage,search">
             <div class="dcs-loading-spinner" aria-hidden="true"></div>
             <h4>Loading documents…</h4>
             <p>Fetching records and preparing the preview.</p>
@@ -2829,8 +2880,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <h4 x-text="busyLabel">Loading documents…</h4>
             <p x-text="busyHint">Fetching records and preparing the preview.</p>
         </div>
-        <div class="db-table-scroll">
+        <div class="db-table-scroll" wire:loading.class="is-type-loading" wire:target="setType">
             <table class="db-table" id="inventoryTable">
+                <colgroup>
+                    <col class="db-col-sticky-1">
+                    <col class="db-col-sticky-2">
+                    <col class="db-col-sticky-3">
+                    <col class="db-col-sticky-4">
+                    <col class="db-col-eff">
+                    <col class="db-col-orig">
+                    <col class="db-col-pages">
+                    <col class="db-col-status">
+                    <col class="db-col-pdf">
+                    <col class="db-col-source">
+                    <col class="db-col-related">
+                </colgroup>
                 <thead>
                     <tr class="db-head-primary">
                         <th rowspan="3" class="db-sticky-col db-sticky-1">ITEM NO.</th>
@@ -2907,7 +2971,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </tr>
                 </thead>
 
-                <tbody wire:key="db-tbody-{{ $docTypeId }}-{{ ! empty($forceCategoriesOpen) ? 'forced' : 'plain' }}-{{ $list['page'] ?? 1 }}">
+                <tbody class="db-type-ghost-tbody" aria-hidden="true">
+                    @for($tg = 0; $tg < 8; $tg++)
+                        <tr class="db-ghost-row">
+                            @include('pages.dcs.database._ghost-row')
+                        </tr>
+                    @endfor
+                </tbody>
+
+                <tbody class="db-main-tbody" wire:key="db-tbody-{{ $docTypeId }}-{{ ! empty($forceCategoriesOpen) ? 'forced' : 'plain' }}-{{ $list['page'] ?? 1 }}">
                     @php $lastCategory = null; @endphp
                     @forelse(($list['data'] ?? []) as $i => $group)
                         @php
@@ -2945,13 +3017,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @endphp
                             <tr class="db-category-row" x-on:click="toggleCategory('{{ $catSlug }}')" style="cursor:pointer;">
                                 <td colspan="47">
-                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] }">
-                                        <span class="db-category-chevron" x-text="categories['{{ $catSlug }}'] ? '▼' : '▶'">{{ ! empty($categoryState[$catSlug]) ? '▼' : '▶' }}</span>
+                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] || expandingCats['{{ $catSlug }}'] }">
+                                        <span class="db-category-chevron" x-text="(categories['{{ $catSlug }}'] || expandingCats['{{ $catSlug }}']) ? '▼' : '▶'">{{ ! empty($categoryState[$catSlug]) ? '▼' : '▶' }}</span>
                                         {{ strtoupper($catName) }}
                                         <span class="db-category-count">{{ $catTotal }}</span>
                                     </span>
                                 </td>
                             </tr>
+                            @for($cg = 0; $cg < min(4, max(2, $catTotal)); $cg++)
+                                <tr class="db-ghost-row db-cat-ghost-row" :class="{ 'is-showing': !!expandingCats['{{ $catSlug }}'] }" aria-hidden="true">
+                                    @include('pages.dcs.database._ghost-row')
+                                </tr>
+                            @endfor
                             @php $lastCategory = $catName; @endphp
                         @elseif(! $showCategoryRows)
                             @php $lastCategory = $catName; @endphp
@@ -2961,7 +3038,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <tr class="db-parent-row @if(!empty($r['is_deleted'])) db-deleted-row @endif @if($showCategoryRows && ! $catStartsOpen) db-row-collapsed @endif @if($showCategoryRows && $catStartsOpen) db-cat-open @endif" @if($showCategoryRows) data-cat="{{ $catSlug }}" :class="{ 'db-row-collapsed': !categories['{{ $catSlug }}'], 'db-cat-open': !!categories['{{ $catSlug }}'] }" @endif data-row-actions-b64="{{ base64_encode(json_encode($rowActions, JSON_UNESCAPED_UNICODE)) }}" @contextmenu.prevent="openRowMenu($event)" @if(!empty($r['is_deleted'])) title="Moved to Recycle Bin{{ !empty($r['deleted_at']) ? ' on ' . $r['deleted_at'] : '' }}" @endif>
                             <td>
                                 @if(!empty($group['children']))
-                                    <span class="db-expand-btn" :class="{ expanded: expandedRevs['{{ $revKey }}'] }" x-on:click.stop="toggleRev('{{ $revKey }}')" title="Show {{ $group['stack_label'] ?? 'older revisions' }}" x-text="expandedRevs['{{ $revKey }}'] ? '▼' : '▶'">▶</span>
+                                    <span class="db-expand-btn" :class="{ expanded: expandedRevs['{{ $revKey }}'] || expandingRevs['{{ $revKey }}'] }" x-on:click.stop="toggleRev('{{ $revKey }}')" title="Show {{ $group['stack_label'] ?? 'older revisions' }}" x-text="(expandedRevs['{{ $revKey }}'] || expandingRevs['{{ $revKey }}']) ? '▼' : '▶'">▶</span>
                                 @endif
                                 {{ $itemNo }}
                             </td>
@@ -3010,6 +3087,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </tr>
                                 @endforeach
                             @endforeach
+                        @endif
+
+                        @if(!empty($group['children']))
+                            @for($rg = 0; $rg < min(3, count($group['children'])); $rg++)
+                                <tr class="db-ghost-row db-rev-ghost-row" :class="{ 'is-showing': !!expandingRevs['{{ $revKey }}'] }" aria-hidden="true">
+                                    @include('pages.dcs.database._ghost-row')
+                                </tr>
+                            @endfor
                         @endif
 
                         @foreach($group['children'] ?? [] as $ci => $child)
@@ -3088,6 +3173,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
         @php
+            $isAllUnpaginated = !empty($list['is_all_unpaginated']);
             $pg = (int) ($list['page'] ?? 1);
             $pgLast = (int) ($list['last_page'] ?? 1);
             $pgTotal = (int) ($list['total'] ?? 0);
@@ -3095,14 +3181,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $pgFrom = $pgTotal === 0 ? 0 : (($pg - 1) * $pgSize) + 1;
             $pgTo = min($pgTotal, $pg * $pgSize);
         @endphp
-        @include('pages.dcs.partials.list-pagination', [
-            'from' => $pgFrom,
-            'to' => $pgTo,
-            'total' => $pgTotal,
-            'page' => $pg,
-            'lastPage' => $pgLast,
-            'loadingTarget' => 'goToPage',
-        ])
+        @if($isAllUnpaginated)
+            <div class="db-infinite-footer">
+                <span class="db-infinite-count">
+                    Showing all <strong>{{ number_format($pgTotal) }}</strong> documents across all categories
+                </span>
+            </div>
+        @else
+            @include('pages.dcs.partials.list-pagination', [
+                'from' => $pgFrom,
+                'to' => $pgTo,
+                'total' => $pgTotal,
+                'page' => $pg,
+                'lastPage' => $pgLast,
+                'loadingTarget' => 'goToPage',
+            ])
+        @endif
 
     </section>
 <div

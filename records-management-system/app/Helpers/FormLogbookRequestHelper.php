@@ -4,14 +4,21 @@ namespace App\Helpers;
 
 use App\Services\DcsGovernanceService;
 use App\Services\DcsNotificationService;
+use App\Services\DocumentStorageService;
 use App\Services\RateLimiterService;
+use App\Support\DcsUploadGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Backend workflow for Office Intake "Form & Logbook Registration Requests".
@@ -29,6 +36,120 @@ class FormLogbookRequestHelper
     public static function tableReady(): bool
     {
         return Schema::hasTable(self::TABLE);
+    }
+
+    public static function ensureRequestLetterColumns(): bool
+    {
+        if (! self::tableReady()) {
+            return false;
+        }
+        if (Schema::hasColumn(self::TABLE, 'request_letter_path')
+            && Schema::hasColumn(self::TABLE, 'request_letter_original_name')
+        ) {
+            return true;
+        }
+        try {
+            Schema::table(self::TABLE, function ($table) {
+                if (! Schema::hasColumn(self::TABLE, 'request_letter_path')) {
+                    $table->string('request_letter_path', 512)->nullable();
+                }
+                if (! Schema::hasColumn(self::TABLE, 'request_letter_original_name')) {
+                    $table->string('request_letter_original_name', 255)->nullable();
+                }
+            });
+        } catch (\Throwable) {
+            // Non-fatal
+        }
+
+        return Schema::hasColumn(self::TABLE, 'request_letter_path');
+    }
+
+    /**
+     * Validate & store an optional Request Letter PDF when enabled in Admin Console.
+     *
+     * @return array{path: string, original_name: string}|null
+     */
+    private static function storeOptionalRequestLetter(Request $request): ?array
+    {
+        if (! DcsGovernanceService::isFormRequestLetterUploadEnabled()) {
+            return null;
+        }
+        if (! $request->hasFile('requestLetter')) {
+            return null;
+        }
+        $file = $request->file('requestLetter');
+        if (! ($file instanceof UploadedFile)) {
+            return null;
+        }
+
+        $maxMb = max(1, min(100, (int) (DcsGovernanceService::config()['pdf_max_mb'] ?? 25)));
+        $problem = DcsUploadGuard::pdfProblem($file, $maxMb * 1024);
+        if ($problem !== null) {
+            throw ValidationException::withMessages(['requestLetter' => $problem]);
+        }
+
+        $originalName = trim((string) ($file->getClientOriginalName() ?: 'request_letter.pdf'));
+        $originalName = mb_substr($originalName, 0, 240);
+        $safeBase = Str::slug(pathinfo($originalName, PATHINFO_FILENAME), '_');
+        if ($safeBase === '') {
+            $safeBase = 'request_letter';
+        }
+        $safeBase = substr($safeBase, 0, 80);
+
+        $year = now('Asia/Manila')->format('Y');
+        $date = now('Asia/Manila')->format('Y-m-d');
+        $filename = "{$date}_REQ_LETTER_" . strtoupper(Str::random(6)) . "_{$safeBase}.pdf";
+        $relativePath = "DCS/DCC_ECOPY/DCC_FORM_REQUEST_LETTERS/{$year}/{$filename}";
+
+        $localRel = DocumentStorageService::localUploadsPath($relativePath);
+        $contents = file_get_contents($file->getRealPath());
+        Storage::disk('local')->put($localRel, (string) $contents);
+
+        return [
+            'path' => $relativePath,
+            'original_name' => $originalName,
+        ];
+    }
+
+    private static function deleteRequestLetterFile(?string $relativePath): void
+    {
+        $clean = ltrim(str_replace('\\', '/', trim((string) $relativePath)), '/');
+        if ($clean === '' || str_contains($clean, '..')) {
+            return;
+        }
+        try {
+            $localRel = DocumentStorageService::localUploadsPath($clean);
+            if (Storage::disk('local')->exists($localRel)) {
+                Storage::disk('local')->delete($localRel);
+            }
+        } catch (\Throwable) {
+            // Non-fatal
+        }
+    }
+
+    public static function serveRequestLetter(int $id, bool $download = false): Response
+    {
+        $row = self::findAccessible($id, false);
+        abort_unless($row, 404);
+
+        $rel = ltrim(str_replace('\\', '/', trim((string) ($row->request_letter_path ?? ''))), '/');
+        abort_if($rel === '' || str_contains($rel, '..'), 404, 'No request letter is attached to this request.');
+
+        $localRel = DocumentStorageService::localUploadsPath($rel);
+        abort_unless(Storage::disk('local')->exists($localRel), 404, 'Request letter file not found.');
+
+        $fullPath = Storage::disk('local')->path($localRel);
+        $filename = trim((string) ($row->request_letter_original_name ?? '')) ?: basename($rel);
+        $safeHeaderName = str_replace(['"', "\r", "\n", '\\'], '', $filename);
+        if (! str_ends_with(strtolower($safeHeaderName), '.pdf')) {
+            $safeHeaderName .= '.pdf';
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => ($download ? 'attachment' : 'inline') . '; filename="' . $safeHeaderName . '"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public static function kindLabel(?string $kind): string
@@ -111,9 +232,11 @@ class FormLogbookRequestHelper
         $userId = (int) auth()->id();
         $officeId = RegisterQueryHelper::currentOfficeId();
         $now = now();
+        $letter = self::storeOptionalRequestLetter($request);
+        $hasLetterCols = $letter !== null && self::ensureRequestLetterColumns();
 
-        $id = DB::transaction(function () use ($data, $userId, $officeId, $now): int {
-            $id = (int) DB::table(self::TABLE)->insertGetId([
+        $id = DB::transaction(function () use ($data, $userId, $officeId, $now, $letter, $hasLetterCols): int {
+            $insert = [
                 'request_kind' => strtolower(trim($data['requestKind'])),
                 'proposed_title' => trim($data['proposedTitle']),
                 'proposed_effectivity_date' => $data['proposedEffectivityDate'],
@@ -125,7 +248,12 @@ class FormLogbookRequestHelper
                 'created_by' => $userId,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ];
+            if ($hasLetterCols && $letter !== null) {
+                $insert['request_letter_path'] = $letter['path'];
+                $insert['request_letter_original_name'] = $letter['original_name'];
+            }
+            $id = (int) DB::table(self::TABLE)->insertGetId($insert);
 
             self::appendLog($id, 'submitted', null, $userId, $now);
 
@@ -176,8 +304,12 @@ class FormLogbookRequestHelper
         $userId = (int) auth()->id();
         $now = now();
         $note = trim((string) ($data['officeNote'] ?? ''));
+        $newLetter = self::storeOptionalRequestLetter($request);
+        $removeLetter = DcsGovernanceService::isFormRequestLetterUploadEnabled() && $request->boolean('removeRequestLetter');
+        $hasLetterCols = ($newLetter !== null || $removeLetter) && self::ensureRequestLetterColumns();
+        $oldLetterPath = trim((string) ($existing->request_letter_path ?? ''));
 
-        DB::transaction(function () use ($id, $existing, $data, $wasReturned, $userId, $now, $note): void {
+        DB::transaction(function () use ($id, $existing, $data, $wasReturned, $userId, $now, $note, $newLetter, $removeLetter, $hasLetterCols): void {
             $update = [
                 'request_kind' => strtolower(trim($data['requestKind'])),
                 'proposed_title' => trim($data['proposedTitle']),
@@ -188,6 +320,15 @@ class FormLogbookRequestHelper
                 'status' => 'pending',
                 'updated_at' => $now,
             ];
+            if ($hasLetterCols) {
+                if ($newLetter !== null) {
+                    $update['request_letter_path'] = $newLetter['path'];
+                    $update['request_letter_original_name'] = $newLetter['original_name'];
+                } elseif ($removeLetter) {
+                    $update['request_letter_path'] = null;
+                    $update['request_letter_original_name'] = null;
+                }
+            }
             if ($wasReturned) {
                 $update['resubmitted_at'] = $now;
                 $update['resubmission_count'] = ((int) ($existing->resubmission_count ?? 0)) + 1;
@@ -202,6 +343,10 @@ class FormLogbookRequestHelper
                 $now
             );
         });
+
+        if ($hasLetterCols && $oldLetterPath !== '' && ($newLetter !== null || $removeLetter)) {
+            self::deleteRequestLetterFile($oldLetterPath);
+        }
 
         try {
             $submitter = self::displayNameForUser($userId);

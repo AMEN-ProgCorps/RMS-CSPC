@@ -4630,3 +4630,124 @@ body {
     border-color: #3b82f6;
     color: #93c5fd;
 }
+
+/* ── Generate Report Ghost / Skeleton Loading State ── */
+@keyframes rptGhostShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+.rpt-ghost-card {
+    display: none;
+}
+
+.rpt-body-slot.is-skeleton-loading > .rpt-results:not(.rpt-ghost-card),
+.rpt-body-slot.is-skeleton-loading > .rpt-state {
+    display: none !important;
+}
+
+.rpt-body-slot.is-skeleton-loading > .rpt-ghost-card {
+    display: block;
+}
+
+.rpt-ghost-table-wrap {
+    overflow-x: auto;
+}
+
+.rpt-ghost-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.rpt-ghost-table thead th {
+    padding: 9px 8px;
+    background: #0d2a7a;
+    border-right: 1px solid rgba(255, 255, 255, 0.16);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    text-align: center;
+}
+
+.rpt-ghost-table thead tr:nth-child(2) th {
+    padding: 6px 6px;
+}
+
+.rpt-ghost-table thead th:last-child {
+    border-right: none;
+}
+
+.rpt-ghost-th {
+    display: inline-block;
+    height: 10px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.28);
+    vertical-align: middle;
+}
+
+.rpt-ghost-th.is-sub {
+    height: 8px;
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.rpt-ghost-table tbody td {
+    padding: 11px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    border-right: 1px solid #f1f5f9;
+    background: #ffffff;
+    vertical-align: middle;
+}
+
+.rpt-ghost-table tbody td:last-child {
+    border-right: none;
+}
+
+.rpt-ghost-table tbody tr:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.rpt-ghost-bar {
+    display: inline-block;
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+    background-size: 200% 100%;
+    animation: rptGhostShimmer 1.3s ease-in-out infinite;
+    vertical-align: middle;
+}
+
+.rpt-ghost-bar.is-btn {
+    height: 32px;
+    border-radius: 8px;
+}
+
+.rpt-ghost-bar.is-pill {
+    height: 18px;
+    border-radius: 999px;
+}
+
+.rpt-ghost-bar.is-input {
+    width: 34px;
+    height: 26px;
+    border-radius: 6px;
+}
+
+.rpt-ghost-bar.is-remark {
+    width: 92%;
+    height: 26px;
+    border-radius: 6px;
+}
+
+[data-theme="dark"] .rpt-ghost-table tbody td {
+    background: #0f172a;
+    border-bottom-color: #1e293b;
+    border-right-color: #1e293b;
+}
+
+[data-theme="dark"] .rpt-ghost-table tbody tr:nth-child(even) td {
+    background: #131c2e;
+}
+
+[data-theme="dark"] .rpt-ghost-bar {
+    background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+    background-size: 200% 100%;
+}

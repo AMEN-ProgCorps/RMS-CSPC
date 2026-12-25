@@ -69,6 +69,9 @@ trait InteractsWithDcsReport
         if (in_array($this->category, ['masterlist', 'monitoring', 'opcr', 'others'], true)) {
             $this->period = 'all';
         }
+        if (in_array($this->category, ['opcr', 'monitoring'], true)) {
+            $this->revisionStatus = 'all';
+        }
         if ($this->category === 'others') {
             $this->loadReport();
         }
@@ -479,7 +482,7 @@ trait InteractsWithDcsReport
         $this->dateTo = '';
         $this->originator = '';
         $this->sourceUnit = '';
-        $this->revisionStatus = 'latest';
+        $this->revisionStatus = in_array($this->category, ['opcr', 'monitoring'], true) ? 'all' : 'latest';
         $this->revNo = '';
         $this->monitoringSubTypeIds = [];
         $this->formYear = '';

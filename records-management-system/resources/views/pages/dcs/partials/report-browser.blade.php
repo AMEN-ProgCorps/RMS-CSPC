@@ -285,18 +285,126 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
         </div>
     @endif
 
-    <div class="rpt-body-slot">
-        <div
-            class="rpt-preview-loading rpt-body-loading"
-            wire:loading.flex
-            wire:target="selectSub,selectSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir"
-        >
-            <div class="rpt-loading-card">
-                <div class="rpt-loading-spinner" aria-hidden="true"></div>
-                <h4>Loading report</h4>
-                <p>Fetching records and preparing the preview.</p>
+    <div
+        class="rpt-body-slot"
+        wire:loading.class="is-skeleton-loading"
+        wire:target="selectSub,selectSubType,toggleSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage"
+    >
+        <section class="rpt-results rpt-ghost-card" aria-hidden="true">
+            <div class="rpt-results-head">
+                <div class="rpt-results-meta" style="display:flex;align-items:center;gap:12px;">
+                    <span class="rpt-ghost-bar" style="width:180px;height:18px;"></span>
+                    <span class="rpt-ghost-bar" style="width:240px;height:12px;"></span>
+                </div>
+                <div class="rpt-results-actions">
+                    <span class="rpt-ghost-bar is-btn" style="width:68px;"></span>
+                    <span class="rpt-ghost-bar is-btn" style="width:76px;"></span>
+                    <span class="rpt-ghost-bar is-btn" style="width:88px;"></span>
+                </div>
             </div>
-        </div>
+            <div class="rpt-ghost-table-wrap">
+                <table class="rpt-table rpt-ghost-table">
+                    @if($isOpcr)
+                        <colgroup>
+                            <col style="width:4%;">
+                            <col style="width:19%;">
+                            <col style="width:8%;">
+                            <col style="width:6.5%;">
+                            <col style="width:8%;">
+                            <col style="width:6.5%;">
+                            <col style="width:5%;">
+                            <col style="width:4.5%;">
+                            <col style="width:4.5%;">
+                            <col style="width:4.5%;">
+                            <col style="width:4.5%;">
+                            <col style="width:25%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                <th colspan="2"><span class="rpt-ghost-th" style="width:64px;"></span></th>
+                                <th colspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
+                                <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
+                            </tr>
+                            <tr>
+                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for($rg = 0; $rg < 9; $rg++)
+                                <tr>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                    <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    @else
+                        <colgroup>
+                            @if($category === 'masterlist')
+                                <col style="width:3.5%;">
+                            @endif
+                            <col style="width:5.5%;">
+                            <col style="width:14%;">
+                            <col style="width:6%;">
+                            <col style="width:30%;">
+                            <col style="width:12%;">
+                            <col style="width:21%;">
+                            <col style="width:8%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                @if($category === 'masterlist')
+                                    <th><span class="rpt-ghost-th" style="width:14px;"></span></th>
+                                @endif
+                                <th><span class="rpt-ghost-th" style="width:34px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:78px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:34px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:130px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:88px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:90px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:48px;"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for($rg = 0; $rg < 9; $rg++)
+                                <tr>
+                                    @if($category === 'masterlist')
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:14px;height:14px;border-radius:3px;"></span></td>
+                                    @endif
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '72%' : '54%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 3 === 0 ? '68%' : '56%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:24px;"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    @endif
+                </table>
+            </div>
+        </section>
     @if($awaitingSubType)
         <div class="rpt-state rpt-state-pick">
             <div class="rpt-state-icon"><i class="fa-solid fa-layer-group"></i></div>
@@ -340,10 +448,11 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         </button>
                     @endif
                     @php
+                        $defaultRevStatus = in_array($category, ['opcr', 'monitoring'], true) ? 'all' : 'latest';
                         $activeFilterCount = 0;
                         if ($originator !== '') $activeFilterCount++;
                         if ($sourceUnit !== '') $activeFilterCount++;
-                        if ($revisionStatus !== 'latest') $activeFilterCount++;
+                        if ($revisionStatus !== $defaultRevStatus) $activeFilterCount++;
                         if ($period === 'custom') $activeFilterCount++;
                         if ($isMonitoring && $formYear !== '') $activeFilterCount++;
                     @endphp

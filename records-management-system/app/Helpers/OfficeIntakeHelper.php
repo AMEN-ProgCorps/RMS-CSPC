@@ -16449,6 +16449,8 @@ class OfficeIntakeHelper
             // Non-fatal if already exists under concurrent request.
         }
 
+        \Illuminate\Support\Facades\Cache::forget('dcs.report.filter-options.v4');
+
         return response()->json(['ok' => true]);
     }
 

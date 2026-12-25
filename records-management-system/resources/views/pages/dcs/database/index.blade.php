@@ -634,7 +634,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'offices' => $allOffices,
             'distributionOffices' => $distributionOffices,
             'originators' => Schema::hasTable('dcs_originators')
-                ? DB::table('dcs_originators')->orderBy('originator_name')->get()
+                ? DB::table('dcs_originators as o')
+                    ->where(function ($w) {
+                        if (Schema::hasTable('dcs_masterlist_originators')) {
+                            $w->whereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_originators as mo')
+                                    ->join('dcs_masterlist_registration as ml', 'ml.id', '=', 'mo.masterlist_id')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('mo.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at');
+                            });
+                        }
+                        if (Schema::hasColumn('dcs_masterlist_registration', 'originator_id')) {
+                            $w->orWhereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_registration as ml')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('ml.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at');
+                            });
+                        }
+                    })
+                    ->orderBy('o.originator_name')
+                    ->get()
+                    ->filter(fn ($row) => trim((string) ($row->originator_name ?? '')) !== '' && ! ctype_digit(trim((string) $row->originator_name)))
+                    ->values()
                 : collect(),
         ];
     }
@@ -2857,10 +2882,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @if($receivedBy !== '')
                     <span class="db-filter-dot" title="Received By filter active"></span>
                 @endif
-            </button>
-            <button class="db-custom-rpt-btn" type="button" @click="$dispatch('open-db-custom-report')" title="Choose columns and generate a PDF or Excel report">
-                <i class="fa-solid fa-file-export"></i>
-                <span class="btn-label">Custom Report</span>
             </button>
             <button class="db-export-btn" type="button" wire:click="export" title="Download CSV using the current filters">
                 <i class="fa-solid fa-download"></i>

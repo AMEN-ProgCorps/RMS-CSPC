@@ -2651,10 +2651,23 @@ mark.db-office-hit {
 .db-table thead th.db-sticky-4 {
     position: sticky !important;
     z-index: 35 !important;
-    background: #f8fafc;
+    background: #f1f5f9;
     background-clip: border-box;
     border-right: 1px solid #e2e8f0;
     box-sizing: border-box;
+}
+
+/* Uniform header background from ITEM NO. up until RELATED DOCS only (columns 1-11) */
+.db-table thead tr.db-head-primary > th:nth-child(-n+11) {
+    background: #f1f5f9;
+}
+
+[data-theme="dark"] .db-table thead th.db-sticky-1,
+[data-theme="dark"] .db-table thead th.db-sticky-2,
+[data-theme="dark"] .db-table thead th.db-sticky-3,
+[data-theme="dark"] .db-table thead th.db-sticky-4,
+[data-theme="dark"] .db-table thead tr.db-head-primary > th:nth-child(-n+11) {
+    background: #1e293b;
 }
 
 .db-table tbody tr.db-parent-row > td:nth-child(1),

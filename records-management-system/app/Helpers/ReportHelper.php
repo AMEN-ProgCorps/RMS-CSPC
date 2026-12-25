@@ -173,6 +173,14 @@ class ReportHelper
             case 'quarterly':
                 $start = $end->copy()->firstOfQuarter();
                 break;
+            case 'sem1':
+                $start = $end->copy()->setMonth(1)->startOfMonth();
+                $end = $end->copy()->setMonth(6)->endOfMonth()->startOfDay();
+                break;
+            case 'sem2':
+                $start = $end->copy()->setMonth(7)->startOfMonth();
+                $end = $end->copy()->setMonth(12)->endOfMonth()->startOfDay();
+                break;
             case 'annually':
             default:
                 $start = $end->copy()->startOfYear();
@@ -189,10 +197,12 @@ class ReportHelper
     private function periodLabel(string $period): string
     {
         return match ($period) {
-            'weekly'    => 'This week',
-            'monthly'   => 'This month',
-            'quarterly' => 'This quarter',
-            'annually'  => 'This year',
+            'weekly'    => 'Weekly',
+            'monthly'   => 'Monthly',
+            'quarterly' => 'Quarterly',
+            'sem1'      => '1st Semester (Jan–Jun)',
+            'sem2'      => '2nd Semester (Jul–Dec)',
+            'annually'  => 'Annually',
             'all'       => 'Up to date',
             default     => 'Custom dates',
         };
@@ -2215,14 +2225,17 @@ class ReportHelper
                     : null)
                 : $releasedAt;
 
-            // Days Advance (+) / Delay (−) uses the two dates shown on the row:
-            // masterlist = registered − received; all others = released − received.
+            // Days Advance (+) / Delay (−):
+            // Compare actual completion date against deadline (positive = ahead of deadline,
+            // 0 = on time, negative = past deadline). If no deadline is set, fall back to
+            // neutral elapsed turnaround days (received → actual) without marking as "advanced".
+            $deadlineAt = ($ml && ! empty($ml->deadline))
+                ? \Carbon\Carbon::parse($ml->deadline)->startOfDay()
+                : null;
             $daysDiff = null;
             $daysType = null;
-            if ($receivedAt && $compareEnd) {
-                $daysDiff = (int) $receivedAt->diffInDays($compareEnd, false);
-            }
-            if ($daysDiff !== null) {
+            if ($deadlineAt && $compareEnd) {
+                $daysDiff = (int) $compareEnd->diffInDays($deadlineAt, false);
                 if ($daysDiff > 0) {
                     $daysType = 'advanced';
                 } elseif ($daysDiff < 0) {
@@ -2230,10 +2243,14 @@ class ReportHelper
                 } else {
                     $daysType = 'on_time';
                 }
+            } elseif ($receivedAt && $compareEnd) {
+                $daysDiff = max(0, (int) $receivedAt->diffInDays($compareEnd, false));
+                $daysType = $daysDiff === 0 ? 'on_time' : 'elapsed';
             }
 
             $opcrRating = $ratingsByRequest->get($doc->id);
-            $docNo = $ml ? $ml->doc_no : null;
+            $docNoRaw = $ml ? trim((string) ($ml->doc_no ?? '')) : '';
+            $docNo = $docNoRaw !== '' ? $docNoRaw : ($ml && trim((string) ($ml->doc_title ?? '')) !== '' ? trim((string) $ml->doc_title) : 'N/A');
             // Editable remarks start empty — user enters them like Q/E/T/A (do not auto-fill DCN).
             $remarksOverride = ($opcrRating && isset($opcrRating->remarks_override) && $opcrRating->remarks_override !== null && $opcrRating->remarks_override !== '')
                 ? $opcrRating->remarks_override
@@ -2378,9 +2395,7 @@ class ReportHelper
         $query = DB::table('dcs_document_requests as dr')
             ->whereExists(function ($q) use ($startDate, $endDate) {
                 $q->select(DB::raw(1))->from('dcs_masterlist_registration as ml')
-                    ->whereColumn('ml.request_id', 'dr.id')
-                    ->whereNotNull('ml.doc_no')
-                    ->where('ml.doc_no', '!=', '');
+                    ->whereColumn('ml.request_id', 'dr.id');
                 $this->applyMasterlistPeriodFilter($q, $startDate, $endDate);
             });
         RegisterQueryHelper::applyNotDeleted($query, 'dr');

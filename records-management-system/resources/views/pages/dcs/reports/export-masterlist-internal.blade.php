@@ -384,7 +384,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
         .ml-table tr:last-child td { border-bottom: 0 !important; }
         .ml-table tr.series-sep td {
             background: var(--dcs-thead-bg, #8db3e2) !important;
-            border-right: 0 !important;
+            border-right: 0.5pt solid #000 !important;
             border-bottom: 0.5pt solid #000 !important;
             font-family: Arial, Helvetica, sans-serif !important;
             font-size: 10pt !important;
@@ -394,6 +394,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
         }
+        .ml-table tr.series-sep td:last-child { border-right: 0 !important; }
         .ml-table td.is-title,
         .ml-table td.is-doc-no,
         .ml-table td.is-center { text-align: center; }
@@ -734,7 +735,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
         body.is-pdf .pdf-table td.is-doc-no b { font-weight: 700; }
         body.is-pdf .pdf-table tr.series-sep td {
             background: var(--dcs-thead-bg, #8db3e2) !important;
-            border-right: 0 !important;
+            border-right: 0.5pt solid #000 !important;
             border-bottom: 0.5pt solid #000 !important;
             font-family: Arial, Helvetica, sans-serif !important;
             font-size: 10pt !important;
@@ -744,6 +745,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
         }
+        body.is-pdf .pdf-table tr.series-sep td:last-child { border-right: 0 !important; }
         /* Same footer band as preview (.ml-footer / .ml-ft). */
         body.is-pdf .pdf-footer {
             position: absolute;
@@ -1107,7 +1109,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 $origName = is_array($row) ? ($row['originator'] ?? '') : ($row->originator ?? '');
                             @endphp
                             @if($showSeriesSep)
-                                <tr class="series-sep"><td colspan="7"></td></tr>
+                                <tr class="series-sep"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
                             @endif
                             <tr>
                                 <td>{{ $item !== '' && $item !== null ? $item : '' }}</td>
@@ -1205,7 +1207,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 $origName = is_array($row) ? ($row['originator'] ?? '') : ($row->originator ?? '');
                             @endphp
                             @if($showSeriesSep)
-                                <tr class="series-sep"><td colspan="7"></td></tr>
+                                <tr class="series-sep"><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
                             @endif
                             <tr>
                                 <td>{{ $item !== '' && $item !== null ? $item : '' }}</td>

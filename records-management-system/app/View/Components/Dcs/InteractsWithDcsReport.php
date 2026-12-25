@@ -4,9 +4,11 @@ namespace App\View\Components\Dcs;
 
 use App\Helpers\RegisterQueryHelper;
 use App\Helpers\ReportHelper;
+use App\Services\DcsCustomReportService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Livewire\Attributes\Renderless;
 
 /**
  * Shared Livewire report-browser state for Generate Report and Monitoring.
@@ -39,6 +41,7 @@ trait InteractsWithDcsReport
     public string $sortDir = 'asc';
     public bool $exportOpen = false;
     public bool $filterOpen = false;
+    public array $filterSnapshot = [];
     public bool $columnsOpen = false;
     public array $exportColumns = [];
     public array $selectedMlIds = [];
@@ -63,7 +66,7 @@ trait InteractsWithDcsReport
         };
         // Masterlist / Monitoring / OPCR default to all-time so older registration
         // dates (common for External docs) are not hidden by the annual window.
-        if (in_array($this->category, ['masterlist', 'monitoring', 'opcr'], true)) {
+        if (in_array($this->category, ['masterlist', 'monitoring', 'opcr', 'others'], true)) {
             $this->period = 'all';
         }
         if ($this->category === 'others') {
@@ -109,11 +112,74 @@ trait InteractsWithDcsReport
      */
     public function with(): array
     {
-        $filters = Cache::remember('dcs.report.filter-options.v1', 90, function () {
+        $filters = Cache::remember('dcs.report.filter-options.v4', 30, function () {
+            $originators = collect();
+            if (Schema::hasTable('dcs_originators')) {
+                $hiddenNames = [];
+                try {
+                    if (Schema::hasTable('dcs_office_hidden_suggestions')
+                        && Schema::hasColumn('dcs_office_hidden_suggestions', 'kind')
+                        && Schema::hasColumn('dcs_office_hidden_suggestions', 'value_key')
+                    ) {
+                        $hiddenNames = DB::table('dcs_office_hidden_suggestions')
+                            ->whereIn('kind', ['originator', 'admin_originator'])
+                            ->pluck('value_key')
+                            ->map(fn ($v) => mb_strtolower(preg_replace('/\s+/', ' ', trim((string) $v)) ?? ''))
+                            ->filter()
+                            ->values()
+                            ->all();
+                    }
+                } catch (\Throwable) {
+                    $hiddenNames = [];
+                }
+
+                $q = DB::table('dcs_originators as o')
+                    ->where(function ($w) {
+                        if (Schema::hasTable('dcs_masterlist_originators')) {
+                            $w->whereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_originators as mo')
+                                    ->join('dcs_masterlist_registration as ml', 'ml.id', '=', 'mo.masterlist_id')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('mo.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at')
+                                    ->where(function ($d) {
+                                        if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+                                            $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                                        }
+                                    });
+                            });
+                        }
+                        if (Schema::hasColumn('dcs_masterlist_registration', 'originator_id')) {
+                            $w->orWhereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_registration as ml')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('ml.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at')
+                                    ->where(function ($d) {
+                                        if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+                                            $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                                        }
+                                    });
+                            });
+                        }
+                    })
+                    ->orderBy('o.originator_name')
+                    ->get();
+
+                $originators = $q->filter(function ($row) use ($hiddenNames) {
+                    $name = preg_replace('/\s+/', ' ', trim((string) ($row->originator_name ?? ''))) ?? '';
+                    if ($name === '' || ctype_digit($name)) {
+                        return false;
+                    }
+
+                    return ! in_array(mb_strtolower($name), $hiddenNames, true);
+                })->values();
+            }
+
             return [
-                'originators' => Schema::hasTable('dcs_originators')
-                    ? DB::table('dcs_originators')->orderBy('originator_name')->get()
-                    : collect(),
+                'originators' => $originators,
                 'offices' => \App\Helpers\RegisterQueryHelper::applySelectableOfficesFilter(
                     DB::table(\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office')->where('is_active', true)
                 )->orderBy('office_name')->get(),
@@ -140,6 +206,7 @@ trait InteractsWithDcsReport
             'isOpcr' => $this->category === 'opcr',
             'isMonitoring' => $this->category === 'monitoring',
             'isOthers' => $this->category === 'others',
+            'customReportCatalog' => $this->category === 'others' ? DcsCustomReportService::catalog() : null,
             'formYears' => $this->category === 'monitoring' && $this->sub !== ''
                 ? RegisterQueryHelper::monitoringReportYears($this->sub)
                 : [],
@@ -185,6 +252,30 @@ trait InteractsWithDcsReport
                 'to' => $end->toDateString(),
                 'label' => 'Everything dated on or before '.\App\Helpers\RegisterQueryHelper::formatSmartDate($end),
                 'dateLabel' => 'Up to',
+            ];
+        }
+
+        if ($this->period === 'sem1') {
+            $start = $end->copy()->setMonth(1)->startOfMonth();
+            $semEnd = $end->copy()->setMonth(6)->endOfMonth()->startOfDay();
+
+            return [
+                'from' => $start->toDateString(),
+                'to' => $semEnd->toDateString(),
+                'label' => '1st Semester ' . $end->year . ' (' . \App\Helpers\RegisterQueryHelper::formatSmartDate($start) . ' – ' . \App\Helpers\RegisterQueryHelper::formatSmartDate($semEnd) . ')',
+                'dateLabel' => 'Reference year',
+            ];
+        }
+
+        if ($this->period === 'sem2') {
+            $start = $end->copy()->setMonth(7)->startOfMonth();
+            $semEnd = $end->copy()->setMonth(12)->endOfMonth()->startOfDay();
+
+            return [
+                'from' => $start->toDateString(),
+                'to' => $semEnd->toDateString(),
+                'label' => '2nd Semester ' . $end->year . ' (' . \App\Helpers\RegisterQueryHelper::formatSmartDate($start) . ' – ' . \App\Helpers\RegisterQueryHelper::formatSmartDate($semEnd) . ')',
+                'dateLabel' => 'Reference year',
             ];
         }
 
@@ -264,8 +355,26 @@ trait InteractsWithDcsReport
                 ->pluck('id')
                 ->map(fn ($id) => (string) $id)
                 ->all()
-            : [];
+            : ($this->category === 'others'
+                ? DB::table('dcs_doc_types')->whereNotNull('parent_id')->pluck('id')->map(fn ($v) => (string) $v)->all()
+                : []);
         $this->subTypeIds = $id === 'all' ? $allIds : [$id];
+        $this->loadReport();
+    }
+
+    /**
+     * Toggle a single sub-type chip on/off outside the filter drawer (Masterlist / OPCR / Others).
+     */
+    public function toggleSubType(string $id): void
+    {
+        $id = (string) $id;
+        $current = array_values(array_unique(array_map('strval', $this->subTypeIds)));
+        if (in_array($id, $current, true)) {
+            $next = array_values(array_filter($current, fn (string $v) => $v !== $id));
+        } else {
+            $next = array_values(array_unique(array_merge($current, [$id])));
+        }
+        $this->subTypeIds = $next;
         $this->loadReport();
     }
 
@@ -275,14 +384,34 @@ trait InteractsWithDcsReport
     public function openFilters(): void
     {
         $this->columnsOpen = false;
+        $this->filterSnapshot = [
+            'period' => $this->period,
+            'asOf' => $this->asOf,
+            'dateFrom' => $this->dateFrom,
+            'dateTo' => $this->dateTo,
+            'originator' => $this->originator,
+            'sourceUnit' => $this->sourceUnit,
+            'revisionStatus' => $this->revisionStatus,
+            'sortBy' => $this->sortBy,
+            'formYear' => $this->formYear,
+        ];
         $this->filterOpen = true;
     }
 
     /**
      * Supports DCS maintainability for: close filters.
+     * Restores the snapshot taken on open so clicking outside discards unapplied edits.
      */
     public function closeFilters(): void
     {
+        if ($this->filterSnapshot !== []) {
+            foreach ($this->filterSnapshot as $prop => $val) {
+                if (property_exists($this, $prop)) {
+                    $this->{$prop} = $val;
+                }
+            }
+            $this->filterSnapshot = [];
+        }
         $this->filterOpen = false;
     }
 
@@ -293,6 +422,7 @@ trait InteractsWithDcsReport
      */
     public function applyFilters(): void
     {
+        $this->filterSnapshot = [];
         $this->filterOpen = false;
         $this->loadReport();
     }
@@ -342,7 +472,8 @@ trait InteractsWithDcsReport
      */
     public function resetFilters(): void
     {
-        $this->period = in_array($this->category, ['masterlist', 'monitoring', 'opcr'], true) ? 'all' : 'annually';
+        $this->filterSnapshot = [];
+        $this->period = in_array($this->category, ['masterlist', 'monitoring', 'opcr', 'others'], true) ? 'all' : 'annually';
         $this->asOf = now('Asia/Manila')->toDateString();
         $this->dateFrom = '';
         $this->dateTo = '';
@@ -688,5 +819,42 @@ trait InteractsWithDcsReport
         }
 
         return array_filter($input, fn ($v) => $v !== '' && $v !== null);
+    }
+
+    /**
+     * Collect active filters on Generate Report → Others for Custom Report preview/export.
+     *
+     * @return array<string, mixed>
+     */
+    private function customReportFilters(): array
+    {
+        $window = $this->periodWindow();
+
+        return [
+            'dateFrom' => $this->period === 'custom' ? $this->dateFrom : ($window['from'] ?? ''),
+            'dateTo' => $this->period === 'custom' ? $this->dateTo : ($window['to'] ?? ''),
+            'periodLabel' => $window['label'] ?? '',
+            'originator' => $this->originator,
+            'sourceUnit' => $this->sourceUnit,
+            'revisionStatus' => $this->revisionStatus,
+            'revNo' => $this->revNo,
+            'subTypeIds' => $this->subTypeIds,
+        ];
+    }
+
+    #[Renderless]
+    public function loadCustomReportPreview(array $config = []): array
+    {
+        RegisterQueryHelper::assertFullDcsUser('reports');
+
+        return DcsCustomReportService::buildPayload($this->customReportFilters(), $config, 60);
+    }
+
+    #[Renderless]
+    public function exportCustomReport(string $format, array $config = [])
+    {
+        RegisterQueryHelper::assertFullDcsUser('reports');
+
+        return DcsCustomReportService::export($format, $this->customReportFilters(), $config);
     }
 }

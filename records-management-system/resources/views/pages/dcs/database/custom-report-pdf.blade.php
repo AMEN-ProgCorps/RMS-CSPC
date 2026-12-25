@@ -147,17 +147,16 @@
     </table>
     <table class="hdr-line-wrap">
         <tr>
-            <td><div class="hdr-blue-rule"></div></td>
+            <td style="width:100%;"><div class="hdr-blue-rule"></div></td>
+            @if(!empty($docCode))
+                <td style="white-space:nowrap;padding-left:10px;font-size:9.5pt;font-weight:700;color:#000000;">{{ $docCode }}</td>
+            @endif
         </tr>
     </table>
 
     <div class="rpt-title">{{ $title }}</div>
-    <div class="rpt-meta">Generated {{ $generatedAt }} · {{ count($rows) }} {{ count($rows) === 1 ? 'record' : 'records' }}</div>
-
-    @if(!empty($filterSummary))
-        <div class="rpt-filters">
-            <strong>Active Filters:</strong> {{ $filterSummary }}
-        </div>
+    @if(!empty($asOfLabel))
+        <div class="rpt-meta" style="color:#000000;font-size:9.5pt;margin-bottom:10px;">As of {{ $asOfLabel }}</div>
     @endif
 
     <table class="data-table">
@@ -185,8 +184,18 @@
         </tbody>
     </table>
 
-    <div class="rpt-footer">
-        CSPC Records Management System · Document Control System
-    </div>
+    <table style="width:100%;border-collapse:collapse;margin-top:14px;border-top:1.5px solid #0071BC;">
+        <tr>
+            <td style="border:none;padding:5px 0 0;font-size:8.5pt;color:#000000;text-align:left;">
+                <strong>Effectivity Date:</strong> {{ !empty($effectivityDate) ? $effectivityDate : '—' }}
+            </td>
+            <td style="border:none;padding:5px 0 0;font-size:8.5pt;color:#000000;text-align:center;">
+                <strong>Rev. No.:</strong> {{ ($revNo ?? '') !== '' ? $revNo : '—' }}
+            </td>
+            <td style="border:none;padding:5px 0 0;font-size:8.5pt;color:#000000;text-align:right;font-weight:700;">
+                {{ $docCode ?? '' }}
+            </td>
+        </tr>
+    </table>
 </body>
 </html>

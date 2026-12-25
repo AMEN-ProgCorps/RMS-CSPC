@@ -69,119 +69,108 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
             @if(!$filterOpen) aria-hidden="true" @endif
         >
             <div class="rpt-filter-panel-head">
-                <h3><i class="fa-solid fa-filter"></i> Filters</h3>
+                <div class="rpt-filter-head-copy">
+                    <h3><i class="fa-solid fa-sliders"></i> Report Filters</h3>
+                    <span>Refine the records included in the preview and export.</span>
+                </div>
                 <button type="button" class="rpt-filter-close" wire:click="closeFilters" aria-label="Close filters">&times;</button>
             </div>
             <div class="rpt-filter-form">
-                <div class="rpt-filter-group">
-                    <label>Show documents from</label>
-                    <select wire:model.live="period">
-                        @if(in_array($category, ['masterlist', 'monitoring', 'opcr'], true))
-                            <option value="all">Up to a date</option>
-                        @endif
-                        <option value="weekly">This week (Mon–ending date)</option>
-                        <option value="monthly">This month (1st–ending date)</option>
-                        <option value="quarterly">This quarter (start–ending date)</option>
-                        <option value="annually">This year (Jan 1–ending date)</option>
-                        <option value="custom">Custom dates</option>
-                    </select>
-                    <span class="rpt-filter-hint">{{ $periodWindow['label'] }}</span>
-                </div>
-                @if($period === 'custom')
+                <div class="rpt-filter-section">
+                    <div class="rpt-filter-section-title"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Date Range</div>
                     <div class="rpt-filter-group">
-                        <label>From</label>
-                        <input type="date" wire:model.live="dateFrom">
-                    </div>
-                    <div class="rpt-filter-group">
-                        <label>To</label>
-                        <input type="date" wire:model.live="dateTo">
-                    </div>
-                @else
-                    <div class="rpt-filter-group">
-                        <label>{{ $periodWindow['dateLabel'] }}</label>
-                        <input type="date" wire:model.live="asOf">
-                    </div>
-                @endif
-                @if($isMonitoring && $formYears !== [])
-                    <div class="rpt-filter-group">
-                        <label>Year</label>
-                        <select wire:model="formYear">
-                            <option value="">All years</option>
-                            @foreach($formYears as $year)
-                                <option value="{{ $year }}">{{ $year }}</option>
-                            @endforeach
+                        <label>Show documents from</label>
+                        <select wire:model.live="period">
+                            @if(in_array($category, ['masterlist', 'monitoring', 'opcr', 'others'], true))
+                                <option value="all">Up to a date (As of)</option>
+                            @endif
+                            <option value="weekly">Weekly (Mon–ending date)</option>
+                            <option value="monthly">Monthly (1st–ending date)</option>
+                            <option value="quarterly">Quarterly (start–ending date)</option>
+                            <option value="sem1">1st Semester (Jan 1 – Jun 30)</option>
+                            <option value="sem2">2nd Semester (Jul 1 – Dec 31)</option>
+                            <option value="annually">Annually (Jan 1–ending date)</option>
+                            <option value="custom">Custom dates</option>
                         </select>
+                        <span class="rpt-filter-hint">{{ $periodWindow['label'] }}</span>
                     </div>
-                @endif
-                <div class="rpt-filter-group">
-                    <label>Sort by</label>
-                    <select wire:model="sortBy">
-                        <option value="effectivity_date">Effectivity date</option>
-                        <option value="doc_no">Doc. No.</option>
-                        <option value="doc_title">Document title</option>
-                        <option value="originator">Originator</option>
-                        <option value="rev_no">Rev. No.</option>
-                        <option value="registered">Date registered</option>
-                    </select>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Revision</label>
-                    <select wire:model="revisionStatus">
-                        <option value="all">All</option>
-                        <option value="latest">Latest only</option>
-                        <option value="superseded">Superseded only</option>
-                        <option value="obsolete">Obsolete only</option>
-                    </select>
-                    <span class="rpt-filter-hint">Blank Item No. = older revision of the row above.</span>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Originator</label>
-                    <select wire:model="originator">
-                        <option value="">All Originators</option>
-                        @foreach($originators as $o)
-                            <option value="{{ $o->originator_name }}">{{ $o->originator_name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Source Office</label>
-                    <select wire:model="sourceUnit">
-                        <option value="">All Offices</option>
-                        @foreach($offices as $o)
-                            <option value="{{ $o->id }}">{{ $o->office_name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Revision No.</label>
-                    <select wire:model="revNo">
-                        <option value="">Any</option>
-                        @forelse($revisionNos as $rev)
-                            <option value="{{ $rev }}">{{ $rev }}</option>
-                        @empty
-                            @for($i = 0; $i <= 10; $i++)
-                                <option value="{{ $i }}">{{ $i }}</option>
-                            @endfor
-                        @endforelse
-                    </select>
-                </div>
-                @if($childTypes->isNotEmpty() && ! $isMonitoring)
-                    <div class="rpt-subtype-block">
-                        <div class="rpt-subtype-head">
-                            <span class="rpt-subtype-title">Sub-types</span>
-                            <button type="button" class="rpt-link-btn" wire:click="selectAllSubTypes">Select all</button>
-                            <button type="button" class="rpt-link-btn" wire:click="clearSubTypes">Clear</button>
+                    @if($period === 'custom')
+                        <div class="rpt-filter-two-col">
+                            <div class="rpt-filter-group">
+                                <label>From</label>
+                                <input type="date" wire:model.live="dateFrom">
+                            </div>
+                            <div class="rpt-filter-group">
+                                <label>To</label>
+                                <input type="date" wire:model.live="dateTo">
+                            </div>
                         </div>
-                        <div class="rpt-subtype-grid">
-                            @foreach($childTypes as $child)
-                                <label class="rpt-subtype-item">
-                                    <input type="checkbox" value="{{ $child->id }}" wire:model="subTypeIds">
-                                    <span>{{ $child->doc_type_name }}</span>
+                    @else
+                        <div class="rpt-filter-group">
+                            <label>{{ $periodWindow['dateLabel'] }}</label>
+                            <input type="date" wire:model.live="asOf">
+                        </div>
+                    @endif
+                    @if($isMonitoring && $formYears !== [])
+                        <div class="rpt-filter-group">
+                            <label>Year</label>
+                            <select wire:model="formYear">
+                                <option value="">All years</option>
+                                @foreach($formYears as $year)
+                                    <option value="{{ $year }}">{{ $year }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                </div>
+
+                <div class="rpt-filter-section">
+                    <div class="rpt-filter-section-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Revision Status</div>
+                    <div class="rpt-filter-group">
+                        <div class="rpt-rev-pills" role="radiogroup" aria-label="Revision status">
+                            @foreach(['latest' => 'Latest', 'superseded' => 'Superseded', 'obsolete' => 'Obsolete', 'all' => 'All'] as $revVal => $revLbl)
+                                <label class="rpt-rev-pill {{ $revisionStatus === $revVal ? 'is-active' : '' }}">
+                                    <input type="radio" name="rptRevisionStatus" value="{{ $revVal }}" wire:model.live="revisionStatus">
+                                    <span>{{ $revLbl }}</span>
                                 </label>
                             @endforeach
                         </div>
+                        <span class="rpt-filter-hint">Blank Item No. = older revision of the row above.</span>
                     </div>
-                @endif
+                </div>
+
+                <div class="rpt-filter-section">
+                    <div class="rpt-filter-section-title"><i class="fa-solid fa-building-user" aria-hidden="true"></i> Document Scope &amp; Sorting</div>
+                    <div class="rpt-filter-group">
+                        <label>Originator</label>
+                        <select wire:model="originator">
+                            <option value="">All Originators</option>
+                            @foreach($originators as $o)
+                                <option value="{{ $o->originator_name }}">{{ $o->originator_name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rpt-filter-group">
+                        <label>Source Office</label>
+                        <select wire:model="sourceUnit">
+                            <option value="">All Offices</option>
+                            @foreach($offices as $o)
+                                <option value="{{ $o->id }}">{{ $o->office_name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rpt-filter-group">
+                        <label>Sort by</label>
+                        <select wire:model="sortBy">
+                            <option value="effectivity_date">Effectivity date</option>
+                            <option value="doc_no">Doc. No.</option>
+                            <option value="doc_title">Document title</option>
+                            <option value="originator">Originator</option>
+                            <option value="rev_no">Rev. No.</option>
+                            <option value="registered">Date registered</option>
+                        </select>
+                    </div>
+                </div>
             </div>
             <div class="rpt-filter-panel-foot">
                 <button type="button" class="rpt-btn rpt-btn-outline" wire:click="resetFilters">Reset</button>
@@ -210,8 +199,8 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                 <button class="rpt-sub {{ $sub === 'control_internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Internal Forms</button>
             @else
                 <button class="rpt-sub {{ $sub === 'internal_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_docs')" wire:loading.attr="disabled" wire:target="selectSub">Internal</button>
-                <button class="rpt-sub {{ $sub === 'external_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('external_docs')" wire:loading.attr="disabled" wire:target="selectSub">External</button>
                 <button class="rpt-sub {{ $sub === 'internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Internal Forms</button>
+                <button class="rpt-sub {{ $sub === 'external_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('external_docs')" wire:loading.attr="disabled" wire:target="selectSub">External</button>
                 <button class="rpt-sub {{ $sub === 'forms' ? 'active' : '' }}" type="button" wire:click="selectSub('forms')" wire:loading.attr="disabled" wire:target="selectSub">Forms</button>
                 <button class="rpt-sub {{ $sub === 'logbooks' ? 'active' : '' }}" type="button" wire:click="selectSub('logbooks')" wire:loading.attr="disabled" wire:target="selectSub">Logbooks</button>
                 @if($category === 'monitoring')
@@ -227,7 +216,73 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     <button class="rpt-sub {{ $subTypeIds === [(string) $child->id] ? 'active' : '' }}" type="button" wire:click="selectSubType('{{ $child->id }}')" wire:loading.attr="disabled" wire:target="selectSubType">{{ $child->doc_type_name }}</button>
                 @endforeach
             </nav>
+        @elseif(! $isMonitoring && $sub !== '' && $childTypes->isNotEmpty())
+            @php
+                $selectedSubIds = array_map('strval', $subTypeIds ?? []);
+                $allSubsActive = $selectedSubIds === [] || count($selectedSubIds) === $childTypes->count();
+            @endphp
+            <div class="rpt-outside-subtypes" aria-label="Document sub-types">
+                <span class="rpt-outside-subtypes-label"><i class="fa-solid fa-tags" aria-hidden="true"></i> Sub-types</span>
+                <div class="rpt-outside-subtypes-list">
+                    <button
+                        type="button"
+                        class="rpt-sub-chip {{ $allSubsActive ? 'is-active' : '' }}"
+                        wire:click="selectSubType('all')"
+                        wire:loading.attr="disabled"
+                        wire:target="selectSubType,toggleSubType"
+                    >
+                        <i class="fa-solid fa-check" aria-hidden="true"></i>
+                        <span>All ({{ $childTypes->count() }})</span>
+                    </button>
+                    @foreach($childTypes as $child)
+                        @php $isSubChecked = in_array((string) $child->id, $selectedSubIds, true); @endphp
+                        <button
+                            type="button"
+                            class="rpt-sub-chip {{ $isSubChecked ? 'is-active' : '' }}"
+                            wire:click="toggleSubType('{{ $child->id }}')"
+                            wire:loading.attr="disabled"
+                            wire:target="selectSubType,toggleSubType"
+                        >
+                            <i class="fa-solid {{ $isSubChecked ? 'fa-check' : 'fa-plus' }}" aria-hidden="true"></i>
+                            <span>{{ $child->doc_type_name }}</span>
+                        </button>
+                    @endforeach
+                </div>
+            </div>
         @endif
+    @elseif($childTypes->isNotEmpty())
+        @php
+            $selectedSubIds = array_map('strval', $subTypeIds ?? []);
+            $allSubsActive = $selectedSubIds === [] || count($selectedSubIds) === $childTypes->count();
+        @endphp
+        <div class="rpt-outside-subtypes" aria-label="Document sub-types">
+            <span class="rpt-outside-subtypes-label"><i class="fa-solid fa-tags" aria-hidden="true"></i> Sub-types</span>
+            <div class="rpt-outside-subtypes-list">
+                <button
+                    type="button"
+                    class="rpt-sub-chip {{ $allSubsActive ? 'is-active' : '' }}"
+                    wire:click="selectSubType('all')"
+                    wire:loading.attr="disabled"
+                    wire:target="selectSubType,toggleSubType"
+                >
+                    <i class="fa-solid fa-check" aria-hidden="true"></i>
+                    <span>All</span>
+                </button>
+                @foreach($childTypes as $child)
+                    @php $isSubChecked = in_array((string) $child->id, $selectedSubIds, true); @endphp
+                    <button
+                        type="button"
+                        class="rpt-sub-chip {{ $isSubChecked ? 'is-active' : '' }}"
+                        wire:click="toggleSubType('{{ $child->id }}')"
+                        wire:loading.attr="disabled"
+                        wire:target="selectSubType,toggleSubType"
+                    >
+                        <i class="fa-solid {{ $isSubChecked ? 'fa-check' : 'fa-plus' }}" aria-hidden="true"></i>
+                        <span>{{ $child->doc_type_name }}</span>
+                    </button>
+                @endforeach
+            </div>
+        </div>
     @endif
 
     <div class="rpt-body-slot">
@@ -248,7 +303,9 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
             <h4>Select a sub-type</h4>
             <p>Choose a document sub-type above to open the monitoring table.</p>
         </div>
-    @elseif($sub !== '' || $category === 'others')
+    @elseif($isOthers && !empty($customReportCatalog))
+        @include('pages.dcs.partials.custom-report-inline', ['customReportCatalog' => $customReportCatalog])
+    @elseif($sub !== '')
         <section class="rpt-results">
             <div class="rpt-results-head">
                 <div class="rpt-results-meta">
@@ -277,8 +334,24 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="toggleSortDir"></i>
                         {{ $sortDir === 'asc' ? 'Asc' : 'Desc' }}
                     </button>
-                    <button type="button" class="rpt-btn rpt-btn-outline" wire:click="openFilters" x-on:click.prevent="$wire.openFilters()">
-                        <i class="fa-solid fa-filter"></i> Filter
+                    @if($isOthers)
+                        <button type="button" class="rpt-btn rpt-btn-primary" @click="$dispatch('open-db-custom-report')" title="Choose columns and generate a PDF or Excel report">
+                            <i class="fa-solid fa-file-export"></i> Custom Report
+                        </button>
+                    @endif
+                    @php
+                        $activeFilterCount = 0;
+                        if ($originator !== '') $activeFilterCount++;
+                        if ($sourceUnit !== '') $activeFilterCount++;
+                        if ($revisionStatus !== 'latest') $activeFilterCount++;
+                        if ($period === 'custom') $activeFilterCount++;
+                        if ($isMonitoring && $formYear !== '') $activeFilterCount++;
+                    @endphp
+                    <button type="button" class="rpt-btn rpt-btn-outline {{ $activeFilterCount > 0 ? 'has-active-filters' : '' }}" wire:click="openFilters" x-on:click.prevent="$wire.openFilters()">
+                        <i class="fa-solid fa-sliders"></i> Filter
+                        @if($activeFilterCount > 0)
+                            <span class="rpt-filter-count-badge">{{ $activeFilterCount }}</span>
+                        @endif
                     </button>
                     <div class="rpt-export-wrap" :class="{ open: open }" x-data="{ open: false }" @click.outside="open = false">
                         <button class="rpt-btn rpt-btn-outline" type="button" @click="open = !open">
@@ -414,8 +487,24 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                                                             x-on:blur="$wire.saveRatingField({{ (int) $row['request_id'] }}, '{{ $key }}', $event.target.value)">
                                                     </td>
                                                 @elseif($key === 'days_diff')
-                                                    <td class="opcr-days-td {{ $withSplit($key) }} {{ ($row[$key] ?? 0) > 0 ? 'opcr-days-advanced' : (($row[$key] ?? 0) < 0 ? 'opcr-days-delayed' : 'opcr-days-zero') }}">
-                                                        {{ $row[$key] === null ? '—' : abs((int) $row[$key]) }}
+                                                    @php
+                                                        $dType = (string) ($row['days_type'] ?? '');
+                                                        $dVal = $row[$key] ?? null;
+                                                        $dClass = match ($dType) {
+                                                            'advanced' => 'opcr-days-advanced',
+                                                            'delayed' => 'opcr-days-delayed',
+                                                            default => 'opcr-days-zero',
+                                                        };
+                                                        $dTitle = $dVal === null ? '' : match ($dType) {
+                                                            'advanced' => abs((int) $dVal) . ' day(s) ahead of deadline',
+                                                            'delayed' => abs((int) $dVal) . ' day(s) past deadline',
+                                                            'on_time' => 'On time',
+                                                            'elapsed' => abs((int) $dVal) . ' day(s) elapsed (no deadline set)',
+                                                            default => '',
+                                                        };
+                                                    @endphp
+                                                    <td class="opcr-days-td {{ $withSplit($key) }} {{ $dClass }}" @if($dTitle !== '') title="{{ $dTitle }}" @endif>
+                                                        {{ $dVal === null ? '—' : abs((int) $dVal) }}
                                                     </td>
                                                 @elseif($key === 'remarks')
                                                     <td class="opcr-remarks-td {{ $withSplit($key) }}">
@@ -607,11 +696,6 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                             </thead>
                             <tbody>
                                 @forelse($rows as $row)
-                                    @if(!empty($row['show_series_separator']))
-                                        <tr class="rpt-series-sep" aria-hidden="true">
-                                            <td colspan="{{ max(count($keys), 1) + 1 }}"></td>
-                                        </tr>
-                                    @endif
                                     <tr>
                                         <td class="rpt-select-col">
                                             @if(!empty($row['ml_id']))
@@ -658,7 +742,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         }"
                     >
                         @php $rptHoursLocked = \App\Services\DcsWorkingHoursService::isRestrictedNow(); @endphp
-                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0;" @click="{{ $rptHoursLocked ? "window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'))" : 'open = true; loading = true' }}">
+                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0 16px 16px;" @click="{{ $rptHoursLocked ? "window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'))" : 'open = true; loading = true' }}">
                             <i class="fa-solid fa-print"></i>
                             <span>Show print preview</span>
                         </button>

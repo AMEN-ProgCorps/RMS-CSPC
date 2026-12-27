@@ -105,6 +105,10 @@ class DcsCustomReportService
         $sourceUnit = trim((string) ($filters['sourceUnit'] ?? ''));
         $revNo = trim((string) ($filters['revNo'] ?? ''));
         $subTypeIds = array_values(array_filter(array_map('intval', (array) ($filters['subTypeIds'] ?? []))));
+        $docTypeSlugs = array_values(array_filter(array_map(
+            fn ($s) => strtolower(trim((string) $s)),
+            (array) ($config['docTypes'] ?? [])
+        )));
 
         $query = DB::table('dcs_masterlist_registration as ml')
             ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
@@ -112,6 +116,20 @@ class DcsCustomReportService
 
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
         RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
+
+        if ($docTypeSlugs !== []) {
+            $parentMap = RegisterQueryHelper::parentTypeIdMap();
+            $typeIds = [];
+            foreach ($docTypeSlugs as $slug) {
+                if (! empty($parentMap[$slug])) {
+                    $typeIds[] = (int) $parentMap[$slug];
+                }
+            }
+            $typeIds = array_values(array_unique(array_filter($typeIds)));
+            if ($typeIds !== []) {
+                $query->whereIn('dr.doc_type_id', $typeIds);
+            }
+        }
 
         if ($subTypeIds !== []) {
             $query->where(function ($q) use ($subTypeIds) {
@@ -513,6 +531,7 @@ class DcsCustomReportService
             'asOfLabel' => trim((string) ($config['asOfLabel'] ?? now('Asia/Manila')->format('F j, Y'))),
             'effectivityDate' => trim((string) ($config['effectivityDate'] ?? 'January 2025')),
             'revNo' => trim((string) ($config['revNo'] ?? '4')),
+            'docTypes' => array_values(array_filter(array_map('strval', (array) ($config['docTypes'] ?? [])))),
             'generatedAt' => $generatedAt,
             'headers' => $headers,
             'rows' => $rows,

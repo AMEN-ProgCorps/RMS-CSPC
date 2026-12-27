@@ -25,6 +25,9 @@ class DcsWorkingHoursService
     /** @var array{enabled: bool, start: string, end: string, days: string, active_days: list<int>}|null */
     private static ?array $configMemo = null;
 
+    /** @var array<string, bool>|null */
+    private static ?array $nonWorkingDatesMemo = null;
+
     /** @var array<int, string> */
     private const DAY_SHORT = [
         1 => 'Mon',
@@ -145,12 +148,49 @@ class DcsWorkingHoursService
     public static function clearCache(): void
     {
         self::$configMemo = null;
+        self::$nonWorkingDatesMemo = null;
         try {
             Cache::forget(self::CACHE_KEY);
             Cache::forget('sys_setting:dcs_working_hours_config');
         } catch (\Throwable) {
             // Non-fatal.
         }
+    }
+
+    /**
+     * Returns true when the given date is a Philippine holiday or a calendar event
+     * marked "Exclude from working days".
+     */
+    public static function isCalendarNonWorkingDate(Carbon $date): bool
+    {
+        $iso = $date->copy()->timezone('Asia/Manila')->toDateString();
+        if (self::$nonWorkingDatesMemo === null) {
+            try {
+                $y = (int) now('Asia/Manila')->year;
+                $dates = \App\Helpers\CalendarHelper::nonWorkingDatesForTimeSpent($y - 1, $y + 2);
+                self::$nonWorkingDatesMemo = array_fill_keys($dates, true);
+            } catch (\Throwable) {
+                self::$nonWorkingDatesMemo = [];
+            }
+        }
+
+        return isset(self::$nonWorkingDatesMemo[$iso]);
+    }
+
+    /**
+     * Returns true when the given date is both an active configured weekday
+     * (e.g. Mon–Fri, excluding Sat/Sun) and not a holiday or excluded calendar event.
+     */
+    public static function isActiveWorkingDate(Carbon $date): bool
+    {
+        $cfg = self::config();
+        $local = $date->copy()->timezone('Asia/Manila');
+
+        if (! in_array($local->dayOfWeekIso, $cfg['active_days'], true)) {
+            return false;
+        }
+
+        return ! self::isCalendarNonWorkingDate($local);
     }
 
     public static function isEnabled(): bool
@@ -167,7 +207,7 @@ class DcsWorkingHoursService
 
         $now = ($time ? $time->copy() : now('Asia/Manila'))->timezone('Asia/Manila');
 
-        if (! in_array($now->dayOfWeekIso, $cfg['active_days'], true)) {
+        if (! self::isActiveWorkingDate($now)) {
             return false;
         }
 
@@ -216,13 +256,13 @@ class DcsWorkingHoursService
         $currentMinutes = ($now->hour * 60) + $now->minute;
         $startMinutes = ($sh * 60) + $sm;
 
-        if (in_array($now->dayOfWeekIso, $cfg['active_days'], true) && $currentMinutes < $startMinutes) {
+        if (self::isActiveWorkingDate($now) && $currentMinutes < $startMinutes) {
             return $now->copy()->setTime($sh, $sm, 0);
         }
 
         $next = $now->copy()->addDay()->setTime($sh, $sm, 0);
-        for ($i = 0; $i < 8; $i++) {
-            if (in_array($next->dayOfWeekIso, $cfg['active_days'], true)) {
+        for ($i = 0; $i < 21; $i++) {
+            if (self::isActiveWorkingDate($next)) {
                 break;
             }
             $next->addDay();
@@ -266,14 +306,14 @@ class DcsWorkingHoursService
         $currentMinutes = ($now->hour * 60) + $now->minute;
         $startMinutes = ($sh * 60) + $sm;
 
-        // If today is an active day and we haven't reached start time yet, next opening is today.
-        if (in_array($now->dayOfWeekIso, $cfg['active_days'], true) && $currentMinutes < $startMinutes) {
+        // If today is an active working day and we haven't reached start time yet, next opening is today.
+        if (self::isActiveWorkingDate($now) && $currentMinutes < $startMinutes) {
             return 'today at ' . $startLabel;
         }
 
         $next = $now->copy()->addDay();
-        for ($i = 0; $i < 8; $i++) {
-            if (in_array($next->dayOfWeekIso, $cfg['active_days'], true)) {
+        for ($i = 0; $i < 21; $i++) {
+            if (self::isActiveWorkingDate($next)) {
                 break;
             }
             $next->addDay();
@@ -281,6 +321,10 @@ class DcsWorkingHoursService
 
         if ($next->isSameDay($now->copy()->addDay())) {
             return 'tomorrow at ' . $startLabel;
+        }
+
+        if ($now->copy()->startOfDay()->diffInDays($next->copy()->startOfDay()) > 6) {
+            return $next->format('M j') . ' at ' . $startLabel;
         }
 
         return $next->format('l') . ' at ' . $startLabel;

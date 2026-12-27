@@ -518,6 +518,12 @@ body {
     background: #fff;
 }
 
+.rpt-ml-table,
+.rpt-opcr-table {
+    table-layout: fixed;
+    width: 100%;
+}
+
 .rpt-ml-table {
     background: #fff;
 }
@@ -838,11 +844,24 @@ body {
     visibility: visible;
 }
 
+/* Sticky multi-row header: pin the entire thead so group headers (RECEIVED,
+   REGISTERED TO MASTERLIST, RATINGS) stay visible above Row 2 (DATE, TIME, Q, E, T, A). */
+.rpt-table:not(.mon-table) thead {
+    position: sticky;
+    top: -1px;
+    z-index: 5;
+    background: #0b2f86;
+}
+
+.rpt-table:not(.mon-table) thead tr {
+    background: #0b2f86;
+}
+
 /* Header row 1 — blue */
 .rpt-table th {
     position: sticky;
     top: 0;
-    background: var(--rpt-accent);
+    background: #0b2f86;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
     font-size: 0.72rem;
@@ -855,6 +874,15 @@ body {
     vertical-align: middle;
     white-space: nowrap;
     z-index: 3;
+}
+
+.rpt-table:not(.mon-table) thead th,
+.rpt-table:not(.mon-table) thead tr:nth-child(2) th {
+    position: static;
+    top: auto;
+    background: #0b2f86;
+    border-top: none;
+    border-bottom: none;
 }
 
 /* Thin white rules inside the blue header: a vertical line on every column, and a horizontal line between the two thead rows. */
@@ -4660,9 +4688,10 @@ body {
     table-layout: fixed;
 }
 
-.rpt-ghost-table thead th {
+.rpt-ghost-table thead th,
+.rpt-ghost-table thead tr:nth-child(2) th {
     padding: 9px 8px;
-    background: #0d2a7a;
+    background: #0b2f86;
     border-right: 1px solid rgba(255, 255, 255, 0.16);
     border-bottom: 1px solid rgba(255, 255, 255, 0.16);
     text-align: center;

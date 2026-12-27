@@ -193,10 +193,10 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
             @if($category === 'opcr')
                 <button class="rpt-sub {{ $sub === 'update_masterlist' ? 'active' : '' }}" type="button" wire:click="selectSub('update_masterlist')" wire:loading.attr="disabled" wire:target="selectSub">Updating of Masterlist</button>
                 <button class="rpt-sub {{ $sub === 'issuance_internal' ? 'active' : '' }}" type="button" wire:click="selectSub('issuance_internal')" wire:loading.attr="disabled" wire:target="selectSub">Issuance of Internal</button>
+                <button class="rpt-sub {{ $sub === 'control_internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Internal Forms</button>
                 <button class="rpt-sub {{ $sub === 'issuance_external' ? 'active' : '' }}" type="button" wire:click="selectSub('issuance_external')" wire:loading.attr="disabled" wire:target="selectSub">Issuance of External</button>
                 <button class="rpt-sub {{ $sub === 'control_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Forms</button>
                 <button class="rpt-sub {{ $sub === 'control_logbooks' ? 'active' : '' }}" type="button" wire:click="selectSub('control_logbooks')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Logbooks</button>
-                <button class="rpt-sub {{ $sub === 'control_internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Internal Forms</button>
             @else
                 <button class="rpt-sub {{ $sub === 'internal_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_docs')" wire:loading.attr="disabled" wire:target="selectSub">Internal</button>
                 <button class="rpt-sub {{ $sub === 'internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Internal Forms</button>
@@ -302,62 +302,157 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     <span class="rpt-ghost-bar is-btn" style="width:88px;"></span>
                 </div>
             </div>
+            @php
+                $opcrWithTimes = true;
+                $opcrColWidths12 = [
+                    'no' => '3.5%',
+                    'control_number' => '21%',
+                    'doc_number' => '21%',
+                    'doc_no' => '21%',
+                    'date_received' => '7.5%',
+                    'time_received' => '6%',
+                    'date_registered' => '8%',
+                    'time_registered' => '6%',
+                    'date_released' => '8%',
+                    'time_released' => '6%',
+                    'days_diff' => '4.5%',
+                    'rating_q' => '4.25%',
+                    'rating_e' => '4.25%',
+                    'rating_t' => '4.25%',
+                    'rating_a' => '4.25%',
+                    'remarks' => '26.5%',
+                ];
+                $opcrColWidths10 = [
+                    'no' => '3.5%',
+                    'control_number' => '24%',
+                    'doc_number' => '24%',
+                    'doc_no' => '24%',
+                    'date_received' => '11%',
+                    'date_released' => '11%',
+                    'days_diff' => '5%',
+                    'rating_q' => '4.5%',
+                    'rating_e' => '4.5%',
+                    'rating_t' => '4.5%',
+                    'rating_a' => '4.5%',
+                    'remarks' => '27.5%',
+                ];
+                $mlColWidths = [
+                    'item_no' => '5.5%',
+                    'no' => '5.5%',
+                    'doc_no' => '14%',
+                    'control_number' => '14%',
+                    'rev_no' => '6%',
+                    'doc_title' => '30%',
+                    'effectivity_date' => '12%',
+                    'originator' => '21%',
+                    'source_unit' => '21%',
+                    'pages' => '8%',
+                ];
+            @endphp
             <div class="rpt-ghost-table-wrap">
                 <table class="rpt-table rpt-ghost-table">
                     @if($isOpcr)
-                        <colgroup>
-                            <col style="width:4%;">
-                            <col style="width:19%;">
-                            <col style="width:8%;">
-                            <col style="width:6.5%;">
-                            <col style="width:8%;">
-                            <col style="width:6.5%;">
-                            <col style="width:5%;">
-                            <col style="width:4.5%;">
-                            <col style="width:4.5%;">
-                            <col style="width:4.5%;">
-                            <col style="width:4.5%;">
-                            <col style="width:25%;">
-                        </colgroup>
-                        <thead>
-                            <tr>
-                                <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
-                                <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
-                                <th colspan="2"><span class="rpt-ghost-th" style="width:64px;"></span></th>
-                                <th colspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
-                                <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
-                                <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
-                                <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
-                            </tr>
-                            <tr>
-                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
-                                <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @for($rg = 0; $rg < 9; $rg++)
+                        @if($opcrWithTimes)
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                <col style="width:21%;">
+                                <col style="width:7.5%;">
+                                <col style="width:6%;">
+                                <col style="width:8%;">
+                                <col style="width:6%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:26.5%;">
+                            </colgroup>
+                            <thead>
                                 <tr>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
-                                    <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
-                                    <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th colspan="2"><span class="rpt-ghost-th" style="width:64px;"></span></th>
+                                    <th colspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
+                                    <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
                                 </tr>
-                            @endfor
-                        </tbody>
+                                <tr>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for($rg = 0; $rg < 9; $rg++)
+                                    <tr>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                        @else
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                <col style="width:24%;">
+                                <col style="width:11%;">
+                                <col style="width:11%;">
+                                <col style="width:5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:27.5%;">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:74px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:74px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
+                                    <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
+                                </tr>
+                                <tr>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for($rg = 0; $rg < 9; $rg++)
+                                    <tr>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                        @endif
                     @else
                         <colgroup>
                             @if($category === 'masterlist')
@@ -539,7 +634,15 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         };
                     @endphp
                     <div class="rpt-table-scroll">
-                            <table class="rpt-table">
+                            @php
+                                $activeOpcrWidths = count($keys) >= 12 ? $opcrColWidths12 : $opcrColWidths10;
+                            @endphp
+                            <table class="rpt-table rpt-opcr-table">
+                                <colgroup>
+                                    @foreach($keys as $key)
+                                        <col @if(isset($activeOpcrWidths[$key])) style="width:{{ $activeOpcrWidths[$key] }};" @endif>
+                                    @endforeach
+                                </colgroup>
                                 <thead>
                                     @php
                                         $hasGroups = collect($groups)->contains(fn ($g) => $g !== null && $g !== '');
@@ -793,6 +896,12 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     @endif
                     <div class="rpt-table-scroll">
                         <table class="rpt-table rpt-ml-table">
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                @foreach($keys as $key)
+                                    <col @if(isset($mlColWidths[$key])) style="width:{{ $mlColWidths[$key] }};" @endif>
+                                @endforeach
+                            </colgroup>
                             <thead>
                                 <tr>
                                     <th class="rpt-select-col">

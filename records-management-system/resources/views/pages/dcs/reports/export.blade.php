@@ -406,9 +406,9 @@ DCS file: Print shell for a generated report. Masterlist rows are rendered by ex
         {{-- CHECKBOXES — doc type tabs --}}
         @php
             $checklists = [
-                'masterlist' => ['internal_docs'=>'Internal','external_docs'=>'External','internal_forms'=>'Internal Forms','forms'=>'Forms','logbooks'=>'Logbooks'],
-                'monitoring' => ['internal_docs'=>'Internal','external_docs'=>'External','internal_forms'=>'Internal Forms','forms'=>'Forms','logbooks'=>'Logbooks','drf'=>'DRF','dcn'=>'DCN'],
-                'opcr' => ['update_masterlist'=>'Updating of Masterlist','issuance_internal'=>'Issuance of Controlled Internal Documents','issuance_external'=>'Issuance of Controlled External Documents','control_forms'=>'Controlling of Forms','control_logbooks'=>'Controlling of Logbooks','control_internal_forms'=>'Controlling of Internal Forms'],
+                'masterlist' => ['internal_docs'=>'Internal','internal_forms'=>'Internal Forms','external_docs'=>'External','forms'=>'Forms','logbooks'=>'Logbooks'],
+                'monitoring' => ['internal_docs'=>'Internal','internal_forms'=>'Internal Forms','external_docs'=>'External','forms'=>'Forms','logbooks'=>'Logbooks','drf'=>'DRF','dcn'=>'DCN'],
+                'opcr' => ['update_masterlist'=>'Updating of Masterlist','issuance_internal'=>'Issuance of Controlled Internal Documents','control_internal_forms'=>'Controlling of Internal Forms','issuance_external'=>'Issuance of Controlled External Documents','control_forms'=>'Controlling of Forms','control_logbooks'=>'Controlling of Logbooks'],
             ];
             $activeCat = $activeCategory ?? null;
             $activeSub = $activeSub ?? null;

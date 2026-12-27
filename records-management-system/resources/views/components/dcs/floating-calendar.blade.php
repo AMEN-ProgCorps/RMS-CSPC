@@ -13,6 +13,11 @@
         ? \App\Helpers\CalendarHelper::philippineHolidays($year, $year + 1)
         : [];
     $dashboardUrl = route('dcs', absolute: false);
+    $whCfg = $showFloatingCalendar
+        ? \App\Services\DcsWorkingHoursService::config()
+        : ['start' => '08:00', 'end' => '17:00'];
+    $workStart = $whCfg['start'] ?: '08:00';
+    $workEnd = $whCfg['end'] ?: '17:00';
 @endphp
 
 @if($showFloatingCalendar)
@@ -25,7 +30,7 @@
     <div
         class="dcs-float-cal"
         wire:ignore
-        x-data="dcsDashboardCalendar(@js(['holidays' => $floatHolidays, 'dashboardUrl' => $dashboardUrl]))"
+        x-data="dcsDashboardCalendar(@js(['holidays' => $floatHolidays, 'dashboardUrl' => $dashboardUrl, 'workStart' => $workStart, 'workEnd' => $workEnd]))"
         @dcs-calendar-toggle.window="toggleCalendar()"
         @dcs-calendar-open.window="calendarOpen = true"
         @dcs-calendar-close.window="closeCalendar()"
@@ -164,6 +169,7 @@
                                 <div class="upcoming-info">
                                     <div class="upcoming-title-row">
                                         <div class="title" x-text="ev.title"></div>
+                                        <span class="ev-nonworking-badge" x-show="ev.exclude_from_working_days" title="Excluded from Registration & OPCR working days">Non-working</span>
                                     </div>
                                     <div class="time" x-text="eventListMeta(ev)"></div>
                                 </div>
@@ -231,6 +237,7 @@
                                             <div class="ev-card-time" x-show="ev.category_name">
                                                 <i class="fa-solid fa-tag"></i>
                                                 <span x-text="ev.category_name"></span>
+                                                <span class="ev-nonworking-badge" x-show="ev.exclude_from_working_days" title="Excluded from Registration & OPCR working days">Non-working</span>
                                             </div>
                                         </div>
                                     </div>
@@ -244,19 +251,23 @@
                         </div>
                     </template>
                     <template x-if="modal === 'form'">
-                        <div class="ev-modal">
-                            <div class="ev-modal-top">
-                                <div class="ev-modal-icon" :class="editingId ? 'is-edit' : 'is-add'">
-                                    <i class="fa-solid" :class="editingId ? 'fa-pen' : 'fa-plus'"></i>
+                        <div class="ev-modal ev-modal-form">
+                            <div class="ev-modal-header">
+                                <div class="ev-modal-header-left">
+                                    <div class="ev-modal-icon" :class="editingId ? 'is-edit' : 'is-add'">
+                                        <i class="fa-solid" :class="editingId ? 'fa-pen' : 'fa-calendar-plus'"></i>
+                                    </div>
+                                    <div class="ev-modal-header-text">
+                                        <h3 class="ev-modal-title" x-text="editingId ? 'Edit Event' : 'New Event'"></h3>
+                                        <p class="ev-modal-desc" x-text="displayDate(form.date)"></p>
+                                    </div>
                                 </div>
-                                <button type="button" class="ev-modal-close" x-on:click="openDay(form.date)"><i class="fa-solid fa-xmark"></i></button>
+                                <button type="button" class="ev-modal-close" title="Close" x-on:click="openDay(form.date)"><i class="fa-solid fa-xmark"></i></button>
                             </div>
-                            <h3 class="ev-modal-title" x-text="editingId ? 'Edit Event' : 'New Event'"></h3>
-                            <p class="ev-modal-desc" x-text="displayDate(form.date)"></p>
-                            <form action="#" method="post" @submit.prevent="saveForm">
+                            <form class="ev-form-body" action="#" method="post" @submit.prevent="saveForm">
                                 <div class="ev-field">
                                     <label class="ev-label">Title</label>
-                                    <input class="ev-input" x-model="form.title" required autocomplete="off">
+                                    <input class="ev-input" x-model="form.title" placeholder="e.g. Work Suspension, Foundation Day, Audit" required autocomplete="off">
                                 </div>
                                 <div class="ev-field">
                                     <label class="ev-label">Category</label>
@@ -265,6 +276,7 @@
                                             class="ev-input"
                                             :key="'ev-cat-' + String(editingId ?? 'new')"
                                             x-model="form.category_id"
+                                            @change="onCategoryChange()"
                                             required
                                         >
                                             <option value="">Select category</option>
@@ -319,14 +331,23 @@
                                     </div>
                                 </div>
                                 <div class="ev-field">
+                                    <label class="ev-exclude-toggle">
+                                        <span class="ev-exclude-toggle-label">Exclude from working days</span>
+                                        <span class="ev-toggle-switch">
+                                            <input type="checkbox" x-model="form.excludeFromWorkingDays">
+                                            <span class="ev-toggle-slider"></span>
+                                        </span>
+                                    </label>
+                                </div>
+                                <div class="ev-field">
                                     <label class="ev-label">Notes <span class="ev-optional">Optional</span></label>
-                                    <textarea class="ev-textarea" rows="2" x-model="form.description"></textarea>
+                                    <textarea class="ev-textarea" rows="2" x-model="form.description" placeholder="Optional details…"></textarea>
                                 </div>
                                 <div class="ev-actions-row">
                                     <button type="button" class="ev-btn ev-btn-ghost" x-on:click="openDay(form.date)">Cancel</button>
-                                    <button type="submit" class="ev-btn ev-btn-primary">
+                                    <button type="submit" class="ev-btn ev-btn-primary" :disabled="saving">
                                         <i class="fa-solid" :class="editingId ? 'fa-check' : 'fa-plus'"></i>
-                                        <span x-text="editingId ? 'Save' : 'Create'"></span>
+                                        <span x-text="saving ? 'Saving…' : (editingId ? 'Save Changes' : 'Create Event')"></span>
                                     </button>
                                 </div>
                             </form>

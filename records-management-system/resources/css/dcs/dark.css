@@ -3954,7 +3954,11 @@
     border-color: #1e293b !important;
 }
 
-[data-theme="dark"] .rpt-ml-table th {
+[data-theme="dark"] .rpt-ml-table th,
+[data-theme="dark"] .rpt-table:not(.mon-table) thead,
+[data-theme="dark"] .rpt-table:not(.mon-table) thead tr,
+[data-theme="dark"] .rpt-table:not(.mon-table) thead th,
+[data-theme="dark"] .rpt-table:not(.mon-table) thead tr:nth-child(2) th {
     background: #1d4ed8 !important;
     color: #fff !important;
     border-color: #1e3a8a !important;

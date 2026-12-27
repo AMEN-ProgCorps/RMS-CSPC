@@ -201,7 +201,11 @@ class DtsWorkingHoursService
         $c = self::resolveTime($date);
         $activeDays = DcsWorkingHoursService::parseActiveDays(self::getWorkingDays());
 
-        return in_array((int) $c->dayOfWeekIso, $activeDays, true);
+        if (!in_array((int) $c->dayOfWeekIso, $activeDays, true)) {
+            return false;
+        }
+
+        return !DcsWorkingHoursService::isCalendarNonWorkingDate($c);
     }
 
     /**

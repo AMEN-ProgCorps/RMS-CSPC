@@ -586,6 +586,8 @@
         months: ['January','February','March','April','May','June','July','August','September','October','November','December'],
         holidays: Array.isArray(seed.holidays) ? seed.holidays : (window.__DCS_DASH_BOOT && window.__DCS_DASH_BOOT.holidays) || [],
         dashboardUrl: seed.dashboardUrl || window.__DCS_DASH_URL || '/dcs',
+        defaultStartTime: seed.workStart || '08:00',
+        defaultEndTime: seed.workEnd || '17:00',
         calendarOpen: false,
         calendarReady: false,
         calendarPersistKey: 'dcs.dashboard.calendarOpen',
@@ -617,7 +619,7 @@
         addingCategory: false,
         newCategory: '',
         newCategoryColor: '#0369a1',
-        form: { title: '', category_id: '', date: '', startTime: '09:00', endTime: '10:00', description: '' },
+        form: { title: '', category_id: '', date: '', startTime: seed.workStart || '08:00', endTime: seed.workEnd || '17:00', description: '', excludeFromWorkingDays: false },
         get floatPanelStyle() {
             if (this.floatX == null || this.floatY == null) {
                 return 'top: 86px; right: 24px; left: auto; bottom: auto;';
@@ -684,15 +686,40 @@
                 localStorage.setItem(this.floatPersistKey, JSON.stringify({ x: this.floatX, y: this.floatY }));
             } catch (e) {}
         },
+        getFloatScale(el) {
+            if (el && el.offsetWidth > 0) {
+                const rect = el.getBoundingClientRect();
+                if (rect && rect.width > 0) {
+                    const measured = rect.width / el.offsetWidth;
+                    if (Number.isFinite(measured) && measured > 0.1 && measured < 4) {
+                        return measured;
+                    }
+                }
+            }
+            const raw = parseFloat(document.documentElement.style.zoom || getComputedStyle(document.documentElement).zoom);
+            return Number.isFinite(raw) && raw > 0 ? raw : 1;
+        },
+        getFloatViewport(el) {
+            const scale = this.getFloatScale(el);
+            const docEl = document.documentElement;
+            let vw = docEl?.clientWidth || window.innerWidth || 1280;
+            let vh = docEl?.clientHeight || window.innerHeight || 720;
+            if (scale < 0.999) {
+                if (vw <= window.innerWidth + 2) vw = vw / scale;
+                if (vh <= window.innerHeight + 2) vh = vh / scale;
+            }
+            return { vw, vh, scale };
+        },
         clampFloatPos(x, y, el) {
             const pad = 8;
             const w = el?.offsetWidth || 340;
             const h = el?.offsetHeight || 420;
-            const maxX = Math.max(pad, window.innerWidth - w - pad);
-            const maxY = Math.max(pad, window.innerHeight - h - pad);
+            const { vw, vh } = this.getFloatViewport(el);
+            const maxX = Math.max(pad, vw - w - pad);
+            const maxY = Math.max(pad, vh - h - pad);
             return {
-                x: Math.min(Math.max(pad, x), maxX),
-                y: Math.min(Math.max(pad, y), maxY),
+                x: Math.round(Math.min(Math.max(pad, x), maxX)),
+                y: Math.round(Math.min(Math.max(pad, y), maxY)),
             };
         },
         startFloatDrag(event) {
@@ -705,18 +732,22 @@
 
             const point = event.touches?.[0] || event;
             const rect = panel.getBoundingClientRect();
+            const scale = this.getFloatScale(panel);
+            const panelLeft = rect.left / scale;
+            const panelTop = rect.top / scale;
             this.floatDragging = true;
-            this._dragOffsetX = point.clientX - rect.left;
-            this._dragOffsetY = point.clientY - rect.top;
-            this.floatX = rect.left;
-            this.floatY = rect.top;
+            this._dragOffsetX = (point.clientX / scale) - panelLeft;
+            this._dragOffsetY = (point.clientY / scale) - panelTop;
+            this.floatX = Math.round(panelLeft);
+            this.floatY = Math.round(panelTop);
 
             this._onFloatMove = (ev) => {
                 const p = ev.touches?.[0] || ev;
                 if (ev.cancelable) ev.preventDefault();
+                const s = this.getFloatScale(panel);
                 const next = this.clampFloatPos(
-                    p.clientX - this._dragOffsetX,
-                    p.clientY - this._dragOffsetY,
+                    (p.clientX / s) - this._dragOffsetX,
+                    (p.clientY / s) - this._dragOffsetY,
                     panel
                 );
                 this.floatX = next.x;
@@ -870,6 +901,15 @@
                 ]);
                 this.categories = Array.isArray(cats) ? cats : [];
                 this.events = Array.isArray(evs) ? evs : [];
+                const nonWorkingDates = new Set(Object.keys(this.holidays || {}));
+                this.events.forEach((ev) => {
+                    if (ev && ev.exclude_from_working_days && ev.date) {
+                        nonWorkingDates.add(String(ev.date).slice(0, 10));
+                    }
+                });
+                window.dispatchEvent(new CustomEvent('dcs-calendar-events-updated', {
+                    detail: { nonWorkingDates: Array.from(nonWorkingDates) },
+                }));
             } catch (e) {
                 this.categories = [];
                 this.events = [];
@@ -947,6 +987,15 @@
             this.activeIso = iso;
             this.modal = 'day';
         },
+        isSuspensionCategory(categoryId) {
+            const cat = this.categories.find(c => String(c.id) === String(categoryId));
+            return String(cat?.name || '').trim().toLowerCase() === 'suspension';
+        },
+        onCategoryChange() {
+            if (this.editingId == null && this.isSuspensionCategory(this.form.category_id)) {
+                this.form.excludeFromWorkingDays = true;
+            }
+        },
         openAdd(iso) {
             this.editingId = null;
             const categoryId = this.categories[0]?.id != null ? String(this.categories[0].id) : '';
@@ -954,9 +1003,10 @@
                 title: '',
                 category_id: '',
                 date: iso || this.todayIso(),
-                startTime: '09:00',
-                endTime: '10:00',
+                startTime: this.defaultStartTime || '08:00',
+                endTime: this.defaultEndTime || '17:00',
                 description: '',
+                excludeFromWorkingDays: this.isSuspensionCategory(categoryId),
             };
             this.modal = 'form';
             // Select options render via x-for after the modal mounts; set value on next tick.
@@ -974,6 +1024,7 @@
                 startTime: ev.startTime,
                 endTime: ev.endTime,
                 description: ev.description || '',
+                excludeFromWorkingDays: !!ev.exclude_from_working_days,
             };
             this.modal = 'form';
             // Select options render via x-for after the modal mounts; set value on next tick.
@@ -1077,6 +1128,7 @@
                 start_time: this.form.startTime,
                 end_time: this.form.endTime,
                 description: this.form.description,
+                exclude_from_working_days: !!this.form.excludeFromWorkingDays,
             };
             try {
                 const url = this.editingId

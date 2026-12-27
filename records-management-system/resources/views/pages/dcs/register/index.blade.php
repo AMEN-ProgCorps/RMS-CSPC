@@ -1519,25 +1519,102 @@ function clearFileIcon(icon, label, originalText) {
     label.style.fontWeight = '';
 }
 
-/** Compute a start→end duration in minutes; null = incomplete inputs, {invalid:true} = end before start. */
+window.__timeSpentNonWorkingDates = @json(\App\Helpers\CalendarHelper::nonWorkingDatesForTimeSpent());
+window.__timeSpentWorkWindow = @json(\App\Services\DcsWorkingHoursService::config());
+window.__timeSpentNonWorkingDateSet = Object.create(null);
+(window.__timeSpentNonWorkingDates || []).forEach(function (iso) {
+    window.__timeSpentNonWorkingDateSet[iso] = true;
+});
+window.addEventListener("dcs-calendar-events-updated", function (ev) {
+    var dates = (ev && ev.detail && Array.isArray(ev.detail.nonWorkingDates)) ? ev.detail.nonWorkingDates : null;
+    if (!dates) return;
+    window.__timeSpentNonWorkingDates = dates;
+    window.__timeSpentNonWorkingDateSet = Object.create(null);
+    dates.forEach(function (iso) {
+        window.__timeSpentNonWorkingDateSet[iso] = true;
+    });
+    if (typeof window.calcMasterlistTimeSpent === "function") window.calcMasterlistTimeSpent();
+    if (typeof window.calcRetrievalTimeSpent === "function") window.calcRetrievalTimeSpent();
+});
+
+function isoDateLocal(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function getWorkingWindowMeta() {
+    const cfg = window.__timeSpentWorkWindow || {};
+    const activeDays = Array.isArray(cfg.active_days) && cfg.active_days.length ? cfg.active_days.map(Number) : [1, 2, 3, 4, 5];
+    const startParts = String(cfg.start || "08:00").split(":").map(Number);
+    const endParts = String(cfg.end || "17:00").split(":").map(Number);
+    const sh = Number.isFinite(startParts[0]) ? startParts[0] : 8;
+    const sm = Number.isFinite(startParts[1]) ? startParts[1] : 0;
+    const eh = Number.isFinite(endParts[0]) ? endParts[0] : 17;
+    const em = Number.isFinite(endParts[1]) ? endParts[1] : 0;
+    const dailyMinutes = (eh * 60 + em) - (sh * 60 + sm);
+    return {
+        activeDays,
+        sh, sm, eh, em,
+        useWindow: dailyMinutes > 0,
+        dailyMinutes: dailyMinutes > 0 ? dailyMinutes : 1440,
+    };
+}
+
+function isExcludedNonWorkingDay(day) {
+    const meta = getWorkingWindowMeta();
+    const isoDow = day.getDay() === 0 ? 7 : day.getDay();
+    if (!meta.activeDays.includes(isoDow)) return true;
+    return !!(window.__timeSpentNonWorkingDateSet && window.__timeSpentNonWorkingDateSet[isoDateLocal(day)]);
+}
+
+function workingMinutesBetween(start, end) {
+    const meta = getWorkingWindowMeta();
+    let total = 0;
+    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    const cur = new Date(startDay);
+    while (cur <= endDay) {
+        if (!isExcludedNonWorkingDay(cur)) {
+            const winStart = meta.useWindow
+                ? new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), meta.sh, meta.sm, 0)
+                : new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), 0, 0, 0);
+            const winEnd = meta.useWindow
+                ? new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), meta.eh, meta.em, 0)
+                : new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 0);
+            const from = start > winStart ? start : winStart;
+            const to = end < winEnd ? end : winEnd;
+            if (to > from) {
+                total += Math.floor((to - from) / 60000);
+            }
+        }
+        cur.setDate(cur.getDate() + 1);
+    }
+    if (total === 0 && startDay.getTime() === endDay.getTime() && end > start) {
+        total = Math.floor((end - start) / 60000);
+    }
+    return Math.max(0, total);
+}
+
+/** Compute a start→end working-hours duration in minutes; null = incomplete inputs, {invalid:true} = end before start. */
 function computeDuration(startDate, startTime, endDate, endTime) {
     if (!startDate || !startTime || !endDate || !endTime) return null;
     const start = new Date(startDate + "T" + startTime);
     const end = new Date(endDate + "T" + endTime);
     const diffMs = end - start;
     if (diffMs < 0) return { invalid: true };
-    return { invalid: false, totalMinutes: Math.floor(diffMs / 60000) };
+    return { invalid: false, totalMinutes: workingMinutesBetween(start, end) };
 }
 
 /**
- * Formats, parses, or sanitizes duration.
+ * Formats duration using configured working-day length (e.g. 9h = 1 working day).
  *
  * @param {*} totalMinutes
  */
 function formatDuration(totalMinutes) {
-    const days = Math.floor(totalMinutes / 1440);
-    const hours = Math.floor((totalMinutes % 1440) / 60);
-    const minutes = totalMinutes % 60;
+    const dayMins = getWorkingWindowMeta().dailyMinutes || 540;
+    const days = Math.floor(totalMinutes / dayMins);
+    const rem = totalMinutes % dayMins;
+    const hours = Math.floor(rem / 60);
+    const minutes = rem % 60;
     if (days > 0) return days + "d " + hours + "hr " + minutes + "min";
     if (hours > 0) return hours + "hr " + minutes + "min";
     return minutes + " min";

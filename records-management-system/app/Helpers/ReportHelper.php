@@ -71,8 +71,8 @@ class ReportHelper
             'icon'  => 'fa-solid fa-clipboard-list',
             'subs'  => [
                 'internal_docs'  => 'Internal',
-                'external_docs'  => 'External',
                 'internal_forms' => 'Internal Forms',
+                'external_docs'  => 'External',
                 'forms'          => 'Forms',
                 'logbooks'       => 'Logbooks',
             ],
@@ -82,8 +82,8 @@ class ReportHelper
                 'icon'  => 'fa-solid fa-chart-line',
                 'subs'  => [
                     'internal_docs'  => 'Internal',
-                    'external_docs'  => 'External',
                     'internal_forms' => 'Internal Forms',
+                    'external_docs'  => 'External',
                     'forms'          => 'Forms',
                     'logbooks'       => 'Logbooks',
                     'drf'            => 'DRF',
@@ -94,12 +94,12 @@ class ReportHelper
                 'label' => 'OPCR Targets (PMT Report Accomplishment Evidence)',
                 'icon'  => 'fa-solid fa-bullseye',
                 'subs'  => [
-                    'update_masterlist'     => 'Updating of Masterlist',
-                    'issuance_internal'     => 'Issuance of Controlled Internal Documents',
-                    'issuance_external'     => 'Issuance of Controlled External Documents',
-                    'control_forms'         => 'Controlling of Forms',
-                    'control_logbooks'      => 'Controlling of Logbooks',
-                    'control_internal_forms'=> 'Controlling of Internal Forms',
+                    'update_masterlist'      => 'Updating of Masterlist',
+                    'issuance_internal'      => 'Issuance of Controlled Internal Documents',
+                    'control_internal_forms' => 'Controlling of Internal Forms',
+                    'issuance_external'      => 'Issuance of Controlled External Documents',
+                    'control_forms'          => 'Controlling of Forms',
+                    'control_logbooks'       => 'Controlling of Logbooks',
                 ],
             ],
             'others' => [
@@ -2219,33 +2219,39 @@ class ReportHelper
                     : null;
             }
 
-            $compareEnd = $layout === 'masterlist'
-                ? (($ml && $ml->doc_registered_date)
-                    ? \Carbon\Carbon::parse($ml->doc_registered_date)->startOfDay()
-                    : null)
-                : $releasedAt;
+            $compareEndDateRaw = $layout === 'masterlist'
+                ? ($ml && $ml->doc_registered_date ? $ml->doc_registered_date : null)
+                : ($dist && $dist->doc_distribution_date_actual ? $dist->doc_distribution_date_actual : null);
+            $compareEndTimeRaw = $layout === 'masterlist'
+                ? ($ml && $ml->doc_registered_time ? $ml->doc_registered_time : null)
+                : ($dist && $dist->doc_distribution_time_actual ? $dist->doc_distribution_time_actual : null);
 
-            // Days Advance (+) / Delay (−):
-            // Compare actual completion date against deadline (positive = ahead of deadline,
-            // 0 = on time, negative = past deadline). If no deadline is set, fall back to
-            // neutral elapsed turnaround days (received → actual) without marking as "advanced".
-            $deadlineAt = ($ml && ! empty($ml->deadline))
-                ? \Carbon\Carbon::parse($ml->deadline)->startOfDay()
+            $compareEnd = $compareEndDateRaw
+                ? \Carbon\Carbon::parse($compareEndDateRaw)->startOfDay()
                 : null;
+
+            // OPCR Turnaround Days:
+            // When both Received and Registered/Released have timestamps, compute exact working
+            // minutes inside configured working hours and divide by daily working minutes.
+            // Falls back to date-based working days when time is not recorded.
             $daysDiff = null;
             $daysType = null;
-            if ($deadlineAt && $compareEnd) {
-                $daysDiff = (int) $compareEnd->diffInDays($deadlineAt, false);
-                if ($daysDiff > 0) {
-                    $daysType = 'advanced';
-                } elseif ($daysDiff < 0) {
-                    $daysType = 'delayed';
-                } else {
-                    $daysType = 'on_time';
+            if ($recvDateRaw && $compareEndDateRaw) {
+                $startDt = $recvTimeRaw ? $this->combineDateTime($recvDateRaw, $recvTimeRaw) : null;
+                $endDt = $compareEndTimeRaw ? $this->combineDateTime($compareEndDateRaw, $compareEndTimeRaw) : null;
+
+                if ($startDt && $endDt) {
+                    $mins = CalendarHelper::workingMinutesBetween($startDt, $endDt);
+                    $daysDiff = $mins !== null
+                        ? intdiv($mins, CalendarHelper::dailyWorkingMinutes())
+                        : 0;
+                } elseif ($receivedAt && $compareEnd) {
+                    $daysDiff = CalendarHelper::workingDaysBetween($receivedAt, $compareEnd);
                 }
-            } elseif ($receivedAt && $compareEnd) {
-                $daysDiff = max(0, (int) $receivedAt->diffInDays($compareEnd, false));
-                $daysType = $daysDiff === 0 ? 'on_time' : 'elapsed';
+
+                if ($daysDiff !== null) {
+                    $daysType = $daysDiff === 0 ? 'on_time' : 'elapsed';
+                }
             }
 
             $opcrRating = $ratingsByRequest->get($doc->id);

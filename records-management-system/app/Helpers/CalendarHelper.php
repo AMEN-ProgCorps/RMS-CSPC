@@ -43,21 +43,27 @@ class CalendarHelper
      */
     public static function events(): JsonResponse
     {
+        $hasExcludeCol = \Illuminate\Support\Facades\Schema::hasColumn('dcs_calendar_events', 'exclude_from_working_days');
+        $cols = [
+            'e.id',
+            'e.category_id',
+            'e.title',
+            'e.event_date',
+            'e.start_time',
+            'e.end_time',
+            'e.description',
+            'c.name as category_name',
+            'c.color',
+        ];
+        if ($hasExcludeCol) {
+            $cols[] = 'e.exclude_from_working_days';
+        }
+
         $rows = DB::table('dcs_calendar_events as e')
             ->leftJoin('dcs_calendar_categories as c', 'c.id', '=', 'e.category_id')
             ->orderBy('e.event_date')
             ->orderBy('e.start_time')
-            ->get([
-                'e.id',
-                'e.category_id',
-                'e.title',
-                'e.event_date',
-                'e.start_time',
-                'e.end_time',
-                'e.description',
-                'c.name as category_name',
-                'c.color',
-            ])
+            ->get($cols)
             ->map(fn ($row) => self::formatEvent($row))
             ->values()
             ->all();
@@ -257,7 +263,7 @@ class CalendarHelper
         }
         $data = self::validatedEvent($request);
 
-        $id = DB::table('dcs_calendar_events')->insertGetId([
+        $insert = [
             'category_id' => $data['category_id'],
             'title' => $data['title'],
             'event_date' => $data['date'],
@@ -267,7 +273,14 @@ class CalendarHelper
             'created_by' => auth()->id(),
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('dcs_calendar_events', 'exclude_from_working_days')) {
+            $insert['exclude_from_working_days'] = (bool) ($data['exclude_from_working_days'] ?? false);
+        }
+
+        $id = DB::table('dcs_calendar_events')->insertGetId($insert);
+
+        \App\Services\DcsWorkingHoursService::clearCache();
 
         RegisterPersistHelper::logAdminChange(
             'Added calendar event — ' . $data['title'] . ' (' . $data['date'] . ')'
@@ -293,7 +306,7 @@ class CalendarHelper
 
         $data = self::validatedEvent($request);
 
-        DB::table('dcs_calendar_events')->where('id', $id)->update([
+        $update = [
             'category_id' => $data['category_id'],
             'title' => $data['title'],
             'event_date' => $data['date'],
@@ -301,7 +314,14 @@ class CalendarHelper
             'end_time' => $data['end_time'],
             'description' => $data['description'],
             'updated_at' => now(),
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('dcs_calendar_events', 'exclude_from_working_days')) {
+            $update['exclude_from_working_days'] = (bool) ($data['exclude_from_working_days'] ?? false);
+        }
+
+        DB::table('dcs_calendar_events')->where('id', $id)->update($update);
+
+        \App\Services\DcsWorkingHoursService::clearCache();
 
         RegisterPersistHelper::logAdminChange(
             'Updated calendar event #' . $id . ' — ' . $data['title']
@@ -325,6 +345,8 @@ class CalendarHelper
         if (!$deleted) {
             abort(404);
         }
+
+        \App\Services\DcsWorkingHoursService::clearCache();
 
         if ($event) {
             RegisterPersistHelper::logAdminChange(
@@ -375,12 +397,14 @@ class CalendarHelper
             'start_time' => 'required|string',
             'end_time' => 'required|string',
             'description' => 'nullable|string|max:2000',
+            'exclude_from_working_days' => 'nullable|boolean',
         ]);
 
         $data['title'] = trim($data['title']);
         $data['description'] = isset($data['description']) ? trim($data['description']) : null;
         $data['start_time'] = substr($data['start_time'], 0, 5);
         $data['end_time'] = substr($data['end_time'], 0, 5);
+        $data['exclude_from_working_days'] = (bool) ($data['exclude_from_working_days'] ?? false);
 
         if ($data['end_time'] < $data['start_time']) {
             throw ValidationException::withMessages(['end_time' => 'End time cannot be earlier than start time.']);
@@ -429,20 +453,25 @@ class CalendarHelper
      */
     private static function eventById(int $id): array
     {
+        $cols = [
+            'e.id',
+            'e.category_id',
+            'e.title',
+            'e.event_date',
+            'e.start_time',
+            'e.end_time',
+            'e.description',
+            'c.name as category_name',
+            'c.color',
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('dcs_calendar_events', 'exclude_from_working_days')) {
+            $cols[] = 'e.exclude_from_working_days';
+        }
+
         $row = DB::table('dcs_calendar_events as e')
             ->leftJoin('dcs_calendar_categories as c', 'c.id', '=', 'e.category_id')
             ->where('e.id', $id)
-            ->first([
-                'e.id',
-                'e.category_id',
-                'e.title',
-                'e.event_date',
-                'e.start_time',
-                'e.end_time',
-                'e.description',
-                'c.name as category_name',
-                'c.color',
-            ]);
+            ->first($cols);
 
         return $row ? self::formatEvent($row) : [];
     }
@@ -452,6 +481,10 @@ class CalendarHelper
      */
     private static function formatEvent(object $row): array
     {
+        $exclude = property_exists($row, 'exclude_from_working_days')
+            ? (bool) $row->exclude_from_working_days
+            : (mb_strtolower(trim((string) ($row->category_name ?? ''))) === 'suspension');
+
         return [
             'id' => (int) $row->id,
             'category_id' => (int) $row->category_id,
@@ -464,6 +497,7 @@ class CalendarHelper
             'description' => $row->description,
             'category_name' => $row->category_name,
             'color' => $row->color ?: '#0d2a7a',
+            'exclude_from_working_days' => $exclude,
             'readonly' => false,
         ];
     }
@@ -505,16 +539,22 @@ class CalendarHelper
         return $holidays;
     }
 
-    /** @return list<string> Y-m-d dates with a Suspension calendar event */
+    /** @return list<string> Y-m-d dates marked as non-working (excluded from Registration & OPCR working days) */
     public static function suspensionEventDates(): array
     {
         if (!\Illuminate\Support\Facades\Schema::hasTable('dcs_calendar_events')) {
             return [];
         }
 
-        return DB::table('dcs_calendar_events as e')
-            ->join('dcs_calendar_categories as c', 'c.id', '=', 'e.category_id')
-            ->whereRaw('LOWER(TRIM(c.name)) = ?', ['suspension'])
+        $query = DB::table('dcs_calendar_events as e');
+        if (\Illuminate\Support\Facades\Schema::hasColumn('dcs_calendar_events', 'exclude_from_working_days')) {
+            $query->where('e.exclude_from_working_days', true);
+        } else {
+            $query->join('dcs_calendar_categories as c', 'c.id', '=', 'e.category_id')
+                ->whereRaw('LOWER(TRIM(c.name)) = ?', ['suspension']);
+        }
+
+        return $query
             ->pluck('e.event_date')
             ->map(function ($d) {
                 if ($d instanceof \DateTimeInterface) {
@@ -549,9 +589,11 @@ class CalendarHelper
     }
 
     /**
-     * Elapsed minutes between two datetimes. Fully intervening Sat/Sun, Philippine
-     * holidays, and calendar Suspension dates are excluded. Start and end days are
-     * always counted (even on weekends/holidays) because work was timestamped then.
+     * Working minutes between two datetimes, counting only configured office working hours
+     * (e.g. 08:00–17:00) on active working days. Non-working days (configured off-days such as
+     * Sat/Sun, Philippine holidays, and calendar events marked "Exclude from working days")
+     * contribute 0 minutes on multi-day spans. Same-day work done entirely outside working
+     * hours falls back to actual elapsed minutes so overtime work is not lost.
      * Returns null when end is before start.
      */
     public static function workingMinutesBetween(\Carbon\CarbonInterface $start, \Carbon\CarbonInterface $end): ?int
@@ -559,6 +601,12 @@ class CalendarHelper
         if ($end->lt($start)) {
             return null;
         }
+
+        $whCfg = \App\Services\DcsWorkingHoursService::config();
+        $activeDays = $whCfg['active_days'] ?? [1, 2, 3, 4, 5];
+        [$sh, $sm] = array_map('intval', explode(':', $whCfg['start'] ?? '08:00'));
+        [$eh, $em] = array_map('intval', explode(':', $whCfg['end'] ?? '17:00'));
+        $useWindow = (($eh * 60) + $em) > (($sh * 60) + $sm);
 
         $excluded = array_fill_keys(
             self::nonWorkingDatesForTimeSpent((int) $start->year, (int) $end->year),
@@ -571,28 +619,81 @@ class CalendarHelper
 
         while ($cursor->lte($lastDay)) {
             $iso = $cursor->toDateString();
-            $isWeekend = $cursor->isSaturday() || $cursor->isSunday();
-            $isStartDay = $cursor->isSameDay($start);
-            $isEndDay = $cursor->isSameDay($end);
-            // Always count start/end days (actual stamped work), even on weekends
-            // or holidays. Only skip fully intervening non-working days.
-            $countDay = $isStartDay || $isEndDay || (!$isWeekend && !isset($excluded[$iso]));
+            $isActiveWeekday = in_array((int) $cursor->dayOfWeekIso, $activeDays, true);
+            $isWorkingDay = $isActiveWeekday && !isset($excluded[$iso]);
 
-            if ($countDay) {
-                if ($isStartDay && $isEndDay) {
-                    $total += (int) $start->diffInMinutes($end);
-                } elseif ($isStartDay) {
-                    $total += (int) $start->diffInMinutes($cursor->copy()->addDay()->startOfDay());
-                } elseif ($isEndDay) {
-                    $total += (int) $cursor->copy()->startOfDay()->diffInMinutes($end);
-                } else {
-                    $total += 1440;
+            if ($isWorkingDay) {
+                $winStart = $useWindow
+                    ? $cursor->copy()->setTime($sh, $sm, 0)
+                    : $cursor->copy()->startOfDay();
+                $winEnd = $useWindow
+                    ? $cursor->copy()->setTime($eh, $em, 0)
+                    : $cursor->copy()->addDay()->startOfDay();
+
+                $from = $start->gt($winStart) ? $start : $winStart;
+                $to = $end->lt($winEnd) ? $end : $winEnd;
+
+                if ($to->gt($from)) {
+                    $total += (int) $from->diffInMinutes($to);
                 }
             }
 
             $cursor->addDay();
         }
 
+        // Same-day work done entirely outside working hours / on a non-working day:
+        // preserve actual elapsed minutes instead of showing 0 min.
+        if ($total === 0 && $start->isSameDay($end) && $end->gt($start)) {
+            $total = (int) $start->diffInMinutes($end);
+        }
+
         return max(0, $total);
+    }
+
+    /**
+     * Configured working-day length in minutes (e.g. 08:00–17:00 = 540 min, 06:00–17:00 = 660 min).
+     */
+    public static function dailyWorkingMinutes(): int
+    {
+        $whCfg = \App\Services\DcsWorkingHoursService::config();
+        [$sh, $sm] = array_map('intval', explode(':', $whCfg['start'] ?? '08:00'));
+        [$eh, $em] = array_map('intval', explode(':', $whCfg['end'] ?? '17:00'));
+        $diff = (($eh * 60) + $em) - (($sh * 60) + $sm);
+
+        return $diff > 0 ? $diff : 1440;
+    }
+
+    /**
+     * Count active working days between two dates (exclusive of start date, inclusive of end date),
+     * skipping configured off-days (e.g. Sat/Sun), Philippine holidays, and calendar events marked
+     * "Exclude from working days". Same-day completion returns 0.
+     */
+    public static function workingDaysBetween(\Carbon\CarbonInterface $start, \Carbon\CarbonInterface $end): int
+    {
+        $from = $start->copy()->timezone('Asia/Manila')->startOfDay();
+        $to = $end->copy()->timezone('Asia/Manila')->startOfDay();
+
+        if ($to->lte($from)) {
+            return 0;
+        }
+
+        $whCfg = \App\Services\DcsWorkingHoursService::config();
+        $activeDays = $whCfg['active_days'] ?? [1, 2, 3, 4, 5];
+        $excluded = array_fill_keys(
+            self::nonWorkingDatesForTimeSpent((int) $from->year, (int) $to->year),
+            true
+        );
+
+        $days = 0;
+        $cursor = $from->copy()->addDay();
+        while ($cursor->lte($to)) {
+            $iso = $cursor->toDateString();
+            if (in_array((int) $cursor->dayOfWeekIso, $activeDays, true) && !isset($excluded[$iso])) {
+                $days++;
+            }
+            $cursor->addDay();
+        }
+
+        return $days;
     }
 }

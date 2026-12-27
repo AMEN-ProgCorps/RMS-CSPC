@@ -2135,6 +2135,42 @@ All course types use college + program (per-program catalog).
                 batchCountEl.textContent = 'Select at least 1 course';
                 batchCountEl.classList.add('is-error');
             }
+            return;
+        }
+        if (!block.hidden && currentMode() === 'batch' && batchDrfCards) {
+            let dupInput = null;
+            let dupName = '';
+            let dupCourse = '';
+            batchDrfCards.querySelectorAll('.ofi-batch-drf-card').forEach(function (card) {
+                const seen = new Set();
+                const courseLabel = (card.querySelector('.ofi-batch-drf-course') || {}).textContent || 'this course';
+                card.querySelectorAll('input[name$="[originatorName]"]').forEach(function (inp) {
+                    inp.style.borderColor = '';
+                    const raw = String(inp.value || '').trim();
+                    const norm = raw.toLowerCase().replace(/\s+/g, ' ');
+                    if (!norm) return;
+                    if (seen.has(norm)) {
+                        inp.style.borderColor = '#dc2626';
+                        if (!dupInput) {
+                            dupInput = inp;
+                            dupName = raw;
+                            dupCourse = courseLabel;
+                        }
+                    } else {
+                        seen.add(norm);
+                    }
+                });
+            });
+            if (dupInput) {
+                e.preventDefault();
+                dupInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                dupInput.focus();
+                if (typeof window.showOfiAlert === 'function') {
+                    window.showOfiAlert('Duplicate faculty "' + dupName + '" on ' + dupCourse + '. Each separate DRF for the same course must have a different faculty originator.');
+                } else {
+                    alert('Duplicate faculty "' + dupName + '" on ' + dupCourse + '. Each separate DRF for the same course must have a different faculty originator.');
+                }
+            }
         }
     });
 

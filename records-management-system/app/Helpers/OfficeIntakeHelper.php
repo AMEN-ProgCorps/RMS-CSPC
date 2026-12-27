@@ -4987,6 +4987,24 @@ class OfficeIntakeHelper
             )));
         }
 
+        if ($isBatchRequest && ! empty($data['batchItems']) && is_array($data['batchItems'])) {
+            $seenPerCourse = [];
+            foreach ($data['batchItems'] as $bItem) {
+                $bcid = (int) ($bItem['course_id'] ?? 0);
+                $bOrigRaw = trim((string) ($bItem['originatorName'] ?? ''));
+                $bOrigNorm = mb_strtolower((string) preg_replace('/\s+/', ' ', $bOrigRaw));
+                if ($bcid < 1 || $bOrigNorm === '') {
+                    continue;
+                }
+                if (isset($seenPerCourse[$bcid][$bOrigNorm])) {
+                    throw ValidationException::withMessages([
+                        'batchItems' => "Duplicate faculty \"{$bOrigRaw}\" on the same course. Each separate DRF for a course must have a different faculty originator.",
+                    ]);
+                }
+                $seenPerCourse[$bcid][$bOrigNorm] = true;
+            }
+        }
+
         $postedKind = strtolower(trim((string) ($data['docTypeKind'] ?? '')));
         $data = self::resolveOfficeDrfTypeSelection($data);
 

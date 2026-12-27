@@ -208,11 +208,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
      *
      * @return array{ok:bool, error?:string, id?:int, code?:string, name?:string}
      */
-    public function quickSaveProgram(string $rawCode, string $rawName): array
+    public function quickSaveProgram(string $rawCode, string $rawName, int $durationYears = 4): array
     {
         abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to add college programs.');
         $code = strtoupper(trim($rawCode));
         $name = trim($rawName);
+        $duration = max(2, min(6, $durationYears));
 
         if ($this->collegeId < 1) {
             return ['ok' => false, 'error' => 'No college selected.'];
@@ -241,36 +242,41 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             return ['ok' => false, 'error' => 'A program with that code or name already exists under this college.'];
         }
 
-        $newId = (int) DB::table('dcs_programs')->insertGetId([
+        $insProg = [
             'college_id' => $this->collegeId,
             'program_code' => $code,
             'program_name' => $name,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if (Schema::hasColumn('dcs_programs', 'duration_years')) {
+            $insProg['duration_years'] = $duration;
+        }
+        $newId = (int) DB::table('dcs_programs')->insertGetId($insProg);
 
         Cache::forget('dcs_syllabi_settings_v1');
         $this->showProgramModal = false;
         $this->selectedProgramId = $newId;
         $this->selectedCurriculumId = 0;
         $this->flashError = '';
-        $this->flashSuccess = "Added program {$code} — {$name}.";
+        $this->flashSuccess = "Added program {$code} — {$name} ({$duration}-year program).";
 
-        return ['ok' => true, 'id' => $newId, 'code' => $code, 'name' => $name];
+        return ['ok' => true, 'id' => $newId, 'code' => $code, 'name' => $name, 'duration_years' => $duration];
     }
 
     /**
      * Fast client-side modal endpoint for editing an existing program (gated by Admin DCS or dcs_can_manage_programs).
      *
-     * @return array{ok:bool, error?:string, id?:int, code?:string, name?:string}
+     * @return array{ok:bool, error?:string, id?:int, code?:string, name?:string, duration_years?:int}
      */
-    public function quickUpdateProgram(int $programId, string $rawCode, string $rawName): array
+    public function quickUpdateProgram(int $programId, string $rawCode, string $rawName, int $durationYears = 4): array
     {
         abort_unless($this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(), 403, 'You do not have clearance to edit college programs.');
         $this->assertOwnsProgram($programId);
 
         $code = strtoupper(trim($rawCode));
         $name = trim($rawName);
+        $duration = max(2, min(6, $durationYears));
 
         if ($code === '') {
             return ['ok' => false, 'error' => 'Program code is required (e.g. BSIT, BSM, ABEL).'];
@@ -301,6 +307,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             'program_code' => $code,
             'program_name' => $name,
         ];
+        if (Schema::hasColumn('dcs_programs', 'duration_years')) {
+            $upd['duration_years'] = $duration;
+        }
         if (Schema::hasColumn('dcs_programs', 'updated_at')) {
             $upd['updated_at'] = now();
         }
@@ -309,9 +318,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         Cache::forget('dcs_syllabi_settings_v1');
         $this->flushCaches();
         $this->flashError = '';
-        $this->flashSuccess = "Updated program {$code} — {$name}.";
+        $this->flashSuccess = "Updated program {$code} — {$name} ({$duration}-year program).";
 
-        return ['ok' => true, 'id' => $programId, 'code' => $code, 'name' => $name];
+        return ['ok' => true, 'id' => $programId, 'code' => $code, 'name' => $name, 'duration_years' => $duration];
     }
 
     /**
@@ -471,7 +480,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
             ->orderBy('program_name');
         SettingsRecycleHelper::applyNotDeleted($q, 'dcs_programs');
 
-        return $q->get(['id', 'program_code', 'program_name']);
+        $cols = ['id', 'program_code', 'program_name'];
+        if (Schema::hasColumn('dcs_programs', 'duration_years')) {
+            $cols[] = 'duration_years';
+        }
+
+        return $q->get($cols);
     }
 
     private function programCurricula(int $programId)
@@ -1453,7 +1467,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
 
         $allowedTypes = CourseTypeRules::ALL_TYPES;
-        $allowedYears = CourseTypeRules::allYearLevels();
+        $allowedYears = array_values(array_unique(array_merge(
+            CourseTypeRules::allYearLevels(),
+            \App\Helpers\CurriculumCohortHelper::yearLevelsForDuration(6)
+        )));
         $validSemIds = DB::table('dcs_semesters')->pluck('id')->map(fn ($v) => (int) $v)->all();
 
         $ids = array_values(array_unique(array_filter(array_map(fn ($r) => (int) ($r['id'] ?? 0), $this->bulkEditRows))));
@@ -1629,7 +1646,24 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         }
 
         $semesters = DB::table('dcs_semesters')->orderBy('id')->get(['id', 'semester_name']);
-        $yearLevels = CourseTypeRules::allYearLevels();
+        $selectedProgObj = $programs->firstWhere('id', $this->selectedProgramId);
+        $progDuration = max(2, min(6, (int) ($selectedProgObj->duration_years ?? 4)));
+        $maxCourseYearNum = $progDuration;
+        if ($this->selectedProgramId > 0 && Schema::hasTable('dcs_program_courses')) {
+            $existingYears = DB::table('dcs_program_courses')
+                ->where('program_id', $this->selectedProgramId)
+                ->when(Schema::hasColumn('dcs_program_courses', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                ->distinct()
+                ->pluck('year_level');
+            foreach ($existingYears as $ylStr) {
+                $n = \App\Helpers\CurriculumCohortHelper::yearLevelNumber((string) $ylStr);
+                if ($n !== null && $n > $maxCourseYearNum) {
+                    $maxCourseYearNum = min(6, $n);
+                }
+            }
+        }
+        $programYearLevels = \App\Helpers\CurriculumCohortHelper::yearLevelsForDuration($maxCourseYearNum);
+        $yearLevels = $programYearLevels;
         $courseTypes = CourseTypeRules::ALL_TYPES;
 
         $courses = collect();
@@ -1696,7 +1730,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 'effective_year' => $c->effective_year !== null ? (int) $c->effective_year : null,
                 'status' => (string) ($c->status ?: 'active'),
             ])->values()->all();
-        $cohortYearMap = \App\Helpers\CurriculumCohortHelper::activeYearLevelsByCurriculum($activeCurriculaArr, $activeSyStart);
+        $cohortYearMap = \App\Helpers\CurriculumCohortHelper::activeYearLevelsByCurriculum($activeCurriculaArr, $activeSyStart, $programYearLevels);
         $cohortServingByCurriculum = [];
         foreach ($cohortYearMap as $cId => $levels) {
             $cohortServingByCurriculum[$cId] = \App\Helpers\CurriculumCohortHelper::formatYearLevels($levels);
@@ -1887,12 +1921,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     style="position:relative;"
                 >
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
-                        <span class="ofi-cur-prog-code">{{ $prog->program_code ?: $prog->program_name }}</span>
+                        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+                            <span class="ofi-cur-prog-code">{{ $prog->program_code ?: $prog->program_name }}</span>
+                            @if((int) ($prog->duration_years ?? 4) !== 4)
+                                <span class="ofi-cur-dur-badge">{{ (int) $prog->duration_years }} yrs</span>
+                            @endif
+                        </span>
                         @if(! empty($canManagePrograms))
                             <button
                                 type="button"
                                 class="ofi-cur-prog-edit-btn"
-                                x-on:click.stop="$dispatch('open-quick-edit-program', { id: {{ (int) $prog->id }}, code: {{ \Illuminate\Support\Js::from((string) ($prog->program_code ?? '')) }}, name: {{ \Illuminate\Support\Js::from((string) ($prog->program_name ?? '')) }} })"
+                                x-on:click.stop="$dispatch('open-quick-edit-program', { id: {{ (int) $prog->id }}, code: {{ \Illuminate\Support\Js::from((string) ($prog->program_code ?? '')) }}, name: {{ \Illuminate\Support\Js::from((string) ($prog->program_name ?? '')) }}, duration: {{ (int) ($prog->duration_years ?? 4) }} })"
                                 title="Edit program {{ $prog->program_code ?: $prog->program_name }}"
                                 style="border:none;background:transparent;color:inherit;opacity:0.65;cursor:pointer;padding:2px 4px;border-radius:4px;font-size:0.72rem;line-height:1;"
                             >
@@ -1911,10 +1950,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     class="ofi-cur-prog-chip ofi-cur-prog-add"
                     x-on:click="$dispatch('open-quick-add-program')"
                     title="Add a new academic program under {{ $collegeName }}"
-                    style="border-style:dashed;color:#1d4ed8;background:#eff6ff;border-color:#93c5fd;justify-content:center;align-items:center;"
                 >
-                    <span class="ofi-cur-prog-code" style="color:#1d4ed8;"><i class="fa-solid fa-plus"></i> Add Program</span>
-                    <span class="ofi-cur-prog-name" style="color:#3b82f6;">Under {{ $collegeCode ?: $collegeName }}</span>
+                    <span class="ofi-cur-prog-code"><i class="fa-solid fa-plus"></i> Add Program</span>
+                    <span class="ofi-cur-prog-name">Under {{ $collegeCode ?: $collegeName }}</span>
                 </button>
             @endif
         </div>
@@ -2178,6 +2216,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                 editId: 0,
                 code: '',
                 name: '',
+                duration: 4,
                 error: '',
                 saving: false,
                 existing: @js($existingProgramsClient),
@@ -2186,10 +2225,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         this.editId = Number(detail.id);
                         this.code = String(detail.code || '');
                         this.name = String(detail.name || '');
+                        this.duration = Math.max(2, Math.min(6, Number(detail.duration || 4)));
                     } else {
                         this.editId = 0;
                         this.code = '';
                         this.name = '';
+                        this.duration = 4;
                     }
                     this.error = '';
                     this.saving = false;
@@ -2216,9 +2257,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     this.error = '';
                     this.saving = true;
                     try {
+                        const dur = Math.max(2, Math.min(6, Number(this.duration || 4)));
                         const res = this.editId > 0
-                            ? await this.$wire.quickUpdateProgram(this.editId, c, n)
-                            : await this.$wire.quickSaveProgram(c, n);
+                            ? await this.$wire.quickUpdateProgram(this.editId, c, n, dur)
+                            : await this.$wire.quickSaveProgram(c, n, dur);
                         if (!res || !res.ok) {
                             this.error = (res && res.error) ? res.error : 'Could not save program.';
                             return;
@@ -2268,9 +2310,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                             <label>Program Code <span class="req">*</span></label>
                             <input type="text" x-ref="progCodeInput" x-model="code" class="ofi-cur-input" placeholder="e.g. ABEL, BSAM, BSIT" maxlength="32" autocomplete="off">
                         </div>
-                        <div class="ofi-cur-field">
+                        <div class="ofi-cur-field" style="margin-bottom:12px;">
                             <label>Program Name <span class="req">*</span></label>
                             <input type="text" x-ref="progNameInput" x-model="name" class="ofi-cur-input" placeholder="e.g. Bachelor of Arts in English Language Studies" maxlength="200" autocomplete="off">
+                        </div>
+                        <div class="ofi-cur-field">
+                            <label>Program Duration (Years) <span class="req">*</span></label>
+                            <select x-model.number="duration" class="ofi-cur-select">
+                                <option value="2">2 Years (Associate / Diploma)</option>
+                                <option value="3">3 Years</option>
+                                <option value="4">4 Years (Standard Bachelor's)</option>
+                                <option value="5">5 Years (Engineering / Architecture)</option>
+                                <option value="6">6 Years</option>
+                            </select>
+                            <span style="display:block;margin-top:4px;font-size:0.75rem;color:#64748b;">Controls year levels offered for courses and cohort curriculum progression (e.g. 1st–5th Year for 5-year programs).</span>
                         </div>
                     </div>
                     <div class="ofi-cur-modal-foot">
@@ -2533,10 +2586,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                         <div class="ofi-cur-field">
                             <label>Curriculum Name <span class="ofi-req">*</span></label>
                             @if($selectedCurrSyLabel !== '')
-                                <div style="display:flex;align-items:stretch;width:100%;border:1.5px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#ffffff;">
+                                <div class="ofi-cur-sy-group">
                                     <input type="text" wire:model="currName" class="ofi-cur-input" style="border:none;border-radius:0;flex:1;min-width:0;box-shadow:none;" placeholder="e.g. BSIT Course Catalog">
-                                    <span title="Automatically locked to the selected School Year" style="display:inline-flex;align-items:center;gap:5px;padding:0 12px;background:#f1f5f9;border-left:1px solid #cbd5e1;color:#334155;font-size:12.5px;font-weight:700;white-space:nowrap;user-select:none;">
-                                        <i class="fa-solid fa-lock" style="font-size:10px;color:#64748b;" aria-hidden="true"></i>
+                                    <span class="ofi-cur-sy-suffix" title="Automatically locked to the selected School Year">
+                                        <i class="fa-solid fa-lock" aria-hidden="true"></i>
                                         <span>for S/Y {{ $selectedCurrSyLabel }}</span>
                                     </span>
                                 </div>
@@ -3278,4 +3331,136 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 .ofi-cur-copy-row.is-checked { background: #f8fbff; }
 .ofi-cur-copy-cname { font-weight: 600; color: #0f172a; flex: 1; min-width: 0; }
 .ofi-cur-copy-empty { text-align: center; padding: 18px 12px; color: #64748b; font-size: 0.81rem; }
+.ofi-cur-prog-add { border-style: dashed; color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; justify-content: center; align-items: center; }
+.ofi-cur-prog-add .ofi-cur-prog-code { color: #1d4ed8; }
+.ofi-cur-prog-add .ofi-cur-prog-name { color: #3b82f6; }
+.ofi-cur-dur-badge { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: #e0e7ff; color: #1e3a8a; white-space: nowrap; }
+.ofi-cur-sy-group { display: flex; align-items: stretch; width: 100%; border: 1.5px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #ffffff; }
+.ofi-cur-sy-suffix { display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; background: #f1f5f9; border-left: 1px solid #cbd5e1; color: #334155; font-size: 12.5px; font-weight: 700; white-space: nowrap; user-select: none; }
+.ofi-cur-sy-suffix i { font-size: 10px; color: #64748b; }
+
+/* ── Dark Mode for Curriculum & Courses ─────────────────────────────────── */
+[data-theme="dark"] .ofi-cur-hdr h1 { color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-sub { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-college-pill { background: rgba(37, 99, 235, 0.16); border-color: rgba(96, 165, 250, 0.35); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-alert.is-ok { background: rgba(16, 185, 129, 0.14); border-color: rgba(52, 211, 153, 0.35); color: #6ee7b7; }
+[data-theme="dark"] .ofi-cur-alert.is-err { background: rgba(239, 68, 68, 0.14); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
+[data-theme="dark"] .ofi-cur-empty-card { background: #1e293b; border-color: #334155; color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-empty-card h3 { color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-empty-card i { color: #64748b; }
+[data-theme="dark"] .ofi-cur-prog-chip { background: #1e293b; border-color: #334155; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }
+[data-theme="dark"] .ofi-cur-prog-chip:hover { background: #263449; border-color: #60a5fa; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+[data-theme="dark"] .ofi-cur-prog-chip.is-active { background: linear-gradient(180deg, rgba(37, 99, 235, 0.22) 0%, #1e293b 100%); border-color: #3b82f6; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25); }
+[data-theme="dark"] .ofi-cur-prog-chip.is-active::before { background: #60a5fa; }
+[data-theme="dark"] .ofi-cur-prog-code { color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-prog-chip.is-active .ofi-cur-prog-code { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-prog-name { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-prog-add { background: rgba(37, 99, 235, 0.12); border-color: rgba(96, 165, 250, 0.45); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-prog-add:hover { background: rgba(37, 99, 235, 0.22); border-color: #60a5fa; }
+[data-theme="dark"] .ofi-cur-prog-add .ofi-cur-prog-code { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-prog-add .ofi-cur-prog-name { color: #60a5fa; }
+[data-theme="dark"] .ofi-cur-dur-badge { background: rgba(96, 165, 250, 0.2); color: #bfdbfe; }
+[data-theme="dark"] .ofi-cur-subtabs { background: #1e293b; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-subtab { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-subtab:hover:not(.is-active) { color: #f1f5f9; background: rgba(255, 255, 255, 0.06); }
+[data-theme="dark"] .ofi-cur-subtab.is-active { background: #2563eb; color: #ffffff; }
+[data-theme="dark"] .ofi-cur-subtab:not(.is-active) .ofi-cur-badge { background: #334155; color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-card { background: #1e293b; border-color: #334155; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28); }
+[data-theme="dark"] .ofi-cur-card-head { border-bottom-color: #334155; }
+[data-theme="dark"] .ofi-cur-card-head h2 { color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-card-head p { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-version-card { background: #162032; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-version-card:hover { background: #1e293b; border-color: #60a5fa; }
+[data-theme="dark"] .ofi-cur-version-card.is-selected { background: rgba(37, 99, 235, 0.18); border-color: #3b82f6; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22); }
+[data-theme="dark"] .ofi-cur-version-top strong { color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-version-meta { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-version-actions { border-top-color: #334155; }
+[data-theme="dark"] .ofi-cur-pill.is-active { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+[data-theme="dark"] .ofi-cur-pill.is-muted { background: #334155; color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-pill.is-default { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-cohort-line { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.3); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-cohort-line.is-done { background: rgba(245, 158, 11, 0.15); border-color: rgba(251, 191, 36, 0.35); color: #fcd34d; }
+[data-theme="dark"] .ofi-cur-btn.is-primary { background: #2563eb; color: #ffffff; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35); }
+[data-theme="dark"] .ofi-cur-btn.is-primary:hover { background: #1d4ed8; }
+[data-theme="dark"] .ofi-cur-btn.is-secondary { background: #162032; color: #e2e8f0; border-color: #475569; }
+[data-theme="dark"] .ofi-cur-btn.is-secondary:hover { background: #263449; border-color: #64748b; }
+[data-theme="dark"] .ofi-cur-mini-btn { background: #162032; border-color: #475569; color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-mini-btn:hover { background: #263449; border-color: #64748b; color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-mini-btn.is-danger { color: #fca5a5; border-color: rgba(248, 113, 113, 0.4); }
+[data-theme="dark"] .ofi-cur-mini-btn.is-danger:hover { background: rgba(239, 68, 68, 0.18); border-color: #f87171; }
+[data-theme="dark"] .ofi-cur-input,
+[data-theme="dark"] .ofi-cur-select { background: #0f172a; border-color: #334155; color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-input::placeholder { color: #64748b; }
+[data-theme="dark"] .ofi-cur-input:focus,
+[data-theme="dark"] .ofi-cur-select:focus { border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22); }
+[data-theme="dark"] .ofi-cur-sy-group { background: #0f172a; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-sy-suffix { background: #1e293b; border-left-color: #334155; color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-sy-suffix i { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-table-wrap { border-color: #334155; background: #162032; }
+[data-theme="dark"] .ofi-cur-table th { background: #0f172a; color: #94a3b8; border-bottom-color: #334155; }
+[data-theme="dark"] .ofi-cur-table td { color: #e2e8f0; border-bottom-color: #263449; }
+[data-theme="dark"] .ofi-cur-table tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
+[data-theme="dark"] .ofi-cur-code { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-tag { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.35); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-td-empty { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-inline-empty { background: #162032; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-empty-ico { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-empty-title { color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-empty-desc { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-group-row td { background: rgba(37, 99, 235, 0.16) !important; border-top-color: rgba(96, 165, 250, 0.3); border-bottom-color: rgba(96, 165, 250, 0.2); }
+[data-theme="dark"] .ofi-cur-group-title { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-group-count { background: rgba(59, 130, 246, 0.25); color: #bfdbfe; }
+[data-theme="dark"] .ofi-cur-group-edit-btn { background: #162032; border-color: rgba(96, 165, 250, 0.4); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-group-edit-btn:hover { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+[data-theme="dark"] .ofi-cur-type-pill { background: #334155; color: #e2e8f0; }
+[data-theme="dark"] .ofi-cur-type-pill.is-major { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-type-pill.is-ge { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+[data-theme="dark"] .ofi-cur-type-pill.is-pe { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+[data-theme="dark"] .ofi-cur-type-pill.is-nstp { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+[data-theme="dark"] .ofi-cur-field label { color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-help,
+[data-theme="dark"] .ofi-cur-muted-sm { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-check { color: #e2e8f0; }
+[data-theme="dark"] .ofi-cur-warn-box { background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.35); color: #fcd34d; }
+[data-theme="dark"] .ofi-cur-modal-backdrop { background: rgba(2, 6, 23, 0.72); }
+[data-theme="dark"] .ofi-cur-modal { background: #1e293b; border: 1px solid #334155; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); }
+[data-theme="dark"] .ofi-cur-modal-head { border-bottom-color: #334155; }
+[data-theme="dark"] .ofi-cur-modal-head h3 { color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-modal-sub { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-modal-close { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-modal-close:hover { background: #334155; color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-modal-foot { background: #162032; border-top-color: #334155; }
+[data-theme="dark"] .ofi-cur-confirm-ico { background: rgba(239, 68, 68, 0.16); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
+[data-theme="dark"] .ofi-cur-confirm-content h3 { color: #f8fafc; }
+[data-theme="dark"] .ofi-cur-confirm-item { background: #0f172a; border-color: #334155; color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-confirm-content p { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-copy-panel { background: #162032; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-copy-title { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-copy-sub,
+[data-theme="dark"] .ofi-cur-copy-count { color: #94a3b8; }
+[data-theme="dark"] .ofi-cur-copy-count strong { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-copy-list { background: #0f172a; border-color: #334155; }
+[data-theme="dark"] .ofi-cur-copy-group { border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-cur-copy-group-head { background: rgba(37, 99, 235, 0.18); border-bottom-color: rgba(96, 165, 250, 0.25); }
+[data-theme="dark"] .ofi-cur-copy-group-lbl { color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-copy-group-cnt { background: rgba(59, 130, 246, 0.25); color: #bfdbfe; }
+[data-theme="dark"] .ofi-cur-copy-row-wrap { border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-cur-copy-row { color: #cbd5e1; border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-cur-copy-row:hover { background: rgba(255, 255, 255, 0.04); }
+[data-theme="dark"] .ofi-cur-copy-row.is-checked { background: rgba(37, 99, 235, 0.14); }
+[data-theme="dark"] .ofi-cur-copy-cname { color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-copy-inline-edit { background: #162032; border-top-color: #334155; }
+[data-theme="dark"] .ofi-cur-copy-edited-badge { background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.4); color: #fcd34d; }
+[data-theme="dark"] .ofi-cur-bulk-table-wrap { border-color: #334155; }
+[data-theme="dark"] .ofi-cur-bulk-table th { background: #0f172a; color: #94a3b8; border-bottom-color: #334155; }
+[data-theme="dark"] .ofi-cur-bulk-table td { background: #162032; border-bottom-color: #263449; color: #e2e8f0; }
+[data-theme="dark"] .ofi-cur-bulk-table tbody tr.is-row-warn td { background: rgba(245, 158, 11, 0.12); }
+[data-theme="dark"] .ofi-cur-bulk-table tbody tr.is-row-changed td { background: rgba(37, 99, 235, 0.14); }
+[data-theme="dark"] .ofi-cur-bulk-select { background: #0f172a; border-color: #334155; color: #f1f5f9; }
+[data-theme="dark"] .ofi-cur-bulk-select.is-type-major { background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.4); color: #93c5fd; }
+[data-theme="dark"] .ofi-cur-bulk-select.is-type-ge-courses { background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.4); color: #6ee7b7; }
+[data-theme="dark"] .ofi-cur-bulk-select.is-type-pe-courses { background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.4); color: #fcd34d; }
+[data-theme="dark"] .ofi-cur-bulk-select.is-type-nstp { background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.4); color: #d8b4fe; }
+[data-theme="dark"] .ofi-cur-bulk-summary { color: #cbd5e1; }
+[data-theme="dark"] .ofi-cur-bulk-summary strong { color: #93c5fd; }
 </style>

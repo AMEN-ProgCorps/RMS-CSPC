@@ -50,8 +50,22 @@ class CurriculumCohortHelper
             'third year' => 3,
             'fourth year' => 4,
             'fifth year' => 5,
+            'sixth year' => 6,
             default => null,
         };
+    }
+
+    /**
+     * Returns the ordered list of year level labels for a program duration (2..6 years).
+     *
+     * @return list<string>
+     */
+    public static function yearLevelsForDuration(int $years): array
+    {
+        $all = ['1st Year', '2nd Year', '3rd Year', '4th Year', '5th Year', '6th Year'];
+        $clamped = max(1, min(6, $years));
+
+        return array_slice($all, 0, $clamped);
     }
 
     /**

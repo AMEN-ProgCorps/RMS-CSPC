@@ -59,6 +59,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
 
     // ---- INTERNAL OFFICES PROPERTIES ----
     public string $search = '';
+    public bool $onlyMissingHead = false;
     public ?int $selectedOfficeId = null;
     public string $officeOperationsTab = 'personnel'; // 'personnel' | 'storage' | 'brackets'
     public $officeFile;
@@ -149,6 +150,43 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
     public function updatingSearch(): void
     {
         $this->resetPage();
+    }
+
+    /**
+     * Quick-toggle Office Head status for a staff account assigned to the selected office.
+     */
+    public function toggleStaffOfficeHead(int $accountId): void
+    {
+        $perms = auth()->user()?->permissions;
+        if (!$perms || (!$perms->is_sadm && !$perms->can_sadm_modify_account && !$perms->can_sadm_modify_accountlist)) {
+            $this->errorMessage = 'Unauthorized: You do not have permission to modify Office Head designations.';
+            return;
+        }
+
+        $detTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_account_details') ? 'sys_account_details' : 'account_details';
+        $row = \DB::table($detTbl)->where('account_id', $accountId)->first();
+        if (!$row) {
+            return;
+        }
+
+        $newVal = !((bool) ($row->is_office_head ?? false));
+        \DB::table($detTbl)->where('account_id', $accountId)->update([
+            'is_office_head' => $newVal,
+        ]);
+
+        try {
+            $adminLogsTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_admin_logs') ? 'sys_admin_logs' : 'admin_logs';
+            \DB::table($adminLogsTbl)->insert([
+                'changes'      => ($newVal ? 'Designated' : 'Removed') . " Office Head status for account #{$accountId} ({$row->first_name} {$row->last_name})",
+                'admin_id'     => auth()->id(),
+                'what_system'  => 3,
+                'when_changes' => now(),
+            ]);
+        } catch (\Throwable) {}
+
+        $this->successMessage = $newVal
+            ? trim("{$row->first_name} {$row->last_name}") . ' is now designated as Office Head.'
+            : 'Removed Office Head designation from ' . trim("{$row->first_name} {$row->last_name}") . '.';
     }
 
     /**
@@ -891,6 +929,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
             ->whereNotIn('office_code', ['ORIGIN', '[H]', '[HUB]', 'HUB'])
             ->count();
 
+        $requireOfficeHead = \App\Services\OfficeHeadService::isOfficeHeadRequired();
+        $officeHeadMap = \App\Services\OfficeHeadService::getOfficeHeadSummaryMap();
+        $headlessOfficeIds = \App\Services\OfficeHeadService::getHeadlessOfficeIds();
+        $headlessOfficeCount = count($headlessOfficeIds);
+
         // 2. Offices Query
         $officeQuery = \App\Models\office::query()
             ->where('is_active', true)
@@ -898,6 +941,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
 
         if ($this->selectedClusterCode !== null) {
             $officeQuery->where('cluster', $this->selectedClusterCode);
+        }
+
+        if ($requireOfficeHead && $this->onlyMissingHead) {
+            $officeQuery->whereIn('id', empty($headlessOfficeIds) ? [-1] : $headlessOfficeIds);
         }
 
         if ($this->search !== '') {
@@ -990,13 +1037,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
 
                         if (\Illuminate\Support\Facades\Schema::hasTable($roleTable)) {
                             $staffQ->leftJoin($roleTable . ' as r', 'r.id', '=', 'a.account_role')
-                                   ->select('a.id', 'a.username', 'ad.first_name', 'ad.last_name', 'ad.email', 'r.key_name as role_name');
+                                   ->select('a.id', 'a.username', 'ad.first_name', 'ad.last_name', 'ad.email', 'ad.position', 'ad.is_office_head', 'r.key_name as role_name');
                         } else {
-                            $staffQ->select('a.id', 'a.username', 'ad.first_name', 'ad.last_name', 'ad.email', \DB::raw("'' as role_name"));
+                            $staffQ->select('a.id', 'a.username', 'ad.first_name', 'ad.last_name', 'ad.email', 'ad.position', 'ad.is_office_head', \DB::raw("'' as role_name"));
                         }
 
                         $assignedStaff = $staffQ->where('ad.office_id', $this->selectedOfficeId)
                             ->where('a.account_active', true)
+                            ->orderByDesc('ad.is_office_head')
                             ->orderBy('ad.first_name', 'asc')
                             ->get();
                     }
@@ -1092,6 +1140,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
             'offices'                    => $offices,
             'clusterHeadOfficeOptions'   => $clusterHeadOfficeOptions,
             'personnelCounts'            => $personnelCounts,
+            'requireOfficeHead'          => $requireOfficeHead,
+            'officeHeadMap'              => $officeHeadMap,
+            'headlessOfficeCount'        => $headlessOfficeCount,
             'assignedStaff'              => $assignedStaff,
             'storageData'                => $storageData,
             'rdpBrackets'                => $rdpBrackets,
@@ -1702,7 +1753,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                             @endif
                                         </td>
                                         <td style="padding: 8px 10px; font-weight: 700; color: #0284c7; font-family: monospace; font-size: 12px;">{{ $office->office_code }}</td>
-                                        <td style="padding: 8px 10px; font-weight: 600; color: #1e293b;">{{ $office->office_name }}</td>
+                                        <td style="padding: 8px 10px; font-weight: 600; color: #1e293b;">
+                                            {{ $office->office_name }}
+                                            @if($requireOfficeHead && $office->is_active && empty($officeHeadMap[$office->id]['count']))
+                                                <span style="display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d;" title="Required Office Head is not assigned">
+                                                    <i class="fa-solid fa-triangle-exclamation"></i> No Head
+                                                </span>
+                                            @endif
+                                        </td>
                                         <td style="padding: 8px 10px; color: #64748b;">{{ $office->cluster ?: '—' }}</td>
                                         <td style="padding: 8px 10px; text-align: center;">
                                             @if($office->is_active)
@@ -1737,6 +1795,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                 <div class="office-meta-info">
                                     <span class="office-display-name">{{ $office->office_name }}</span>
                                     <span class="office-display-code">Code: {{ $office->office_code }}</span>
+                                    @if($requireOfficeHead && $office->is_active && empty($officeHeadMap[$office->id]['count']))
+                                        <span class="office-status-badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; font-weight: 700; padding: 2px 6px; border-radius: 4px; font-size: 10.5px; display: inline-flex; align-items: center; gap: 4px; width: fit-content; margin-top: 4px;">
+                                            <i class="fa-solid fa-triangle-exclamation" style="font-size: 9px;"></i> No Office Head
+                                        </span>
+                                    @endif
                                     @if($office->cluster)
                                         <span class="office-status-badge" style="background: rgba(14, 165, 233, 0.08); color: #0284c7; border: 1px solid rgba(14, 165, 233, 0.2); font-weight: 600; padding: 2px 6px; border-radius: 4px; font-size: 11px; display: inline-block; margin-top: 4px;">
                                             <i class="fa-solid fa-sitemap" style="font-size: 9px; margin-right: 3px;"></i> {{ $office->cluster }}
@@ -2582,10 +2645,23 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                         </div>
                     @endif
 
+                    @if($requireOfficeHead && $headlessOfficeCount > 0)
+                        <div style="margin: 6px 8px; padding: 7px 10px; border-radius: 7px; background: #fffbeb; border: 1px solid #fcd34d; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #92400e;">
+                            <span style="display: flex; align-items: center; gap: 6px; font-weight: 600;">
+                                <i class="fa-solid fa-triangle-exclamation" style="color: #d97706;"></i>
+                                {{ $headlessOfficeCount }} {{ $headlessOfficeCount === 1 ? 'office has' : 'offices have' }} no Office Head
+                            </span>
+                            <button type="button" wire:click="$toggle('onlyMissingHead')" style="font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 5px; border: 1px solid #f59e0b; background: {{ $onlyMissingHead ? '#f59e0b' : '#ffffff' }}; color: {{ $onlyMissingHead ? '#ffffff' : '#b45309' }}; cursor: pointer; white-space: nowrap;">
+                                {{ $onlyMissingHead ? 'Show All' : 'Filter Missing' }}
+                            </button>
+                        </div>
+                    @endif
+
                     @forelse($offices as $off)
                         @php
                             $pCount = $personnelCounts[$off->id] ?? 0;
                             $isOffSelected = ($selectedOfficeId === $off->id);
+                            $hasHead = !empty($officeHeadMap[$off->id]['count']);
                         @endphp
                         <div class="m-item {{ $isOffSelected ? 'active' : '' }}" wire:click="selectOffice({{ $off->id }})" wire:key="office-{{ $off->id }}">
                             <div class="m-item-left">
@@ -2598,6 +2674,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                 </div>
                             </div>
                             <div class="m-item-right">
+                                @if($requireOfficeHead && !$hasHead)
+                                    <span class="m-item-badge" style="background: #fef3c7; color: #b45309; border-color: #fcd34d;" title="No Office Head assigned">
+                                        <i class="fa-solid fa-triangle-exclamation" style="font-size: 9px;"></i> No Head
+                                    </span>
+                                @elseif($hasHead)
+                                    <span class="m-item-badge" style="background: #ecfdf5; color: #047857; border-color: #a7f3d0;" title="Office Head assigned">
+                                        <i class="fa-solid fa-crown" style="font-size: 9px;"></i>
+                                    </span>
+                                @endif
                                 <span class="m-item-badge">{{ $pCount }} {{ $pCount === 1 ? 'staff' : 'staff' }}</span>
                                 <i class="fa-solid fa-chevron-right m-item-arrow"></i>
                             </div>
@@ -2642,21 +2727,34 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                 </div>
 
                                 @forelse($assignedStaff as $staff)
-                                    <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0;">
+                                    @php $staffIsHead = (bool) ($staff->is_office_head ?? false); @endphp
+                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 6px; background: {{ $staffIsHead ? '#fffbeb' : '#f8fafc' }}; border: 1px solid {{ $staffIsHead ? '#fcd34d' : '#e2e8f0' }};">
                                         <div style="display: flex; align-items: center; gap: 9px; overflow: hidden;">
-                                            <div style="width: 28px; height: 28px; border-radius: 50%; background: #0284c7; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; flex-shrink: 0;">
+                                            <div style="width: 28px; height: 28px; border-radius: 50%; background: {{ $staffIsHead ? '#d97706' : '#0284c7' }}; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; flex-shrink: 0;">
                                                 {{ strtoupper(substr($staff->first_name ?: $staff->username, 0, 1)) }}
                                             </div>
                                             <div style="display: flex; flex-direction: column; overflow: hidden;">
-                                                <span style="font-size: 12px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                                    {{ $staff->first_name ? $staff->first_name . ' ' . $staff->last_name : $staff->username }}
+                                                <span style="font-size: 12px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px;">
+                                                    <span>{{ $staff->first_name ? $staff->first_name . ' ' . $staff->last_name : $staff->username }}</span>
+                                                    @if($staffIsHead)
+                                                        <span style="font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0 5px; border-radius: 4px;">
+                                                            <i class="fa-solid fa-crown" style="font-size: 8px;"></i> Office Head
+                                                        </span>
+                                                    @endif
                                                 </span>
-                                                <span style="font-size: 10.5px; color: #64748b;">{{ $staff->email ?: '@' . $staff->username }}</span>
+                                                <span style="font-size: 10.5px; color: #64748b;">
+                                                    {{ !empty($staff->position) ? $staff->position . ' · ' : '' }}{{ $staff->email ?: '@' . $staff->username }}
+                                                </span>
                                             </div>
                                         </div>
-                                        <span style="font-size: 10px; font-weight: 700; background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; border: 1px solid #bae6fd;">
-                                            {{ $staff->role_name ?: 'Basic User' }}
-                                        </span>
+                                        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                                            <button type="button" wire:click="toggleStaffOfficeHead({{ $staff->id }})" title="{{ $staffIsHead ? 'Remove Office Head status' : 'Designate as Office Head' }}" style="font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px; border: 1px solid {{ $staffIsHead ? '#fcd34d' : '#cbd5e1' }}; background: {{ $staffIsHead ? '#fef3c7' : '#ffffff' }}; color: {{ $staffIsHead ? '#b45309' : '#475569' }}; cursor: pointer; white-space: nowrap;">
+                                                <i class="fa-solid fa-crown" style="font-size: 9px;"></i> {{ $staffIsHead ? 'Unset Head' : 'Set Head' }}
+                                            </button>
+                                            <span style="font-size: 10px; font-weight: 700; background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; border: 1px solid #bae6fd;">
+                                                {{ $staff->role_name ?: 'Basic User' }}
+                                            </span>
+                                        </div>
                                     </div>
                                 @empty
                                     <div class="m-empty-state" style="padding: 24px 0;">

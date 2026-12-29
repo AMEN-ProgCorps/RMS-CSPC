@@ -12,6 +12,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $settingsTab = 'general';
 
     public bool $pagePrewarmingEnabled = true;
+    public bool $requireOfficeHead = false;
+    public int $headlessOfficeCount = 0;
     public bool $uiResponsiveScalingEnabled = true;
 
     /** Default state for Sites (Form Section Guides) for new/unset accounts */
@@ -86,6 +88,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $dtsElapsedDaysMode = 'total_lifetime';
     public bool $rdpRequiredUploadFile = false;
     public bool $rdpIncludeDescriptionOnPrint = false;
+    public bool $rdpShortenDuplicationOnPrint = true;
     public string $rdpPrintFontFamily = 'Arial, sans-serif';
     public string $rdpPrintFontSize = '8.5pt';
     /** @var string rdp_record_series id applied to DTS flows at "Server default" ('' = none) */
@@ -614,6 +617,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $setting = \DB::table('sys_system_settings')->where('key', 'page_prewarming_enabled')->value('value');
         $this->pagePrewarmingEnabled = ($setting === 'true');
 
+        $this->requireOfficeHead = \App\Services\OfficeHeadService::isOfficeHeadRequired();
+        $this->headlessOfficeCount = \App\Services\OfficeHeadService::getHeadlessOfficeCount();
+
         $uiScaleSetting = \DB::table('sys_system_settings')->where('key', \App\Helpers\UiScalingHelper::SETTING_KEY)->value('value');
         $this->uiResponsiveScalingEnabled = ($uiScaleSetting !== 'false' && $uiScaleSetting !== '0');
 
@@ -731,6 +737,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
 
         $rdpDesc = \DB::table($sysTable)->where('key', 'rdp_include_description_on_print')->value('value');
         $this->rdpIncludeDescriptionOnPrint = ($rdpDesc === 'true');
+
+        $rdpShortenDup = \DB::table($sysTable)->where('key', 'rdp_shorten_duplication_on_print')->value('value');
+        $this->rdpShortenDuplicationOnPrint = ($rdpShortenDup === null) ? true : ($rdpShortenDup === 'true');
 
         $fontFam = \DB::table($sysTable)->where('key', 'rdp_print_font_family')->value('value');
         $this->rdpPrintFontFamily = $fontFam ?: 'Arial, sans-serif';
@@ -2040,6 +2049,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     ]
                 );
 
+                \DB::table('sys_system_settings')->updateOrInsert(
+                    ['key' => 'require_office_head'],
+                    [
+                        'value' => $this->requireOfficeHead ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+
                 // Sync all User Preference defaults (excluding keybinds)
                 $this->uiResponsiveScalingEnabled = (bool) ($this->userPrefDefaults['ui_responsive_scaling'] ?? $this->uiResponsiveScalingEnabled);
                 $this->siteGuidesDefaultEnabled = (bool) ($this->userPrefDefaults['show_site_guides'] ?? $this->siteGuidesDefaultEnabled);
@@ -2344,6 +2361,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                 );
 
                 \DB::table($sysTable)->updateOrInsert(
+                    ['key' => 'rdp_shorten_duplication_on_print'],
+                    [
+                        'value' => $this->rdpShortenDuplicationOnPrint ? 'true' : 'false',
+                        'updated_at' => now(),
+                    ]
+                );
+
+                \DB::table($sysTable)->updateOrInsert(
                     ['key' => 'rdp_print_font_family'],
                     [
                         'value' => $this->rdpPrintFontFamily ?: 'Arial, sans-serif',
@@ -2521,6 +2546,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                              ", ManualBtn: " . ($this->allowManualCompletionButton ? 'true' : 'false') .
                              ", RDPReq: " . ($this->rdpRequiredUploadFile ? 'true' : 'false') .
                              ", RDPDescPrint: " . ($this->rdpIncludeDescriptionOnPrint ? 'true' : 'false') .
+                             ", RDPShortenDup: " . ($this->rdpShortenDuplicationOnPrint ? 'true' : 'false') .
                              ", DTSReq: " . ($this->dtsRequiredUploadFile ? 'true' : 'false') .
                              ", InactivityTimeout: " . $this->tabCloseIdleTimeoutMinutes . " mins" .
                              ", DcsDeleteCode: " . (trim($this->dcsRecycleDeleteCode) !== '' ? 'set' : 'cleared') .
@@ -3269,6 +3295,27 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="autoForwardCreatedTransaction">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: Require Office Head per Office -->
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                <span>Require Office Head per Office</span>
+                                @if($requireOfficeHead && $headlessOfficeCount > 0)
+                                    <a href="{{ url('/admin/accounts/offices') }}" wire:navigate style="font-size: 11px; font-weight: 700; background: #fef3c7; color: #b45309; padding: 2px 8px; border-radius: 5px; border: 1px solid #fcd34d; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
+                                        <i class="fa-solid fa-triangle-exclamation"></i> {{ $headlessOfficeCount }} {{ $headlessOfficeCount === 1 ? 'office' : 'offices' }} missing head
+                                    </a>
+                                @elseif($requireOfficeHead)
+                                    <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 8px; border-radius: 5px; border: 1px solid #a7f3d0;">All offices covered</span>
+                                @endif
+                            </span>
+                            <span class="setting-desc">When enabled, displays warning indicators on every active internal office without a designated Office Head account (for RDP &amp; DTS edit-access approvals). Headless offices fall back to System Administrators.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model.live="requireOfficeHead">
                             <span class="slider"></span>
                         </label>
                     </div>
@@ -4838,6 +4885,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                         </div>
                         <label class="switch">
                             <input type="checkbox" wire:model="rdpIncludeDescriptionOnPrint">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <!-- Setting: RDP Shorten Duplication (> 5 Offices) -->
+                    <div class="setting-item">
+                        <div class="setting-details">
+                            <span class="setting-title">Shorten Duplication to "Office Concern" (&gt; 5 Offices)</span>
+                            <span class="setting-desc">When enabled (default), records with more than 5 duplicate offices are displayed and printed as "Office Concern" in NAP Form 1 and print layouts to save paper space. Disable to always list all duplicate office codes.</span>
+                        </div>
+                        <label class="switch">
+                            <input type="checkbox" wire:model="rdpShortenDuplicationOnPrint">
                             <span class="slider"></span>
                         </label>
                     </div>

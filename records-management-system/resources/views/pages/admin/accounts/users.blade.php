@@ -65,6 +65,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
     public string $username = '';
     public ?int $roleId = null;
     public ?int $officeId = null;
+    public string $position = '';
+    public bool $isOfficeHead = false;
     public bool $isActive = true;
 
     // Searchable dropdown properties for form editor
@@ -258,6 +260,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
         $this->email = '';
         $this->roleId = null;
         $this->officeId = null;
+        $this->position = '';
+        $this->isOfficeHead = false;
         $this->isActive = true;
         $this->roleSearch = '';
         $this->showRoleDropdown = false;
@@ -325,6 +329,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                 $this->middleName = $details->middle_name ?? '';
                 $this->email = $details->email ?? '';
                 $this->officeId = $details->office_id;
+                $this->position = $details->position ?? '';
+                $this->isOfficeHead = (bool) ($details->is_office_head ?? false);
                 if ($this->officeId) {
                     $office = \App\Models\office::find($this->officeId);
                     $this->officeSearch = $office ? $office->office_name : '';
@@ -361,6 +367,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
         $this->officeId = $id;
         $this->officeSearch = $name;
         $this->showOfficeDropdown = false;
+        if ($id === null) {
+            $this->isOfficeHead = false;
+        }
     }
 
     /**
@@ -426,6 +435,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                 'email' => "required|email|max:255|unique:{$accDetailsTbl},email",
                 'roleId' => "required|exists:{$condKeyTbl},id",
                 'officeId' => "nullable|exists:{$officeTbl},id",
+                'position' => 'nullable|string|max:150',
+                'isOfficeHead' => 'boolean',
             ]);
         } else {
             $this->validate([
@@ -435,7 +446,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                 'email' => "required|email|max:255|unique:{$accDetailsTbl},email,{$this->selectedUserId},account_id",
                 'roleId' => "required|exists:{$condKeyTbl},id",
                 'officeId' => "nullable|exists:{$officeTbl},id",
+                'position' => 'nullable|string|max:150',
+                'isOfficeHead' => 'boolean',
             ]);
+        }
+
+        if (!$this->officeId) {
+            $this->isOfficeHead = false;
         }
 
         try {
@@ -467,6 +484,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                     $details->middle_name = $this->middleName;
                     $details->email = $this->email;
                     $details->office_id = $this->officeId;
+                    $details->position = trim($this->position) !== '' ? trim($this->position) : null;
+                    $details->is_office_head = $this->officeId ? (bool) $this->isOfficeHead : false;
                     $details->is_currently_online = false;
                     $details->save();
 
@@ -496,11 +515,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                         $details = new \App\Models\AccountDetail();
                         $details->account_id = $this->selectedUserId;
                     }
+                    $prevOfficeHead = (bool) ($details->is_office_head ?? false);
                     $details->first_name = $this->firstName;
                     $details->last_name = $this->lastName;
                     $details->middle_name = $this->middleName;
                     $details->email = $this->email;
                     $details->office_id = $this->officeId;
+                    $details->position = trim($this->position) !== '' ? trim($this->position) : null;
+                    $details->is_office_head = $this->officeId ? (bool) $this->isOfficeHead : false;
+                    $headStatusChanged = $prevOfficeHead !== (bool) $details->is_office_head;
 
                     if ($this->selectedUserId !== auth()->id()) {
                         $details->force_logout_at = now();
@@ -526,6 +549,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                     if ($statusChanged) {
                         DB::table($adminLogsTbl)->insert([
                             'changes' => "Toggled active status (Value: " . ($this->isActive ? '1' : '0') . ") for user: {$user->username}",
+                            'admin_id' => auth()->id(),
+                            'what_system' => 3,
+                            'when_changes' => now()
+                        ]);
+                    }
+
+                    if ($headStatusChanged) {
+                        DB::table($adminLogsTbl)->insert([
+                            'changes' => "Toggled Office Head designation (Value: " . ($details->is_office_head ? 'Office Head' : 'Standard') . ") for user: {$user->username}",
                             'admin_id' => auth()->id(),
                             'what_system' => 3,
                             'when_changes' => now()
@@ -1098,6 +1130,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                 ->get(['s_office_code', 's_office_name'])
             : collect();
 
+        $requireOfficeHead = \App\Services\OfficeHeadService::isOfficeHeadRequired();
+        $officeHeadMap = \App\Services\OfficeHeadService::getOfficeHeadSummaryMap();
+
         return [
             'clusters'            => $clusters,
             'roles'               => $roles,
@@ -1108,6 +1143,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
             'sourceOffices'       => $sourceOffices,
             'assignableOffices'   => $assignableOffices,
             'officeStaffCounts'   => $officeStaffCounts,
+            'requireOfficeHead'   => $requireOfficeHead,
+            'officeHeadMap'       => $officeHeadMap,
             'users'               => $users,
             'requestors'          => $requestors,
             'reqTransactions'     => $reqTransactions,
@@ -2024,6 +2061,41 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                         @error('officeId') <span style="color:#ef4444; font-size:11px; margin-top:2px;">{{ $message }}</span> @enderror
                     </div>
 
+                    <!-- Position / Designation -->
+                    <div class="form-group full-width">
+                        <label class="form-label">Position / Official Title <span style="font-size: 11px; color: #94a3b8; font-weight: normal;">(Optional)</span></label>
+                        <input type="text" class="form-input" wire:model="position" placeholder="e.g. Dean, Director, Unit Head, Administrative Officer">
+                        @error('position') <span style="color:#ef4444; font-size:11px; margin-top:2px;">{{ $message }}</span> @enderror
+                    </div>
+
+                    <!-- Office Head Designation Toggle -->
+                    @php
+                        $existingHeadsForSelected = $officeId ? collect($officeHeadMap[$officeId]['heads'] ?? [])->filter(fn($h) => $h['id'] !== $selectedUserId) : collect();
+                    @endphp
+                    <div class="form-group full-width">
+                        <div class="status-toggle-wrapper">
+                            <div class="status-toggle-label">
+                                <span class="status-toggle-title" style="display: flex; align-items: center; gap: 6px;">
+                                    <i class="fa-solid fa-crown" style="color: #d97706; font-size: 12px;"></i> Office Head Account
+                                </span>
+                                <span class="status-toggle-desc">
+                                    @if(!$officeId)
+                                        Assign an office first to designate this account as an Office Head.
+                                    @else
+                                        Grants authority to approve RDP &amp; DTS edit-access requests for this office.
+                                        @if($existingHeadsForSelected->isNotEmpty())
+                                            <span style="display: block; color: #b45309; margin-top: 2px;">Note: {{ $existingHeadsForSelected->pluck('name')->implode(', ') }} {{ $existingHeadsForSelected->count() === 1 ? 'is' : 'are' }} already marked as Office Head for this office.</span>
+                                        @endif
+                                    @endif
+                                </span>
+                            </div>
+                            <label class="switch" style="{{ !$officeId ? 'opacity: 0.5; pointer-events: none;' : '' }}">
+                                <input type="checkbox" wire:model="isOfficeHead" {{ !$officeId ? 'disabled' : '' }}>
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
                     <!-- Active Toggle Wrapper -->
                     <div class="form-group full-width">
                         <div class="status-toggle-wrapper">
@@ -2492,6 +2564,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                                 </div>
                             </div>
                             <div class="m-item-right">
+                                @if($requireOfficeHead && empty($officeHeadMap[$off->id]['count']))
+                                    <span class="m-item-badge" style="background: #fef3c7; color: #b45309; border-color: #fcd34d;" title="No Office Head assigned to this office">
+                                        <i class="fa-solid fa-triangle-exclamation" style="font-size: 9px;"></i> No Head
+                                    </span>
+                                @endif
                                 <span class="m-item-badge">{{ $sCount }}</span>
                                 <i class="fa-solid fa-chevron-right m-item-arrow"></i>
                             </div>
@@ -2556,8 +2633,15 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                                     {{ $uInitials }}
                                 </div>
                                 <div class="m-item-text">
-                                    <span class="m-item-title">{{ $det?->first_name ? $det->first_name . ' ' . $det->last_name : $u->username }}</span>
-                                    <span class="m-item-sub">{{ '@' . $u->username }} · {{ $userOfficeName }}</span>
+                                    <span class="m-item-title">
+                                        {{ $det?->first_name ? $det->first_name . ' ' . $det->last_name : $u->username }}
+                                        @if($det?->is_office_head)
+                                            <span style="display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle;">
+                                                <i class="fa-solid fa-crown" style="font-size: 8px;"></i> Head
+                                            </span>
+                                        @endif
+                                    </span>
+                                    <span class="m-item-sub">{{ '@' . $u->username }} · {{ $userOfficeName }}@if(!empty($det?->position)) · {{ $det->position }}@endif</span>
                                 </div>
                             </div>
                             <div class="m-item-right">
@@ -2662,6 +2746,40 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                                 </div>
                             @endif
                             @error('roleId') <span style="color:#ef4444; font-size:11px;">{{ $message }}</span> @enderror
+                        </div>
+
+                        {{-- Position & Office Head Designation --}}
+                        <div class="m-field-group">
+                            <label class="m-field-label">Position / Official Title</label>
+                            <input type="text" class="m-field-input" placeholder="e.g. Dean, Director, Unit Head..." wire:model="position">
+                            @error('position') <span style="color:#ef4444; font-size:11px;">{{ $message }}</span> @enderror
+                        </div>
+
+                        @php
+                            $mExistingHeads = $officeId ? collect($officeHeadMap[$officeId]['heads'] ?? [])->filter(fn($h) => $h['id'] !== $selectedUserId) : collect();
+                        @endphp
+                        <div class="m-metric-card" style="flex-direction: column; align-items: stretch; gap: 6px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                <span class="m-metric-label" style="display: flex; align-items: center; gap: 5px;">
+                                    <i class="fa-solid fa-crown" style="color: #d97706;"></i> Office Head Account
+                                </span>
+                                <label class="switch" style="{{ !$officeId ? 'opacity: 0.5; pointer-events: none;' : '' }}">
+                                    <input type="checkbox" wire:model="isOfficeHead" {{ !$officeId ? 'disabled' : '' }}>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <span style="font-size: 10.5px; color: #64748b; line-height: 1.35;">
+                                @if(!$officeId)
+                                    Assign an office above to enable Office Head designation.
+                                @else
+                                    Can approve RDP &amp; DTS edit-access requests for this office.
+                                @endif
+                            </span>
+                            @if($mExistingHeads->isNotEmpty())
+                                <span style="font-size: 10.5px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 5px; padding: 4px 6px;">
+                                    <i class="fa-solid fa-circle-info"></i> Existing head: {{ $mExistingHeads->pluck('name')->implode(', ') }}
+                                </span>
+                            @endif
                         </div>
 
                         {{-- Active Status Toggle --}}

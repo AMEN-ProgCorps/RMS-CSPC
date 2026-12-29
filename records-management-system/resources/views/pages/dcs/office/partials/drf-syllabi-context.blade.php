@@ -69,21 +69,39 @@ All course types require college + program (catalog is per program).
         </a>
     </div>
 
-    <div class="reg-grid-3 ofi-syllabi-grid">
+    @if(! empty($isNonCollegeOffice))
+        <div id="ofiDrfNonCollegeErr" class="ofi-non-college-err" role="alert">
+            <div class="ofi-non-college-err-ico" aria-hidden="true">
+                <i class="fa-solid fa-ban"></i>
+            </div>
+            <div class="ofi-non-college-err-body">
+                <strong>Not Allowed — Academic Colleges Only</strong>
+                <p>Only academic colleges can request <strong>Syllabi</strong> or <strong>TOS / Rubrics</strong>. Your office (<strong>{{ $userOfficeName ?: 'Current Office' }}</strong>) is not registered as an academic college. Please choose a different Document Type / Sub-Type.</p>
+            </div>
+        </div>
+    @endif
+
+    <div class="reg-grid-3 ofi-syllabi-grid"@if(! empty($isNonCollegeOffice)) hidden style="display:none;"@endif>
         <div class="reg-field" style="margin:0;" id="ofiDrfCollegeWrap">
             <label for="ofiDrfCollegeId">College <span class="ofi-req">*</span></label>
-            <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible) @required($sylVisible)>
+            <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible || ! empty($isNonCollegeOffice)) @required($sylVisible && empty($isNonCollegeOffice))>
                 <option value="" disabled selected hidden>Select college…</option>
             </select>
         </div>
-        <div class="reg-field" style="margin:0;">
-            <label for="ofiDrfCourseType">Course type <span class="ofi-req">*</span></label>
+        <div class="reg-field" style="margin:0;" id="ofiDrfCourseTypeWrap">
+            <div class="ofi-ct-label-row">
+                <label for="ofiDrfCourseType">Course type <span class="ofi-req">*</span></label>
+                <button type="button" id="ofiDrfCourseTypeAllBtn" class="ofi-ct-all-btn" hidden>All</button>
+            </div>
             <select id="ofiDrfCourseType" name="courseType" @disabled(! $sylVisible || $sylOldCollege === '') @required($sylVisible)>
                 <option value="" disabled selected hidden>Select course type…</option>
                 @foreach (\App\Helpers\CourseTypeRules::ALL_TYPES as $type)
                     <option value="{{ $type }}" @selected($sylOldCourseType === $type)>{{ $type }}</option>
                 @endforeach
             </select>
+            <div id="ofiDrfCourseTypeMulti" class="ofi-ct-multi" hidden></div>
+            <div id="ofiDrfCourseTypesHiddens"></div>
+            <span id="ofiDrfCourseTypeMultiHint" class="ofi-ct-multi-hint" hidden>Multiple selected — will auto-save as 1 separate ISO-compliant DRF per course type.</span>
         </div>
         <div class="reg-field" style="margin:0;" id="ofiDrfProgramWrap">
             <label for="ofiDrfMultiProgramTrigger">College / Program <span class="ofi-req">*</span></label>
@@ -125,14 +143,14 @@ All course types require college + program (catalog is per program).
     </div>
 
     <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfCurriculumWrap" hidden style="margin-bottom:8px;">
-        <div class="ofi-year-level-head">
-            <label for="ofiDrfCurriculumId" style="margin:0;">Curriculum version</label>
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.76rem;color:#475569;font-weight:500;cursor:pointer;margin:0;">
-                <input type="checkbox" id="ofiDrfIncludePhasedOut">
-                <span>Include phased-out curricula (irregular students)</span>
+        <div class="ofi-year-level-head" style="justify-content:flex-start;gap:12px;">
+            <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.8rem;color:#334155;font-weight:600;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;">
+                <input type="checkbox" id="ofiDrfIncludePhasedOut" style="accent-color:#0d2a7a;width:15px;height:15px;">
+                <span>Include phased-out curricula (irregular / returning students)</span>
             </label>
+            <span class="ofi-year-level-hint">Active curricula are matched automatically per year level — check only when requesting a subject from an older/phased-out curriculum.</span>
         </div>
-        <select id="ofiDrfCurriculumId" name="curriculumId" style="max-width:360px;margin-top:6px;">
+        <select id="ofiDrfCurriculumId" name="curriculumId" hidden aria-hidden="true" tabindex="-1">
             <option value="">All active curricula</option>
         </select>
     </div>
@@ -145,7 +163,7 @@ All course types require college + program (catalog is per program).
         <div class="ofi-year-level-pills" id="ofiDrfYearLevelPicker"></div>
     </div>
 
-    <div class="ofi-add-faculty-bar" id="ofiDrfAddFacultyWrap">
+    <div class="ofi-add-faculty-bar" id="ofiDrfAddFacultyWrap"@if(! empty($isNonCollegeOffice)) hidden style="display:none;"@endif>
         <label class="ofi-add-faculty-toggle">
             <input type="checkbox" id="ofiDrfAllowAdditionalFaculty" name="allowAdditionalFaculty" value="1" @checked(old('allowAdditionalFaculty'))>
             <span class="ofi-add-faculty-icon" aria-hidden="true">
@@ -215,8 +233,10 @@ All course types require college + program (catalog is per program).
 }
 #ofiDrfSyllabiContext .ofi-mp-trigger {
     width: 100%;
-    min-height: 38px;
-    padding: 7px 11px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 11px;
+    box-sizing: border-box;
     border: 1.5px solid #cbd5e1;
     border-radius: 8px;
     background: #ffffff;
@@ -287,6 +307,22 @@ All course types require college + program (catalog is per program).
     display: flex;
     flex-direction: column;
     gap: 3px;
+}
+#ofiDrfSyllabiContext #ofiDrfCourseTypeMultiList {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 9px 10px;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-panel-actions button {
+    background: #0f172a;
+    border-color: #475569;
+    color: #93c5fd;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-panel-actions button:hover {
+    background: #1d4ed8;
+    border-color: #3b82f6;
+    color: #ffffff;
 }
 #ofiDrfSyllabiContext .ofi-mp-item {
     display: flex;
@@ -956,5 +992,570 @@ All course types require college + program (catalog is per program).
     font-size: 0.8rem;
     color: #334155;
     line-height: 1.4;
+}
+#ofiDrfSyllabiContext .ofi-syllabi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    align-items: start !important;
+}
+#ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    min-width: 0 !important;
+}
+#ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field select,
+#ofiDrfSyllabiContext .ofi-mp-trigger,
+#ofiDrfSyllabiContext .ofi-ct-multi {
+    width: 100% !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    max-height: 40px !important;
+    border-radius: 8px !important;
+    box-sizing: border-box !important;
+}
+#ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field > label,
+#ofiDrfSyllabiContext .ofi-ct-label-row {
+    margin: 0 !important;
+    min-height: 18px;
+    line-height: 18px;
+}
+#ofiDrfSyllabiContext .ofi-ct-label-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding-right: 48px;
+}
+#ofiDrfSyllabiContext .ofi-ct-label-row label {
+    margin: 0 !important;
+    line-height: 18px;
+    text-transform: uppercase;
+}
+#ofiDrfSyllabiContext .ofi-ct-all-btn {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0d2a7a;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.3;
+}
+#ofiDrfSyllabiContext .ofi-ct-all-btn:hover {
+    background: #eff6ff;
+    border-color: #93c5fd;
+}
+#ofiDrfSyllabiContext .ofi-ct-multi {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 5px;
+    padding: 0 7px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    background: #ffffff;
+    height: 40px;
+    min-height: 40px;
+    box-sizing: border-box;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+#ofiDrfSyllabiContext .ofi-ct-multi::-webkit-scrollbar {
+    display: none;
+}
+#ofiDrfSyllabiContext .ofi-ct-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    line-height: 1.2;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: all 0.12s ease;
+}
+#ofiDrfSyllabiContext .ofi-ct-pill:hover {
+    border-color: #93c5fd;
+    background: #eff6ff;
+}
+#ofiDrfSyllabiContext .ofi-ct-pill.is-active {
+    background: #0d2a7a;
+    border-color: #0d2a7a;
+    color: #ffffff;
+}
+#ofiDrfSyllabiContext .ofi-ct-multi-hint {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.73rem;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+#ofiDrfSyllabiContext .ofi-ct-card-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #e0f2fe;
+    color: #0369a1;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext.ofi-syllabi-context {
+    background: #0f172a;
+    border-color: #1e293b;
+    box-shadow: none;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-syllabi-head {
+    border-bottom-color: #1e293b;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-syllabi-head-icon {
+    background: rgba(59, 130, 246, 0.16);
+    color: #60a5fa;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-syllabi-head-title strong,
+[data-theme="dark"] #ofiDrfSyllabiContext .reg-field label,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-section-label {
+    color: #f1f5f9;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-syllabi-head-sub,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-level-hint {
+    color: #94a3b8;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mode-switch {
+    background: #1e293b;
+    border-color: #334155;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mode-btn {
+    color: #94a3b8;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mode-btn.is-active {
+    background: #1d4ed8;
+    color: #ffffff;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-trigger,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-multi {
+    background: #131c2e !important;
+    border: 1.5px solid #1e293b !important;
+    color: #f8fafc !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-trigger:disabled {
+    background: #111827 !important;
+    border-color: #1e293b !important;
+    color: #64748b !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-panel,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-panel {
+    background: #0f172a;
+    border-color: #334155;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-panel-head,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-colleges {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-item,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-college-item,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-prog-item {
+    color: #e2e8f0;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-mp-item:hover,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-college-item:hover,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-cp-prog-item:hover {
+    background: #1e293b;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-bar {
+    background: rgba(30, 58, 138, 0.18);
+    border-color: #1e3a8a;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-bar:hover {
+    background: rgba(30, 58, 138, 0.28);
+    border-color: #2563eb;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-bar:has(input:checked) {
+    background: rgba(37, 99, 235, 0.24) !important;
+    border-color: #3b82f6 !important;
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-toggle {
+    background: transparent;
+    border-color: transparent;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-icon {
+    background: #1d4ed8;
+    color: #ffffff;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-title-row strong {
+    color: #f1f5f9;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-add-faculty-sub {
+    color: #94a3b8;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-all-btn {
+    background: #1e293b;
+    border-color: #334155;
+    color: #93c5fd;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-all-btn:hover {
+    background: #273549;
+    border-color: #3b82f6;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-multi-hint {
+    color: #60a5fa;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-level-bar,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-courses {
+    background: #111827;
+    border-color: #1e293b;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-pill {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-pill.is-active {
+    background: #1d4ed8;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+#ofiDrfSyllabiContext .ofi-syllabi-grid {
+    align-items: end;
+}
+#ofiDrfSyllabiContext .ofi-ct-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+#ofiDrfSyllabiContext .ofi-ct-label-row label {
+    margin: 0 !important;
+    line-height: 1.25;
+}
+#ofiDrfSyllabiContext .ofi-ct-multi {
+    min-height: 44px;
+    padding: 5px 8px;
+    box-sizing: border-box;
+    align-items: center;
+}
+#ofiDrfSyllabiContext .ofi-non-college-err {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: #fef2f2;
+    border: 1.5px solid #fca5a5;
+    border-left: 4px solid #dc2626;
+    color: #991b1b;
+    margin-bottom: 4px;
+}
+#ofiDrfSyllabiContext .ofi-non-college-err-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: #fee2e2;
+    color: #dc2626;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    flex-shrink: 0;
+}
+#ofiDrfSyllabiContext .ofi-non-college-err-body > strong {
+    display: block;
+    font-size: 0.9rem;
+    color: #991b1b;
+    margin-bottom: 3px;
+}
+#ofiDrfSyllabiContext .ofi-non-college-err-body p strong {
+    display: inline;
+    font-weight: 700;
+}
+#ofiDrfSyllabiContext .ofi-non-college-err-body p {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: #7f1d1d;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-non-college-err {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(248, 113, 113, 0.4);
+    border-left-color: #ef4444;
+    color: #fecaca;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-non-college-err-ico {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-non-college-err-body strong { color: #fecaca; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-non-college-err-body p { color: #fca5a5; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-courses-title label { color: #e2e8f0 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-count {
+    background: #1e293b !important;
+    border: 1px solid #475569 !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-search-wrap i { color: #94a3b8 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-search {
+    background: #0f172a !important;
+    border: 1.5px solid #475569 !important;
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-search::placeholder { color: #64748b !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-select-all {
+    background: #1e293b !important;
+    border: 1.5px solid #475569 !important;
+    color: #e2e8f0 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-select-all:hover {
+    background: #263449 !important;
+    border-color: #60a5fa !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-list {
+    background: #0f172a !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-empty {
+    background: #0f172a !important;
+    border: 1px dashed #334155 !important;
+    color: #94a3b8 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-year-head,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-program-head {
+    background: #1e293b !important;
+    color: #93c5fd !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-course-row {
+    background: #162032 !important;
+    border-color: #334155 !important;
+    color: #e2e8f0 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-course-row:hover {
+    background: #1e293b !important;
+    border-color: #60a5fa !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drfs {
+    border-top-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drfs-head strong { color: #f1f5f9 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drfs-sub { color: #94a3b8 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-card {
+    background: #162032 !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-course { color: #f1f5f9 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-fields label { color: #cbd5e1 !important; }
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-fields input,
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-fields textarea {
+    background: #0f172a !important;
+    border-color: #475569 !important;
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-action-btn {
+    background: #1e293b !important;
+    border-color: #475569 !important;
+    color: #e2e8f0 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-action-btn:hover {
+    background: #273549 !important;
+    border-color: #60a5fa !important;
+    color: #ffffff !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-program-tabs {
+    background: #0f172a !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-prog-tab {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-prog-tab:hover {
+    background: #273549 !important;
+    border-color: #60a5fa !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-prog-tab.is-active {
+    background: #1d4ed8 !important;
+    border-color: #2563eb !important;
+    color: #ffffff !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-prog-tab-count {
+    background: rgba(15, 23, 42, 0.55) !important;
+    color: #94a3b8 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-prog-tab.is-active .ofi-batch-prog-tab-count {
+    background: rgba(255, 255, 255, 0.2) !important;
+    color: #ffffff !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-courses-list {
+    background: #0b1120 !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-row {
+    background: #162032 !important;
+    border-color: #273549 !important;
+    color: #e2e8f0 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-row:hover {
+    background: #1e293b !important;
+    border-color: #3b82f6 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-row.is-checked {
+    background: rgba(29, 78, 216, 0.22) !important;
+    border-color: #3b82f6 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-row.is-blocked {
+    background: #0f172a !important;
+    border-color: #1e293b !important;
+    color: #64748b !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-code {
+    background: #1e293b !important;
+    border: 1px solid #334155 !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-name {
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext [class*="ofi-batch-curr"] {
+    background: rgba(30, 58, 138, 0.32) !important;
+    border-color: #1e40af !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-card-head {
+    border-bottom-color: #334155 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-drf-badge {
+    background: rgba(37, 99, 235, 0.24) !important;
+    border: 1px solid #2563eb !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-year {
+    background: #1e293b !important;
+    border: 1px solid #475569 !important;
+    color: #cbd5e1 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-faculty-num {
+    background: rgba(109, 40, 217, 0.26) !important;
+    color: #c4b5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-ct-card-badge {
+    background: rgba(2, 132, 199, 0.22) !important;
+    color: #7dd3fc !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-add-faculty-btn {
+    background: rgba(37, 99, 235, 0.18) !important;
+    border-color: #2563eb !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-add-faculty-btn:hover {
+    background: #1d4ed8 !important;
+    border-color: #3b82f6 !important;
+    color: #ffffff !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-rm-faculty-btn {
+    background: rgba(185, 28, 28, 0.2) !important;
+    border-color: rgba(239, 68, 68, 0.45) !important;
+    color: #fca5a5 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-rm-faculty-btn:hover {
+    background: #dc2626 !important;
+    border-color: #ef4444 !important;
+    color: #ffffff !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-level-head label {
+    color: #cbd5e1 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-pill {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-pill:hover {
+    background: #273549 !important;
+    border-color: #60a5fa !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-pill.is-checked {
+    background: rgba(29, 78, 216, 0.28) !important;
+    border-color: #3b82f6 !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-year-pill input {
+    accent-color: #3b82f6 !important;
+}
+#ofiDrfSyllabiContext .is-ofi-hidden,
+#ofiDrfSyllabiContext [hidden] {
+    display: none !important;
+}
+#ofiDrfSyllabiContext .ofi-batch-ctype-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+    border: 1px solid #cbd5e1;
+    background: #f1f5f9;
+    color: #334155;
+}
+#ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-major {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+#ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-ge {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
+}
+#ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-pe {
+    background: #fffbeb;
+    border-color: #fde68a;
+    color: #92400e;
+}
+#ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-nstp {
+    background: #faf5ff;
+    border-color: #e9d5ff;
+    color: #6b21a8;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-ctype-pill {
+    background: #334155;
+    border-color: #475569;
+    color: #e2e8f0;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-major {
+    background: rgba(59, 130, 246, 0.2);
+    border-color: rgba(96, 165, 250, 0.45);
+    color: #93c5fd;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-ge {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #6ee7b7;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-pe {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(251, 191, 36, 0.45);
+    color: #fcd34d;
+}
+[data-theme="dark"] #ofiDrfSyllabiContext .ofi-batch-ctype-pill.is-nstp {
+    background: rgba(168, 85, 247, 0.2);
+    border-color: rgba(192, 132, 252, 0.45);
+    color: #d8b4fe;
 }
 </style>

@@ -254,6 +254,93 @@
     border-color: #86efac;
     color: #166534;
 }
+[data-theme="dark"] .ofi-review-link-card {
+    background: #0f172a;
+    border-color: #1e293b;
+}
+[data-theme="dark"] .ofi-review-link-icon {
+    background: rgba(59, 130, 246, 0.16);
+    color: #60a5fa;
+}
+[data-theme="dark"] .ofi-review-link-title-row label {
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] .ofi-review-link-opt {
+    background: #1e293b !important;
+    color: #94a3b8 !important;
+    border: 1px solid #334155 !important;
+}
+[data-theme="dark"] .ofi-review-link-sub {
+    color: #94a3b8 !important;
+}
+[data-theme="dark"] .ofi-review-link-input-row {
+    background: #0b1120 !important;
+    border-color: #334155 !important;
+}
+[data-theme="dark"] .ofi-review-link-prefix {
+    color: #64748b !important;
+}
+[data-theme="dark"] .ofi-review-link-input,
+[data-theme="dark"] .ofi-review-link-card input.ofi-review-link-input {
+    background: transparent !important;
+    color: #f1f5f9 !important;
+    caret-color: #f1f5f9 !important;
+    -webkit-text-fill-color: #f1f5f9 !important;
+}
+[data-theme="dark"] .ofi-review-link-input::placeholder {
+    color: #64748b !important;
+    -webkit-text-fill-color: #64748b !important;
+}
+[data-theme="dark"] .ofi-review-link-open {
+    background: #1e293b;
+    border-color: #334155;
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-review-link-open.is-disabled {
+    background: #111827;
+    border-color: #1e293b;
+    color: #64748b;
+}
+[data-theme="dark"] .ofi-review-link-access {
+    background: #111827;
+    border-color: #1e293b;
+    color: #cbd5e1;
+}
+[data-theme="dark"] .ofi-review-link-access > i {
+    color: #60a5fa;
+}
+[data-theme="dark"] .ofi-review-link-access.is-active {
+    background: rgba(180, 83, 9, 0.16);
+    border-color: rgba(245, 158, 11, 0.4);
+    color: #fde68a;
+}
+[data-theme="dark"] .ofi-review-link-access.is-active > i {
+    color: #fbbf24;
+}
+[data-theme="dark"] .ofi-review-link-email {
+    background: #1e293b;
+    border-color: #334155;
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-review-link-access.is-active .ofi-review-link-email {
+    border-color: rgba(245, 158, 11, 0.5);
+    color: #fde68a;
+}
+[data-theme="dark"] .ofi-review-link-copy {
+    background: #1e293b;
+    border-color: #334155;
+    color: #e2e8f0;
+}
+[data-theme="dark"] .ofi-review-link-copy:hover {
+    background: #273549;
+    border-color: #3b82f6;
+    color: #93c5fd;
+}
+[data-theme="dark"] .ofi-review-link-copy.is-copied {
+    background: rgba(22, 101, 52, 0.35);
+    border-color: #22c55e;
+    color: #86efac;
+}
 </style>
 <script>
 (function () {

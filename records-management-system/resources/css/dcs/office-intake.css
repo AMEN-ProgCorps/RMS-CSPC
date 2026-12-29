@@ -11316,3 +11316,39 @@ body.dark-mode .ofi-flb-letter-existing {
     border-color: #334155;
     color: #e2e8f0;
 }
+
+[data-theme="dark"] .ofi-page .reg-reldocs-inputwrap,
+body.dark-mode .ofi-page .reg-reldocs-inputwrap {
+    height: 44px !important;
+    border: 1.5px solid #475569 !important;
+    border-top: 1.5px solid #475569 !important;
+    background: #0f172a !important;
+    border-radius: 8px !important;
+    box-sizing: border-box !important;
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-inputwrap:focus-within,
+body.dark-mode .ofi-page .reg-reldocs-inputwrap:focus-within {
+    border-color: #60a5fa !important;
+    border-top-color: #60a5fa !important;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22) !important;
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-input,
+body.dark-mode .ofi-page .reg-reldocs-input {
+    height: calc(100% - 2px) !important;
+    min-height: 0 !important;
+    padding: 0 14px !important;
+    margin: 0 !important;
+    background: transparent !important;
+    color: #f1f5f9 !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-arrow-btn,
+body.dark-mode .ofi-page .reg-reldocs-arrow-btn {
+    height: 100% !important;
+    background: transparent !important;
+    border: none !important;
+    border-left: 1px solid #475569 !important;
+    color: #cbd5e1 !important;
+}

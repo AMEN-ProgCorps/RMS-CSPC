@@ -4902,6 +4902,72 @@ class OfficeIntakeHelper
     public static function storeDrf(Request $request): RedirectResponse
     {
         return self::runWithSubmissionIdempotency('drf', $request, function () use ($request): RedirectResponse {
+            $isBatch = strtolower(trim((string) $request->input('syllabiMode', ''))) === 'batch';
+            $rawItems = $request->input('batchItems');
+            if ($isBatch && is_array($rawItems) && count($rawItems) > 1) {
+                $cids = array_values(array_unique(array_filter(
+                    array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $rawItems),
+                    fn ($v) => $v > 0
+                )));
+                $courseMeta = $cids !== [] && self::hasTableCached('dcs_program_courses')
+                    ? DB::table('dcs_program_courses')
+                        ->whereIn('id', $cids)
+                        ->get(['id', 'course_type', 'program_id'])
+                        ->keyBy('id')
+                    : collect();
+
+                $groups = [];
+                foreach ($rawItems as $item) {
+                    $cid = (int) ($item['course_id'] ?? 0);
+                    $meta = $cid > 0 ? $courseMeta->get($cid) : null;
+                    $ct = trim((string) ($meta->course_type ?? ($item['course_type'] ?? $request->input('courseType', ''))));
+                    if ($ct === '') {
+                        $ct = 'Major';
+                    }
+                    $groups[$ct][] = $item;
+                }
+
+                if (count($groups) > 1) {
+                    $createdLabels = [];
+                    DB::transaction(function () use ($request, $groups, $courseMeta, &$createdLabels): void {
+                        foreach ($groups as $ct => $ctItems) {
+                            $ctCourseIds = array_values(array_unique(array_filter(
+                                array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $ctItems),
+                                fn ($v) => $v > 0
+                            )));
+                            $ctProgramIds = [];
+                            foreach ($ctCourseIds as $cidTmp) {
+                                $m = $courseMeta->get($cidTmp);
+                                if ($m && ! empty($m->program_id)) {
+                                    $ctProgramIds[] = (int) $m->program_id;
+                                }
+                            }
+                            $ctProgramIds = array_values(array_unique($ctProgramIds));
+
+                            $input = $request->all();
+                            $input['courseType'] = $ct;
+                            $input['batchItems'] = array_values($ctItems);
+                            $input['courseIds'] = $ctCourseIds;
+                            if ($ctProgramIds !== []) {
+                                $input['programIds'] = $ctProgramIds;
+                                $input['programId'] = $ctProgramIds[0];
+                            } elseif (strcasecmp($ct, 'Major') !== 0) {
+                                $input['programIds'] = [];
+                                $input['programId'] = null;
+                            }
+
+                            $subReq = $request->duplicate(null, $input);
+                            self::storeDrfInternal($subReq);
+                            $createdLabels[] = $ct;
+                        }
+                    });
+
+                    return redirect()
+                        ->route('dcs.office.drf.index')
+                        ->with('success', 'Created ' . count($createdLabels) . ' separate DRF requests by course type (' . implode(', ', $createdLabels) . ').');
+                }
+            }
+
             return self::storeDrfInternal($request);
         });
     }
@@ -5038,9 +5104,15 @@ class OfficeIntakeHelper
             isset($data['docTypeId']) ? (int) $data['docTypeId'] : null,
             isset($data['subTypeId']) ? (int) $data['subTypeId'] : null
         );
+        $subTypeIdForGuard = ! empty($catalog['sub_type_id']) ? (int) $catalog['sub_type_id'] : null;
+        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser() && RegisterQueryHelper::currentCollege() === null) {
+            throw ValidationException::withMessages([
+                'subTypeId' => 'Only academic colleges may submit Syllabi or TOS/Rubrics requests.',
+            ]);
+        }
         $syllabiCtx = self::resolveOfficeDrfSyllabiContext(
             $data,
-            ! empty($catalog['sub_type_id']) ? (int) $catalog['sub_type_id'] : null
+            $subTypeIdForGuard
         );
         if ($postedKind === 'internal' && ! $catalog['doc_type_id'] && ! $catalog['sub_type_id']) {
             throw ValidationException::withMessages([
@@ -9439,9 +9511,19 @@ class OfficeIntakeHelper
             }
         }
 
+        $allowedCourseTypesByCollege = [];
+        foreach (($full['colleges'] ?? []) as $colRow) {
+            $cIdTmp = (int) (is_array($colRow) ? ($colRow['id'] ?? 0) : ($colRow->id ?? 0));
+            if ($cIdTmp > 0) {
+                $allowedCourseTypesByCollege[(string) $cIdTmp] = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($cIdTmp);
+            }
+        }
+
         return [
             'requestingOfficeName' => $reqOfficeName,
             'colleges' => $full['colleges'] ?? [],
+            'allowedCourseTypesByCollege' => $allowedCourseTypesByCollege,
+            'selfContainedCollegeIds' => \App\Services\DcsGovernanceService::selfContainedCollegeIds(),
             'programsByCollege' => $full['programsByCollege'] ?? [],
             'curriculaByProgram' => $full['curriculaByProgram'] ?? [],
             'coursesByProgramSemester' => $courses,
@@ -9724,7 +9806,7 @@ class OfficeIntakeHelper
         if ($collegeId < 1) {
             $errors['collegeId'] = 'Select a college.';
         }
-        if ($programId < 1) {
+        if ($programId < 1 && strcasecmp(trim((string) ($data['courseType'] ?? '')), 'Major') === 0) {
             $errors['programId'] = 'Select a program.';
         }
         if ($semesterId < 1) {
@@ -9786,14 +9868,15 @@ class OfficeIntakeHelper
         $postedCourseType = trim((string) ($data['courseType'] ?? ''));
         foreach ($courseIds as $cid) {
             $course = $matchedCourses->get($cid);
+            $isSharedCourse = $course && $course->program_id === null;
             if (! $course
-                || ! in_array((int) ($course->program_id ?? 0), $programIds, true)
+                || (! $isSharedCourse && ! in_array((int) ($course->program_id ?? 0), $programIds, true))
                 || (int) ($course->semester_id ?? 0) !== $semesterId
             ) {
                 throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not match the selected program(s) and semester.']);
             }
             $courseCurrId = $hasCourseCurr ? (int) ($course->curriculum_id ?? 0) : 0;
-            if ($hasCourseSy && $courseCurrId < 1) {
+            if ($hasCourseSy && $courseCurrId < 1 && ! $isSharedCourse) {
                 $courseSy = (int) ($course->school_year_id ?? 0);
                 if ($courseSy < 1 || $courseSy !== $schoolYearId) {
                     throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not belong to the selected school year.']);
@@ -13278,11 +13361,15 @@ class OfficeIntakeHelper
         abort_if(self::isIntakeRegistered($type, $id), 422, 'This submission is already registered.');
 
         if (self::hasColumnCached($table, 'rfio_received_at')) {
+            $wasReceived = ! empty($record->rfio_received_at);
             DB::table($table)->where('id', $id)->update([
                 'rfio_received_at' => null,
                 'rfio_received_by' => null,
                 'updated_at' => now(),
             ]);
+            if ($wasReceived) {
+                self::recordIntakeTrail($type, $id, 'received_cleared');
+            }
             $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
 
             $peerType = $type === 'dcn' ? 'drf' : 'dcn';
@@ -16527,14 +16614,31 @@ class OfficeIntakeHelper
         try {
             $actorId = (int) auth()->id();
             $actorName = trim((string) RegisterQueryHelper::currentUserDisplayName());
+            $normReason = $reason !== null && trim($reason) !== '' ? trim($reason) : null;
+            $normChanges = $changes !== [] ? json_encode(array_values($changes), JSON_UNESCAPED_UNICODE) : null;
+
+            // Avoid duplicate consecutive trail entries (e.g., refresh or repeat toggle on same state).
+            $latest = DB::table('dcs_office_intake_trails')
+                ->where('intake_type', $type)
+                ->where('intake_id', $id)
+                ->orderByDesc('id')
+                ->first(['event_type', 'reason', 'changes_json']);
+            if ($latest
+                && (string) ($latest->event_type ?? '') === $eventType
+                && ((string) ($latest->reason ?? '')) === ((string) ($normReason ?? ''))
+                && ((string) ($latest->changes_json ?? '')) === ((string) ($normChanges ?? ''))
+            ) {
+                return;
+            }
+
             DB::table('dcs_office_intake_trails')->insert([
                 'intake_type' => $type,
                 'intake_id' => $id,
                 'event_type' => $eventType,
                 'actor_id' => $actorId > 0 ? $actorId : null,
                 'actor_name' => $actorName !== '' ? mb_substr($actorName, 0, 160) : null,
-                'reason' => $reason !== null && trim($reason) !== '' ? trim($reason) : null,
-                'changes_json' => $changes !== [] ? json_encode(array_values($changes), JSON_UNESCAPED_UNICODE) : null,
+                'reason' => $normReason,
+                'changes_json' => $normChanges,
                 'created_at' => now(),
             ]);
         } catch (\Throwable) {
@@ -16569,6 +16673,7 @@ class OfficeIntakeHelper
             'correction_applied' => 'Correction applied & resubmitted',
             'notified_print' => 'Notified ready to print & sign',
             'received' => 'Signed hard copy received',
+            'received_cleared' => 'Hard copy receipt unchecked',
             'proceeded_to_registration' => 'Proceeded to registration',
             'registered' => 'Registered & completed',
         ];
@@ -16586,12 +16691,24 @@ class OfficeIntakeHelper
                 ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
                 : '';
             $ev = (string) ($row->event_type ?? '');
+            $actor = trim((string) ($row->actor_name ?? ''));
+            $rsn = trim((string) ($row->reason ?? ''));
+            $prev = $items !== [] ? $items[count($items) - 1] : null;
+            if ($prev
+                && $prev['event_type'] === $ev
+                && $prev['actor_name'] === $actor
+                && $prev['reason'] === $rsn
+                && $prev['changes'] === $decoded
+                && $prev['created_at'] === $at
+            ) {
+                continue;
+            }
             $items[] = [
                 'id' => (int) $row->id,
                 'event_type' => $ev,
                 'label' => $labels[$ev] ?? ucwords(str_replace('_', ' ', $ev)),
-                'actor_name' => trim((string) ($row->actor_name ?? '')),
-                'reason' => trim((string) ($row->reason ?? '')),
+                'actor_name' => $actor,
+                'reason' => $rsn,
                 'changes' => $decoded,
                 'created_at' => $at,
             ];

@@ -4109,3 +4109,25 @@
     border-color: #334155 !important;
 }
 
+/* Forms & Logbooks Requests table dark-mode row hover + suppress hover on empty state */
+[data-theme="dark"] .ofi-flb-table tbody tr:hover {
+    background: rgba(30, 41, 59, 0.72) !important;
+}
+
+.ofi-flb-table tbody tr:has(.ofi-doc-empty):hover,
+[data-theme="dark"] .ofi-flb-table tbody tr:has(.ofi-doc-empty):hover {
+    background: transparent !important;
+}
+
+/* Locked Source Unit input in Office DRF / DCN */
+[data-theme="dark"] .ofi-input-locked,
+[data-theme="dark"] input.ofi-input-locked:disabled,
+[data-theme="dark"] input.ofi-input-locked[readonly] {
+    background: #111827 !important;
+    border-color: #334155 !important;
+    color: #94a3b8 !important;
+    -webkit-text-fill-color: #94a3b8 !important;
+}
+
+
+

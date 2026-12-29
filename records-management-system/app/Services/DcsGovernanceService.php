@@ -21,6 +21,7 @@ class DcsGovernanceService
     public const KEY_DCN_ALWAYS_APPROVAL_POSITION = 'dcs_dcn_always_approval_position';
     public const KEY_DCN_ALWAYS_APPROVAL_NAME = 'dcs_dcn_always_approval_name';
     public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
+    public const KEY_SELF_CONTAINED_COLLEGES = 'dcs_self_contained_colleges';
 
     public const SERVICING_COURSE_TYPES = [
         'GE Courses',
@@ -742,5 +743,108 @@ class DcsGovernanceService
             ]);
         }
         Cache::forget('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES);
+    }
+
+    /**
+     * College IDs (`dcs_colleges.id`) that operate as self-contained campuses/colleges
+     * managing their own Major, GE, PE, and NSTP independently (e.g., Buhi Campus).
+     * Their GE/PE/NSTP courses stay isolated from Main Campus servicing colleges (CAS/CTDE).
+     *
+     * @return list<int>
+     */
+    public static function selfContainedCollegeIds(): array
+    {
+        try {
+            $table = Schema::hasTable('sys_system_settings')
+                ? 'sys_system_settings'
+                : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+            if (! $table) {
+                return [];
+            }
+            $raw = Cache::remember('sys_setting:' . self::KEY_SELF_CONTAINED_COLLEGES, 60, function () use ($table) {
+                return DB::table($table)->where('key', self::KEY_SELF_CONTAINED_COLLEGES)->value('value');
+            });
+            if (! is_string($raw) || trim($raw) === '') {
+                return [];
+            }
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return [];
+            }
+
+            return array_values(array_unique(array_filter(array_map('intval', $decoded), fn ($id) => $id > 0)));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    public static function isSelfContainedCollege(int $collegeId): bool
+    {
+        return $collegeId > 0 && in_array($collegeId, self::selfContainedCollegeIds(), true);
+    }
+
+    /**
+     * @param  array<int, mixed>  $ids
+     */
+    public static function setSelfContainedCollegeIds(array $ids): void
+    {
+        $table = Schema::hasTable('sys_system_settings')
+            ? 'sys_system_settings'
+            : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $table) {
+            return;
+        }
+        $clean = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+        $json = json_encode($clean);
+        $exists = DB::table($table)->where('key', self::KEY_SELF_CONTAINED_COLLEGES)->exists();
+        if ($exists) {
+            DB::table($table)
+                ->where('key', self::KEY_SELF_CONTAINED_COLLEGES)
+                ->update(['value' => $json, 'updated_at' => now()]);
+        } else {
+            DB::table($table)->insert([
+                'key' => self::KEY_SELF_CONTAINED_COLLEGES,
+                'value' => $json,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        Cache::forget('sys_setting:' . self::KEY_SELF_CONTAINED_COLLEGES);
+    }
+
+    /**
+     * Course types that a given college is allowed to request & monitor.
+     * - Self-contained colleges (e.g., Buhi Campus) always handle all 4 course types for their own campus.
+     * - Main Campus colleges always handle Major, plus any shared course type (GE/PE/NSTP)
+     *   either unassigned or assigned to them in courseTypeServicingMap().
+     *
+     * @return list<string>
+     */
+    public static function allowedCourseTypesForCollege(int $collegeId): array
+    {
+        $all = \App\Helpers\CourseTypeRules::ALL_TYPES;
+        if ($collegeId < 1 || self::isSelfContainedCollege($collegeId)) {
+            return $all;
+        }
+        $map = self::courseTypeServicingMap();
+        $allowed = [];
+        foreach ($all as $ct) {
+            if (strcasecmp($ct, 'Major') === 0) {
+                $allowed[] = $ct;
+                continue;
+            }
+            $ownerId = null;
+            foreach ($map as $key => $cid) {
+                if (strcasecmp($key, $ct) === 0) {
+                    $ownerId = $cid;
+                    break;
+                }
+            }
+            if ($ownerId === null || $ownerId < 1 || (int) $ownerId === $collegeId) {
+                $allowed[] = $ct;
+            }
+        }
+
+        return $allowed;
     }
 }

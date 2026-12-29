@@ -90,6 +90,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ->values()
             ->all();
         $sigTemplateMap = OfficeIntakeHelper::drfSignatoryTemplateMap();
+        $userCollege = \App\Helpers\RegisterQueryHelper::currentCollege();
+        $canRequestSyllabi = $userCollege !== null || \App\Helpers\RegisterQueryHelper::isFullDcsUser();
+        $childrenByParent = $docCatalog['childrenByParent'] ?? [];
         $lockDocType = (bool) ($prefill['lockDocType'] ?? false);
         $oldDocTypeKind = (string) old('docTypeKind', (string) ($prefill['docTypeKind'] ?? ''));
         if (! in_array($oldDocTypeKind, ['internal', 'external', 'forms', 'logbooks'], true)) {
@@ -190,7 +193,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'fromDcnId' => $fromDcnId,
             'isRecurring' => $isRecurring,
             'docTypeParents' => $catalogParents,
-            'docTypeChildrenByParent' => $docCatalog['childrenByParent'],
+            'docTypeChildrenByParent' => $childrenByParent,
             'docTypeParentsForJs' => $docTypeParentsForJs,
             'optInTypeRadios' => $optInRadios,
             'oldDocTypeKind' => $oldDocTypeKind,
@@ -202,7 +205,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'officeControlledDocsForRecurHint' => (! $isRecurring && $fromDcnId < 1)
                 ? OfficeIntakeHelper::officeControlledDocumentsForRecurHint($reqOfficeId > 0 ? $reqOfficeId : null)
                 : [],
-            'syllabiCatalog' => OfficeIntakeHelper::officeDrfSyllabiCatalog(),
+            'syllabiCatalog' => $canRequestSyllabi ? OfficeIntakeHelper::officeDrfSyllabiCatalog() : [],
+            'isNonCollegeOffice' => ! $canRequestSyllabi,
             'userOfficeId' => $office['id'],
             'userOfficeCode' => $office['code'],
             'userOfficeName' => $office['name'],

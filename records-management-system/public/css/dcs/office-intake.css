@@ -1158,6 +1158,23 @@ html[data-dcs-sidebar-collapsed="1"] .ofi-page {
 .ofi-page .reg-reldocs {
     position: relative;
 }
+[data-theme="dark"] .ofi-page .reg-reldocs-inputwrap {
+    border: 1.5px solid #475569 !important;
+    background: #0f172a !important;
+    border-radius: 8px;
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-inputwrap:focus-within {
+    border-color: #60a5fa !important;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-input {
+    background: transparent !important;
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] .ofi-page .reg-reldocs-arrow-btn {
+    border-left: 1px solid #475569 !important;
+    color: #cbd5e1 !important;
+}
 .ofi-page .reg-reldocs-selected-panel {
     display: flex;
     flex-wrap: wrap;

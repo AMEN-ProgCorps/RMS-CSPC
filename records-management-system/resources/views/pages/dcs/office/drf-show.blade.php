@@ -385,32 +385,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 @if($isBatchShow)
                     <div class="reg-field" style="margin-top:12px;">
                         <label>Individual DRFs in this batch ({{ count($batchItems) }} {{ !empty($syllabiCtx['is_syllabi']) ? 'courses' : 'DRFs' }})</label>
-                        <div style="display:flex;flex-direction:column;gap:12px;margin-top:6px;">
+                        <div class="ofi-show-batch-list">
                             @foreach($batchItems as $bIdx => $bItem)
-                                <div style="border:1.5px solid #dbe6f7;border-radius:10px;background:#f8fbff;padding:12px 14px;">
-                                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #e2ecf8;">
-                                        <span style="padding:2px 9px;border-radius:999px;background:#0d2a7a;color:#fff;font-size:11px;font-weight:700;">DRF #{{ $bIdx + 1 }}</span>
+                                <div class="ofi-show-batch-card">
+                                    <div class="ofi-show-batch-head">
+                                        <span class="ofi-show-batch-badge">DRF #{{ $bIdx + 1 }}</span>
                                         @if(!empty($bItem['course_code']) || !empty($bItem['course_name']))
-                                            <strong style="font-size:0.9rem;color:#0f172a;">
+                                            <strong class="ofi-show-batch-title">
                                                 @if(!empty($bItem['course_code'])){{ $bItem['course_code'] }} — @endif{{ $bItem['course_name'] }}
                                             </strong>
                                         @endif
                                         @if(!empty($bItem['year_level']))
-                                            <span style="margin-left:auto;padding:2px 8px;border-radius:999px;background:#e2e8f0;color:#334155;font-size:11px;font-weight:600;">{{ $bItem['year_level'] }}</span>
+                                            <span class="ofi-show-batch-yr">{{ $bItem['year_level'] }}</span>
                                         @endif
                                     </div>
-                                    <div style="display:flex;flex-direction:column;gap:8px;">
+                                    <div class="ofi-show-batch-fields">
                                         <div class="reg-field" style="margin:0;">
                                             <label>Document Title</label>
-                                            <div class="ofi-show-value" style="background:#fff;">{{ ($bItem['drfTitle'] ?? '') !== '' ? $bItem['drfTitle'] : '—' }}</div>
+                                            <div class="ofi-show-value">{{ ($bItem['drfTitle'] ?? '') !== '' ? $bItem['drfTitle'] : '—' }}</div>
                                         </div>
                                         <div class="reg-field" style="margin:0;">
                                             <label>Originator</label>
-                                            <div class="ofi-show-value" style="background:#fff;"><x-dcs.originator-lines :name="$bItem['originatorName'] ?? ''" /></div>
+                                            <div class="ofi-show-value"><x-dcs.originator-lines :name="$bItem['originatorName'] ?? ''" /></div>
                                         </div>
                                         <div class="reg-field" style="margin:0;">
                                             <label>Description/reason for request</label>
-                                            <div class="ofi-show-value is-multiline" style="background:#fff;">{{ ($bItem['descriptionReason'] ?? '') !== '' ? $bItem['descriptionReason'] : '—' }}</div>
+                                            <div class="ofi-show-value is-multiline">{{ ($bItem['descriptionReason'] ?? '') !== '' ? $bItem['descriptionReason'] : '—' }}</div>
                                         </div>
                                     </div>
                                 </div>
@@ -427,6 +427,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <div class="ofi-show-value"><x-dcs.originator-lines :name="$originator" /></div>
                     </div>
                 @endif
+                <style>
+                    .ofi-show-batch-list { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+                    .ofi-show-batch-card { border: 1.5px solid #dbe6f7; border-radius: 10px; background: #f8fbff; padding: 12px 14px; }
+                    .ofi-show-batch-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #e2ecf8; }
+                    .ofi-show-batch-badge { padding: 2px 9px; border-radius: 999px; background: #0d2a7a; color: #fff; font-size: 11px; font-weight: 700; }
+                    .ofi-show-batch-title { font-size: 0.9rem; color: #0f172a; }
+                    .ofi-show-batch-yr { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; color: #334155; font-size: 11px; font-weight: 600; }
+                    .ofi-show-batch-fields { display: flex; flex-direction: column; gap: 8px; }
+                    .ofi-show-batch-card .ofi-show-value { background: #fff; }
+                    [data-theme="dark"] .ofi-show-syllabi-card { background: #0f172a !important; border-color: #1e293b !important; }
+                    [data-theme="dark"] .ofi-show-syllabi-cell { background: #162032 !important; border-color: #334155 !important; }
+                    [data-theme="dark"] .ofi-show-syllabi-label { color: #94a3b8 !important; }
+                    [data-theme="dark"] .ofi-show-syllabi-val { color: #f1f5f9 !important; }
+                    [data-theme="dark"] .ofi-show-batch-card { background: #0f172a !important; border-color: #1e293b !important; }
+                    [data-theme="dark"] .ofi-show-batch-head { border-bottom-color: #1e293b !important; }
+                    [data-theme="dark"] .ofi-show-batch-badge { background: #1d4ed8 !important; color: #ffffff !important; }
+                    [data-theme="dark"] .ofi-show-batch-title { color: #f1f5f9 !important; }
+                    [data-theme="dark"] .ofi-show-batch-yr { background: #1e293b !important; border: 1px solid #334155; color: #cbd5e1 !important; }
+                    [data-theme="dark"] .ofi-show-batch-card .reg-field label { color: #94a3b8 !important; }
+                    [data-theme="dark"] .ofi-show-batch-card .ofi-show-value { background: #131c2e !important; border-color: #334155 !important; color: #f1f5f9 !important; }
+                </style>
 
                 <div class="reg-grid-2-1">
                     <div class="reg-field">

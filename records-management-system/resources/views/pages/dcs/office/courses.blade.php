@@ -2854,7 +2854,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                     <div class="ofi-cur-grid-2">
                         <div class="ofi-cur-field">
                             <label>Course Type <span class="ofi-req">*</span></label>
-                            <select wire:model="courseType" class="ofi-cur-select">
+                            @php
+                                $ctSlug = \Illuminate\Support\Str::slug((string) $courseType);
+                            @endphp
+                            <select wire:model.live="courseType" class="ofi-cur-select ofi-cur-bulk-select {{ $ctSlug ? 'is-type-' . $ctSlug : '' }}">
                                 @foreach($courseTypes as $ct)
                                     <option value="{{ $ct }}">{{ $ct }}</option>
                                 @endforeach

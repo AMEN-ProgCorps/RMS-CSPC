@@ -75,6 +75,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public string $dcsServicingGeCollegeId = '';
     public string $dcsServicingPeCollegeId = '';
     public string $dcsServicingNstpCollegeId = '';
+    public array $dcsSelfContainedCollegeIds = [];
     public array $dcsCollegeOptions = [];
     public string $dcsIntakeFreezeMessage = '';
     public bool $dcsNonOriginDcnAllowed = true;
@@ -723,6 +724,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $this->dcsServicingGeCollegeId = $servicingMap['GE Courses'] ? (string) $servicingMap['GE Courses'] : '';
         $this->dcsServicingPeCollegeId = $servicingMap['PE Courses'] ? (string) $servicingMap['PE Courses'] : '';
         $this->dcsServicingNstpCollegeId = $servicingMap['NSTP'] ? (string) $servicingMap['NSTP'] : '';
+        $this->dcsSelfContainedCollegeIds = array_map('strval', \App\Services\DcsGovernanceService::selfContainedCollegeIds());
         $this->dcsCollegeOptions = \Illuminate\Support\Facades\Schema::hasTable('dcs_colleges')
             ? \Illuminate\Support\Facades\DB::table('dcs_colleges')
                 ->whereNull('deleted_at')
@@ -2329,6 +2331,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     'PE Courses' => $this->dcsServicingPeCollegeId !== '' ? (int) $this->dcsServicingPeCollegeId : null,
                     'NSTP' => $this->dcsServicingNstpCollegeId !== '' ? (int) $this->dcsServicingNstpCollegeId : null,
                 ]);
+                \App\Services\DcsGovernanceService::setSelfContainedCollegeIds($this->dcsSelfContainedCollegeIds);
 
                 \App\Services\DcsGovernanceService::savePairs([
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
@@ -3077,6 +3080,59 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         }
         [data-theme="dark"] .setting-desc {
             color: #94a3b8 !important;
+        }
+        .admin-campus-box {
+            margin-top: 10px;
+            padding: 10px 12px;
+            border-radius: 9px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+        }
+        .admin-campus-box-title {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: #334155;
+            margin-bottom: 4px;
+        }
+        .admin-campus-box-sub {
+            font-size: 0.74rem;
+            color: #64748b;
+            margin-bottom: 8px;
+        }
+        .admin-campus-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            font-size: 0.78rem;
+            color: #1e293b;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .admin-campus-pill:hover {
+            border-color: #3b82f6;
+        }
+        [data-theme="dark"] .admin-campus-box {
+            background: #0f172a !important;
+            border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .admin-campus-box-title {
+            color: #f1f5f9 !important;
+        }
+        [data-theme="dark"] .admin-campus-box-sub {
+            color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .admin-campus-pill {
+            background: #1e293b !important;
+            border-color: #334155 !important;
+            color: #e2e8f0 !important;
+        }
+        [data-theme="dark"] .admin-campus-pill:hover {
+            background: #273549 !important;
+            border-color: #3b82f6 !important;
         }
         [data-theme="dark"] .slider {
             background-color: #334155 !important;
@@ -4078,6 +4134,22 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                             <option value="{{ $colOpt['id'] }}">{{ $colOpt['label'] }}</option>
                                         @endforeach
                                     </select>
+                                </div>
+                            </div>
+                            <div class="admin-campus-box">
+                                <div class="admin-campus-box-title">
+                                    Self-Contained Campuses / Colleges (Manage Own Major, GE, PE &amp; NSTP)
+                                </div>
+                                <div class="admin-campus-box-sub">
+                                    Check satellite campuses (e.g., Buhi Campus) that request and monitor their own GE, PE, and NSTP separately from Main Campus servicing colleges (CAS / CTDE).
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    @foreach($dcsCollegeOptions as $colOpt)
+                                        <label class="admin-campus-pill">
+                                            <input type="checkbox" wire:model="dcsSelfContainedCollegeIds" value="{{ $colOpt['id'] }}" style="accent-color: #3b82f6;">
+                                            <span>{{ $colOpt['label'] }}</span>
+                                        </label>
+                                    @endforeach
                                 </div>
                             </div>
                         </div>

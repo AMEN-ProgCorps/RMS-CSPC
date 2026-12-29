@@ -269,10 +269,18 @@ class SyllabiMonitoringHelper
         }
 
         // Flexible course-type servicing college filter (GE Courses, PE Courses, NSTP):
-        // If a course type is assigned to a specific servicing college (e.g., CAS for GE, CTDE for PE/NSTP),
-        // exclude it from other colleges' expected counts so they are not flagged as lacking.
+        // - Self-contained campuses/colleges (e.g., Buhi Campus) manage their own Major, GE, PE, and NSTP
+        //   independently from Main Campus servicing colleges (CAS / CTDE).
+        // - Main Campus colleges:
+        //   * Non-servicing colleges (e.g., CCS) exclude GE/PE/NSTP assigned to a servicing college.
+        //   * Servicing colleges (e.g., CAS for GE, CTDE for PE/NSTP) automatically pull in SHARED
+        //     (program_id IS NULL) courses + any courses of that type from other Main Campus colleges
+        //     (excluding self-contained campuses), grouped into a virtual "Shared / Serviced Courses" bucket.
         $servicingMap = \App\Services\DcsGovernanceService::courseTypeServicingMap();
-        if ($hasCourseType && ! empty(array_filter($servicingMap))) {
+        $selfContainedIds = \App\Services\DcsGovernanceService::selfContainedCollegeIds();
+        $isSelfContained = in_array((int) $collegeId, $selfContainedIds, true);
+
+        if ($hasCourseType && ! $isSelfContained && ! empty(array_filter($servicingMap))) {
             $courses = $courses->filter(function ($c) use ($servicingMap, $collegeId) {
                 $ct = trim((string) ($c->course_type ?? ''));
                 if ($ct === '') {
@@ -288,7 +296,101 @@ class SyllabiMonitoringHelper
             })->values();
         }
 
+        // Determine which shared/serviced course types should be pulled into this college's monitoring:
+        // - Main Campus servicing college: types explicitly assigned to this college in $servicingMap.
+        // - Self-contained campus: all 3 shared types (GE/PE/NSTP) from SHARED catalog ONLY if it has none under its own programs.
+        $servicedTypesForThisCollege = [];
+        if ($hasCourseType) {
+            if (! $isSelfContained) {
+                foreach ($servicingMap as $key => $ownerCollegeId) {
+                    if ($ownerCollegeId !== null && (int) $ownerCollegeId === (int) $collegeId) {
+                        if (! $courseType || strcasecmp($courseType, $key) === 0) {
+                            $servicedTypesForThisCollege[] = $key;
+                        }
+                    }
+                }
+            } else {
+                foreach (\App\Services\DcsGovernanceService::SERVICING_COURSE_TYPES as $ctKey) {
+                    if ($courseType && strcasecmp($courseType, $ctKey) !== 0) {
+                        continue;
+                    }
+                    $hasOwn = $courses->contains(fn ($c) => strcasecmp(trim((string) ($c->course_type ?? '')), $ctKey) === 0);
+                    if (! $hasOwn) {
+                        $servicedTypesForThisCollege[] = $ctKey;
+                    }
+                }
+            }
+        }
+
+        if ($hasCourseType && $servicedTypesForThisCollege !== []) {
+            $existingNormKeys = [];
+            foreach ($courses as $ec) {
+                $ek = mb_strtolower(trim((string) ($ec->course_code ?? '')) . '|' . trim((string) ($ec->course_name ?? '')));
+                $existingNormKeys[$ek] = true;
+            }
+
+            $sharedQ = DB::table('dcs_program_courses as pc')
+                ->leftJoin('dcs_programs as p', 'p.id', '=', 'pc.program_id')
+                ->where('pc.semester_id', $semesterId)
+                ->whereIn('pc.course_type', $servicedTypesForThisCollege);
+            SettingsRecycleHelper::applyNotDeleted($sharedQ, 'dcs_program_courses', 'pc');
+            if ($hasCurriculum) {
+                $sharedQ->leftJoin('dcs_program_curricula as cur', 'cur.id', '=', 'pc.curriculum_id');
+            }
+            if ($hasYearLevel && $yearLevel) {
+                $sharedQ->where('pc.year_level', $yearLevel);
+            }
+            if ($isSelfContained) {
+                // Self-contained campus only pulls SHARED (program_id IS NULL), never other colleges' programs.
+                $sharedQ->whereNull('pc.program_id');
+            } else {
+                // Main Campus servicing college pulls SHARED (program_id IS NULL) + other Main Campus colleges'
+                // courses of that type, strictly excluding self-contained campuses (e.g., Buhi Campus).
+                $sharedQ->where(function ($q) use ($collegeId, $selfContainedIds) {
+                    $q->whereNull('pc.program_id')
+                        ->orWhere(function ($qOther) use ($collegeId, $selfContainedIds) {
+                            $qOther->whereNotNull('p.college_id')
+                                ->where('p.college_id', '!=', $collegeId);
+                            if ($selfContainedIds !== []) {
+                                $qOther->whereNotIn('p.college_id', $selfContainedIds);
+                            }
+                        });
+                });
+            }
+            $sharedQ->where(function ($q) use ($hasCurriculum, $schoolYearId) {
+                if ($hasCurriculum) {
+                    $q->whereNull('pc.curriculum_id')
+                        ->orWhere(function ($qa) {
+                            $qa->where('cur.status', 'active')->whereNull('cur.deleted_at');
+                        });
+                } elseif (Schema::hasColumn('dcs_program_courses', 'school_year_id')) {
+                    $q->whereNull('pc.school_year_id')->orWhere('pc.school_year_id', $schoolYearId);
+                }
+            });
+
+            $extraCourses = $sharedQ->orderBy('pc.course_name')->orderBy('pc.id')->get($courseColumns);
+            foreach ($extraCourses as $xc) {
+                $xk = mb_strtolower(trim((string) ($xc->course_code ?? '')) . '|' . trim((string) ($xc->course_name ?? '')));
+                if (isset($existingNormKeys[$xk])) {
+                    continue;
+                }
+                $existingNormKeys[$xk] = true;
+                $xc->program_id = null; // Group into the virtual Shared/Serviced row (id = 0)
+                $courses->push($xc);
+            }
+        }
+
         $coursesByProgram = $courses->groupBy(fn ($c) => $c->program_id === null ? 0 : (int) $c->program_id);
+        if ($coursesByProgram->has(0) && $coursesByProgram->get(0)->isNotEmpty()) {
+            $servicedLabel = $servicedTypesForThisCollege !== []
+                ? 'Shared / Serviced (' . implode(', ', $servicedTypesForThisCollege) . ')'
+                : 'Shared / Serviced Courses';
+            $programs->push((object) [
+                'id' => 0,
+                'program_code' => 'SHARED',
+                'program_name' => $servicedLabel,
+            ]);
+        }
 
         $syllabiTypeId = self::subtypeId('syllabi');
         $tosTypeId = self::subtypeId('tos');
@@ -308,10 +410,14 @@ class SyllabiMonitoringHelper
             $catalogIds = $catalog->pluck('id')->all();
 
             $syllabiSubs = $submissions
-                ->filter(fn ($row) => (int) $row->program_id === (int) $program->id)
+                ->filter(fn ($row) => (int) $program->id === 0
+                    ? ((int) ($row->program_id ?? 0) === 0 || in_array((int) ($row->course_id ?? 0), $catalogIds, true))
+                    : (int) ($row->program_id ?? 0) === (int) $program->id)
                 ->where('sub_type_id', $syllabiTypeId);
             $tosSubs = $submissions
-                ->filter(fn ($row) => (int) $row->program_id === (int) $program->id)
+                ->filter(fn ($row) => (int) $program->id === 0
+                    ? ((int) ($row->program_id ?? 0) === 0 || in_array((int) ($row->course_id ?? 0), $catalogIds, true))
+                    : (int) ($row->program_id ?? 0) === (int) $program->id)
                 ->where('sub_type_id', $tosTypeId);
 
             $syllabiActualIds = $syllabiSubs->pluck('course_id')->unique()->filter()->values();

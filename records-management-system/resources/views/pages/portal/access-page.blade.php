@@ -238,6 +238,27 @@ new #[Layout('layouts.portal')] #[Title('RMS CSPC Portal')] class extends Compon
                 'unread_count' => 0, // Exception: Admin Console has no user-action required
             ];
         }
+        if (\App\Services\HeadConsoleService::canAccess($user)) {
+            $headPendingCount = 0;
+            try {
+                $headOffice = \App\Services\HeadConsoleService::resolveTargetOffice($user);
+                if ($headOffice && \Illuminate\Support\Facades\Schema::hasTable(\App\Services\EditAccessRequestService::TABLE)) {
+                    $headPendingCount = (int) \DB::table(\App\Services\EditAccessRequestService::TABLE)
+                        ->where('office_id', $headOffice->id)
+                        ->where('status', 'pending')
+                        ->count();
+                }
+            } catch (\Throwable) {}
+
+            $personalItems[] = [
+                'id' => 'head-console',
+                'route' => '/head/console',
+                'label' => 'Head Console',
+                'target' => '_self',
+                'is_desktop_only' => true,
+                'unread_count' => $headPendingCount,
+            ];
+        }
 
         // Main / Right-side subsystems
         $mainItems = [];

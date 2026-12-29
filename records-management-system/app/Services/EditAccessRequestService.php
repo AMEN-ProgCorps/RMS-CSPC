@@ -307,6 +307,8 @@ class EditAccessRequestService
                 // Non-admin, non-office-head sees nothing
                 $q->whereRaw('1 = 0');
             }
+        } elseif (! empty($filters['office_id'])) {
+            $q->where('ear.office_id', (int) $filters['office_id']);
         }
 
         if (! empty($filters['status']) && $filters['status'] !== 'all') {
@@ -355,7 +357,7 @@ class EditAccessRequestService
                 ? "[Admin Fallback] {$requesterName} requested {$subUpper} edit access for '{$recordLabel}' (no Office Head assigned)."
                 : "{$requesterName} requested {$subUpper} edit access for '{$recordLabel}'.";
 
-            $url = '/admin/edit-requests';
+            $url = $routedToAdmin ? '/admin/edit-requests' : '/head/requests';
 
             if ($subsystem === 'rdp') {
                 RdpNotificationService::createNotification($targetOffice, $message, $url, $requester->id);

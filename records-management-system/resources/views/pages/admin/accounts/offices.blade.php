@@ -2680,7 +2680,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                     </span>
                                 @elseif($hasHead)
                                     <span class="m-item-badge" style="background: #ecfdf5; color: #047857; border-color: #a7f3d0;" title="Office Head assigned">
-                                        <i class="fa-solid fa-crown" style="font-size: 9px;"></i>
+                                        Head
                                     </span>
                                 @endif
                                 <span class="m-item-badge">{{ $pCount }} {{ $pCount === 1 ? 'staff' : 'staff' }}</span>
@@ -2738,7 +2738,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                                     <span>{{ $staff->first_name ? $staff->first_name . ' ' . $staff->last_name : $staff->username }}</span>
                                                     @if($staffIsHead)
                                                         <span style="font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0 5px; border-radius: 4px;">
-                                                            <i class="fa-solid fa-crown" style="font-size: 8px;"></i> Office Head
+                                                            Office Head
                                                         </span>
                                                     @endif
                                                 </span>
@@ -2749,7 +2749,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Offices & Organizational
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
                                             <button type="button" wire:click="toggleStaffOfficeHead({{ $staff->id }})" title="{{ $staffIsHead ? 'Remove Office Head status' : 'Designate as Office Head' }}" style="font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 5px; border: 1px solid {{ $staffIsHead ? '#fcd34d' : '#cbd5e1' }}; background: {{ $staffIsHead ? '#fef3c7' : '#ffffff' }}; color: {{ $staffIsHead ? '#b45309' : '#475569' }}; cursor: pointer; white-space: nowrap;">
-                                                <i class="fa-solid fa-crown" style="font-size: 9px;"></i> {{ $staffIsHead ? 'Unset Head' : 'Set Head' }}
+                                                {{ $staffIsHead ? 'Unset Head' : 'Set Head' }}
                                             </button>
                                             <span style="font-size: 10px; font-weight: 700; background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 9999px; white-space: nowrap; border: 1px solid #bae6fd;">
                                                 {{ $staff->role_name ?: 'Basic User' }}

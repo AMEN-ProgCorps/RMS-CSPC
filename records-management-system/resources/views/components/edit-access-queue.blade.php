@@ -8,6 +8,7 @@ use Livewire\WithPagination;
 new class extends Component {
     use WithPagination;
 
+    public ?int $forcedOfficeId = null;
     public string $statusFilter = 'pending'; // 'pending' | 'approved' | 'consumed' | 'rejected' | 'all'
     public string $subsystemFilter = 'all';  // 'all' | 'rdp' | 'dts'
     public bool $onlyAdminFallback = false;
@@ -84,17 +85,29 @@ new class extends Component {
         $perms = $user?->permissions;
         $isAdmin = (bool) ($perms && (($perms->is_sadm ?? false) || ($perms->is_admin ?? false)));
 
-        $requests = $user
-            ? EditAccessRequestService::queryForReviewer($user, [
-                'status'              => $this->statusFilter,
-                'subsystem'           => $this->subsystemFilter,
-                'only_admin_fallback' => $this->onlyAdminFallback,
-                'search'              => $this->search,
-            ])->paginate(15)
+        $baseFilters = [
+            'status'              => $this->statusFilter,
+            'subsystem'           => $this->subsystemFilter,
+            'only_admin_fallback' => $this->onlyAdminFallback,
+            'search'              => $this->search,
+        ];
+        if ($this->forcedOfficeId) {
+            $baseFilters['office_id'] = $this->forcedOfficeId;
+        }
+
+        $hasTable = \Illuminate\Support\Facades\Schema::hasTable(EditAccessRequestService::TABLE);
+
+        $requests = ($user && $hasTable)
+            ? EditAccessRequestService::queryForReviewer($user, $baseFilters)->paginate(15)
             : collect();
 
-        $pendingCount = $user
-            ? EditAccessRequestService::queryForReviewer($user, ['status' => 'pending'])->count()
+        $pendingFilters = ['status' => 'pending'];
+        if ($this->forcedOfficeId) {
+            $pendingFilters['office_id'] = $this->forcedOfficeId;
+        }
+
+        $pendingCount = ($user && $hasTable)
+            ? EditAccessRequestService::queryForReviewer($user, $pendingFilters)->count()
             : 0;
 
         return [

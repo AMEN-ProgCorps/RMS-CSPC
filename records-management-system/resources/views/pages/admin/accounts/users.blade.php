@@ -2075,9 +2075,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                     <div class="form-group full-width">
                         <div class="status-toggle-wrapper">
                             <div class="status-toggle-label">
-                                <span class="status-toggle-title" style="display: flex; align-items: center; gap: 6px;">
-                                    <i class="fa-solid fa-crown" style="color: #d97706; font-size: 12px;"></i> Office Head Account
-                                </span>
+                                <span class="status-toggle-title">Office Head Account</span>
                                 <span class="status-toggle-desc">
                                     @if(!$officeId)
                                         Assign an office first to designate this account as an Office Head.
@@ -2636,8 +2634,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                                     <span class="m-item-title">
                                         {{ $det?->first_name ? $det->first_name . ' ' . $det->last_name : $u->username }}
                                         @if($det?->is_office_head)
-                                            <span style="display: inline-flex; align-items: center; gap: 3px; font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle;">
-                                                <i class="fa-solid fa-crown" style="font-size: 8px;"></i> Head
+                                            <span style="display: inline-flex; align-items: center; font-size: 9.5px; font-weight: 700; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 0 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle;">
+                                                Head
                                             </span>
                                         @endif
                                     </span>
@@ -2760,9 +2758,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Users & Accounts')] clas
                         @endphp
                         <div class="m-metric-card" style="flex-direction: column; align-items: stretch; gap: 6px;">
                             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                                <span class="m-metric-label" style="display: flex; align-items: center; gap: 5px;">
-                                    <i class="fa-solid fa-crown" style="color: #d97706;"></i> Office Head Account
-                                </span>
+                                <span class="m-metric-label">Office Head Account</span>
                                 <label class="switch" style="{{ !$officeId ? 'opacity: 0.5; pointer-events: none;' : '' }}">
                                     <input type="checkbox" wire:model="isOfficeHead" {{ !$officeId ? 'disabled' : '' }}>
                                     <span class="slider"></span>

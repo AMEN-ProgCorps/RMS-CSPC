@@ -380,7 +380,7 @@ new class extends Component {
     data-has-urgent="{{ ($totalCount > 0 && $monitoringEnabled) ? '1' : '0' }}"
     @if($totalCount === 0 || !$monitoringEnabled) style="display: none !important;" @endif
     x-data="{
-        dropdownOpen: @entangle('showDropdown'),
+        dropdownOpen: $wire.entangle('showDropdown'),
         lastAlertAt: 0,
         playUrgentPing() {
             const enabled = $el.getAttribute('data-urgent-sound-enabled') === '1';

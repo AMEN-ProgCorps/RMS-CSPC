@@ -2135,11 +2135,19 @@ function tableIsEmpty(tbodyId) {
  * @param {*} inputEl
  */
 function positionFixedDropdown(dropdownEl, inputEl) {
+    if (!dropdownEl || !inputEl) return;
     const rect = inputEl.getBoundingClientRect();
+    let z = 1;
+    let cur = dropdownEl;
+    while (cur && cur.nodeType === 1) {
+        const cz = parseFloat(window.getComputedStyle(cur).zoom);
+        if (Number.isFinite(cz) && cz > 0 && cz !== 1) z *= cz;
+        cur = cur.parentElement;
+    }
     dropdownEl.style.position = 'fixed';
-    dropdownEl.style.top = (rect.bottom + 4) + 'px';
-    dropdownEl.style.left = rect.left + 'px';
-    dropdownEl.style.width = Math.max(rect.width, 160) + 'px';
+    dropdownEl.style.top = (rect.bottom / z + 4) + 'px';
+    dropdownEl.style.left = (rect.left / z) + 'px';
+    dropdownEl.style.width = Math.max(rect.width / z, 160) + 'px';
     dropdownEl.style.maxHeight = '220px';
     dropdownEl.style.overflowY = 'auto';
     dropdownEl.style.zIndex = 9999;
@@ -5504,13 +5512,26 @@ function createSourceUnitWidget(opts) {
      * @param {*} panelEl
      * @param {*} anchorEl
      */
+    function getPanelZoomScale(el) {
+        let scale = 1;
+        let cur = el || document.body;
+        while (cur && cur.nodeType === 1) {
+            const z = parseFloat(window.getComputedStyle(cur).zoom);
+            if (Number.isFinite(z) && z > 0 && z !== 1) scale *= z;
+            cur = cur.parentElement;
+        }
+        return scale || 1;
+    }
+
     function positionPanel(panelEl, anchorEl) {
+        if (!panelEl || !anchorEl) return;
         const rect = anchorEl.getBoundingClientRect();
+        const z = getPanelZoomScale(panelEl);
         panelEl.style.position = 'fixed';
-        panelEl.style.top = (rect.bottom + 6) + 'px';
-        panelEl.style.left = rect.left + 'px';
-        panelEl.style.width = rect.width + 'px';
-        panelEl.style.zIndex = 9500;
+        panelEl.style.top = (rect.bottom / z + 6) + 'px';
+        panelEl.style.left = (rect.left / z) + 'px';
+        panelEl.style.width = (rect.width / z) + 'px';
+        panelEl.style.zIndex = 80;
     }
 
     /**
@@ -5950,14 +5971,52 @@ function closeRelatedDocsSelectedPanel() {
 function renderRelatedDocsChips() {
     const container = document.getElementById('relatedDocsChips');
     if (!container) return;
+
+    const widgetEl = document.getElementById('relatedDocsWidget');
+    const arrowBtn = widgetEl ? widgetEl.querySelector('.reg-reldocs-arrow-btn') : null;
+    if (arrowBtn) {
+        let badge = arrowBtn.querySelector('.reg-reldocs-count-badge');
+        if (relatedDocsSelected.length > 0) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'reg-reldocs-count-badge';
+                arrowBtn.insertBefore(badge, arrowBtn.firstChild);
+            }
+            badge.textContent = String(relatedDocsSelected.length);
+            arrowBtn.classList.add('has-count');
+            arrowBtn.title = relatedDocsSelected.length + ' selected — click to view';
+        } else {
+            if (badge) badge.remove();
+            arrowBtn.classList.remove('has-count');
+            arrowBtn.title = 'View selected';
+        }
+    }
+
+    const panelEl = document.getElementById('relatedDocsSelectedPanel');
+    if (panelEl) {
+        let head = panelEl.querySelector('.reg-office-sugg-head');
+        if (relatedDocsSelected.length > 0) {
+            if (!head) {
+                head = document.createElement('div');
+                head.className = 'reg-office-sugg-head';
+                panelEl.insertBefore(head, panelEl.firstChild);
+            }
+            head.innerHTML = '<span>Selected related documents</span>'
+                + '<span class="reg-office-sugg-count">' + relatedDocsSelected.length + ' selected</span>';
+        } else if (head) {
+            head.remove();
+        }
+    }
+
     if (relatedDocsSelected.length === 0) {
         container.innerHTML = '<div class="reg-reldocs-empty">No documents selected yet</div>';
         return;
     }
+
     container.innerHTML = relatedDocsSelected.map(d => `
         <div class="reg-reldocs-chip">
             <input type="hidden" name="relatedDocumentIds[]" value="${d.masterlist_id}">
-            <span class="reg-reldocs-chip-title">${escapeHtml(d.doc_title)}</span>
+            <span class="reg-reldocs-chip-title">${escapeHtml(d.doc_title || '')}</span>
             <span class="reg-reldocs-chip-no">${escapeHtml(d.doc_no || '')}</span>
             <button type="button" onclick="removeRelatedDoc(${d.masterlist_id}, event)"><i class="fa-solid fa-xmark"></i></button>
         </div>`).join('');
@@ -7134,6 +7193,27 @@ async function loadSyllabiContextDropdowns() {
 }
 
 const SYLLABI_YEAR_LEVELS = @json(\App\Helpers\CourseTypeRules::allYearLevels());
+const SYLLABI_SERVICING_COLLEGE_MAP = @json(\App\Services\DcsGovernanceService::courseTypeServicingMap());
+const SYLLABI_SELF_CONTAINED_COLLEGES = @json(\App\Services\DcsGovernanceService::selfContainedCollegeIds());
+
+function resolveLeadSyllabiCollegeId(rawCollegeId, courseType) {
+    const chosenType = String(courseType || '').trim();
+    const curCid = Number(rawCollegeId || 0);
+    if (chosenType && chosenType.toLowerCase() !== 'major') {
+        const isSelfContained = Array.isArray(SYLLABI_SELF_CONTAINED_COLLEGES)
+            && SYLLABI_SELF_CONTAINED_COLLEGES.map(Number).includes(curCid);
+        if (!isSelfContained && SYLLABI_SERVICING_COLLEGE_MAP && typeof SYLLABI_SERVICING_COLLEGE_MAP === 'object') {
+            const matchedKey = Object.keys(SYLLABI_SERVICING_COLLEGE_MAP).find(
+                (k) => k.toLowerCase() === chosenType.toLowerCase()
+            );
+            const servicingCid = matchedKey ? Number(SYLLABI_SERVICING_COLLEGE_MAP[matchedKey] || 0) : 0;
+            if (servicingCid > 0) {
+                return String(servicingCid);
+            }
+        }
+    }
+    return String(rawCollegeId || '');
+}
 
 /**
  * Years level sort index.
@@ -8731,6 +8811,15 @@ async function initSyllabiContextWiring() {
     if (courseTypeSel && !courseTypeSel.dataset.wired) {
         courseTypeSel.dataset.wired = 'true';
         courseTypeSel.addEventListener('change', function () {
+            if (collegeSel) {
+                const leadCid = resolveLeadSyllabiCollegeId(collegeSel.value, this.value);
+                if (leadCid && String(collegeSel.value || '') !== leadCid) {
+                    const hasOpt = [...collegeSel.options].some((o) => String(o.value) === leadCid);
+                    if (hasOpt) {
+                        collegeSel.value = leadCid;
+                    }
+                }
+            }
             resetDownstreamFrom(3);
             refreshSyllabiProgramPicker(collegeSel?.value || '', []);
             syncSyllabiContextCascade();
@@ -10050,6 +10139,21 @@ async function applyOfficeIntakeStampOnEdit() {
         if (!prefill || !(prefill.isSyllabiLike && prefill.syllabi)) return;
         window.__officeIntakePrefill = prefill;
         window.__officeIntakeSyllabiLocked = true;
+        const editCollegeSel = document.getElementById('syllabiCollege');
+        const editCtSel = document.getElementById('syllabiCourseType');
+        const intakeLeadCid = resolveLeadSyllabiCollegeId(
+            prefill.syllabi.college_id || editCollegeSel?.value || '',
+            prefill.syllabi.course_type || editCtSel?.value || ''
+        );
+        if (editCollegeSel && intakeLeadCid && String(editCollegeSel.value || '') !== intakeLeadCid) {
+            const hasOpt = [...editCollegeSel.options].some((o) => String(o.value) === intakeLeadCid);
+            if (hasOpt) {
+                editCollegeSel.value = intakeLeadCid;
+                if (typeof syllabiTitleManuallyEdited !== 'undefined') syllabiTitleManuallyEdited = false;
+                if (typeof syncSyllabiContextHidden === 'function') syncSyllabiContextHidden();
+                if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
+            }
+        }
         if (typeof lockSyllabiContextDropdowns === 'function') {
             lockSyllabiContextDropdowns();
         }
@@ -10122,8 +10226,9 @@ async function seedExistingSyllabiGroups() {
             const semSel = document.getElementById("syllabiSemester");
             const courseTypeSel = document.getElementById("syllabiCourseType");
             const sySel = document.getElementById("syllabiSchoolYear");
-            if (collegeSel && restoredDraftCtx.college_id) {
-                collegeSel.value = String(restoredDraftCtx.college_id);
+            const restoredLeadCid = resolveLeadSyllabiCollegeId(restoredDraftCtx.college_id, restoredDraftCtx.course_type);
+            if (collegeSel && restoredLeadCid) {
+                collegeSel.value = restoredLeadCid;
                 collegeSel.disabled = false;
             }
             if (courseTypeSel && restoredDraftCtx.course_type) {
@@ -10176,9 +10281,13 @@ async function seedExistingSyllabiGroups() {
 
     const courseType = String((restoredDraftCtx?.course_type || first.course_type || '')).trim();
     const seedCollegeId = String(restoredDraftCtx?.college_id || first.college_id || '');
-    if (collegeSel && seedCollegeId) {
-        collegeSel.value = seedCollegeId;
+    const leadCollegeId = resolveLeadSyllabiCollegeId(seedCollegeId, courseType);
+    if (collegeSel && leadCollegeId) {
+        collegeSel.value = leadCollegeId;
         collegeSel.disabled = false;
+        if (leadCollegeId !== seedCollegeId && typeof syllabiTitleManuallyEdited !== 'undefined') {
+            syllabiTitleManuallyEdited = false;
+        }
     }
     if (courseTypeSel && courseType) {
         courseTypeSel.value = courseType;

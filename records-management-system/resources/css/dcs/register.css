@@ -815,7 +815,7 @@ body:has(.dcs-top-tabs-host .top-nav-tabs-wrapper) .reg-container {
 /* Doc no, deadline, receipt, and registered. Time Spent sits to their right. */
 .reg-ml-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.92fr) minmax(0, 140px);
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.85fr) minmax(0, 0.55fr);
     column-gap: 16px;
     row-gap: var(--ml-row-gap, 16px);
     margin-bottom: 0;
@@ -888,7 +888,7 @@ body:has(.dcs-top-tabs-host .top-nav-tabs-wrapper) .reg-container {
 /* Mid grid: 5 columns. An empty revision hint must not stretch this row. */
 .reg-ml-mid {
     display: grid;
-    grid-template-columns: minmax(0, 0.34fr) minmax(0, 0.33fr) minmax(0, 0.33fr) minmax(0, 0.54fr) minmax(0, 0.5fr);
+    grid-template-columns: repeat(3, minmax(0, calc((50% - 40px) / 3))) minmax(0, calc((50% - 24px) / 2)) minmax(0, calc((50% - 24px) / 2));
     gap: 16px;
     overflow: visible;
     margin: 0;
@@ -1607,7 +1607,7 @@ body.dark-mode .reg-reldocs-count-badge {
    ══════════════════════════════════════════════ */
 .reg-grid-2 {
     display: grid;
-    grid-template-columns: 1fr 1.02fr;
+    grid-template-columns: 1fr 1fr;
     gap: 16px;
     margin-top: 16px;
     margin-bottom: 16px;

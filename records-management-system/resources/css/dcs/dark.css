@@ -4193,5 +4193,42 @@
     color: #e2e8f0 !important;
 }
 
+/* Register Related Documents chip & PDF limit pill (dark mode) */
+[data-theme="dark"] .reg-reldocs-chip {
+    background: #162032 !important;
+    border-color: #334155 !important;
+}
+
+[data-theme="dark"] .reg-reldocs-chip-title {
+    color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .reg-reldocs-chip-no {
+    background: rgba(59, 130, 246, 0.2) !important;
+    color: #93c5fd !important;
+}
+
+[data-theme="dark"] .reg-reldocs-chip button {
+    background: rgba(148, 163, 184, 0.16) !important;
+    color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .reg-reldocs-chip button:hover {
+    background: #ef4444 !important;
+    color: #ffffff !important;
+}
+
+[data-theme="dark"] .reg-upload-limit-pill {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #93c5fd !important;
+}
+
+[data-theme="dark"] .reg-upload.reg-upload-success .reg-upload-limit-pill {
+    background: rgba(22, 163, 74, 0.18) !important;
+    border-color: rgba(34, 197, 94, 0.35) !important;
+    color: #86efac !important;
+}
+
 
 

@@ -13643,8 +13643,25 @@ class OfficeIntakeHelper
                     $batchProgramIds = [(int) $syllabi['program_id']];
                 }
 
+                $targetCollegeId = (int) ($syllabi['college_id'] ?? 0);
+                if ($targetCollegeId < 1 && $batchProgramIds !== [] && self::hasTableCached('dcs_programs')) {
+                    $targetCollegeId = (int) (DB::table('dcs_programs')->where('id', $batchProgramIds[0])->value('college_id') ?? 0);
+                }
+                $leadCollegeId = $targetCollegeId;
+                $ctForServicing = trim((string) ($syllabi['course_type'] ?? ''));
+                if ($ctForServicing !== ''
+                    && strcasecmp($ctForServicing, CourseTypeRules::MAJOR) !== 0
+                    && ($targetCollegeId < 1 || ! \App\Services\DcsGovernanceService::isSelfContainedCollege($targetCollegeId))
+                ) {
+                    $servicingId = \App\Services\DcsGovernanceService::servicingCollegeIdForCourseType($ctForServicing);
+                    if ($servicingId !== null && $servicingId > 0) {
+                        $leadCollegeId = $servicingId;
+                    }
+                }
+
                 return [
-                    'college_id' => $syllabi['college_id'],
+                    'college_id' => $leadCollegeId > 0 ? $leadCollegeId : $syllabi['college_id'],
+                    'program_college_id' => $targetCollegeId > 0 ? $targetCollegeId : $syllabi['college_id'],
                     'program_id' => $syllabi['program_id'],
                     'program_ids' => $batchProgramIds,
                     'course_id' => $syllabi['course_id'],

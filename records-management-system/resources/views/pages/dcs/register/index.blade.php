@@ -3958,8 +3958,8 @@ async function applyOfficeIntakeSyllabiPrefill(prefill) {
     const targetProgIds = Array.isArray(syl.program_ids) && syl.program_ids.length
         ? syl.program_ids.map((id) => String(id)).filter(Boolean)
         : (syl.program_id ? [String(syl.program_id)] : []);
-    if (syl.college_id && targetProgIds.length) {
-        refreshSyllabiProgramPicker(String(syl.college_id), targetProgIds);
+    if ((syl.program_college_id || syl.college_id) && targetProgIds.length) {
+        refreshSyllabiProgramPicker(String(syl.program_college_id || syl.college_id), targetProgIds);
         syncSyllabiProgramIdsHiddens();
         syncSyllabiProgramIdMirror();
         await wait(40);
@@ -6607,13 +6607,26 @@ function createSourceUnitWidget(opts) {
      * @param {*} panelEl
      * @param {*} anchorEl
      */
+    function getPanelZoomScale(el) {
+        let scale = 1;
+        let cur = el || document.body;
+        while (cur && cur.nodeType === 1) {
+            const z = parseFloat(window.getComputedStyle(cur).zoom);
+            if (Number.isFinite(z) && z > 0 && z !== 1) scale *= z;
+            cur = cur.parentElement;
+        }
+        return scale || 1;
+    }
+
     function positionPanel(panelEl, anchorEl) {
+        if (!panelEl || !anchorEl) return;
         const rect = anchorEl.getBoundingClientRect();
+        const z = getPanelZoomScale(panelEl);
         panelEl.style.position = 'fixed';
-        panelEl.style.top = (rect.bottom + 6) + 'px';
-        panelEl.style.left = rect.left + 'px';
-        panelEl.style.width = rect.width + 'px';
-        panelEl.style.zIndex = 9500;
+        panelEl.style.top = (rect.bottom / z + 6) + 'px';
+        panelEl.style.left = (rect.left / z) + 'px';
+        panelEl.style.width = (rect.width / z) + 'px';
+        panelEl.style.zIndex = 80;
     }
 
     /**
@@ -7075,6 +7088,42 @@ function closeRelatedDocsSelectedPanel() {
 function renderRelatedDocsChips() {
     const container = document.getElementById('relatedDocsChips');
     if (!container) return;
+
+    const widgetEl = document.getElementById('relatedDocsWidget');
+    const arrowBtn = widgetEl ? widgetEl.querySelector('.reg-reldocs-arrow-btn') : null;
+    if (arrowBtn) {
+        let badge = arrowBtn.querySelector('.reg-reldocs-count-badge');
+        if (relatedDocsSelected.length > 0) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'reg-reldocs-count-badge';
+                arrowBtn.insertBefore(badge, arrowBtn.firstChild);
+            }
+            badge.textContent = String(relatedDocsSelected.length);
+            arrowBtn.classList.add('has-count');
+            arrowBtn.title = relatedDocsSelected.length + ' selected — click to view';
+        } else {
+            if (badge) badge.remove();
+            arrowBtn.classList.remove('has-count');
+            arrowBtn.title = 'View selected';
+        }
+    }
+
+    const panelEl = document.getElementById('relatedDocsSelectedPanel');
+    if (panelEl) {
+        let head = panelEl.querySelector('.reg-office-sugg-head');
+        if (relatedDocsSelected.length > 0) {
+            if (!head) {
+                head = document.createElement('div');
+                head.className = 'reg-office-sugg-head';
+                panelEl.insertBefore(head, panelEl.firstChild);
+            }
+            head.innerHTML = '<span>Selected related documents</span>'
+                + '<span class="reg-office-sugg-count">' + relatedDocsSelected.length + ' selected</span>';
+        } else if (head) {
+            head.remove();
+        }
+    }
 
     if (relatedDocsSelected.length === 0) {
         container.innerHTML = '<div class="reg-reldocs-empty">No documents selected yet</div>';
@@ -12101,6 +12150,8 @@ async function loadSyllabiContextDropdowns() {
 }
 
 const SYLLABI_YEAR_LEVELS = @json(\App\Helpers\CourseTypeRules::allYearLevels());
+const SYLLABI_SERVICING_COLLEGE_MAP = @json(\App\Services\DcsGovernanceService::courseTypeServicingMap());
+const SYLLABI_SELF_CONTAINED_COLLEGES = @json(\App\Services\DcsGovernanceService::selfContainedCollegeIds());
 
 /**
  * Years level sort index.
@@ -13749,6 +13800,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (courseTypeSel) {
         courseTypeSel.addEventListener('change', function () {
+            const chosenType = String(this.value || '').trim();
+            if (chosenType && chosenType.toLowerCase() !== 'major' && collegeSel) {
+                const curCid = Number(collegeSel.value || 0);
+                const isSelfContained = Array.isArray(SYLLABI_SELF_CONTAINED_COLLEGES)
+                    && SYLLABI_SELF_CONTAINED_COLLEGES.map(Number).includes(curCid);
+                if (!isSelfContained && SYLLABI_SERVICING_COLLEGE_MAP && typeof SYLLABI_SERVICING_COLLEGE_MAP === 'object') {
+                    const matchedKey = Object.keys(SYLLABI_SERVICING_COLLEGE_MAP).find(
+                        (k) => k.toLowerCase() === chosenType.toLowerCase()
+                    );
+                    const servicingCid = matchedKey ? Number(SYLLABI_SERVICING_COLLEGE_MAP[matchedKey] || 0) : 0;
+                    if (servicingCid > 0 && String(collegeSel.value || '') !== String(servicingCid)) {
+                        const hasOpt = [...collegeSel.options].some((o) => String(o.value) === String(servicingCid));
+                        if (hasOpt) {
+                            collegeSel.value = String(servicingCid);
+                        }
+                    }
+                }
+            }
             resetDownstreamFrom(3);
             refreshSyllabiProgramPicker(collegeSel?.value || '', []);
             syncSyllabiContextCascade();
@@ -14682,11 +14751,19 @@ function buildSyllabiPerRowCells(uid) {
 /** Positions a fixed-position dropdown directly under its input. Since it lives
  *  in document.body, no transformed/filtered ancestor can hijack the fixed positioning. */
 function positionFixedDropdown(dropdownEl, inputEl) {
+    if (!dropdownEl || !inputEl) return;
     const rect = inputEl.getBoundingClientRect();
+    let z = 1;
+    let cur = dropdownEl;
+    while (cur && cur.nodeType === 1) {
+        const cz = parseFloat(window.getComputedStyle(cur).zoom);
+        if (Number.isFinite(cz) && cz > 0 && cz !== 1) z *= cz;
+        cur = cur.parentElement;
+    }
     dropdownEl.style.position = 'fixed';
-    dropdownEl.style.top = (rect.bottom + 4) + 'px';
-    dropdownEl.style.left = rect.left + 'px';
-    dropdownEl.style.width = Math.max(rect.width, 160) + 'px';
+    dropdownEl.style.top = (rect.bottom / z + 4) + 'px';
+    dropdownEl.style.left = (rect.left / z) + 'px';
+    dropdownEl.style.width = Math.max(rect.width / z, 160) + 'px';
     dropdownEl.style.maxHeight = '220px';
     dropdownEl.style.overflowY = 'auto';
     dropdownEl.style.zIndex = 9999;

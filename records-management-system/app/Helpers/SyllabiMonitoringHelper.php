@@ -380,11 +380,12 @@ class SyllabiMonitoringHelper
                 $existingNormKeys[$xk] = true;
 
                 if ($extCid > 0 && $extPid > 0) {
-                    $syntheticId = -$extCid; // 1 row per serviced college; courses inside grouped by program
+                    $syntheticId = -$extCid; // 1 row per serviced college; View Courses groups by Course Type · Program · Year
                     $xc->program_id = $syntheticId;
                     $pCode = trim((string) ($xc->_ext_program_code ?? ''));
                     $pName = trim((string) ($xc->_ext_program_name ?? ''));
                     $xc->_serviced_program_label = $pCode !== '' ? $pCode : ($pName !== '' ? $pName : "Program #{$extPid}");
+                    $xc->_is_serviced_row = true;
                     if (! isset($servicedExternalColleges[$extCid])) {
                         $cCode = trim((string) ($xc->_ext_college_code ?? ''));
                         $cName = trim((string) ($xc->_ext_college_name ?? ''));
@@ -401,6 +402,7 @@ class SyllabiMonitoringHelper
                     }
                 } else {
                     $xc->program_id = null; // Legacy unassigned shared catalog row (id = 0)
+                    $xc->_is_serviced_row = true;
                 }
                 $courses->push($xc);
             }
@@ -884,6 +886,7 @@ class SyllabiMonitoringHelper
     private static function detailedCoursesByYear($catalog, $submittedIds, bool $controlled): array
     {
         $byYear = [];
+        $subByYear = [];
         $filtered = $controlled
             ? $catalog->filter(fn ($c) => $submittedIds->contains($c->id))
             : $catalog->reject(fn ($c) => $submittedIds->contains($c->id));
@@ -892,7 +895,8 @@ class SyllabiMonitoringHelper
             $year = trim((string) ($course->year_level ?? ''));
             $yearKey = $year !== '' ? $year : 'Unspecified';
             $progLbl = trim((string) ($course->_serviced_program_label ?? ''));
-            $groupKey = $progLbl !== '' ? ($progLbl . ' · ' . $yearKey) : $yearKey;
+            $ctLbl = ! empty($course->_is_serviced_row) ? trim((string) ($course->course_type ?? '')) : '';
+            $groupKey = $ctLbl !== '' ? ($ctLbl . ' · ' . $yearKey) : $yearKey;
             $code = trim((string) ($course->course_code ?? ''));
             $name = trim((string) ($course->course_name ?? ''));
             $curr = trim((string) ($course->curriculum_name ?? ''));
@@ -904,33 +908,52 @@ class SyllabiMonitoringHelper
                 $label .= ' [' . $curr . ']';
             }
             $byYear[$groupKey][] = $label;
+            if ($progLbl !== '') {
+                $subByYear[$groupKey][$progLbl][] = $label;
+            }
         }
 
         $order = array_flip(CourseTypeRules::allYearLevels());
-        uksort($byYear, static function (string $a, string $b) use ($order): int {
-            $aParts = explode(' · ', $a, 2);
-            $bParts = explode(' · ', $b, 2);
-            if (count($aParts) === 2 && count($bParts) === 2) {
-                $pCmp = strcasecmp($aParts[0], $bParts[0]);
-                if ($pCmp !== 0) {
-                    return $pCmp;
+        $ctOrder = ['Major' => 1, 'GE Courses' => 2, 'PE Courses' => 3, 'NSTP' => 4];
+        uksort($byYear, static function (string $a, string $b) use ($order, $ctOrder): int {
+            $aParts = explode(' · ', $a);
+            $bParts = explode(' · ', $b);
+            $aYear = array_pop($aParts);
+            $bYear = array_pop($bParts);
+            $pa = $aParts[0] ?? '';
+            $pb = $bParts[0] ?? '';
+            if ($pa !== '' || $pb !== '') {
+                $ca = $ctOrder[$pa] ?? 99;
+                $cb = $ctOrder[$pb] ?? 99;
+                if ($ca !== $cb) {
+                    return $ca <=> $cb;
                 }
-                $ya = $aParts[1];
-                $yb = $bParts[1];
-                $oa = $order[$ya] ?? ($ya === 'Unspecified' ? 999 : 500);
-                $ob = $order[$yb] ?? ($yb === 'Unspecified' ? 999 : 500);
-
-                return $oa !== $ob ? ($oa <=> $ob) : strcasecmp($ya, $yb);
+                $cmp = strcasecmp($pa, $pb);
+                if ($cmp !== 0) {
+                    return $cmp;
+                }
             }
-            $oa = $order[$a] ?? ($a === 'Unspecified' ? 999 : 500);
-            $ob = $order[$b] ?? ($b === 'Unspecified' ? 999 : 500);
+            $oa = $order[$aYear] ?? ($aYear === 'Unspecified' ? 999 : 500);
+            $ob = $order[$bYear] ?? ($bYear === 'Unspecified' ? 999 : 500);
 
-            return $oa !== $ob ? ($oa <=> $ob) : strcasecmp($a, $b);
+            return $oa !== $ob ? ($oa <=> $ob) : strcasecmp($aYear, $bYear);
         });
 
         $groups = [];
         foreach ($byYear as $year => $courses) {
-            $groups[] = ['year' => $year, 'courses' => $courses];
+            $subgroups = [];
+            if (! empty($subByYear[$year])) {
+                $subMap = $subByYear[$year];
+                uksort($subMap, static fn (string $a, string $b): int => strcasecmp($a, $b));
+                foreach ($subMap as $pLbl => $pCourses) {
+                    $subgroups[] = ['label' => $pLbl, 'courses' => $pCourses];
+                }
+            }
+            $groups[] = [
+                'year' => $year,
+                'courses' => $courses,
+                'subgroups' => $subgroups,
+            ];
         }
 
         return $groups;

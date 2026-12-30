@@ -381,22 +381,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-ok">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-ok">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-ok">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box">No controlled syllabi yet.</div>
@@ -417,22 +443,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-warn">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-warn">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-warn">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box is-done"><i class="fa-solid fa-check-double"></i> All syllabi submitted!</div>
@@ -455,22 +507,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-ok">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-ok">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-ok">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box">No controlled TOS / Rubrics yet.</div>
@@ -491,22 +569,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-warn">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-warn">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-warn">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box is-done"><i class="fa-solid fa-check-double"></i> All TOS / Rubrics submitted!</div>
@@ -725,4 +829,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
 [data-theme="dark"] .ofi-mon-curr-chip { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.3); color: #93c5fd; }
 [data-theme="dark"] .ofi-mon-none-box { background: #111827; color: #94a3b8; }
 [data-theme="dark"] .ofi-mon-none-box.is-done { background: rgba(22, 163, 74, 0.15); color: #86efac; }
+.ofi-mon-subprog-wrap { display: flex; flex-direction: column; gap: 10px; padding-left: 6px; border-left: 2px solid #e2e8f0; margin-left: 4px; }
+.ofi-mon-subprog-block { display: flex; flex-direction: column; gap: 5px; }
+.ofi-mon-subprog-lbl { font-size: 0.74rem; font-weight: 800; color: #334155; letter-spacing: 0.03em; text-transform: uppercase; padding-left: 2px; }
+[data-theme="dark"] .ofi-mon-subprog-wrap { border-left-color: #334155; }
+[data-theme="dark"] .ofi-mon-subprog-lbl { color: #cbd5e1; }
 </style>

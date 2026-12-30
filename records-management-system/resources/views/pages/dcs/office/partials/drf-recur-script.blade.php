@@ -945,6 +945,55 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
             doc_type: typeInput ? typeInput.value : '',
             revise_no: reviseInput ? reviseInput.value : '',
         });
+    } else {
+        // Auto-select registered document when redirected from New DRF "Switch to Recurring DRF".
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const preDocNo = (params.get('recur_doc_no') || '').trim();
+            const preReqId = parseInt(params.get('recur_request_id') || '0', 10) || 0;
+            const targetSyId = (params.get('target_sy_id') || '').trim();
+            if (preDocNo !== '' || preReqId > 0) {
+                const queryStr = preDocNo !== '' ? preDocNo : String(preReqId);
+                if (searchInput && preDocNo !== '') searchInput.value = preDocNo;
+                setStatus('Loading registered document for recurring request…', true);
+                fetch(searchUrl + '?q=' + encodeURIComponent(queryStr) + '&mode=recur', {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (payload) {
+                        const list = Array.isArray(payload && payload.matches)
+                            ? payload.matches
+                            : (Array.isArray(payload && payload.documents) ? payload.documents : (payload && payload.match ? [payload.match] : []));
+                        let picked = null;
+                        if (preReqId > 0) {
+                            picked = list.find(function (m) { return Number(m.request_id || 0) === preReqId; }) || null;
+                        }
+                        if (!picked && preDocNo !== '') {
+                            const want = preDocNo.toLowerCase();
+                            picked = list.find(function (m) { return String(m.document_no || '').trim().toLowerCase() === want; }) || null;
+                        }
+                        if (!picked && list.length === 1) {
+                            picked = list[0];
+                        }
+                        if (picked) {
+                            applyMatch(picked);
+                            if (targetSyId !== '') {
+                                setTimeout(function () {
+                                    const sySel = document.getElementById('ofiDrfSchoolYearId');
+                                    if (sySel && Array.from(sySel.options).some(function (o) { return String(o.value) === targetSyId; })) {
+                                        sySel.value = targetSyId;
+                                        sySel.dispatchEvent(new Event('change', { bubbles: true }));
+                                    }
+                                }, 80);
+                            }
+                        } else if (searchInput && preDocNo !== '') {
+                            findDocument(false);
+                        }
+                    })
+                    .catch(function () {});
+            }
+        } catch (_) {}
     }
 
     if (findBtn) findBtn.addEventListener('click', function () { findDocument(false); });

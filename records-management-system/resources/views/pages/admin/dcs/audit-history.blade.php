@@ -151,6 +151,10 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Audit & Edit History
 
         $q->select($select)->orderByDesc('h.id');
 
+        if (Schema::hasColumn('dcs_document_edit_history', 'action')) {
+            $q->where('h.action', 'update');
+        }
+
         $term = trim($this->search);
         if ($term !== '' && ($hasDocNo || $hasDocTitle)) {
             $like = '%' . mb_strtolower($term) . '%';
@@ -215,6 +219,30 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - DCS Audit & Edit History
                     }
                 }
             }
+        }
+
+        // Expand legacy semicolon-joined Syllabi / DCN blobs into compact per-item diffs
+        foreach ($changesByHistory as $hid => $list) {
+            $compact = [];
+            foreach ($list as $item) {
+                $f = (string) ($item['field'] ?? '');
+                if (in_array($f, ['syllabi_details', 'dcn_revisions'], true)
+                    && (str_contains((string) $item['old'], '; ') || str_contains((string) $item['new'], '; '))
+                ) {
+                    $expanded = \App\Helpers\RegisterEditHistoryHelper::semicolonItemChanges(
+                        $f,
+                        (string) ($item['label'] ?? $f),
+                        (string) ($item['old'] === '—' ? '' : $item['old']),
+                        (string) ($item['new'] === '—' ? '' : $item['new'])
+                    );
+                    if ($expanded !== []) {
+                        array_push($compact, ...$expanded);
+                        continue;
+                    }
+                }
+                $compact[] = $item;
+            }
+            $changesByHistory[$hid] = $compact;
         }
 
         $totalChangesCount = 0;

@@ -1275,34 +1275,7 @@ class StampService
                 ]
             );
 
-            $docNo = trim((string) ($validated['doc_no'] ?? ''));
-            if ($docNo !== '') {
-                $stamperName = \App\Helpers\RegisterQueryHelper::currentUserDisplayName();
-                $originOfficeCodes = DB::table('dcs_masterlist_source_offices as mso')
-                    ->join('dcs_masterlist_registration as ml', 'ml.id', '=', 'mso.masterlist_id')
-                    ->join((\Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office') . ' as o', 'o.id', '=', 'mso.office_id')
-                    ->where('ml.request_id', $validated['request_id'])
-                    ->whereNotNull('o.office_code')
-                    ->where('o.office_code', '!=', '')
-                    ->pluck('o.office_code')
-                    ->map(fn ($code) => strtoupper(trim((string) $code)))
-                    ->unique()
-                    ->values();
-
-                $actorOffice = \App\Helpers\RegisterQueryHelper::currentOfficeCode();
-                foreach ($originOfficeCodes as $officeCode) {
-                    if ($actorOffice !== null && strcasecmp($officeCode, $actorOffice) === 0) {
-                        continue;
-                    }
-                    DcsNotificationService::notifyDocumentStamped(
-                        $officeCode,
-                        $stamperName,
-                        $docNo,
-                        (int) $validated['request_id'],
-                        $stampLabel
-                    );
-                }
-            }
+            // Stamping is an internal DCS operation — do not notify client offices.
 
             return response()->json([
                 'success' => true,

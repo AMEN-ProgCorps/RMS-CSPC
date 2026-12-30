@@ -249,6 +249,40 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </div>
                         @endif
                     </div>
+                    @php
+                        $editNonOriginSt = strtolower(trim((string) ($dcn->non_origin_approval_status ?? '')));
+                        $showNonOriginEditReason = in_array($editNonOriginSt, ['pending', 'rejected'], true);
+                    @endphp
+                    @if($showNonOriginEditReason)
+                        <div class="ofi-non-origin-reason-box" style="margin-top:14px;">
+                            <div class="ofi-non-origin-reason-head">
+                                <span class="ofi-non-origin-reason-icon" aria-hidden="true">
+                                    <i class="fa-solid fa-shield-halved"></i>
+                                </span>
+                                <div>
+                                    <div class="ofi-non-origin-reason-title">
+                                        Non-Originating Office Revision
+                                        <span class="ofi-non-origin-reason-pill">Document Controller Approval Required</span>
+                                    </div>
+                                    <p class="ofi-non-origin-reason-sub">
+                                        Originally created by <strong>{{ trim((string) ($dcn->original_office_names ?? '')) ?: 'another office' }}</strong>.
+                                        Update your reason below before resubmitting for Document Controller approval.
+                                    </p>
+                                </div>
+                            </div>
+                            <div class="reg-field" style="margin:0;">
+                                <label for="dcnNonOriginRevisionReason">Reason for non-originating revision <span class="ofi-req">*</span></label>
+                                <textarea
+                                    id="dcnNonOriginRevisionReason"
+                                    name="nonOriginRevisionReason"
+                                    rows="3"
+                                    maxlength="2000"
+                                    required
+                                    placeholder="Explain why your office is requesting this revision…"
+                                >{{ old('nonOriginRevisionReason', $dcn->non_origin_revision_reason ?? '') }}</textarea>
+                            </div>
+                        </div>
+                    @endif
                 </div>
             </section>
             <section class="reg-card ofi-dcn-card">

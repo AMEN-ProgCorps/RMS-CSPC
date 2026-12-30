@@ -36,50 +36,83 @@ class SettingsRecycleHelper
             'docType' => [
                 'table' => 'dcs_doc_types',
                 'label' => 'Document Type',
+                'plural' => 'Document Types',
+                'short' => 'DOC',
+                'icon' => 'fa-folder-tree',
                 'name' => 'doc_type_name',
                 'type_label' => 'Settings · Document Type',
             ],
             'originator' => [
                 'table' => 'dcs_originators',
                 'label' => 'Originator',
+                'plural' => 'Originators',
+                'short' => 'ORG',
+                'icon' => 'fa-user-pen',
                 'name' => 'originator_name',
                 'type_label' => 'Settings · Originator',
             ],
             'faculty' => [
                 'table' => 'dcs_faculties',
                 'label' => 'Faculty',
+                'plural' => 'Faculty',
+                'short' => 'FAC',
+                'icon' => 'fa-chalkboard-user',
                 'name' => 'faculty_name',
                 'type_label' => 'Settings · Faculty',
             ],
             'college' => [
                 'table' => 'dcs_colleges',
                 'label' => 'College',
+                'plural' => 'Colleges',
+                'short' => 'COL',
+                'icon' => 'fa-building-columns',
                 'name' => 'college_name',
                 'type_label' => 'Settings · College',
             ],
             'program' => [
                 'table' => 'dcs_programs',
                 'label' => 'Program',
+                'plural' => 'Programs',
+                'short' => 'PRG',
+                'icon' => 'fa-graduation-cap',
                 'name' => 'program_name',
                 'type_label' => 'Settings · Program',
             ],
             'semester' => [
                 'table' => 'dcs_semesters',
                 'label' => 'Semester',
+                'plural' => 'Semesters',
+                'short' => 'SEM',
+                'icon' => 'fa-calendar-days',
                 'name' => 'semester_name',
                 'type_label' => 'Settings · Semester',
             ],
             'schoolYear' => [
                 'table' => 'dcs_school_years',
                 'label' => 'School Year',
+                'plural' => 'School Years',
+                'short' => 'SY',
+                'icon' => 'fa-calendar',
                 'name' => 'school_year',
                 'type_label' => 'Settings · School Year',
             ],
             'programCourse' => [
                 'table' => 'dcs_program_courses',
                 'label' => 'Course',
+                'plural' => 'Courses',
+                'short' => 'CRS',
+                'icon' => 'fa-book',
                 'name' => 'course_name',
                 'type_label' => 'Settings · Course',
+            ],
+            'signatoryTemplate' => [
+                'table' => 'dcs_signatory_templates',
+                'label' => 'Signatory Period',
+                'plural' => 'Signatories',
+                'short' => 'SIG',
+                'icon' => 'fa-signature',
+                'name' => 'form_kind',
+                'type_label' => 'Settings · Signatory',
             ],
         ];
     }
@@ -166,7 +199,7 @@ class SettingsRecycleHelper
 
         $nameCol = $meta['name'];
         $name = (string) ($row->{$nameCol} ?? '');
-        if ($name !== '') {
+        if ($name !== '' && $kind !== 'signatoryTemplate') {
             $conflict = DB::table($meta['table'])
                 ->where($nameCol, $name)
                 ->whereNull('deleted_at')
@@ -234,6 +267,8 @@ class SettingsRecycleHelper
         if ($kind === 'docType') {
             // Soft-deleted children should already be gone; hard-delete any leftover children first.
             DB::table('dcs_doc_types')->where('parent_id', $id)->delete();
+        } elseif ($kind === 'signatoryTemplate' && Schema::hasTable('dcs_signatory_template_fields')) {
+            DB::table('dcs_signatory_template_fields')->where('template_id', $id)->delete();
         }
 
         return $query->delete() > 0;
@@ -243,13 +278,16 @@ class SettingsRecycleHelper
      * Lists soft-deleted documents in the Recycle Bin.
      * @return array{rows: list<array<string, mixed>>, total: int, current_page: int, last_page: int, per_page: int, retention_years: int}
      */
-    public static function recycleBinList(string $search, int $page, int $perPage = 15): array
+    public static function recycleBinList(string $search, int $page, int $perPage = 15, string $kindFilter = 'all'): array
     {
         self::purgeExpired();
 
+        $entities = self::entities();
+        $countsByKind = [];
         $rows = collect();
-        foreach (self::entities() as $kind => $meta) {
+        foreach ($entities as $kind => $meta) {
             if (! self::supports($meta['table'])) {
+                $countsByKind[$kind] = 0;
                 continue;
             }
 
@@ -258,13 +296,42 @@ class SettingsRecycleHelper
             if (Schema::hasColumn($meta['table'], 'deleted_by')) {
                 $select[] = 'deleted_by';
             }
+            if ($kind === 'signatoryTemplate') {
+                foreach (['doc_type_kind', 'effective_from', 'effective_until'] as $extraCol) {
+                    if (Schema::hasColumn($meta['table'], $extraCol)) {
+                        $select[] = $extraCol;
+                    }
+                }
+            }
 
             $query = DB::table($meta['table'])->whereNotNull('deleted_at')->select($select);
             $items = $query->get()->map(function ($row) use ($kind, $meta) {
+                $title = (string) ($row->item_name ?? 'N/A');
+                if ($kind === 'signatoryTemplate') {
+                    $form = strtoupper(trim((string) ($row->item_name ?? 'DRF')));
+                    $docKind = ucfirst(trim((string) ($row->doc_type_kind ?? '')));
+                    $range = OfficeIntakeHelper::formatSignatoryDateRange(
+                        $row->effective_from ?? null,
+                        $row->effective_until ?? null
+                    );
+                    $names = Schema::hasTable('dcs_signatory_template_fields')
+                        ? DB::table('dcs_signatory_template_fields')
+                            ->where('template_id', (int) $row->id)
+                            ->pluck('name')
+                            ->map(fn ($n) => trim((string) $n))
+                            ->filter()
+                            ->unique()
+                            ->take(3)
+                            ->implode(', ')
+                        : '';
+                    $title = trim("{$form}" . ($docKind !== '' ? " · {$docKind}" : '') . " ({$range})" . ($names !== '' ? " — {$names}" : ''));
+                }
+
                 return [
                     'kind' => $kind,
+                    'short' => (string) ($meta['short'] ?? 'SET'),
                     'id' => (int) $row->id,
-                    'title' => (string) ($row->item_name ?? 'N/A'),
+                    'title' => $title,
                     'doc_no' => '—',
                     'doc_type' => $meta['type_label'],
                     'rev_no' => '—',
@@ -272,7 +339,28 @@ class SettingsRecycleHelper
                     'deleted_by_id' => isset($row->deleted_by) ? (int) $row->deleted_by : null,
                 ];
             });
+            $countsByKind[$kind] = $items->count();
             $rows = $rows->concat($items);
+        }
+
+        $allTotal = $rows->count();
+        $categories = [];
+        foreach ($entities as $kind => $meta) {
+            $cnt = (int) ($countsByKind[$kind] ?? 0);
+            if ($cnt > 0 || $kindFilter === $kind) {
+                $categories[] = [
+                    'key' => $kind,
+                    'label' => (string) ($meta['plural'] ?? $meta['label']),
+                    'short' => (string) ($meta['short'] ?? 'SET'),
+                    'icon' => (string) ($meta['icon'] ?? 'fa-sliders'),
+                    'count' => $cnt,
+                ];
+            }
+        }
+
+        $kindFilter = trim($kindFilter);
+        if ($kindFilter !== '' && $kindFilter !== 'all' && isset($entities[$kindFilter])) {
+            $rows = $rows->filter(fn (array $row) => $row['kind'] === $kindFilter)->values();
         }
 
         $search = trim($search);
@@ -307,6 +395,7 @@ class SettingsRecycleHelper
 
             return [
                 'kind' => $row['kind'],
+                'short' => $row['short'] ?? 'SET',
                 'id' => $row['id'],
                 'request_id' => $row['id'],
                 'title' => $row['title'],
@@ -326,6 +415,8 @@ class SettingsRecycleHelper
         return [
             'rows' => $mapped,
             'total' => $total,
+            'all_total' => $allTotal,
+            'categories' => $categories,
             'current_page' => $page,
             'last_page' => $lastPage,
             'per_page' => $perPage,

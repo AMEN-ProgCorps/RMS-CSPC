@@ -1,29 +1,17 @@
-# Register Document
-Encode a new, revised, or recurring controlled document into the DCS masterlist (RFIU / Document Controllers).
+# Register Document (Admin DCS)
+Register **New**, **Revised**, or **Recurring** controlled documents into the institutional DCS Masterlist.
 
-## Top of form
-- **Version Type**, **Document Type**, **Sub-Type** (when the type has children)
-- Dynamic **checklist** checkboxes from the catalog for that type
+## Selecting Version & Document Type
+1. Pick **Version Type** (`New`, `Revised`, or `Recurring`) and **Document Type** (plus **Sub-Type** when applicable).
+2. **Unified Document Search (Revised & Recurring)**:
+   - Type at least **1 character** of a Document No. or Document Title to search within the selected Document Type.
+   - Selecting a document instantly loads its **latest copy and all previous revisions** with their statuses.
+   - **Combined Multi-Document Revision (`+ Add Document`)**: On Revised documents, click **+ Add Document** to merge another document of the same type into the same revision family — all merged documents share one unified family stack and previous copies automatically mark as Obsolete.
+3. **Document No.**:
+   - **Forms** do not auto-suggest a Document No. since forms use custom office-specific control codes (e.g., `CSPC-F-ACCTG-01`, `CSPC-F-ACCTG-11A`).
+   - When proceeding from a **Form & Logbook Request**, the **Assigned Document No.**, **Title**, **Effectivity Date**, **Revision No.**, **Originator**, and **Source Unit** prefill automatically.
 
-## Sections that appear by rules
-Not every card is always visible. Depending on type/version you may see:
-- **Document to be Superseded**
-- **Document Change Notice** (revision table, justification, DCN fields)
-- **Syllabi** wizard (college/program/semester/course → DRF steps, including shared GE syllabi and **Batch** syllabi/TOS intake handoffs)
-- **Document Request Form** (when coming from office intake — single or batch)
-- **Approval** (Applicable / Not Applicable) + approval details
-- **Masterlist Registration** — doc no., dates, time spent, scan PDF, keywords, related docs, **Compare Revisions (DRR)**
-- **Document Retrieval**
-- **Document Distribution** — offices, copies, saved office groups
-
-## Footer buttons
-- **Cancel**
-- **Generate** — distribution template (enabled after the document is saved)
-- **Save Draft**
-- **Save and Appraise** — opens **Review & Confirm** → **Confirm Save**, then continues to **RDP Inventory & Appraisal** when appraisal is requested
-
-## Intake handoff
-- From Request review, **Proceed to Registration** lands here with DRF/DCN context already attached.
-
-> [!NOTE]
-> There is no appraisal form on this page itself. Appraisal starts after a successful Save and Appraise / Update and Appraise.
+## Syllabi & TOS/Rubrics Registration
+- When proceeding from an office Syllabi/TOS DRF, **DRF** availability is checked automatically while **Syllabi / TOS Availability** defaults unchecked for verification.
+- Each faculty member assigned to a course keeps their own separate **PAGES** input (never merged across faculty).
+- Entering a full 4-digit Date Received or Time Received on the first course propagates cleanly to auto-synced courses in the same registration.

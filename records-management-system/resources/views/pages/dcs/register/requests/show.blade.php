@@ -203,6 +203,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endif
                     @php
                         $headerNonOriginStatus = (string) ($actionPanels[0]['payload']['nonOriginStatus'] ?? '');
+                        $headerDateEditStatus = strtolower(trim((string) ($dateEditState['status'] ?? '')));
                     @endphp
                     @if($headerNonOriginStatus === 'pending')
                         <span class="ofi-status-pill is-pending">Non-originating · Needs approval</span>
@@ -211,7 +212,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @elseif($headerNonOriginStatus === 'rejected')
                         <span class="ofi-status-pill is-correction">Non-originating · Rejected</span>
                     @endif
-                    @if($isReceived)
+                    @if($headerDateEditStatus === 'pending')
+                        <span class="ofi-status-pill is-date-edit"><i class="fa-regular fa-calendar-check" aria-hidden="true"></i> Date Edit Pending</span>
+                    @elseif($headerDateEditStatus === 'approved')
+                        <span class="ofi-status-pill is-date-edit-approved"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Date Edit Unlocked</span>
+                    @elseif(!empty($p['completed']))
+                        <span class="ofi-status-pill is-registered">Registered</span>
+                    @elseif($isReceived)
                         <span class="ofi-status-pill is-received">Received</span>
                     @else
                         <span class="ofi-status-pill is-pending">Awaiting receive</span>
@@ -444,9 +451,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     @if(!empty($ap['nonOriginApprovedAt'])) on {{ $ap['nonOriginApprovedAt'] }} @endif
                                     @if(!empty($ap['nonOriginApprovedBy'])) by {{ $ap['nonOriginApprovedBy'] }} @endif.
                                 @elseif(!empty($ap['nonOriginRejectionReason']))
-                                    <br><strong>Reason:</strong> {{ $ap['nonOriginRejectionReason'] }}
+                                    <br><strong>Rejection reason:</strong> {{ $ap['nonOriginRejectionReason'] }}
                                 @endif
                             </p>
+                            @if(!empty($ap['nonOriginRevisionReason']))
+                                <div class="ofi-non-origin-submitted-reason">
+                                    <span class="ofi-non-origin-submitted-reason-label">OFFICE'S REASON FOR REVISION</span>
+                                    <p>{{ $ap['nonOriginRevisionReason'] }}</p>
+                                </div>
+                            @endif
                             @if($panelNonOriginPending)
                                 <div id="ofiNonOriginErr" class="ofi-alert err" hidden role="alert"></div>
                                 <textarea
@@ -513,19 +526,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <div class="ofi-request-step">
                         <div class="ofi-request-step-num" aria-hidden="true">2</div>
                         <div class="ofi-request-step-body">
-                            <label class="ofi-receive-check">
+                            <label class="ofi-receive-check {{ (! $panelNotified || $panelEditUnlocked || $panelNonOriginBlocked) ? 'is-disabled' : '' }}" data-ofi-receive-label>
                                 <input
                                     type="checkbox"
                                     data-ofi-received
                                     @checked($panelReceived)
                                     @disabled(! $panelNotified || $panelEditUnlocked || $panelNonOriginBlocked)
-                                    title="{{ ! $panelNotified ? 'Notify the office in Step 1 first before confirming receipt.' : '' }}"
                                 >
                                 <span>I have received the signed {{ $panelDisplayLabel }} and verified that the data matches this submission.</span>
                             </label>
-                            <p class="ofi-receive-meta" data-ofi-receive-wait @if($panelNotified || $panelEditUnlocked || $panelNonOriginBlocked) hidden @endif>
-                                Notify the office in Step 1 first before confirming receipt.
-                            </p>
                             <p class="ofi-receive-meta" data-ofi-receive-meta @if(! $panelReceived) hidden @endif>
                                 @if($panelReceived)
                                     {{ $panelDisplayLabel }} received
@@ -611,6 +620,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     Complete the steps above to unlock registration.
                                 @endif
                             </p>
+                        </div>
+                    </div>
+                    <div class="ofi-actions-lock-overlay" data-ofi-lock-overlay hidden role="status">
+                        <div class="ofi-actions-lock-card">
+                            <div class="ofi-actions-lock-ico" aria-hidden="true"><i class="fa-solid fa-lock"></i></div>
+                            <strong data-ofi-lock-title>Already Proceeded to Registration</strong>
+                            <p data-ofi-lock-msg>This request has already been proceeded to registration in another tab.</p>
+                            <div class="ofi-actions-lock-btns">
+                                <a href="{{ route('dcs.register.drafts', absolute: false) }}" class="ofi-actions-lock-link">
+                                    <i class="fa-solid fa-file-pen"></i> Open Drafts
+                                </a>
+                                <button type="button" class="ofi-actions-lock-refresh" onclick="window.location.reload()">
+                                    <i class="fa-solid fa-rotate-right"></i> Refresh
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </aside>

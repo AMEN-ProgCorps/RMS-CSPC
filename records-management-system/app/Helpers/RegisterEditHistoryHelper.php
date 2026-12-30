@@ -220,6 +220,14 @@ class RegisterEditHistoryHelper
                 continue;
             }
 
+            if (in_array($field, ['syllabi_details', 'dcn_revisions'], true)) {
+                $itemChanges = self::semicolonItemChanges($field, $label, $old, $new);
+                if ($itemChanges !== []) {
+                    array_push($changes, ...$itemChanges);
+                }
+                continue;
+            }
+
             $changes[] = [
                 'field' => $field,
                 'label' => $label,
@@ -1162,5 +1170,77 @@ class RegisterEditHistoryHelper
         } catch (\Throwable) {
             return $value;
         }
+    }
+
+    /**
+     * Diffs semicolon-separated item lists (e.g. Syllabi / TOS Courses or DCN Document Revisions)
+     * so only added, removed, or modified items are emitted instead of dumping the full paragraph.
+     *
+     * @return list<array{field: string, label: string, old: string, new: string}>
+     */
+    public static function semicolonItemChanges(string $field, string $label, string $old, string $new): array
+    {
+        $parse = static function (string $raw): array {
+            $raw = trim($raw);
+            if ($raw === '' || $raw === '—') {
+                return [];
+            }
+            $parts = array_values(array_filter(array_map('trim', explode('; ', $raw)), fn ($p) => $p !== ''));
+            $map = [];
+            $seenCounts = [];
+            foreach ($parts as $part) {
+                $parenPos = strpos($part, ' (');
+                if ($parenPos !== false && str_ends_with($part, ')')) {
+                    $baseKey = trim(substr($part, 0, $parenPos));
+                    $detail = trim(substr($part, $parenPos + 2, -1));
+                } else {
+                    $baseKey = $part;
+                    $detail = $part;
+                }
+                $seenCounts[$baseKey] = ($seenCounts[$baseKey] ?? 0) + 1;
+                $uniqueKey = $seenCounts[$baseKey] > 1 ? ($baseKey . ' #' . $seenCounts[$baseKey]) : $baseKey;
+                $map[$uniqueKey] = $detail !== '' ? $detail : $part;
+            }
+
+            return $map;
+        };
+
+        $oldMap = $parse($old);
+        $newMap = $parse($new);
+        $allKeys = array_values(array_unique(array_merge(array_keys($oldMap), array_keys($newMap))));
+        $prefix = $field === 'syllabi_details' ? 'Course' : ($field === 'dcn_revisions' ? 'DCN Revision' : $label);
+
+        $out = [];
+        foreach ($allKeys as $key) {
+            $oVal = $oldMap[$key] ?? null;
+            $nVal = $newMap[$key] ?? null;
+            if ($oVal === $nVal) {
+                continue;
+            }
+            if ($oVal === null) {
+                $out[] = [
+                    'field' => $field,
+                    'label' => "{$prefix} Added: {$key}",
+                    'old' => '—',
+                    'new' => (string) $nVal,
+                ];
+            } elseif ($nVal === null) {
+                $out[] = [
+                    'field' => $field,
+                    'label' => "{$prefix} Removed: {$key}",
+                    'old' => (string) $oVal,
+                    'new' => '—',
+                ];
+            } else {
+                $out[] = [
+                    'field' => $field,
+                    'label' => "{$prefix}: {$key}",
+                    'old' => (string) $oVal,
+                    'new' => (string) $nVal,
+                ];
+            }
+        }
+
+        return $out;
     }
 }

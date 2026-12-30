@@ -85,11 +85,32 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
      *
      * @param {*} locked
      */
+    function updateNonOriginReasonUi(isNonOrigin, origOffices) {
+        const box = document.getElementById('dcnNonOriginReasonBox');
+        const ta = document.getElementById('dcnNonOriginRevisionReason');
+        const lbl = document.getElementById('dcnNonOriginOfficeLabel');
+        const flagInput = document.getElementById('dcnFinderIsNonOriginating');
+        const officesInput = document.getElementById('dcnFinderOriginalOffices');
+        const active = !!isNonOrigin;
+        if (flagInput) flagInput.value = active ? '1' : '';
+        if (officesInput) officesInput.value = active ? String(origOffices || '') : '';
+        if (lbl) lbl.textContent = (origOffices && String(origOffices).trim() !== '') ? String(origOffices).trim() : 'another office';
+        if (box) box.hidden = !active;
+        if (ta) {
+            ta.required = active;
+            if (!active) ta.value = '';
+        }
+    }
+
     function lockFinder(locked) {
         if (searchArea) searchArea.hidden = locked;
         if (findBtn) findBtn.hidden = locked;
         if (finderCard) finderCard.classList.toggle('is-selected', locked);
         if (selectedBox) selectedBox.hidden = !locked;
+        if (!locked) {
+            updateNonOriginReasonUi(false, '');
+            window.dispatchEvent(new CustomEvent('dcn-doc-cleared'));
+        }
     }
 
     /**
@@ -114,6 +135,7 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
         setFieldText('dcnSelectedType', type !== '' ? type : '—');
         setFieldText('dcnSelectedRev', rev !== '' ? ('Rev ' + rev + ' · Latest') : 'Latest');
         setFieldText('dcnSelectedRevBadge', rev !== '' ? ('Rev ' + rev) : 'Latest');
+        updateNonOriginReasonUi(!!data.is_non_originating && !data.open_request_message, data.original_office_names || '');
         lockFinder(true);
     }
 
@@ -537,6 +559,11 @@ DCS file: Looks up the DCN finder values and fills the change form when the late
                     ? 'Restricted'
                     : (item.open_request_type === 'recurring_drf' ? 'Pending DRF' : 'Pending DCN');
                 top.appendChild(dupBadge);
+            } else if (item.is_non_originating) {
+                const nonOrigBadge = document.createElement('span');
+                nonOrigBadge.style.cssText = 'margin-left:auto;font-size:0.68rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#fffbeb;color:#b45309;border:1px solid #fde68a;white-space:nowrap;';
+                nonOrigBadge.textContent = 'Non-originating';
+                top.appendChild(nonOrigBadge);
             }
 
             btn.appendChild(top);

@@ -36,6 +36,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
     public string $flowPurposeFilter = 'all';
 
     public int $dcsPage = 1;
+    public string $dcsSettingsKind = 'all';
 
     public ?int $dcsDeleteId = null;
     public string $dcsDeleteKind = '';
@@ -331,6 +332,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         $this->closeDcsDelete();
         $this->closePermanentDeleteModal();
         $this->clearMessages();
+    }
+
+    public function setDcsSettingsKind(string $kind): void
+    {
+        $this->dcsSettingsKind = $kind !== '' ? $kind : 'all';
+        $this->dcsPage = 1;
+        $this->selectedIds = [];
     }
 
     public function goToDcsPage(int $page): void
@@ -923,7 +931,8 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
             $dcsSettings = SettingsRecycleHelper::recycleBinList(
                 trim($this->search),
                 max(1, $this->dcsPage),
-                15
+                15,
+                $this->dcsSettingsKind
             );
             $visibleIds = array_values(array_filter(array_map(
                 fn ($row) => ! empty($row['kind']) && ! empty($row['id']) ? ($row['kind'] . ':' . (int) $row['id']) : '',
@@ -1210,7 +1219,9 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         );
         $dcsSettings = SettingsRecycleHelper::recycleBinList(
             $this->activeTab === 'dcs-settings' ? $this->search : '',
-            $this->activeTab === 'dcs-settings' ? $this->dcsPage : 1
+            $this->activeTab === 'dcs-settings' ? $this->dcsPage : 1,
+            15,
+            $this->activeTab === 'dcs-settings' ? $this->dcsSettingsKind : 'all'
         );
 
         return [
@@ -1774,7 +1785,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
         </button>
         <button type="button" class="tab-btn {{ $activeTab === 'dcs-settings' ? 'active' : '' }}" wire:click="switchTab('dcs-settings')">
             <i class="fa-solid fa-sliders" style="margin-right: 6px;"></i> DCS Settings
-            <span style="opacity:0.65;font-weight:500;">({{ $dcsSettings['total'] ?? 0 }})</span>
+            <span style="opacity:0.65;font-weight:500;">({{ $dcsSettings['all_total'] ?? $dcsSettings['total'] ?? 0 }})</span>
         </button>
     </div>
 
@@ -2715,6 +2726,31 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                     </span>
                 </div>
 
+                @if(!empty($dcsSettings['categories']))
+                    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px;" role="tablist" aria-label="Filter deleted DCS settings by category">
+                        <button
+                            type="button"
+                            wire:click="setDcsSettingsKind('all')"
+                            style="display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid {{ $dcsSettingsKind === 'all' ? '#1d4ed8' : '#cbd5e1' }}; background:{{ $dcsSettingsKind === 'all' ? '#1d4ed8' : '#f8fafc' }}; color:{{ $dcsSettingsKind === 'all' ? '#ffffff' : '#334155' }}; transition:all 0.15s ease;"
+                        >
+                            <span>All</span>
+                            <span style="padding:1px 6px; border-radius:999px; font-size:11px; background:{{ $dcsSettingsKind === 'all' ? 'rgba(255,255,255,0.22)' : '#e2e8f0' }}; color:{{ $dcsSettingsKind === 'all' ? '#ffffff' : '#334155' }};">{{ (int) ($dcsSettings['all_total'] ?? 0) }}</span>
+                        </button>
+                        @foreach($dcsSettings['categories'] as $cat)
+                            @php $isCatActive = $dcsSettingsKind === $cat['key']; @endphp
+                            <button
+                                type="button"
+                                wire:click="setDcsSettingsKind(@js($cat['key']))"
+                                style="display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; border:1px solid {{ $isCatActive ? '#1d4ed8' : '#cbd5e1' }}; background:{{ $isCatActive ? '#1d4ed8' : '#f8fafc' }}; color:{{ $isCatActive ? '#ffffff' : '#334155' }}; transition:all 0.15s ease;"
+                            >
+                                <i class="fa-solid {{ $cat['icon'] }}" aria-hidden="true" style="font-size:11px;"></i>
+                                <span>{{ $cat['label'] }}</span>
+                                <span style="padding:1px 6px; border-radius:999px; font-size:11px; background:{{ $isCatActive ? 'rgba(255,255,255,0.22)' : '#e2e8f0' }}; color:{{ $isCatActive ? '#ffffff' : '#334155' }};">{{ (int) $cat['count'] }}</span>
+                            </button>
+                        @endforeach
+                    </div>
+                @endif
+
                 <div class="search-box-wrapper">
                     <i class="fa-solid fa-magnifying-glass search-icon"></i>
                     <input type="text" class="search-box" placeholder="Search deleted settings by name or type..." wire:model.live.debounce.400ms="search">
@@ -2766,7 +2802,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Recycle Bin')] class ext
                     @forelse($dcsSettings['rows'] as $item)
                         <div wire:key="recycle-dcs-setting-{{ $item['kind'] }}-{{ $item['id'] }}" class="recycle-item-card" style="align-items: flex-start;">
                             <input type="checkbox" value="{{ $item['kind'] }}:{{ $item['id'] }}" wire:model.live="selectedIds" style="width: 16px; height: 16px; cursor: pointer; accent-color: #3b82f6; flex-shrink: 0; margin-top: 10px;">
-                            <div class="recycle-item-avatar">SET</div>
+                            <div class="recycle-item-avatar">{{ $item['short'] ?? 'SET' }}</div>
                             <div class="recycle-item-info">
                                 <span class="recycle-item-title">{{ $item['title'] }}</span>
                                 <span class="recycle-item-sub">{{ $item['doc_type'] }}</span>

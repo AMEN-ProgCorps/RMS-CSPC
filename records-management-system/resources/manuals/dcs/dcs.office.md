@@ -1,30 +1,25 @@
 # Office Intake Home
-Your office DCS home for Document Request Forms, Change Notices, Incoming copies, and received Masterlist.
+Your office Document Control System (DCS) home for submitting requests, receiving controlled copies, managing curricula/courses, and monitoring Syllabi & TOS compliance.
 
 > [!NOTE]
-> This home is only for Office Intake accounts. RFIU / Document Controllers see a different admin dashboard on the same /dcs URL.
+> This dashboard is for **Office Intake** accounts. Document Controllers / RFIU staff see the Admin DCS workspace on the same `/dcs` URL.
 
-## Quick start
-- New DRF: Request a new controlled document (form CSPC-F-DCC-06; supports Single or Batch mode for Syllabi / TOS-Rubrics).
-- Recurring DRF: Request a yearly document that is already registered (supports Single or Batch mode for Syllabi / TOS-Rubrics).
-- New DCN: Request a revision to an existing controlled document (form CSPC-F-DCC-01).
-- Intake Freeze: When Admin / RFIU pauses intake (e.g., for ISO audit or inventory reconciliation), Quick Start buttons display a snowflake icon and freeze notice.
+## Quick start workflows
+- **My DRF (New DRF)**: Request registration of a brand-new controlled document (form `CSPC-F-DCC-06`), including **Single** or **Batch** mode for Syllabi and TOS/Rubrics.
+- **Recurring DRF**: Submit a periodic/yearly update for an already-registered recurring document (e.g., Operational Plan, Annual Report, or next-semester Syllabi / TOS-Rubrics).
+- **My DCN (Document Change Notice)**: Request a revision to an existing controlled document (form `CSPC-F-DCC-01`). If revising a document originated by another office, you must provide a **Reason for Non-Originating Revision** for Document Controller approval.
+- **Form & Logbook Requests**: Digitally request control of a new **Form** or **Logbook** by sharing a Google Docs / Drive / Sheets template link (no printing required).
+- **Incoming**: Controlled copies distributed to your office waiting to be marked received (and appraised, if applicable) before moving to your Masterlist.
+- **Masterlist**: Active controlled documents in your office's custody, organized with the latest revision as the parent row and superseded/obsolete copies collapsible underneath.
+- **Program & Courses** *(Colleges / Deans)*: Manage academic programs, curriculum versions, school years, and course catalogs used by Syllabi & TOS/Rubrics DRFs.
+- **Syllabi & TOS Monitoring** *(Colleges / Deans)*: Real-time compliance tracker showing controlled vs. lacking Syllabi and TOS/Rubrics per academic year, semester, program, and course type.
 
-## Stat cards
-- My DRF / My DCN: Open your submitted forms.
-- Incoming: Distributions not yet received (and items still awaiting Appraisal).
-- Masterlist: Documents your office already received.
-
-## Needs your action
-- Needs correction: RFIU unlocked a DRF/DCN for edit.
-- Ready to print: RFIU notified you to print and sign.
-- Needs to be received: Open Incoming and mark as received (single or bulk).
-- Needs to be appraised: Finish Appraisal after receive (RDP users).
-
-## Recent lists and guide
-- Recent DRF / Recent DCN: Show pipeline badges such as Registered, Awaiting approval, Needs correction, Ready to print, Printed, Rejected, Awaiting RFIU.
-- Working hours: Forms submitted outside active DCS working hours are safely saved and queued for RFIU until the next working day.
-- How intake works: Create form, print/sign when unlocked, then submit the hard copy to Records / RFIU.
+## Status badges & what to do next
+- **Pending Review / Awaiting RFIU**: Saved and queued for Document Controller checking.
+- **Awaiting Approval**: Non-originating DCN or Date Edit request waiting for Document Controller approval.
+- **Needs Correction / Remarks Sent**: The Document Controller returned your submission with remarks — review the remarks, update your form or template, and resubmit.
+- **Ready to Print**: Print is unlocked (or Self-Print is enabled by Admin). Print, sign, and submit the hard copy to the Records Office (DRF/DCN only — Form & Logbook requests are 100% digital).
+- **Registered**: Officially controlled and registered in the DCS Masterlist.
 
 > [!TIP]
-> There is no Submit to RFIU button online. After print/sign, bring the signed hard copy to Records.
+> Forms submitted outside active DCS working hours are safely saved and automatically queued for the next working day.

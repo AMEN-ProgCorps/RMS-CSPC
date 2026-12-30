@@ -82,7 +82,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <p>Review DRF submissions from offices. Open a form to view the official print template.</p>
                 @else
                     <h1>My Document Request Forms</h1>
-                    <p>Create a DRF and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.</p>
+                    <p>{{ \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() ? 'Create a DRF and save it. You can print your saved form immediately to sign and submit to RFIU.' : 'Create a DRF and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.' }}</p>
                 @endif
             </div>
         </div>
@@ -137,70 +137,46 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @endunless
         </div>
 
-        <div class="ofi-card ofi-list-card" style="position:relative;" wire:loading.class="is-loading">
+        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;" wire:loading.class="is-loading">
             <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
                 <div class="dcs-loading-spinner" aria-hidden="true"></div>
                 <h4>Loading DRF…</h4>
                 <p>Fetching your document request forms.</p>
             </div>
-            <div class="ofi-doc-panel-head">
-                <h2>{{ ($isReviewer ?? false) ? 'Office DRF' : 'My DRF' }}</h2>
-                <span>{{ $totalRows }} {{ $totalRows === 1 ? 'form' : 'forms' }}</span>
-            </div>
-
-            @if(! $hasRows)
-                <div class="ofi-doc-empty ofi-list-empty" role="status">
-                    <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
-                    @if(trim((string) ($search ?? '')) !== '')
-                        <strong>No forms match “{{ $search }}”</strong>
-                        <p>Try another title, DRF number, or originator, or clear the search.</p>
-                    @else
-                        <strong>{{ ($isReviewer ?? false) ? 'No office DRF submissions yet' : 'No Document Request Forms yet' }}</strong>
-                        @unless($isReviewer ?? false)
-                            <p>Create a DRF for RFIU, or continue from a saved DCN that still needs its request form.</p>
-                            <div class="ofi-empty-actions">
-                                <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary">
-                                    <i class="fa-solid fa-plus"></i> New Document Request Form
-                                </a>
-                                <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn">
-                                    <i class="fa-solid fa-rotate"></i> Recurring DRF
-                                </a>
-                            </div>
-                        @endunless
-                    @endif
-                </div>
-            @else
-                <div class="ofi-table-wrap ofi-list-table-wrap">
-                    <table class="ofi-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
-                        <colgroup>
-                            <col class="col-title">
-                            <col class="col-originator">
+            <div class="ofi-table-scroll">
+                <table class="ofi-table ofi-flb-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
+                    <colgroup>
+                        <col style="width:76px;">
+                        <col class="col-title">
+                        <col class="col-originator">
+                        @if($isReviewer ?? false)
+                            <col class="col-office">
+                            <col class="col-submitter">
+                        @endif
+                        <col class="col-status">
+                        <col class="col-date">
+                        <col class="col-created">
+                        <col class="col-actions">
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th style="width:76px;text-align:center;">Item No.</th>
+                            <th>Title</th>
+                            <th>Originator</th>
                             @if($isReviewer ?? false)
-                                <col class="col-office">
-                                <col class="col-submitter">
+                                <th>Office</th>
+                                <th>Submitted by</th>
                             @endif
-                            <col class="col-status">
-                            <col class="col-date">
-                            <col class="col-created">
-                            <col class="col-actions">
-                        </colgroup>
-                        <thead>
-                            <tr>
-                                <th>Title</th>
-                                <th>Originator</th>
-                                @if($isReviewer ?? false)
-                                    <th>Office</th>
-                                    <th>Submitted by</th>
-                                @endif
-                                <th class="ofi-status-col">Status</th>
-                                <th class="ofi-nowrap">Date</th>
-                                <th class="ofi-nowrap">Date Created</th>
-                                <th class="ofi-actions-col">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach($rows as $row)
+                            <th class="ofi-status-col">Status</th>
+                            <th class="ofi-nowrap">Date</th>
+                            <th class="ofi-nowrap">Date Created</th>
+                            <th class="ofi-actions-col">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($rows as $row)
                                 <tr>
+                                    <td style="text-align:center;font-weight:700;color:#64748b;font-variant-numeric:tabular-nums;">{{ ((int) ($rows->firstItem() ?? 1)) + $loop->index }}</td>
                                     <td class="ofi-title-cell">
                                         <a href="{{ route('dcs.office.drf.show', $row->id, absolute: false) }}" class="ofi-title-link">
                                             {{ $row->doc_title ?: 'Untitled DRF' }}
@@ -257,7 +233,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                                 <i class="fa-solid fa-pen"></i><span>Edit</span>
                                             </a>
                                         @endif
-                                        @if(($isReviewer ?? false) || ! empty($row->rfio_print_notified_at))
+                                        @if(\App\Helpers\OfficeIntakeHelper::officeMayPrintIntake($row))
                                             <a href="{{ route('dcs.office.drf.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}">
                                                 <i class="fa-solid fa-print"></i><span>Print</span>
                                             </a>
@@ -268,20 +244,46 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         @endif
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="{{ ($isReviewer ?? false) ? 9 : 7 }}" style="padding:0;border:none;">
+                                        <div class="ofi-doc-empty ofi-list-empty" role="status">
+                                            <i class="fa-regular fa-file-lines" aria-hidden="true"></i>
+                                            @if(trim((string) ($search ?? '')) !== '')
+                                                <strong>No forms match “{{ $search }}”</strong>
+                                                <p>Try another title, DRF number, or originator, or clear the search.</p>
+                                            @else
+                                                <strong>{{ ($isReviewer ?? false) ? 'No office DRF submissions yet' : 'No Document Request Forms yet' }}</strong>
+                                                @unless($isReviewer ?? false)
+                                                    <p>Create a DRF for RFIU, or continue from a saved DCN that still needs its request form.</p>
+                                                    <div class="ofi-empty-actions">
+                                                        <a href="{{ route('dcs.office.drf.create', absolute: false) }}" class="ofi-btn primary">
+                                                            <i class="fa-solid fa-plus"></i> New Document Request Form
+                                                        </a>
+                                                        <a href="{{ route('dcs.office.drf.create', ['mode' => 'recurring'], absolute: false) }}" class="ofi-btn">
+                                                            <i class="fa-solid fa-rotate"></i> Recurring DRF
+                                                        </a>
+                                                    </div>
+                                                @endunless
+                                            @endif
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>
 
-                @include('pages.dcs.partials.list-pagination', [
-                    'from' => (int) $rows->firstItem(),
-                    'to' => (int) $rows->lastItem(),
-                    'total' => (int) $rows->total(),
-                    'page' => (int) $rows->currentPage(),
-                    'lastPage' => (int) $rows->lastPage(),
-                    'goToMethod' => 'gotoPage',
-                ])
-            @endif
+                @if($hasRows)
+                    @include('pages.dcs.partials.list-pagination', [
+                        'from' => (int) $rows->firstItem(),
+                        'to' => (int) $rows->lastItem(),
+                        'total' => (int) $rows->total(),
+                        'page' => (int) $rows->currentPage(),
+                        'lastPage' => (int) $rows->lastPage(),
+                        'goToMethod' => 'gotoPage',
+                    ])
+                @endif
         </div>
     </div>
 </div>

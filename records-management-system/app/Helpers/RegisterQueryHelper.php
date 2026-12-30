@@ -1525,16 +1525,6 @@ class RegisterQueryHelper
         }
 
         $hasOfficeIdCol = self::hasColumnCached('dcs_colleges', 'office_id');
-        if ($hasOfficeIdCol) {
-            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
-            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
-            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
-            if ($direct) {
-                return $memo[$officeId] = $direct;
-            }
-        }
-
-        // Fallback: match the user's office_code or normalized office_name (& <-> and) against dcs_colleges.
         $office = auth()->user()?->details?->office;
         $officeCode = strtoupper(trim((string) ($office->office_code ?? '')));
         $officeName = trim((string) ($office->office_name ?? ''));
@@ -1556,6 +1546,8 @@ class RegisterQueryHelper
         };
         $normOfficeName = $normalize($officeName);
 
+        // Prefer exact college_code or normalized college_name match first so a stale/swapped
+        // dcs_colleges.office_id can never route a college (e.g. CAS) to another college (e.g. CTDE).
         if ($officeCode !== '' || $normOfficeName !== '') {
             $allQ = DB::table('dcs_colleges');
             SettingsRecycleHelper::applyNotDeleted($allQ, 'dcs_colleges');
@@ -1566,7 +1558,7 @@ class RegisterQueryHelper
                 $matched = ($officeCode !== '' && $cCode !== '' && $cCode === $officeCode)
                     || ($normOfficeName !== '' && $cNorm !== '' && $cNorm === $normOfficeName);
                 if ($matched) {
-                    if ($hasOfficeIdCol && empty($col->office_id)) {
+                    if ($hasOfficeIdCol && (int) ($col->office_id ?? 0) !== $officeId) {
                         try {
                             DB::table('dcs_colleges')->where('id', (int) $col->id)->update(['office_id' => $officeId]);
                             $col->office_id = $officeId;
@@ -1577,6 +1569,15 @@ class RegisterQueryHelper
 
                     return $memo[$officeId] = $col;
                 }
+            }
+        }
+
+        if ($hasOfficeIdCol) {
+            $q = DB::table('dcs_colleges')->where('office_id', $officeId);
+            SettingsRecycleHelper::applyNotDeleted($q, 'dcs_colleges');
+            $direct = $q->first(['id', 'office_id', 'college_code', 'college_name']);
+            if ($direct) {
+                return $memo[$officeId] = $direct;
             }
         }
 
@@ -1608,6 +1609,81 @@ class RegisterQueryHelper
         }
 
         return ! empty($perms->dcs_can_manage_courses);
+    }
+
+    /**
+     * Whether the current user can add/manage academic programs for a college in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require the
+     * dedicated `dcs_can_manage_programs` clearance plus a mapped college.
+     */
+    public static function canManageCollegePrograms(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (! empty($perms->is_sadm) || self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake() || self::currentCollege() === null) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_manage_programs')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_manage_programs);
+    }
+
+    /**
+     * Whether the current user can add school years in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require
+     * the dedicated `dcs_can_manage_school_years` clearance.
+     */
+    public static function canManageSchoolYears(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake()) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_manage_school_years')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_manage_school_years);
+    }
+
+    /**
+     * Whether the current user can delete curricula in Curriculum & Courses.
+     * Full DCS users / Super Admins always have access; Office Intake users require
+     * the dedicated `dcs_can_delete_curricula` clearance (OFF by default).
+     */
+    public static function canDeleteCurricula(): bool
+    {
+        $perms = auth()->user()?->permissions;
+        if (! $perms) {
+            return false;
+        }
+        if (self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake() || self::currentCollege() === null) {
+            return false;
+        }
+        $details = self::hasTableCached('sys_condition_details') ? 'sys_condition_details' : 'condition_details';
+        if (! self::hasColumnCached($details, 'dcs_can_delete_curricula')) {
+            return false;
+        }
+
+        return ! empty($perms->dcs_can_delete_curricula);
     }
 
     /**
@@ -6917,7 +6993,8 @@ class RegisterQueryHelper
     public static function searchDocuments(Request $request)
     {
         $q = trim($request->input('q', ''));
-        if (mb_strlen($q) < 1) {
+        $isPreload = $request->boolean('preload') && $request->input('field') === 'supersede' && $request->filled('doc_type_id');
+        if (! $isPreload && mb_strlen($q) < 1) {
             return [];
         }
         // Dashboard typeahead: ignore 1-character noise queries.
@@ -6998,21 +7075,23 @@ class RegisterQueryHelper
             }
         }
 
-        $query->where(function ($qr) use ($q, $field, $hasKeywordColumn) {
-            if ($field === 'no') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_no']);
-            } elseif ($field === 'title') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_title']);
-            } elseif ($field === 'supersede') {
-                self::applyLooseColumnSearch($qr, $q, ['ml.doc_no', 'ml.doc_title']);
-                self::applyMasterlistOriginatorFilter($qr, 'ml', '%'.$q.'%', false, true, false);
-            } else {
-                $columns = ['ml.doc_title', 'ml.doc_no'];
-                self::applyLooseColumnSearch($qr, $q, $columns);
-                // Match legacy ml.keywords column and/or normalized dcs_masterlist_keywords rows.
-                self::applyMasterlistKeywordSearch($qr, $q);
-            }
-        });
+        if (! $isPreload) {
+            $query->where(function ($qr) use ($q, $field, $hasKeywordColumn) {
+                if ($field === 'no') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_no']);
+                } elseif ($field === 'title') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_title']);
+                } elseif ($field === 'supersede') {
+                    self::applyLooseColumnSearch($qr, $q, ['ml.doc_no', 'ml.doc_title']);
+                    self::applyMasterlistOriginatorFilter($qr, 'ml', '%'.$q.'%', false, true, false);
+                } else {
+                    $columns = ['ml.doc_title', 'ml.doc_no'];
+                    self::applyLooseColumnSearch($qr, $q, $columns);
+                    // Match legacy ml.keywords column and/or normalized dcs_masterlist_keywords rows.
+                    self::applyMasterlistKeywordSearch($qr, $q);
+                }
+            });
+        }
 
         if ($request->filled('exclude_request_id')) {
             $query->where('ml.request_id', '!=', $request->exclude_request_id);
@@ -7074,9 +7153,11 @@ class RegisterQueryHelper
             }
         }
 
-        $fetchLimit = $dashboardSearch
-            ? 40
-            : (count(self::searchTokens($q)) > 1 ? 80 : ($allRevisions ? 50 : 20));
+        $fetchLimit = $isPreload
+            ? 250
+            : ($dashboardSearch
+                ? 40
+                : (count(self::searchTokens($q)) > 1 ? 80 : ($allRevisions ? 50 : 20)));
 
         if ($dashboardSearch) {
             $prefixLike = $q . '%';
@@ -7156,24 +7237,27 @@ class RegisterQueryHelper
             })->values();
         }
 
-        $rows = $rows->map(function ($m) use ($q) {
-            $m->_search_score = self::looseSearchScore(
-                $q,
-                trim(($m->doc_no ?? '') . ' ' . ($m->doc_title ?? '') . ' ' . ($m->keywords ?? '') . ' ' . ($m->type_name ?? '') . ' ' . ($m->sub_type_name ?? ''))
-            );
+        if (! $isPreload) {
+            $rows = $rows->map(function ($m) use ($q) {
+                $m->_search_score = self::looseSearchScore(
+                    $q,
+                    trim(($m->doc_no ?? '') . ' ' . ($m->doc_title ?? '') . ' ' . ($m->keywords ?? '') . ' ' . ($m->type_name ?? '') . ' ' . ($m->sub_type_name ?? ''))
+                );
 
-            return $m;
-        })
-            // Drop SQL false-positives that do not actually contain the query tokens.
-            ->filter(fn ($m) => (int) ($m->_search_score ?? 0) > 0)
-            ->sortByDesc(fn ($m) => (int) ($m->_search_score ?? 0))
-            ->values();
+                return $m;
+            })
+                // Drop SQL false-positives that do not actually contain the query tokens.
+                ->filter(fn ($m) => (int) ($m->_search_score ?? 0) > 0)
+                ->sortByDesc(fn ($m) => (int) ($m->_search_score ?? 0))
+                ->values();
+        }
 
-        $rows = $rows->take($dashboardSearch ? 20 : 15);
+        $rows = $rows->take($isPreload ? 250 : ($dashboardSearch ? 20 : 15));
 
         $requestIds = $rows->pluck('request_id')->all();
-        // Dashboard typeahead skips checklist existence probes — loaded when a result is opened.
-        if ($dashboardSearch) {
+        // Dashboard typeahead and finder preloads skip checklist existence probes & S3 scanUrl checks.
+        $leanPayload = $dashboardSearch || $isPreload;
+        if ($leanPayload) {
             $drfIds = collect();
             $dcnIds = collect();
             $distIds = collect();
@@ -7191,7 +7275,7 @@ class RegisterQueryHelper
                 ->flip();
         }
 
-        return $rows->map(function ($m) use ($drfIds, $dcnIds, $distIds, $retIds, $approvalIds, $dashboardSearch) {
+        return $rows->map(function ($m) use ($drfIds, $dcnIds, $distIds, $retIds, $approvalIds, $leanPayload) {
             $docNo = $m->doc_no ?: 'No number';
             $title = $m->doc_title ?: 'Untitled';
             $isObsolete = strtolower(trim((string) ($m->revision_status ?? ''))) === 'obsolete';
@@ -7211,12 +7295,12 @@ class RegisterQueryHelper
                 'brief_purpose' => null,
                 'originator_name' => $m->originator_name ?? null,
                 'keywords' => $m->keywords ?? null,
-                'scanned_copy_url' => (! $dashboardSearch && ! empty($m->scanned_masterlist)) ? self::scanUrl($m->scanned_masterlist) : null,
-                'scanned_copy_path' => $dashboardSearch ? null : ($m->scanned_masterlist ?? null),
+                'scanned_copy_url' => (! $leanPayload && ! empty($m->scanned_masterlist)) ? self::scanUrl($m->scanned_masterlist, false) : null,
+                'scanned_copy_path' => $leanPayload ? null : ($m->scanned_masterlist ?? null),
                 'label' => $docNo . ' — ' . $title . ' (Rev ' . (int) $m->revise_no . ')'
                     . ($isObsolete ? ' (Obsolete)' : '')
                     . ($isSuperseded ? ' (Superseded)' : ''),
-                'checklists' => $dashboardSearch ? [
+                'checklists' => $leanPayload ? [
                     'masterlist' => true,
                     'file' => true,
                 ] : [
@@ -8567,7 +8651,7 @@ class RegisterQueryHelper
                 'revise_no' => (int) $row->revise_no,
                 'doc_no' => (string) $row->doc_no,
                 'scanned_copy_url' => $row->scanned_masterlist
-                    ? self::scanUrl($row->scanned_masterlist)
+                    ? self::scanUrl($row->scanned_masterlist, false)
                     : null,
             ])
             ->all();
@@ -9372,7 +9456,7 @@ class RegisterQueryHelper
                 'taken_revs' => [(int) ($latest->revise_no ?? 0)],
                 'revision_scans' => [],
                 'latest_scanned_copy_url' => $latest->scanned_masterlist
-                    ? self::scanUrl($latest->scanned_masterlist)
+                    ? self::scanUrl($latest->scanned_masterlist, false)
                     : null,
                 'existing_request_id' => (int) $latest->request_id,
                 'copies' => [[
@@ -9614,7 +9698,7 @@ class RegisterQueryHelper
                     'taken_revs' => $familyRevs,
                     'revision_scans' => $revisionScans,
                     'latest_scanned_copy_url' => $latest->scanned_masterlist
-                        ? self::scanUrl($latest->scanned_masterlist)
+                        ? self::scanUrl($latest->scanned_masterlist, false)
                         : null,
                     'existing_request_id' => (int) $latest->request_id,
                     'copies' => (function () use ($registrations) {
@@ -10426,7 +10510,7 @@ class RegisterQueryHelper
                 'effectivity' => self::formatDisplayDate($row->effectivity_date, '—'),
                 'originator_name' => (string) ($row->originator_name ?? ''),
                 'brief_purpose' => trim((string) ($purposeByRequest[$row->request_id] ?? '')),
-                'scanned_copy_url' => $row->scanned_masterlist ? self::scanUrl($row->scanned_masterlist) : null,
+                'scanned_copy_url' => $row->scanned_masterlist ? self::scanUrl($row->scanned_masterlist, false) : null,
             ];
         })->values()->all();
     }

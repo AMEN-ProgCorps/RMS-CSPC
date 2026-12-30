@@ -1057,6 +1057,16 @@ window.__ofiSourceConfigs = [
             isSubmitting = false;
             syncConfirm();
         }
+        // Re-sync visibility & syllabi panels after browser Back/bfcache form-state restoration.
+        setTimeout(function () {
+            syncCatalogVisibility();
+            if (selectedKind() === 'internal') {
+                rebuildParentOptions(true);
+                rebuildSubOptions(true);
+            }
+            if (typeof window.__ofiSyncSyllabiContext === 'function') window.__ofiSyncSyllabiContext();
+            refreshSignatoriesForSelection();
+        }, 0);
     });
 
     form.addEventListener('submit', function (e) {

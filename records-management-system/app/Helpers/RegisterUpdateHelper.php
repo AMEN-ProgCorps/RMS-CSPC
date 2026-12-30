@@ -127,7 +127,21 @@ class RegisterUpdateHelper
             );
         }
         $resolvedSubTypeId = $docRequest->sub_type_id ? (int) $docRequest->sub_type_id : null;
-        if ($isDraftRecord && $resolvedSubTypeId === null) {
+        if ($isDraftRecord) {
+            $postedVersionId = (int) $request->input('version_id', 0);
+            if ($postedVersionId > 0 && $postedVersionId !== (int) $docRequest->version_id) {
+                if (DB::table('dcs_version_type')->where('id', $postedVersionId)->exists()) {
+                    $docRequest->version_id = $postedVersionId;
+                }
+            }
+            $postedDocTypeId = (int) $request->input('doc_type_id', 0);
+            if ($postedDocTypeId > 0 && $postedDocTypeId !== (int) $docRequest->doc_type_id) {
+                if (DB::table('dcs_doc_types')->where('id', $postedDocTypeId)->exists()) {
+                    $docRequest->doc_type_id = $postedDocTypeId;
+                    $resolvedSubTypeId = null;
+                    $docRequest->sub_type_id = null;
+                }
+            }
             $postedSubType = $request->input('sub_type_id');
             if ($postedSubType !== null && $postedSubType !== '') {
                 $postedSubTypeId = (int) $postedSubType;
@@ -139,6 +153,9 @@ class RegisterUpdateHelper
                     $resolvedSubTypeId = $postedSubTypeId;
                     $docRequest->sub_type_id = $postedSubTypeId;
                 }
+            } elseif ($request->has('sub_type_id')) {
+                $resolvedSubTypeId = null;
+                $docRequest->sub_type_id = null;
             }
         }
 
@@ -264,7 +281,9 @@ class RegisterUpdateHelper
         }
         $fromPost = array_map('intval', $request->input('checklists', []));
         $checkedChecklists = RegisterPersistHelper::withRequiredMasterlistChecklist(
-            array_values(array_unique(array_merge($fromDb, $fromPost)))
+            ($isDraftRecord && $fromPost !== [])
+                ? array_values(array_unique($fromPost))
+                : array_values(array_unique(array_merge($fromDb, $fromPost)))
         );
         // Prior-revision retrieved offices may appear on edit before this request had a retrieval row.
         $postedRetrievalOffices = collect($request->input('retrievalOffice', []))
@@ -295,6 +314,16 @@ class RegisterUpdateHelper
         $addedDistOfficeIds = [];
 
         DB::beginTransaction();
+        // Serialize concurrent registrations/draft publishes of the same office intake across tabs.
+        $intakeLockError = OfficeIntakeHelper::lockAndAssertIntakeNotRegistered(
+            $request,
+            $isDraftRecord ? 0 : (int) $id
+        );
+        if ($intakeLockError !== null) {
+            DB::rollBack();
+
+            return RegisterPersistHelper::draftErrorResponse($request, $intakeLockError);
+        }
         if ($versionIsRecur && ! $saveAsDraft && $ml) {
             RegisterPersistHelper::supersedeLatestForRecur($request, (int) $ml->id);
         }
@@ -384,6 +413,33 @@ class RegisterUpdateHelper
 
             if ($approvalStatus !== 'applicable') {
                 DB::table('dcs_approval_records')->where('request_id', $requestId)->delete();
+            }
+
+            if ($isDraftRecord) {
+                if (! in_array(1, $checkedChecklists, true)) {
+                    $staleDrfIds = DB::table('dcs_document_request_form')->where('request_id', $requestId)->pluck('id');
+                    if ($staleDrfIds->isNotEmpty()) {
+                        DB::table('dcs_drf_offices')->whereIn('document_request_form_id', $staleDrfIds)->delete();
+                        DB::table('dcs_document_request_form')->whereIn('id', $staleDrfIds)->delete();
+                    }
+                }
+                if (! in_array(2, $checkedChecklists, true)) {
+                    $staleDcnIds = DB::table('dcs_document_change_notice')->where('request_id', $requestId)->pluck('id');
+                    if ($staleDcnIds->isNotEmpty()) {
+                        DB::table('dcs_doc_revision')->whereIn('dcn_id', $staleDcnIds)->delete();
+                        if (Schema::hasTable('dcs_dcn_offices')) {
+                            DB::table('dcs_dcn_offices')->whereIn('dcn_id', $staleDcnIds)->delete();
+                        }
+                        DB::table('dcs_document_change_notice')->whereIn('id', $staleDcnIds)->delete();
+                    }
+                }
+                if (! in_array(4, $checkedChecklists, true)) {
+                    $staleRetIds = DB::table('dcs_document_retrieval')->where('request_id', $requestId)->pluck('id');
+                    if ($staleRetIds->isNotEmpty()) {
+                        DB::table('dcs_retrieval_offices')->whereIn('retrieval_id', $staleRetIds)->delete();
+                        DB::table('dcs_document_retrieval')->whereIn('id', $staleRetIds)->delete();
+                    }
+                }
             }
 
             if (in_array(1, $checkedChecklists, true)) {
@@ -946,14 +1002,33 @@ class RegisterUpdateHelper
                 Log::warning('DRF title sync after update skipped: '.$e->getMessage());
             }
 
+            $publishedFromDraft = $isDraftRecord && ! $saveAsDraft;
             $holdForAppraisal = (string) $request->input('open_appraisal') === '1';
-            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal) {
+            $mlRevStatus = strtolower(trim((string) ($ml->revision_status ?? 'latest')));
+            $isLatestRevision = $mlRevStatus === '' || $mlRevStatus === 'latest';
+            // On edit, notify ONLY newly added distribution offices (array_diff against previous offices);
+            // existing offices and edits without new distribution offices are never re-notified.
+            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
                 $notifyDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
                 $notifyTitle = trim((string) $savedTitle);
                 $revNo = isset($ml->revise_no) ? (int) $ml->revise_no : null;
                 $actorAccountId = (int) (auth()->id() ?? 0);
                 $notifyTitleOrNull = $notifyTitle !== '' ? $notifyTitle : null;
-                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo) {
+                $notifyRequestId = (int) $requestId;
+                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId) {
+                    if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                        return;
+                    }
+                    $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
+                    if (! $reqRow || ! empty($reqRow->is_draft) || ! empty($reqRow->deleted_at)) {
+                        return;
+                    }
+                    if (RegisterQueryHelper::supportsRevisionStatus()) {
+                        $liveStatus = strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')));
+                        if ($liveStatus !== '' && $liveStatus !== 'latest') {
+                            return;
+                        }
+                    }
                     foreach (DcsNotificationService::officeCodesFromIds($addedDistOfficeIds) as $officeCode) {
                         DcsNotificationService::notifyDocumentDistributed(
                             $officeCode,
@@ -966,15 +1041,12 @@ class RegisterUpdateHelper
                 });
             }
 
-            $publishedFromDraft = $isDraftRecord && ! $saveAsDraft;
-
             $diffSummary = '';
             if (is_array($editHistoryBefore)) {
                 $editHistoryAfter = RegisterEditHistoryHelper::snapshot((int) $id);
-                $historyAction = $saveAsDraft
-                    ? 'draft'
-                    : ($publishedFromDraft ? 'register' : 'update');
-                RegisterEditHistoryHelper::record((int) $id, $editHistoryBefore, $editHistoryAfter, $historyAction);
+                if (! $saveAsDraft && ! $publishedFromDraft) {
+                    RegisterEditHistoryHelper::record((int) $id, $editHistoryBefore, $editHistoryAfter, 'update');
+                }
                 $diffSummary = RegisterEditHistoryHelper::summarizeDiff($editHistoryBefore, $editHistoryAfter, 4);
             }
 
@@ -1026,6 +1098,17 @@ class RegisterUpdateHelper
                         false
                     );
                 }
+            }
+
+            $formReqId = (int) $request->input('form_request_id', 0);
+            if ($saveAsDraft && $formReqId > 0) {
+                \App\Helpers\FormLogbookRequestHelper::linkToDraftRegistration($formReqId, (int) $id);
+            } elseif (! $saveAsDraft) {
+                \App\Helpers\FormLogbookRequestHelper::markCompletedFromRegistration(
+                    $formReqId,
+                    (int) $id,
+                    trim((string) ($ml->doc_no ?? $docNo ?? ''))
+                );
             }
 
             $successMessage = $saveAsDraft

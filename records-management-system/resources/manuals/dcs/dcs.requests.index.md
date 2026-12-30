@@ -1,19 +1,13 @@
-# Request Queue
-RFIU queue of office **DRF** and **DCN** submissions waiting for review.
+# Office Requests Queue (Admin DCS)
+Review all incoming **DRF**, **DCN**, and **Form & Logbook** submissions from offices in one unified queue.
 
-> [!NOTE]
-> Office Intake users do not use this page—they use **My DRF / My DCN**. Access requires browse-all office intake clearance.
+## KPI Summary & Filters
+- **Total Pending**: All open requests awaiting Document Controller action.
+- **Needs Approval**: Jump directly to requests awaiting **Date Edit Approval** (amber pill) or **Non-Originating Office Revision Approval** (purple pill).
+- **Awaiting Receive / Received**: Track hard-copy receipt progress for DRF & DCN requests.
+- **Completed**: Requests already proceeded to registration or registered.
+- **Type Tabs**: Filter by `All`, `DRF`, `DCN`, or `Forms & Logbooks`, plus instant live search by title, requestor, or office.
 
-## On this page
-- Heading **Request** with pending count
-- Stats: Total pending, DRF, DCN, Received, Awaiting receive
-- Filters: **All / DRF / DCN**
-- Table: Type, Requestor, Title, Form Date, Status (**Received** / **Pending** / **Awaiting approval** for non-originating DCNs), Submitted, **Review**
-- Working hours: Submissions filed outside active DCS working hours stay queued until the next working day before entering the active RFIU queue.
-- Auto-refreshes about every 5 seconds
-
-## What you do next
-- Click **Review** to open the request show page (approve/reject non-originating DCNs when applicable, notify print, receive signed copy, unlock edit, or proceed to registration).
-
-> [!TIP]
-> There is no Approve/Register button on the list itself—only **Review**.
+## Real-Time Duplicate Protection
+- Once any Document Controller clicks **Proceed to Registration** on a request, it moves out of Pending immediately.
+- Any other admin or open tab viewing that same request automatically sees the **Already Proceeded to Registration** lock overlay in real time — preventing duplicate registrations.

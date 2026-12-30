@@ -1661,7 +1661,8 @@ class RegisterPersistHelper
             return false;
         }
 
-        return DocumentStorageService::dcsScanExists($path);
+        // Path is already allow-listed from this request's DB rows; avoid slow Google Drive exists() calls during save.
+        return true;
     }
 
     /**
@@ -2843,6 +2844,14 @@ class RegisterPersistHelper
                 }
             }
 
+            $formReqId = (int) $request->input('form_request_id', 0);
+            if ($formReqId > 0) {
+                if ($saveAsDraft) {
+                    \App\Helpers\FormLogbookRequestHelper::linkToDraftRegistration($formReqId, (int) $requestId);
+                } else {
+                    \App\Helpers\FormLogbookRequestHelper::markCompletedFromRegistration($formReqId, (int) $requestId, $docNo);
+                }
+            }
             if (! $saveAsDraft) {
                 OfficeIntakeHelper::reconcileClaimedIntakesWithRegistrations();
                 OfficeIntakeHelper::bumpOfficeInventoryCache();
@@ -2877,30 +2886,51 @@ class RegisterPersistHelper
                 $notifyDocNo = $docNo;
                 $notifyTitle = $docTitle !== '' ? $docTitle : null;
                 $notifyRequestId = (int) $requestId;
-                app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
-                    foreach (DcsNotificationService::officeCodesFromIds($distIds) as $officeCode) {
-                        DcsNotificationService::notifyDocumentDistributed(
-                            $officeCode,
-                            $notifyDocNo,
-                            $notifyTitle,
-                            $revNo,
-                            $actorAccountId > 0 ? $actorAccountId : null
-                        );
-                    }
+                $savedRevStatus = RegisterQueryHelper::supportsRevisionStatus()
+                    ? strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')))
+                    : 'latest';
+                $isLatestRevision = $savedRevStatus === '' || $savedRevStatus === 'latest';
 
-                    foreach (DcsNotificationService::officeCodesFromIds($masterlistOnlyIds) as $officeCode) {
-                        if (in_array(strtoupper($officeCode), $masterlistSkipCodes, true)) {
-                            continue;
+                if ($isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                    app()->terminating(function () use ($distIds, $masterlistOnlyIds, $masterlistSkipCodes, $actorAccountId, $registrarName, $notifyDocNo, $notifyTitle, $notifyRequestId, $revNo) {
+                        if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                            return;
                         }
-                        DcsNotificationService::notifyDocumentRegistered(
-                            $officeCode,
-                            $registrarName,
-                            $notifyDocNo,
-                            $notifyRequestId,
-                            $revNo
-                        );
-                    }
-                });
+                        // Fail-safe: confirm the request committed cleanly, is not draft/deleted, and is still latest.
+                        $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
+                        if (! $reqRow || ! empty($reqRow->is_draft) || ! empty($reqRow->deleted_at)) {
+                            return;
+                        }
+                        if (RegisterQueryHelper::supportsRevisionStatus()) {
+                            $liveStatus = strtolower(trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $notifyRequestId)->orderByDesc('id')->value('revision_status') ?? 'latest')));
+                            if ($liveStatus !== '' && $liveStatus !== 'latest') {
+                                return;
+                            }
+                        }
+                        foreach (DcsNotificationService::officeCodesFromIds($distIds) as $officeCode) {
+                            DcsNotificationService::notifyDocumentDistributed(
+                                $officeCode,
+                                $notifyDocNo,
+                                $notifyTitle,
+                                $revNo,
+                                $actorAccountId > 0 ? $actorAccountId : null
+                            );
+                        }
+
+                        foreach (DcsNotificationService::officeCodesFromIds($masterlistOnlyIds) as $officeCode) {
+                            if (in_array(strtoupper($officeCode), $masterlistSkipCodes, true)) {
+                                continue;
+                            }
+                            DcsNotificationService::notifyDocumentRegistered(
+                                $officeCode,
+                                $registrarName,
+                                $notifyDocNo,
+                                $notifyRequestId,
+                                $revNo
+                            );
+                        }
+                    });
+                }
             }
 
             $successMessage = $saveAsDraft
@@ -3603,7 +3633,8 @@ class RegisterPersistHelper
             return null;
         }
 
-        return DocumentStorageService::dcsScanExists($path) ? $path : null;
+        // Path came directly from dcs_masterlist_registration; avoid blocking save on Google Drive exists() probes.
+        return $path;
     }
 
     /**
@@ -4388,7 +4419,18 @@ class RegisterPersistHelper
         }
 
         $docTypeId = (int) $request->input('doc_type_id');
+        if ($docTypeId <= 0) {
+            $docTypeId = (int) (DB::table('dcs_document_requests')->where('id', $newRequestId)->value('doc_type_id') ?? 0);
+        }
         $hasStack = Schema::hasColumn('dcs_masterlist_registration', 'stack_group');
+
+        // Use ONE unified stack_group across the new revised document AND every
+        // combined source document (plus their previous revisions) so all combined
+        // documents appear together under the new revised document in Database & Update List.
+        $targetStackGroup = $hasStack
+            ? trim((string) (DB::table('dcs_masterlist_registration')->where('request_id', $newRequestId)->value('stack_group') ?? ''))
+            : '';
+
         foreach ($picks as $pick) {
             $query = DB::table('dcs_masterlist_registration as ml')
                 ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
@@ -4426,28 +4468,39 @@ class RegisterPersistHelper
                 return $status === '' || $status === 'latest';
             }) ?? $matched->first();
 
-            $stackGroup = $hasStack ? trim((string) ($selected->stack_group ?? '')) : '';
-            if ($hasStack && $stackGroup === '') {
-                $stackGroup = (string) \Illuminate\Support\Str::uuid();
+            $existingStack = $hasStack ? trim((string) ($selected->stack_group ?? '')) : '';
+            if ($hasStack && $targetStackGroup === '') {
+                $targetStackGroup = $existingStack !== '' ? $existingStack : (string) \Illuminate\Support\Str::uuid();
             }
             $update = [
                 'revision_status' => 'obsolete',
                 'updated_at' => now(),
             ];
-            if ($hasStack && $stackGroup !== '') {
-                $update['stack_group'] = $stackGroup;
+            if ($hasStack && $targetStackGroup !== '') {
+                $update['stack_group'] = $targetStackGroup;
             }
             $status = strtolower(trim((string) ($selected->revision_status ?? '')));
             if ($status !== '' && $status !== 'latest') {
                 unset($update['revision_status']);
             }
             DB::table('dcs_masterlist_registration')->where('id', (int) $selected->id)->update($update);
-            if ($hasStack && $stackGroup !== '') {
-                DB::table('dcs_masterlist_registration')
-                    ->where('request_id', $newRequestId)
-                    ->update(['stack_group' => $stackGroup, 'updated_at' => now()]);
-                self::attachEmptyStackPredecessors((int) $selected->id, $stackGroup);
+
+            if ($hasStack && $targetStackGroup !== '') {
+                // If this combined source document belonged to another stack_group,
+                // merge its entire previous-revision family into $targetStackGroup.
+                if ($existingStack !== '' && $existingStack !== $targetStackGroup) {
+                    DB::table('dcs_masterlist_registration')
+                        ->where('stack_group', $existingStack)
+                        ->update(['stack_group' => $targetStackGroup, 'updated_at' => now()]);
+                }
+                self::attachEmptyStackPredecessors((int) $selected->id, $targetStackGroup);
             }
+        }
+
+        if ($hasStack && $targetStackGroup !== '') {
+            DB::table('dcs_masterlist_registration')
+                ->where('request_id', $newRequestId)
+                ->update(['stack_group' => $targetStackGroup, 'updated_at' => now()]);
         }
     }
 

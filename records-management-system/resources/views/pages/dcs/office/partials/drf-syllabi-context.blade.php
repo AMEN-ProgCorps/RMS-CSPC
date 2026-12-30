@@ -148,9 +148,15 @@ All course types require college + program (catalog is per program).
     <div class="ofi-add-faculty-bar" id="ofiDrfAddFacultyWrap">
         <label class="ofi-add-faculty-toggle">
             <input type="checkbox" id="ofiDrfAllowAdditionalFaculty" name="allowAdditionalFaculty" value="1" @checked(old('allowAdditionalFaculty'))>
-            <span>
-                <strong>Allow additional faculty submission</strong>
-                <span class="ofi-add-faculty-sub">— show already requested or registered courses so another faculty (or a late submission) can submit a separate syllabus for the same course.</span>
+            <span class="ofi-add-faculty-icon" aria-hidden="true">
+                <i class="fa-solid fa-user-plus"></i>
+            </span>
+            <span class="ofi-add-faculty-copy">
+                <span class="ofi-add-faculty-title-row">
+                    <strong>Allow additional faculty submission</strong>
+                    <span class="ofi-add-faculty-badge">Extra / Late Faculty</span>
+                </span>
+                <span class="ofi-add-faculty-sub">Show already requested or registered courses so another faculty (or a late submission) can submit a separate syllabus for the same course.</span>
             </span>
         </label>
     </div>
@@ -874,5 +880,81 @@ All course types require college + program (catalog is per program).
     #ofiDrfSyllabiContext .ofi-syllabi-grid {
         grid-template-columns: 1fr;
     }
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-bar {
+    margin: 12px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1.5px solid #93c5fd;
+    border-left: 4px solid #0d2a7a;
+    background: linear-gradient(180deg, #eff6ff 0%, #f8fbff 100%);
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-bar:hover {
+    border-color: #3b82f6;
+    background: #e0ecff;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-bar:has(input:checked) {
+    border-color: #0d2a7a;
+    background: #dbeafe;
+    box-shadow: 0 0 0 3px rgba(13, 42, 122, 0.12);
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    cursor: pointer;
+    margin: 0;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-toggle input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    flex-shrink: 0;
+    accent-color: #0d2a7a;
+    cursor: pointer;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: #0d2a7a;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    flex-shrink: 0;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-title-row {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    color: #0f172a;
+    font-size: 0.88rem;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #1d4ed8;
+    color: #ffffff;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+#ofiDrfSyllabiContext .ofi-add-faculty-sub {
+    font-size: 0.8rem;
+    color: #334155;
+    line-height: 1.4;
 }
 </style>

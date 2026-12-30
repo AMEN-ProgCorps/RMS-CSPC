@@ -123,12 +123,15 @@
         const hint = document.getElementById('docNoSuggestHint');
         if (!input || !hint) return;
         const typed = String(input.value || '').trim();
-        const docTypeId = document.getElementById('docType')?.value || '';
+        const docTypeSelect = document.getElementById('docType');
+        const docTypeId = docTypeSelect?.value || '';
+        const docTypeName = (docTypeSelect?.options?.[docTypeSelect.selectedIndex]?.textContent || '').trim().toLowerCase();
+        const isFormsType = docTypeName === 'forms' || docTypeName === 'internal forms';
         const subTypeId = document.getElementById('subType')?.value || '';
         const syllabiLike = (typeof window.isSyllabiLikeSubType === 'function' && subTypeId && window.isSyllabiLikeSubType(subTypeId))
             || !!window.__isSyllabiMode
             || /^CSPC-F-COL-1[36]$/i.test(typed);
-        if (typed.length < 6 || !docTypeId || syllabiLike) {
+        if (typed.length < 6 || !docTypeId || syllabiLike || isFormsType) {
             hint.dataset.suggested = '';
             window.__suggestedDocNo = '';
             setHint(hint, '');

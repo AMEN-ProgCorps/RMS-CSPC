@@ -176,6 +176,9 @@ class DcsNotificationService
         int $requestId,
         ?int $revNo = null
     ): void {
+        if (DcsGovernanceService::isClientNotificationsMuted()) {
+            return;
+        }
         $name = static::displayName($registrarName);
         $revLabel = $revNo !== null && $revNo > 0 ? " (Rev {$revNo})" : '';
         $message = "Document {$docNo}{$revLabel} has been registered by {$name}.";
@@ -197,6 +200,9 @@ class DcsNotificationService
         ?int $revNo = null,
         ?int $excludeAccountId = null
     ): void {
+        if (DcsGovernanceService::isClientNotificationsMuted()) {
+            return;
+        }
         $docNo = trim($docNo);
         $title = trim((string) $docTitle);
         // Placeholder / request codes are not real document numbers — omit them.
@@ -401,6 +407,66 @@ class DcsNotificationService
         static::createNotification($targetOfficeCode, $message, $url);
     }
 
+    public static function notifyFormLogbookSubmitted(
+        string $targetOfficeCode,
+        string $submitterName,
+        string $kindLabel,
+        string $title,
+        int $requestId
+    ): void {
+        $name = static::displayName($submitterName);
+        $label = trim($title) !== '' ? ": {$title}" : '';
+        $message = "New {$kindLabel} Registration Request{$label} was submitted by {$name} and is ready for review.";
+        $url = '/dcs/register/requests/form-request/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookResubmitted(
+        string $targetOfficeCode,
+        string $submitterName,
+        string $kindLabel,
+        string $title,
+        int $requestId
+    ): void {
+        $name = static::displayName($submitterName);
+        $label = trim($title) !== '' ? ": {$title}" : '';
+        $message = "Updated {$kindLabel} Registration Request{$label} was resubmitted by {$name} and is ready for review.";
+        $url = '/dcs/register/requests/form-request/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookRemarks(
+        string $targetOfficeCode,
+        string $kindLabel,
+        string $title,
+        string $remarks,
+        int $requestId
+    ): void {
+        $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $note = trim($remarks) !== '' ? ' Remarks: ' . mb_substr(trim($remarks), 0, 180) : '';
+        $message = "Document Controller sent remarks on your {$kindLabel} Registration Request{$label}.{$note}";
+        $url = '/dcs/office/form-requests/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
+    public static function notifyFormLogbookApproved(
+        string $targetOfficeCode,
+        string $kindLabel,
+        string $title,
+        string $remarks,
+        int $requestId
+    ): void {
+        $label = trim($title) !== '' ? " \"{$title}\"" : '';
+        $note = trim($remarks) !== '' ? ' Note: ' . mb_substr(trim($remarks), 0, 180) : '';
+        $message = "Your {$kindLabel} Registration Request{$label} has been approved by the Document Controller.{$note}";
+        $url = '/dcs/office/form-requests/' . $requestId;
+
+        static::createNotification($targetOfficeCode, $message, $url);
+    }
+
     /**
      * RFIU approved the electronic submission — tell the office to print, sign, and bring the hard copy.
      *
@@ -567,12 +633,7 @@ class DcsNotificationService
         int $requestId,
         string $stampLabel
     ): void {
-        $name = static::displayName($stamperName);
-        $stamp = trim($stampLabel) !== '' ? $stampLabel : 'Reference';
-        $message = "Document {$docNo} has been stamped ({$stamp}) by {$name}.";
-        $url = '/dcs/stamping?request_id=' . urlencode((string) $requestId);
-
-        static::createNotification($officeCode, $message, $url);
+        // Disabled: admin document stamping does not send notifications to client offices.
     }
 
     /**

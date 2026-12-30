@@ -98,6 +98,14 @@
                     <span class="tooltip">{{ $navGuides['My DCN'] ?? 'My Document Change Notices' }}</span>
                 </a>
             </li>
+            <li class="nav-item {{ request()->routeIs('dcs.office.form-requests.*') ? 'active' : '' }}"
+                data-nav-guide="{{ $navGuides['Form & Logbook Requests'] ?? 'Submit and track Form & Logbook Registration Requests' }}">
+                <a href="{{ route('dcs.office.form-requests.index', absolute: false) }}">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                    <span>Form &amp; Logbook Requests</span>
+                    <span class="tooltip">{{ $navGuides['Form & Logbook Requests'] ?? 'Form & Logbook Registration Requests' }}</span>
+                </a>
+            </li>
             @if($enableTopTabs)
                 <li class="nav-item {{ request()->routeIs('dcs.office.documents') ? 'active' : '' }}"
                     data-nav-guide="{{ $navGuides['Masterlist'] ?? 'Browse controlled documents your office has received' }}">
@@ -146,7 +154,7 @@
                     data-nav-guide="{{ $navGuides['Curriculum & Courses'] ?? 'Manage curriculum versions, course names, and course equivalencies for your college' }}">
                     <a href="{{ route('dcs.office.courses', absolute: false) }}">
                         <i class="fa-solid fa-graduation-cap"></i>
-                        <span>Curriculum &amp; Courses</span>
+                        <span>Program &amp; Courses</span>
                         <span class="tooltip">{{ $navGuides['Curriculum & Courses'] ?? 'College curricula & courses' }}</span>
                     </a>
                 </li>
@@ -156,7 +164,7 @@
                     data-nav-guide="{{ $navGuides['Syllabi & TOS Monitoring'] ?? 'Read-only monitoring of controlled and lacking Syllabi & TOS/Rubrics for your college' }}">
                     <a href="{{ route('dcs.office.monitoring.syllabi-tos', absolute: false) }}">
                         <i class="fa-solid fa-chart-column"></i>
-                        <span>Syllabi &amp; TOS</span>
+                        <span>Syllabi &amp; TOS Monitoring</span>
                         <span class="tooltip">{{ $navGuides['Syllabi & TOS Monitoring'] ?? 'College Syllabi & TOS monitoring' }}</span>
                     </a>
                 </li>
@@ -318,7 +326,7 @@
                                         @endif
                                     </a>
                                 </li>
-                                <li><a href="{{ route('dcs.reports.syllabiTos', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.syllabiTos') ? 'active-sub' : '' }}">Syllabi &amp; TOS/Rubrics</a></li>
+                                <li><a href="{{ route('dcs.reports.syllabiTos', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.syllabiTos') ? 'active-sub' : '' }}">Syllabi &amp; TOS/Rubrics Monitoring</a></li>
                             </ul>
                         </details>
                     </li>

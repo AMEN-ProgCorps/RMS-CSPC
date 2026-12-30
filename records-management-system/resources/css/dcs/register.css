@@ -6458,3 +6458,114 @@ body.dark-mode .reg-saving-card p {
     border-color: #334155;
     color: #cbd5e1;
 }
+
+/* ── Dark Mode: Syllabi College/Program picker, Reldocs borders & consistent focus ring ── */
+[data-theme="dark"] .reg-cp-trigger,
+body.dark-mode .reg-cp-trigger {
+    background: #0f172a !important;
+    border: 1.5px solid #334155 !important;
+    color: #f1f5f9 !important;
+}
+[data-theme="dark"] .reg-cp-trigger:hover:not(:disabled),
+body.dark-mode .reg-cp-trigger:hover:not(:disabled) {
+    border-color: #60a5fa !important;
+    background: #162032 !important;
+}
+[data-theme="dark"] .reg-cp-trigger.reg-field-locked,
+[data-theme="dark"] .reg-cp-trigger:disabled,
+body.dark-mode .reg-cp-trigger.reg-field-locked,
+body.dark-mode .reg-cp-trigger:disabled {
+    background: #162032 !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
+    opacity: 0.88;
+    cursor: not-allowed;
+}
+[data-theme="dark"] .reg-cp-panel,
+body.dark-mode .reg-cp-panel {
+    background: #0f172a !important;
+    border: 1.5px solid #334155 !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55) !important;
+}
+[data-theme="dark"] .reg-cp-colleges,
+body.dark-mode .reg-cp-colleges {
+    background: #162032 !important;
+    border-right-color: #334155 !important;
+}
+[data-theme="dark"] .reg-cp-college,
+body.dark-mode .reg-cp-college {
+    color: #cbd5e1 !important;
+}
+[data-theme="dark"] .reg-cp-college:hover,
+[data-theme="dark"] .reg-cp-college.is-active,
+body.dark-mode .reg-cp-college:hover,
+body.dark-mode .reg-cp-college.is-active {
+    background: rgba(37, 99, 235, 0.22) !important;
+    color: #93c5fd !important;
+}
+[data-theme="dark"] .reg-cp-prog-row,
+[data-theme="dark"] .reg-cp-programs label,
+body.dark-mode .reg-cp-prog-row,
+body.dark-mode .reg-cp-programs label {
+    color: #e2e8f0 !important;
+}
+[data-theme="dark"] .reg-cp-programs-empty,
+body.dark-mode .reg-cp-programs-empty {
+    color: #94a3b8 !important;
+}
+
+/* Fix top/bottom borders on Related Documents, Originator, Source Unit in dark mode */
+[data-theme="dark"] .reg-reldocs-inputwrap,
+body.dark-mode .reg-reldocs-inputwrap {
+    height: 40px !important;
+    border: 1.5px solid #334155 !important;
+    background: #0f172a !important;
+    border-radius: 8px !important;
+    box-sizing: border-box !important;
+}
+[data-theme="dark"] .reg-reldocs-input,
+body.dark-mode .reg-reldocs-input {
+    height: 100% !important;
+    min-height: 0 !important;
+    padding: 0 12px !important;
+    margin: 0 !important;
+    background: transparent !important;
+    color: #f1f5f9 !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+[data-theme="dark"] .reg-reldocs-arrow-btn,
+body.dark-mode .reg-reldocs-arrow-btn {
+    height: 100% !important;
+    background: transparent !important;
+    border: none !important;
+    border-left: 1px solid #334155 !important;
+    color: #cbd5e1 !important;
+}
+
+/* Consistent focus highlight across ALL inputs, selects, textareas, keywords & reldocs (matches Keywords ring) */
+[data-theme="dark"] .reg-field input:focus,
+[data-theme="dark"] .reg-field select:focus,
+[data-theme="dark"] .reg-field textarea:focus,
+[data-theme="dark"] .reg-reldocs-inputwrap:focus-within,
+[data-theme="dark"] .reg-keywords-box:focus-within,
+[data-theme="dark"] .reg-cp-trigger:focus,
+body.dark-mode .reg-field input:focus,
+body.dark-mode .reg-field select:focus,
+body.dark-mode .reg-field textarea:focus,
+body.dark-mode .reg-reldocs-inputwrap:focus-within,
+body.dark-mode .reg-keywords-box:focus-within,
+body.dark-mode .reg-cp-trigger:focus {
+    border-color: #60a5fa !important;
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25) !important;
+    outline: none !important;
+}
+[data-theme="dark"] .reg-reldocs-input:focus,
+body.dark-mode .reg-reldocs-input:focus,
+[data-theme="dark"] .reg-keywords-box input:focus,
+body.dark-mode .reg-keywords-box input:focus {
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+}

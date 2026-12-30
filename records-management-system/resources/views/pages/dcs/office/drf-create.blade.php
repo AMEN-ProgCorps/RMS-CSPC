@@ -91,7 +91,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ->all();
         $sigTemplateMap = OfficeIntakeHelper::drfSignatoryTemplateMap();
         $userCollege = \App\Helpers\RegisterQueryHelper::currentCollege();
-        $canRequestSyllabi = $userCollege !== null || \App\Helpers\RegisterQueryHelper::isFullDcsUser();
+        $canRequestSyllabi = \App\Helpers\RegisterQueryHelper::canRequestSyllabiTos();
         $childrenByParent = $docCatalog['childrenByParent'] ?? [];
         $lockDocType = (bool) ($prefill['lockDocType'] ?? false);
         $oldDocTypeKind = (string) old('docTypeKind', (string) ($prefill['docTypeKind'] ?? ''));
@@ -207,6 +207,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 : [],
             'syllabiCatalog' => $canRequestSyllabi ? OfficeIntakeHelper::officeDrfSyllabiCatalog() : [],
             'isNonCollegeOffice' => ! $canRequestSyllabi,
+            'isCollegeMissingClearance' => $userCollege !== null && ! $canRequestSyllabi,
+            'lockedCollegeId' => ($userCollege && \App\Helpers\RegisterQueryHelper::isLimitedDcsUser()) ? (int) $userCollege->id : 0,
             'userOfficeId' => $office['id'],
             'userOfficeCode' => $office['code'],
             'userOfficeName' => $office['name'],

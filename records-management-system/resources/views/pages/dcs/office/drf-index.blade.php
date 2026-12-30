@@ -73,7 +73,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="ofi-page">
+<div class="ofi-page" wire:poll.5s.visible>
     <div class="ofi-inner ofi-inner-wide">
         <div class="ofi-header">
             <div>
@@ -137,7 +137,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @endunless
         </div>
 
-        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;" wire:loading.class="is-loading">
+        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;" wire:loading.class="is-loading" wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
             <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
                 <div class="dcs-loading-spinner" aria-hidden="true"></div>
                 <h4>Loading DRF…</h4>

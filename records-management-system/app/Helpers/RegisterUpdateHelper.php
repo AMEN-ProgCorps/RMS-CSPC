@@ -987,6 +987,9 @@ class RegisterUpdateHelper
                 DocumentStorageService::deleteDcsScan($file);
             }
 
+            // Invalidate office intake / syllabi catalog cache immediately so DRF course availability updates right away.
+            OfficeIntakeHelper::bumpOfficeInventoryCache();
+
             // After commit: rename scan to match title (file I/O is not transactional).
             // Skip synchronous Drive rename checks on drafts so draft saves return immediately.
             if (! $saveAsDraft) {

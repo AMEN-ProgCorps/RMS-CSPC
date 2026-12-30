@@ -531,7 +531,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                     @endunless
 
-                    <div class="ofi-request-step">
+                    <div class="ofi-request-step" data-ofi-receive-block>
                         <div class="ofi-request-step-num" aria-hidden="true">{{ $panelSelfPrintActive ? '1' : '2' }}</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-receive-check {{ (! $panelPrintGateMet || $panelEditUnlocked || $panelNonOriginBlocked) ? 'is-disabled' : '' }}" data-ofi-receive-label>
@@ -553,7 +553,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
 
-                    <div class="ofi-request-step ofi-unlock-block" data-ofi-unlock-block @if($panelReceived) hidden @endif>
+                    <div class="ofi-request-step ofi-unlock-block" data-ofi-unlock-block @if($panelReceived || $panelPrintGateMet) hidden @endif>
                         <div class="ofi-request-step-num" aria-hidden="true">{{ $panelSelfPrintActive ? '2' : '3' }}</div>
                         <div class="ofi-request-step-body">
                             <label class="ofi-unlock-label">Return for correction</label>

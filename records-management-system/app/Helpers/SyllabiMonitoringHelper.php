@@ -395,7 +395,8 @@ class SyllabiMonitoringHelper
         $syllabiTypeId = self::subtypeId('syllabi');
         $tosTypeId = self::subtypeId('tos');
 
-        $submissions = self::loadSubmissions($collegeId, $schoolYearId, $semesterId, $deadline, $yearLevel, $courseType);
+        $allCatalogCourseIds = $courses->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+        $submissions = self::loadSubmissions($collegeId, $schoolYearId, $semesterId, $deadline, $yearLevel, $courseType, $allCatalogCourseIds);
         // Remarks work for the loaded college/year/semester; scoped to the
         // selected deadline, or to OVERALL_DEADLINE when viewing all.
         $remarksEnabled = true;
@@ -412,12 +413,16 @@ class SyllabiMonitoringHelper
             $syllabiSubs = $submissions
                 ->filter(fn ($row) => (int) $program->id === 0
                     ? ((int) ($row->program_id ?? 0) === 0 || in_array((int) ($row->course_id ?? 0), $catalogIds, true))
-                    : (int) ($row->program_id ?? 0) === (int) $program->id)
+                    : ($catalogIds !== []
+                        ? in_array((int) ($row->course_id ?? 0), $catalogIds, true)
+                        : (int) ($row->program_id ?? 0) === (int) $program->id))
                 ->where('sub_type_id', $syllabiTypeId);
             $tosSubs = $submissions
                 ->filter(fn ($row) => (int) $program->id === 0
                     ? ((int) ($row->program_id ?? 0) === 0 || in_array((int) ($row->course_id ?? 0), $catalogIds, true))
-                    : (int) ($row->program_id ?? 0) === (int) $program->id)
+                    : ($catalogIds !== []
+                        ? in_array((int) ($row->course_id ?? 0), $catalogIds, true)
+                        : (int) ($row->program_id ?? 0) === (int) $program->id))
                 ->where('sub_type_id', $tosTypeId);
 
             $syllabiActualIds = $syllabiSubs->pluck('course_id')->unique()->filter()->values();
@@ -612,17 +617,27 @@ class SyllabiMonitoringHelper
     /**
      * Loads or finds data for load submissions.
      */
-    private static function loadSubmissions(int $collegeId, int $schoolYearId, int $semesterId, ?string $deadline, ?string $yearLevel = null, ?string $courseType = null)
+    private static function loadSubmissions(int $collegeId, int $schoolYearId, int $semesterId, ?string $deadline, ?string $yearLevel = null, ?string $courseType = null, array $catalogCourseIds = [])
     {
         $query = DB::table('dcs_syllabi as s')
             ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
             ->leftJoin(DB::raw('(SELECT DISTINCT ON (request_id) * FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'), 'ml.request_id', '=', 's.request_id')
             ->leftJoin(DB::raw('(SELECT DISTINCT ON (request_id) * FROM dcs_document_distribution ORDER BY request_id, id DESC) as dist'), 'dist.request_id', '=', 's.request_id')
             ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
-            ->where('s.college_id', $collegeId)
+            ->where(function ($q) use ($collegeId, $catalogCourseIds) {
+                $q->where('s.college_id', $collegeId);
+                if ($catalogCourseIds !== []) {
+                    $q->orWhereIn('s.course_id', $catalogCourseIds);
+                }
+            })
             ->where('s.school_year_id', $schoolYearId)
             ->where('s.semester_id', $semesterId)
             ->where('s.is_available', true);
+
+        if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+            $query->whereNull('dr.deleted_at');
+        }
+        RegisterQueryHelper::applyExcludeDrafts($query, 'dr');
 
         if ($yearLevel && Schema::hasColumn('dcs_program_courses', 'year_level')) {
             $query->where('pc.year_level', $yearLevel);

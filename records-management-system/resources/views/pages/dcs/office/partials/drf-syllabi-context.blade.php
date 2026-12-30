@@ -27,7 +27,7 @@ All course types require college + program (catalog is per program).
     $sylVisible = (bool) ($syllabiContextVisible ?? false);
 @endphp
 <div
-    class="ofi-syllabi-context{{ $sylVisible ? '' : ' is-ofi-hidden' }}"
+    class="ofi-syllabi-context{{ $sylVisible ? '' : ' is-ofi-hidden' }}{{ $sylOldMode === 'batch' ? ' is-batch-mode' : '' }}"
     id="ofiDrfSyllabiContext"
     data-sub-name="{{ $subTypeName ?? '' }}"
     @if(! $sylVisible) hidden @endif
@@ -75,8 +75,13 @@ All course types require college + program (catalog is per program).
                 <i class="fa-solid fa-ban"></i>
             </div>
             <div class="ofi-non-college-err-body">
-                <strong>Not Allowed — Academic Colleges Only</strong>
-                <p>Only academic colleges can request <strong>Syllabi</strong> or <strong>TOS / Rubrics</strong>. Your office (<strong>{{ $userOfficeName ?: 'Current Office' }}</strong>) is not registered as an academic college. Please choose a different Document Type / Sub-Type.</p>
+                @if(! empty($isCollegeMissingClearance))
+                    <strong>Not Allowed — College Syllabi Clearance Required</strong>
+                    <p>Requesting <strong>Syllabi</strong> or <strong>TOS / Rubrics</strong> requires College Records Custodian clearance (Curriculum &amp; Courses or Syllabi &amp; TOS Monitoring). Your account in <strong>{{ $userOfficeName ?: 'Current Office' }}</strong> does not have this clearance. Please ask your administrator to grant it or select a different Document Type / Sub-Type.</p>
+                @else
+                    <strong>Not Allowed — Academic Colleges Only</strong>
+                    <p>Only academic colleges can request <strong>Syllabi</strong> or <strong>TOS / Rubrics</strong>. Your office (<strong>{{ $userOfficeName ?: 'Current Office' }}</strong>) is not registered as an academic college. Please choose a different Document Type / Sub-Type.</p>
+                @endif
             </div>
         </div>
     @endif
@@ -84,9 +89,12 @@ All course types require college + program (catalog is per program).
     <div class="reg-grid-3 ofi-syllabi-grid"@if(! empty($isNonCollegeOffice)) hidden style="display:none;"@endif>
         <div class="reg-field" style="margin:0;" id="ofiDrfCollegeWrap">
             <label for="ofiDrfCollegeId">College <span class="ofi-req">*</span></label>
-            <select id="ofiDrfCollegeId" name="collegeId" @disabled(! $sylVisible || ! empty($isNonCollegeOffice)) @required($sylVisible && empty($isNonCollegeOffice))>
+            <select id="ofiDrfCollegeId" name="collegeId" data-locked-college-id="{{ (int) ($lockedCollegeId ?? 0) }}" @disabled(! $sylVisible || ! empty($isNonCollegeOffice)) @required($sylVisible && empty($isNonCollegeOffice))>
                 <option value="" disabled selected hidden>Select college…</option>
             </select>
+            @if((int) ($lockedCollegeId ?? 0) > 0)
+                <input type="hidden" id="ofiDrfLockedCollegeHidden" name="collegeId" value="{{ (int) $lockedCollegeId }}" @disabled(! $sylVisible)>
+            @endif
         </div>
         <div class="reg-field" style="margin:0;" id="ofiDrfCourseTypeWrap">
             <div class="ofi-ct-label-row">
@@ -142,13 +150,13 @@ All course types require college + program (catalog is per program).
         </div>
     </div>
 
-    <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfCurriculumWrap" hidden style="margin-bottom:8px;">
-        <div class="ofi-year-level-head" style="justify-content:flex-start;gap:12px;">
-            <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.8rem;color:#334155;font-weight:600;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;">
-                <input type="checkbox" id="ofiDrfIncludePhasedOut" style="accent-color:#0d2a7a;width:15px;height:15px;">
+    <div class="ofi-year-level-bar is-ofi-hidden" id="ofiDrfCurriculumWrap" hidden style="margin-bottom:8px;padding:11px 14px;">
+        <div class="ofi-year-level-head" style="align-items:center;justify-content:flex-start;gap:8px 12px;margin-bottom:0;">
+            <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.82rem;color:#334155;font-weight:700;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;line-height:1.35;">
+                <input type="checkbox" id="ofiDrfIncludePhasedOut" style="accent-color:#0d2a7a;width:15px;height:15px;margin:0;flex-shrink:0;">
                 <span>Include phased-out curricula (irregular / returning students)</span>
             </label>
-            <span class="ofi-year-level-hint">Active curricula are matched automatically per year level — check only when requesting a subject from an older/phased-out curriculum.</span>
+            <span class="ofi-year-level-hint" style="line-height:1.35;">Active curricula are matched automatically per year level — check only when requesting a subject from an older/phased-out curriculum.</span>
         </div>
         <select id="ofiDrfCurriculumId" name="curriculumId" hidden aria-hidden="true" tabindex="-1">
             <option value="">All active curricula</option>
@@ -997,11 +1005,16 @@ All course types require college + program (catalog is per program).
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     align-items: start !important;
 }
-#ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field {
+#ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field:not(.is-ofi-hidden):not([hidden]) {
     display: flex !important;
     flex-direction: column !important;
     gap: 6px !important;
     min-width: 0 !important;
+}
+#ofiDrfSyllabiContext.is-batch-mode #ofiDrfSingleCourseWrap,
+#ofiDrfSyllabiContext .ofi-syllabi-grid > #ofiDrfSingleCourseWrap.is-ofi-hidden,
+#ofiDrfSyllabiContext .ofi-syllabi-grid > #ofiDrfSingleCourseWrap[hidden] {
+    display: none !important;
 }
 #ofiDrfSyllabiContext .ofi-syllabi-grid > .reg-field select,
 #ofiDrfSyllabiContext .ofi-mp-trigger,

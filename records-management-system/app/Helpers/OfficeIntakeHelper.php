@@ -5105,10 +5105,36 @@ class OfficeIntakeHelper
             isset($data['subTypeId']) ? (int) $data['subTypeId'] : null
         );
         $subTypeIdForGuard = ! empty($catalog['sub_type_id']) ? (int) $catalog['sub_type_id'] : null;
-        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser() && RegisterQueryHelper::currentCollege() === null) {
+        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser() && ! RegisterQueryHelper::canRequestSyllabiTos()) {
+            $errMsg = RegisterQueryHelper::currentCollege() === null
+                ? 'Only academic colleges may submit Syllabi or TOS/Rubrics requests.'
+                : 'Your account does not have College Records Custodian clearance to submit Syllabi or TOS/Rubrics requests.';
+
             throw ValidationException::withMessages([
-                'subTypeId' => 'Only academic colleges may submit Syllabi or TOS/Rubrics requests.',
+                'subTypeId' => $errMsg,
             ]);
+        }
+        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser()) {
+            $ownCol = RegisterQueryHelper::currentCollege();
+            $ownColId = (int) ($ownCol['id'] ?? 0);
+            if ($ownColId > 0) {
+                $allowedTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($ownColId);
+                $allowedLow = array_map(fn ($t) => strtolower(trim((string) $t)), $allowedTypes);
+                $postedTypes = [];
+                if (! empty($data['courseTypes']) && is_array($data['courseTypes'])) {
+                    $postedTypes = $data['courseTypes'];
+                } elseif (! empty($data['courseType'])) {
+                    $postedTypes = [(string) $data['courseType']];
+                }
+                foreach ($postedTypes as $pt) {
+                    $ptClean = trim((string) $pt);
+                    if ($ptClean !== '' && ! in_array(strtolower($ptClean), $allowedLow, true)) {
+                        throw ValidationException::withMessages([
+                            'courseType' => "Your college is not assigned to request {$ptClean} syllabi/TOS.",
+                        ]);
+                    }
+                }
+            }
         }
         $syllabiCtx = self::resolveOfficeDrfSyllabiContext(
             $data,
@@ -8753,10 +8779,22 @@ class OfficeIntakeHelper
         if ($subTypeId < 1) {
             return false;
         }
-        $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
         $registered = self::officeDrfSyllabiRegisteredSchoolYearsByCourse();
+        $collegeIds = [$collegeId];
+        if ($programId > 0 && self::hasTableCached('dcs_programs')) {
+            $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+            if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                $collegeIds[] = $ownerCollegeId;
+            }
+        }
+        foreach ($collegeIds as $cid) {
+            $key = $cid . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
+            if (in_array($schoolYearId, $registered[$key] ?? [], true)) {
+                return true;
+            }
+        }
 
-        return in_array($schoolYearId, $registered[$key] ?? [], true);
+        return false;
     }
 
     /**
@@ -9513,7 +9551,7 @@ class OfficeIntakeHelper
 
         $allowedCourseTypesByCollege = [];
         foreach (($full['colleges'] ?? []) as $colRow) {
-            $cIdTmp = (int) (is_array($colRow) ? ($colRow['id'] ?? 0) : ($colRow->id ?? 0));
+            $cIdTmp = (int) (is_array($colRow) ? ($colRow['college_id'] ?? $colRow['id'] ?? 0) : ($colRow->college_id ?? $colRow->id ?? 0));
             if ($cIdTmp > 0) {
                 $allowedCourseTypesByCollege[(string) $cIdTmp] = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($cIdTmp);
             }
@@ -9677,10 +9715,22 @@ class OfficeIntakeHelper
         if ($subTypeId < 1) {
             return false;
         }
-        $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
         $taken = self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId);
+        $collegeIds = [$collegeId];
+        if ($programId > 0 && self::hasTableCached('dcs_programs')) {
+            $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+            if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                $collegeIds[] = $ownerCollegeId;
+            }
+        }
+        foreach ($collegeIds as $cid) {
+            $key = $cid . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
+            if (in_array($schoolYearId, $taken[$key] ?? [], true)) {
+                return true;
+            }
+        }
 
-        return in_array($schoolYearId, $taken[$key] ?? [], true);
+        return false;
     }
 
     /**
@@ -12409,33 +12459,55 @@ class OfficeIntakeHelper
      */
     public static function intakeSubmitterOfficeCodes(object $record): array
     {
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy < 1) {
-            return [];
+        $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+        $recordId = (int) ($record->id ?? 0);
+        $isDcn = property_exists($record, 'dcn_no') || property_exists($record, 'document_title');
+        $linkTable = $isDcn ? self::DCN_OFFICES_TABLE : self::DRF_OFFICES_TABLE;
+        $linkFk = $isDcn ? 'office_intake_dcn_id' : 'office_intake_drf_id';
+
+        // Prefer the submitting office recorded on the intake form itself (so if the creator later
+        // transfers to another office, notifications still go to the form's owning office, not their new office).
+        $linkedOfficeIds = [];
+        if ($recordId > 0 && self::hasTableCached($linkTable)) {
+            $linkedOfficeIds = DB::table($linkTable)
+                ->where($linkFk, $recordId)
+                ->orderBy('id')
+                ->pluck('office_id')
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->values()
+                ->all();
         }
 
-        $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-        $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
-        $submitter = DB::table($accDetailsTbl . ' as ad')
-            ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
-            ->where('ad.account_id', $createdBy)
-            ->select('o.id', 'o.office_code')
-            ->first();
-        if (! $submitter) {
+        $createdBy = (int) ($record->created_by ?? 0);
+        $submitterOfficeId = 0;
+        if ($createdBy > 0) {
+            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $submitterOfficeId = (int) (DB::table($accDetailsTbl)->where('account_id', $createdBy)->value('office_id') ?? 0);
+        }
+
+        // If the creator is still in one of the form's owning offices, target that office;
+        // otherwise target the form's first (submitting) owning office — never the creator's new office.
+        $targetOfficeId = 0;
+        if ($linkedOfficeIds !== []) {
+            $targetOfficeId = ($submitterOfficeId > 0 && in_array($submitterOfficeId, $linkedOfficeIds, true))
+                ? $submitterOfficeId
+                : $linkedOfficeIds[0];
+        } else {
+            $targetOfficeId = $submitterOfficeId;
+        }
+
+        if ($targetOfficeId < 1) {
             return [];
         }
 
         $codes = [];
-        $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
+        $code = strtoupper(trim((string) (DB::table($officeTbl)->where('id', $targetOfficeId)->value('office_code') ?? '')));
         if ($code !== '') {
             $codes[] = $code;
         }
-
-        $oid = (int) ($submitter->id ?? 0);
-        if ($oid > 0) {
-            foreach (DcsNotificationService::officeCodesFromIds([$oid]) as $fromId) {
-                $codes[] = $fromId;
-            }
+        foreach (DcsNotificationService::officeCodesFromIds([$targetOfficeId]) as $fromId) {
+            $codes[] = $fromId;
         }
 
         // Include RFIU/RFOIU when the submitter belongs there (limited intake staff).
@@ -12481,14 +12553,18 @@ class OfficeIntakeHelper
             }
         }
 
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy > 0) {
-            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-            $submitterOfficeId = (int) (DB::table($accDetailsTbl)
-                ->where('account_id', $createdBy)
-                ->value('office_id') ?? 0);
-            if ($submitterOfficeId > 0) {
-                $officeIds[] = $submitterOfficeId;
+        // Only fall back to the creator's current office if the intake record has no recorded source offices
+        // (prevents attaching the creator's new office if they transferred after submitting).
+        if ($officeIds === []) {
+            $createdBy = (int) ($record->created_by ?? 0);
+            if ($createdBy > 0) {
+                $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+                $submitterOfficeId = (int) (DB::table($accDetailsTbl)
+                    ->where('account_id', $createdBy)
+                    ->value('office_id') ?? 0);
+                if ($submitterOfficeId > 0) {
+                    $officeIds[] = $submitterOfficeId;
+                }
             }
         }
 
@@ -12819,24 +12895,28 @@ class OfficeIntakeHelper
             }
         }
 
-        // Always include the submitter's office (source rows may lack office_code).
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy > 0) {
-            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-            $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
-            $submitter = DB::table($accDetailsTbl . ' as ad')
-                ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
-                ->where('ad.account_id', $createdBy)
-                ->select('o.id', 'o.office_code')
-                ->first();
-            if ($submitter) {
-                $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
-                if ($code !== '') {
-                    $officeCodes[] = $code;
-                }
-                $oid = (int) ($submitter->id ?? 0);
-                if ($oid > 0) {
-                    $officeIds[] = $oid;
+        // Only fall back to the creator's current office when the intake form has no recorded source offices.
+        // If the creator later transferred to a different office, notifications must stay with the form's
+        // original submitting office and must NOT be sent to the creator's new office.
+        if ($officeCodes === [] && $officeIds === []) {
+            $createdBy = (int) ($record->created_by ?? 0);
+            if ($createdBy > 0) {
+                $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+                $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+                $submitter = DB::table($accDetailsTbl . ' as ad')
+                    ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
+                    ->where('ad.account_id', $createdBy)
+                    ->select('o.id', 'o.office_code')
+                    ->first();
+                if ($submitter) {
+                    $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
+                    if ($code !== '') {
+                        $officeCodes[] = $code;
+                    }
+                    $oid = (int) ($submitter->id ?? 0);
+                    if ($oid > 0) {
+                        $officeIds[] = $oid;
+                    }
                 }
             }
         }

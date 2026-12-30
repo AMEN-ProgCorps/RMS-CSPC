@@ -2653,12 +2653,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                             </div>
 
                             <div class="ofi-cur-copy-picker" x-show="copyCurrId !== '' && allCourses.length > 0" x-cloak>
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:#eff6ff;border-bottom:1px solid #bfdbfe;font-size:0.78rem;color:#1e3a8a;font-weight:600;">
+                                <div class="ofi-cur-copy-source-banner">
                                     <span>
-                                        <i class="fa-solid fa-book-open" style="margin-right:5px;color:#2563eb;"></i>
+                                        <i class="fa-solid fa-book-open"></i>
                                         Showing courses from: <strong x-text="sourceBannerLabel()"></strong>
                                     </span>
-                                    <span style="color:#475569;font-weight:500;">
+                                    <span class="ofi-cur-copy-source-total">
                                         <strong x-text="allCourses.length"></strong> total
                                     </span>
                                 </div>
@@ -3314,6 +3314,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 .ofi-cur-copy-title { font-size: 0.84rem; font-weight: 700; color: #0d2a7a; display: inline-flex; align-items: center; gap: 7px; }
 .ofi-cur-copy-sub { font-size: 0.74rem; color: #64748b; }
 .ofi-cur-copy-picker { display: flex; flex-direction: column; gap: 8px; }
+.ofi-cur-copy-source-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; background: #eff6ff; border-bottom: 1px solid #bfdbfe; border-radius: 8px; font-size: 0.78rem; color: #1e3a8a; font-weight: 600; }
+.ofi-cur-copy-source-banner i { margin-right: 5px; color: #2563eb; }
+.ofi-cur-copy-source-total { color: #475569; font-weight: 500; }
 .ofi-cur-copy-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ofi-cur-copy-search-wrap { position: relative; flex: 1; min-width: 180px; }
 .ofi-cur-copy-search-wrap i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 0.8rem; pointer-events: none; }

@@ -404,15 +404,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <option value="" selected disabled>Select school year</option>
                         </select>
                     </div>
-                    <div class="reg-field" id="syllabiCurriculumWrap">
-                        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                            <span>Curriculum Version</span>
-                            <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;font-size:11.5px;color:#475569;cursor:pointer;margin:0;">
-                                <input type="checkbox" id="syllabiIncludePhasedOut" style="width:auto;margin:0;">
-                                <span>Include previous / phased-out</span>
-                            </label>
+                    <div class="reg-field" id="syllabiCurriculumWrap" style="grid-column:1 / -1;">
+                        <label style="display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:12px;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;">
+                            <input type="checkbox" id="syllabiIncludePhasedOut" style="width:15px;height:15px;margin:0;accent-color:#0d2a7a;">
+                            <span>Include previous / phased-out curricula (historical or irregular students)</span>
                         </label>
-                        <select id="syllabiCurriculum" name="curriculum_id">
+                        <select id="syllabiCurriculum" name="curriculum_id" hidden aria-hidden="true" tabindex="-1">
                             <option value="">All active curricula</option>
                         </select>
                     </div>
@@ -3440,6 +3437,10 @@ function lockSyllabiContextDropdowns() {
         titleInput.readOnly = true;
         titleInput.classList.add('reg-field-locked');
     }
+    const currWrap = document.getElementById('syllabiCurriculumWrap');
+    if (currWrap) currWrap.style.display = 'none';
+    const incPhased = document.getElementById('syllabiIncludePhasedOut');
+    if (incPhased) incPhased.disabled = true;
 }
 
 /**

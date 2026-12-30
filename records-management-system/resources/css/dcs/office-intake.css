@@ -7297,6 +7297,7 @@ body.ofi-modal-open {
     z-index: 90;
     display: grid;
     grid-template-columns: minmax(195px, 230px) minmax(240px, 310px);
+    grid-template-rows: minmax(0, 1fr);
     width: max-content;
     max-width: min(560px, 92vw);
     max-height: 310px;
@@ -7313,7 +7314,10 @@ body.ofi-modal-open {
 
 .ofi-cp-colleges {
     border-right: 1px solid #e2e8f0;
+    max-height: 310px;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 6px;
     background: #f8fafc;
     display: flex;
@@ -7371,7 +7375,10 @@ body.ofi-modal-open {
 }
 
 .ofi-cp-programs {
+    max-height: 310px;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 8px 10px 10px;
     display: flex;
     flex-direction: column;

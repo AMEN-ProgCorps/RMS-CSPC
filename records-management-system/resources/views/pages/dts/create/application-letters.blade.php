@@ -1796,7 +1796,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                         <!-- Live Inline Flow Diagram Display Panel (100% Client-Side Instant Editing) -->
                         <div
                             x-data="{
-                                steps: @entangle('flow_offices'),
+                                steps: $wire.entangle('flow_offices'),
                                 allOffices: @js($offices),
                                 addSearch: '',
                                 addCode: '',
@@ -2869,8 +2869,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
                 @endphp
                 <div
                     x-data="{
-                        emails: @entangle('authorized_emails'),
-                        pwd: @entangle('document_password_input'),
+                        emails: $wire.entangle('authorized_emails'),
+                        pwd: $wire.entangle('document_password_input'),
                         required: {{ $emailAccessRequired ? 'true' : 'false' }},
                         get emailCount() { return Array.isArray(this.emails) ? this.emails.length : 0; },
                         get hasPwd() { return (this.pwd || '').trim().length >= 4; },
@@ -3229,8 +3229,8 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Applicat
     <div
         x-data="{
             open: false,
-            emails: @entangle('authorized_emails'),
-            pwd: @entangle('document_password_input'),
+            emails: $wire.entangle('authorized_emails'),
+            pwd: $wire.entangle('document_password_input'),
             draftEmail: '',
             emailError: '',
             isValidEmail(v) {

@@ -749,8 +749,8 @@ new class extends Component {
     data-notif-sound-url="{{ asset('sfx/ping-message.mp3') }}"
     data-notif-tone="{{ Auth::user()?->notificationSoundTone() ?? 'ping-default' }}"
     x-data="{
-        dropdownOpen: @entangle('showDropdown'),
-        popoutEnabled: @entangle('popoutNotificationsEnabled'),
+        dropdownOpen: $wire.entangle('showDropdown'),
+        popoutEnabled: $wire.entangle('popoutNotificationsEnabled'),
         activeTab: 'all',
         overlayVisible: false,
         overlayData: null,

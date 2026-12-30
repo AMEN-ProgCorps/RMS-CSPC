@@ -30,6 +30,8 @@ class AccountDetail extends Model
         'first_name',
         'last_name',
         'office_id',
+        'position',
+        'is_office_head',
         'email',
         'contact_number',
         'is_currently_online',
@@ -39,6 +41,7 @@ class AccountDetail extends Model
     ];
 
     protected $casts = [
+        'is_office_head'      => 'boolean',
         'is_currently_online' => 'boolean',
         'last_online_time'    => 'datetime',
         'date_created'        => 'datetime',

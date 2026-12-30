@@ -451,7 +451,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
                     }
 
                     if (!empty($it->duplication_id) && isset($duplications[$it->duplication_id])) {
-                        $it->duplication = implode(', ', $duplications[$it->duplication_id]->pluck('office_code')->unique()->values()->all());
+                        $dupCodes = $duplications[$it->duplication_id]->pluck('office_code')->unique()->values()->all();
+                        $it->duplication = $this->compileDuplication($dupCodes);
                     } else {
                         $it->duplication = '—';
                     }
@@ -1324,6 +1325,19 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
     }
 
     /**
+     * Checks whether the Site Settings toggle to shorten >5 duplicate offices to "Office Concern" is enabled.
+     */
+    private function shouldShortenDuplicationOnPrint(): bool
+    {
+        $sysTable = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
+        $val = \Illuminate\Support\Facades\DB::table($sysTable)
+            ->where('key', 'rdp_shorten_duplication_on_print')
+            ->value('value');
+
+        return ($val === null) ? true : ($val === 'true');
+    }
+
+    /**
      * Compiles duplication.
      *
      * @param array $dups
@@ -1334,13 +1348,22 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
     {
         $valid = [];
         foreach ($dups as $d) {
-            $d = trim((string)$d);
-            if (!empty($d) && $d !== '—') {
-                $valid[] = $d;
+            $parts = preg_split('/\s*,\s*/', trim((string)$d));
+            foreach ($parts as $p) {
+                $p = trim($p);
+                if (!empty($p) && $p !== '—') {
+                    $valid[] = $p;
+                }
             }
         }
         $unique = array_values(array_unique($valid));
-        return !empty($unique) ? implode(', ', $unique) : '—';
+        if (empty($unique)) {
+            return '—';
+        }
+        if ($this->shouldShortenDuplicationOnPrint() && (count($unique) > 5 || in_array('Office Concern', $unique, true))) {
+            return 'Office Concern';
+        }
+        return implode(', ', $unique);
     }
 
     /**
@@ -1503,7 +1526,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
 
                         if (!empty($rec->duplication_id) && isset($duplications[$rec->duplication_id])) {
                             $dupCodes = $duplications[$rec->duplication_id]->pluck('office_code')->unique()->values()->all();
-                            $recDup = !empty($dupCodes) ? implode(', ', $dupCodes) : '—';
+                            $recDup = $this->compileDuplication($dupCodes);
                         } else {
                             $recDup = '—';
                         }
@@ -1594,7 +1617,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - Pending List
 
                     if (!empty($rec->duplication_id) && isset($duplications[$rec->duplication_id])) {
                         $dupCodes = $duplications[$rec->duplication_id]->pluck('office_code')->unique()->values()->all();
-                        $recDup = !empty($dupCodes) ? implode(', ', $dupCodes) : '—';
+                        $recDup = $this->compileDuplication($dupCodes);
                     } else {
                         $recDup = '—';
                     }

@@ -30,6 +30,12 @@
             <span>Admin Console</span>
         </button>
         @endif
+        @if(\App\Services\HeadConsoleService::canAccess(auth()->user()) && !request()->is('head*'))
+        <button class="subSystem" onclick="window.location.href='/head/console'">
+            <i class="fa-solid fa-user-tie" style="width: 21px; text-align: center; font-size: 15px; color: #003699;"></i>
+            <span>Head Console</span>
+        </button>
+        @endif
         @if((auth()->user()?->permissions?->is_sadm || auth()->user()?->permissions?->can_access_dts) && !request()->is('dts*') && $dtsActive)
         <button class="subSystem" onclick="window.location.href='/dts'">
             <img src="{{ asset('icons/dts.svg') }}" alt="Document Tracking Icon">

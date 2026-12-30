@@ -823,6 +823,14 @@ Route::middleware(['auth'])
         Volt::route('/admin/accounts/users', 'pages.admin.accounts.users')->name('admin.accounts.users');
         Volt::route('/admin/accounts/roles', 'pages.admin.accounts.roles')->name('admin.accounts.roles');
         Volt::route('/admin/accounts/offices', 'pages.admin.accounts.offices')->name('admin.accounts.offices');
+        Volt::route('/admin/edit-requests', 'pages.admin.accounts.edit-requests')->name('admin.edit-requests');
+
+        // Head Console (Office-scoped Lite Admin Console for Office Heads & Admin preview)
+        Volt::route('/head/console', 'pages.head.console.index')->name('head.console');
+        Volt::route('/head/requests', 'pages.head.requests.index')->name('head.requests');
+        Volt::route('/head/tasks', 'pages.head.tasks.index')->name('head.tasks');
+        Volt::route('/head/activity', 'pages.head.activity.index')->name('head.activity');
+        Volt::route('/head/staff', 'pages.head.staff.index')->name('head.staff');
 
         Volt::route('/admin/activity/logins', 'pages.admin.activity.logins')->name('admin.activity.logins');
         Volt::route('/admin/activity/account-changes', 'pages.admin.activity.account-changes')->name('admin.activity.account-changes');

@@ -9,6 +9,8 @@ use Carbon\Carbon;
 use App\Services\RdpRetentionService;
 
 new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 3')] class extends Component {
+    use \App\Traits\WithEditAccessRequest;
+
     public string $search = '';
     public string $officeFilter = ''; // '' for all, or office_code
     public string $retentionFilter = ''; // 'all', 'temporary'
@@ -530,8 +532,10 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 3')
                 $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
                 $userOffice = DB::table($officeTbl)->where('id', $user->details->office_id)->value('office_code');
             }
-            $this->canEditDescription = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
-            $this->canCancelRecord = $this->canEditDescription;
+            $hasRoleEdit = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
+            $this->syncEditAccessRequestState('rdp', 'rdp_record', (string) $rec->id, $hasRoleEdit);
+            $this->canEditDescription = $hasRoleEdit || $this->hasApprovedEditGrant;
+            $this->canCancelRecord = $hasRoleEdit;
 
             $this->editingSubjectId = $rec->id;
             $this->editingPeriodId = $periodId;
@@ -949,12 +953,27 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 3')
 
             DB::commit();
 
+            if ($this->hasApprovedEditGrant && $this->editingSubjectId) {
+                $this->consumeEditAccessGrantFor('rdp', 'rdp_record', (string) $this->editingSubjectId);
+            }
+
             $this->successMessage = $this->editingPeriodId ? "Batch item record updated successfully." : "Record subject updated successfully.";
             $this->closeEditSubjectModal();
         } catch (\Exception $e) {
             DB::rollBack();
             $this->errorMessage = 'Failed to update record: ' . $e->getMessage();
         }
+    }
+
+    public function submitRecordEditRequest(): void
+    {
+        if (!$this->editingSubjectId) {
+            return;
+        }
+        $label = trim($this->editSubjectDescription) !== ''
+            ? 'NAP Form 3: ' . $this->editSubjectDescription
+            : 'NAP Form 3 Record #' . $this->editingSubjectId;
+        $this->submitEditAccessRequestFor('rdp', 'rdp_record', (string) $this->editingSubjectId, $label);
     }
 
     /**
@@ -3894,6 +3913,11 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 3')
                     @endif
 
                     <!-- Footer Action Bar -->
+                    @include('pages.rdp.reports.partials.edit-access-request-banner', [
+                        'hasPermanentEdit' => $canEditDescription && !$hasApprovedEditGrant,
+                        'requestSubmitAction' => 'submitRecordEditRequest',
+                    ])
+
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 12px;">
                         <div>
                             @if($canCancelRecord)

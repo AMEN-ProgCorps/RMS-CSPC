@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Auth;
 use Carbon\Carbon;
 
 new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')] class extends Component {
+    use \App\Traits\WithEditAccessRequest;
+
     public string $search = '';
     public string $retentionFilter = ''; // 'all', 'permanent', 'temporary'
     public string $officeFilter = ''; // '' for all, or office_code
@@ -428,8 +430,10 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')
                 $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
                 $userOffice = DB::table($officeTbl)->where('id', $user->details->office_id)->value('office_code');
             }
-            $this->canEditDescription = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
-            $this->canCancelRecord = $this->canEditDescription;
+            $hasRoleEdit = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
+            $this->syncEditAccessRequestState('rdp', 'rdp_record_series', (string) $record->id, $hasRoleEdit);
+            $this->canEditDescription = $hasRoleEdit || $this->hasApprovedEditGrant;
+            $this->canCancelRecord = $hasRoleEdit;
 
             $this->editingSeriesId = $record->id;
             $this->editSeriesTitle = $record->series_title ?? '';
@@ -625,8 +629,23 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')
             'when_changes'=> now(),
         ]);
 
+        if ($this->hasApprovedEditGrant && $this->editingSeriesId) {
+            $this->consumeEditAccessGrantFor('rdp', 'rdp_record_series', (string) $this->editingSeriesId);
+        }
+
         $this->showEditModal = false;
         $this->editingSeriesId = null;
+    }
+
+    public function submitRecordEditRequest(): void
+    {
+        if (!$this->editingSeriesId) {
+            return;
+        }
+        $label = trim($this->editSeriesTitle) !== ''
+            ? 'NAP Form 2: ' . $this->editSeriesTitle
+            : 'NAP Form 2 Series #' . $this->editingSeriesId;
+        $this->submitEditAccessRequestFor('rdp', 'rdp_record_series', (string) $this->editingSeriesId, $label);
     }
 
     /**
@@ -1752,6 +1771,11 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 2')
                             <textarea wire:model="editRemarks" rows="3" readonly disabled placeholder="Additional disposition notes, remarks..." class="nap-form-control"></textarea>
                         @endif
                     </div>
+
+                    @include('pages.rdp.reports.partials.edit-access-request-banner', [
+                        'hasPermanentEdit' => $canEditDescription && !$hasApprovedEditGrant,
+                        'requestSubmitAction' => 'submitRecordEditRequest',
+                    ])
 
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 12px;">
                         <div>

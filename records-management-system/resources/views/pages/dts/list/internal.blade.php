@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class extends Component {
     use WithPagination;
     use WithFileUploads;
+    use \App\Traits\WithEditAccessRequest;
 
     public bool $showCompletionConfirmModal = false;
     public bool $showUploadModal = false;
@@ -1139,6 +1140,9 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
         $this->modalOpenNonce++;
         $this->selectedTransactionId = $id;
         $this->loadSelectedTransaction();
+        $perms = auth()->user()?->permissions;
+        $hasRoleEdit = (bool) ($perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false)));
+        $this->syncEditAccessRequestState('dts', 'dts_internal', (string) $id, $hasRoleEdit);
     }
 
     /**
@@ -1167,6 +1171,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
         $this->showForwardHubModal = false;
         $this->resubmitTarget = 'start';
         $this->showRevisionResubmitModal = false;
+        $this->resetEditAccessRequestState();
     }
 
     /**
@@ -1186,12 +1191,23 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
     {
         $perms = auth()->user()?->permissions;
         $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-        $canEditMetadata = (bool) $canListModify;
+        $canEditMetadata = (bool) $canListModify || $this->hasApprovedEditGrant;
 
         if (!$canEditMetadata) {
             return;
         }
         $this->editingAll = !$this->editingAll;
+    }
+
+    public function submitTransactionEditRequest(): void
+    {
+        if (empty($this->selectedTransactionId)) {
+            return;
+        }
+        $label = !empty($this->controlNumber)
+            ? 'DTS Internal: ' . $this->controlNumber
+            : 'DTS Internal #' . $this->selectedTransactionId;
+        $this->submitEditAccessRequestFor('dts', 'dts_internal', (string) $this->selectedTransactionId, $label);
     }
 
     /**
@@ -1291,7 +1307,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
     {
         $perms = auth()->user()?->permissions;
         $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-        $canEditMetadata = (bool) $canListModify;
+        $canEditMetadata = (bool) $canListModify || $this->hasApprovedEditGrant;
 
         if ($canEditMetadata) {
             try {
@@ -1525,6 +1541,10 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         }
                     }
                 });
+
+                if ($this->hasApprovedEditGrant && !empty($this->selectedTransactionId)) {
+                    $this->consumeEditAccessGrantFor('dts', 'dts_internal', (string) $this->selectedTransactionId);
+                }
 
                 $this->loadSelectedTransaction();
                 $this->editingAll = false;
@@ -4168,7 +4188,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         @php
                             $perms = auth()->user()?->permissions;
                             $canListModify = $perms && ($perms->is_sadm || ($perms->can_dts_list_modify_transaction ?? false) || ($perms->can_dts_modify_transaction ?? false) || ($perms->can_dts_modify_control_no ?? false));
-                            $canEditMetadata = (bool) $canListModify;
+                            $canEditMetadata = (bool) $canListModify || $hasApprovedEditGrant;
                         @endphp
                         @if ($canEditMetadata && $selectedTransaction->status !== 'cancelled')
                             @if ($editingAll)
@@ -4182,7 +4202,7 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                             @else
                                 <button type="button" class="dts-im-btn" wire:click="toggleEditAll">
                                     <i class="fa-solid fa-pen-to-square"></i>
-                                    <span>Edit Info</span>
+                                    <span>{{ $hasApprovedEditGrant ? 'Edit Info (Approved)' : 'Edit Info' }}</span>
                                 </button>
                             @endif
                         @endif
@@ -4193,6 +4213,14 @@ new #[Layout('layouts.dts')] #[Title('DTS - Internal Transactions')] class exten
                         </button>
                     </div>
                 </div>
+                @if ($selectedTransaction->status !== 'cancelled' && (!$canListModify || $hasApprovedEditGrant))
+                    <div style="padding: 0 20px 14px 20px;">
+                        @include('pages.rdp.reports.partials.edit-access-request-banner', [
+                            'hasPermanentEdit' => (bool) $canListModify,
+                            'requestSubmitAction' => 'submitTransactionEditRequest',
+                        ])
+                    </div>
+                @endif
 
             </div>
         </div>

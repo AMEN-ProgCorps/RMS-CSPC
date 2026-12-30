@@ -38,11 +38,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         $this->collegeCode = (string) ($college->college_code ?? '');
         $this->collegeName = (string) ($college->college_name ?? '');
 
-        // User selects Academic Year first, then Semester; Curriculum and Course Type default to All.
+        // User selects Academic Year first, then Semester; Curriculum and Course Type default to All
+        // (or the single allowed type when the college only manages one course type, e.g. Major).
+        $allowedTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($this->collegeId);
         $this->schoolYearId = '';
         $this->semesterId = '';
         $this->curriculumId = '';
-        $this->courseType = '';
+        $this->courseType = count($allowedTypes) === 1 ? $allowedTypes[0] : '';
     }
 
     public function updatedSchoolYearId(): void
@@ -86,7 +88,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         $curriculumId = $this->curriculumId !== '' ? (int) $this->curriculumId : null;
         $courseType = $this->courseType !== '' ? $this->courseType : null;
 
-        if ($courseType && ! in_array($courseType, SyllabiMonitoringHelper::COURSE_TYPES, true)) {
+        $allowedCourseTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($this->collegeId);
+        if (count($allowedCourseTypes) === 1) {
+            $this->courseType = $allowedCourseTypes[0];
+            $courseType = $allowedCourseTypes[0];
+        } elseif ($courseType && ! in_array($courseType, $allowedCourseTypes, true)) {
             $this->courseType = '';
             $courseType = null;
         }
@@ -121,7 +127,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
             'schoolYears' => $schoolYears,
             'semesters' => $semesters,
             'curricula' => $curricula,
-            'courseTypes' => SyllabiMonitoringHelper::COURSE_TYPES,
+            'courseTypes' => $allowedCourseTypes,
             'remarksLabels' => SyllabiMonitoringHelper::REMARKS,
             'report' => $report,
         ];
@@ -178,7 +184,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         <div class="ofi-mon-filter-field">
             <label>Course Type</label>
             <select wire:model.live="courseType" @disabled($schoolYearId === '' || $semesterId === '')>
-                <option value="">All course types</option>
+                @if(count($courseTypes) > 1)
+                    <option value="">All course types</option>
+                @endif
                 @foreach($courseTypes as $ct)
                     <option value="{{ $ct }}">{{ $ct }}</option>
                 @endforeach

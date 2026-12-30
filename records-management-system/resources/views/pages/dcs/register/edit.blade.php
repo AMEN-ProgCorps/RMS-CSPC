@@ -1304,13 +1304,26 @@ window.addEventListener("dcs-calendar-events-updated", function (ev) {
             <div class="reg-modal-body reg-modal-body--preview">
                 <iframe id="distributionPrintFrame" title="Distribution and Retrieval"></iframe>
             </div>
-            <div class="reg-modal-footer">
-                <button type="button" class="reg-btn reg-btn-cancel" onclick="closeDistributionPrintModal()">
-                    <i class="fa-solid fa-xmark"></i> Close
-                </button>
-                <button type="button" class="reg-btn reg-btn-save" onclick="printDistributionPreview()">
-                    <i class="fa-solid fa-print"></i> Print
-                </button>
+            <div class="reg-modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                <div style="display:inline-flex;align-items:center;gap:8px;">
+                    <label for="distributionPaperSize" style="font-size:0.78rem;font-weight:700;margin:0;opacity:0.85;white-space:nowrap;">
+                        <i class="fa-regular fa-file-lines" aria-hidden="true"></i> Paper Size
+                    </label>
+                    <select id="distributionPaperSize" onchange="onDistributionPaperSizeChange(this.value)" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--dcs-border, #cbd5e1);background:var(--dcs-surface, #fff);color:var(--dcs-text, #0f172a);font-size:0.8rem;font-weight:600;cursor:pointer;">
+                        <option value="letter">Letter / Short (8.5 × 11 in)</option>
+                        <option value="a4">A4 (8.27 × 11.69 in)</option>
+                        <option value="folio">Folio / Long (8.5 × 13 in)</option>
+                        <option value="legal">Legal (8.5 × 14 in)</option>
+                    </select>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:8px;">
+                    <button type="button" class="reg-btn reg-btn-cancel" onclick="closeDistributionPrintModal()">
+                        <i class="fa-solid fa-xmark"></i> Close
+                    </button>
+                    <button type="button" class="reg-btn reg-btn-save" onclick="printDistributionPreview()">
+                        <i class="fa-solid fa-print"></i> Print
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -11520,14 +11533,39 @@ window.generateDistributionTemplate = function () {
  *
  * @param {*} params
  */
+window.onDistributionPaperSizeChange = function (sizeKey) {
+    const clean = ['letter', 'a4', 'folio', 'legal'].includes(String(sizeKey || '').toLowerCase())
+        ? String(sizeKey).toLowerCase()
+        : 'letter';
+    try { localStorage.setItem('dcs_dist_paper_size', clean); } catch (_) {}
+    const frame = document.getElementById('distributionPrintFrame');
+    try {
+        if (frame && frame.contentWindow && typeof frame.contentWindow.setDistributionPaperSize === 'function') {
+            frame.contentWindow.setDistributionPaperSize(clean);
+        }
+    } catch (_) {}
+};
+
 window.openDistributionPrintModal = function (params) {
     const overlay = document.getElementById('distributionPrintModal');
     const frame = document.getElementById('distributionPrintFrame');
     if (!overlay || !frame) return;
+    let savedPaper = 'letter';
+    try {
+        const stored = localStorage.getItem('dcs_dist_paper_size');
+        if (stored && ['letter', 'a4', 'folio', 'legal'].includes(stored)) savedPaper = stored;
+    } catch (_) {}
+    const paperSel = document.getElementById('distributionPaperSize');
+    if (paperSel) paperSel.value = savedPaper;
     params.set('embed', '1');
+    params.set('paper', savedPaper);
     frame.onload = function () {
         frame.onload = null;
-        setTimeout(function () { window.printDistributionPreview(); }, 250);
+        try {
+            if (frame.contentWindow && typeof frame.contentWindow.setDistributionPaperSize === 'function') {
+                frame.contentWindow.setDistributionPaperSize(savedPaper);
+            }
+        } catch (_) {}
     };
     frame.src = '{{ route('dcs.reports.distributionTemplate') }}?' + params.toString();
     overlay.classList.add('is-open');

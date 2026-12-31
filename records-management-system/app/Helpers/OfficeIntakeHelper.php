@@ -10411,6 +10411,14 @@ class OfficeIntakeHelper
             }
         }
 
+        // 2b) Fall back to the office's designated active Office Head for Reviewer when none is configured in Settings.
+        if ($reviewers === [] && $resolvedOfficeId && $resolvedOfficeId > 0) {
+            $head = self::primaryOfficeHeadSignatory($resolvedOfficeId);
+            if ($head !== null && $head['name'] !== '') {
+                $pushReviewer($head['name']);
+            }
+        }
+
         // 3) Always append the global Always-Included DCN Approver configured in DCS Settings.
         $alwaysAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
         if (is_array($alwaysAppr)) {
@@ -10473,11 +10481,53 @@ class OfficeIntakeHelper
 
         // Sub-type (+ college for syllabi, + office/cluster) → parent whole type.
         $template = self::signatoryTemplate('drf', $kind, $lookupId, $onDate, false, true, $collegeScope, $resolvedCluster, $resolvedOfficeId);
-        if (! is_array($template)) {
-            return null;
+        $normalized = is_array($template) ? self::normalizeDrfSignatoryPayload($template) : null;
+
+        // Fall back to the office's designated active Office Head for Reviewed by when not set in DCS Settings.
+        if ($resolvedOfficeId && $resolvedOfficeId > 0 && trim((string) ($normalized['reviewed_by_name'] ?? '')) === '') {
+            $head = self::primaryOfficeHeadSignatory($resolvedOfficeId);
+            if ($head !== null && $head['name'] !== '') {
+                $normalized = $normalized ?? [
+                    'reviewed_by_name' => '',
+                    'reviewed_by_designation' => '',
+                    'approved_by_name' => '',
+                    'approved_by_designation' => '',
+                ];
+                $normalized['reviewed_by_name'] = $head['name'];
+                if (trim((string) ($normalized['reviewed_by_designation'] ?? '')) === '' && $head['position'] !== '') {
+                    $normalized['reviewed_by_designation'] = $head['position'];
+                }
+            }
         }
 
-        return self::normalizeDrfSignatoryPayload($template);
+        return $normalized;
+    }
+
+    /**
+     * Resolves the primary active Office Head (name + position) for an office via OfficeHeadService.
+     *
+     * @return array{name: string, position: string}|null
+     */
+    public static function primaryOfficeHeadSignatory(?int $officeId): ?array
+    {
+        if (! $officeId || $officeId < 1 || ! class_exists(\App\Services\OfficeHeadService::class)) {
+            return null;
+        }
+        try {
+            $head = \App\Services\OfficeHeadService::getOfficeHeads($officeId)->first();
+            if (! $head) {
+                return null;
+            }
+            $name = preg_replace('/\s+/', ' ', trim(((string) ($head->first_name ?? '')) . ' ' . ((string) ($head->last_name ?? '')))) ?? '';
+            $position = trim((string) ($head->position ?? ''));
+            if ($name === '' && $position === '') {
+                return null;
+            }
+
+            return ['name' => $name, 'position' => $position];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -16459,6 +16509,54 @@ class OfficeIntakeHelper
         $seenEntries = [];
         $designations = [];
         $seenDesigs = [];
+
+        // Seed suggestions from active accounts in this office (with their saved position/title),
+        // putting the current user and designated Office Heads first.
+        try {
+            $accTbl = self::hasTableCached('sys_account') ? 'sys_account' : (self::hasTableCached('account') ? 'account' : null);
+            $detTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : (self::hasTableCached('account_details') ? 'account_details' : null);
+            if ($accTbl && $detTbl && $resolvedOfficeId > 0) {
+                $hasPos = self::hasColumnCached($detTbl, 'position');
+                $hasHead = self::hasColumnCached($detTbl, 'is_office_head');
+                $acctCols = ['a.id', 'ad.first_name', 'ad.last_name'];
+                if ($hasPos) {
+                    $acctCols[] = 'ad.position';
+                }
+                if ($hasHead) {
+                    $acctCols[] = 'ad.is_office_head';
+                }
+                $acctRows = DB::table($detTbl . ' as ad')
+                    ->join($accTbl . ' as a', 'a.id', '=', 'ad.account_id')
+                    ->where('ad.office_id', $resolvedOfficeId)
+                    ->where('a.account_active', true)
+                    ->orderByRaw($userId > 0 ? "CASE WHEN a.id = {$userId} THEN 0 ELSE 1 END" : '1')
+                    ->orderByDesc($hasHead ? 'ad.is_office_head' : 'ad.first_name')
+                    ->orderBy('ad.first_name')
+                    ->limit(30)
+                    ->get($acctCols);
+
+                foreach ($acctRows as $ar) {
+                    $name = preg_replace('/\s+/', ' ', trim(((string) ($ar->first_name ?? '')) . ' ' . ((string) ($ar->last_name ?? '')))) ?? '';
+                    $desig = $hasPos ? (preg_replace('/\s+/', ' ', trim((string) ($ar->position ?? ''))) ?? '') : '';
+                    if ($name !== '') {
+                        $entryKey = mb_strtolower($name) . '|' . mb_strtolower($desig);
+                        if (! isset($hiddenEntries[$entryKey]) && ! isset($seenEntries[$entryKey]) && count($entries) < 40) {
+                            $seenEntries[$entryKey] = true;
+                            $entries[] = ['name' => $name, 'designation' => $desig];
+                        }
+                    }
+                    if ($desig !== '') {
+                        $desigKey = mb_strtolower($desig);
+                        if (! isset($hiddenDesigs[$desigKey]) && ! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
+                            $seenDesigs[$desigKey] = true;
+                            $designations[] = $desig;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Non-fatal: fall back to historical DRF suggestions only.
+        }
 
         foreach ($rows as $row) {
             $name = preg_replace('/\s+/', ' ', trim((string) ($row->prepared_by_name ?? ''))) ?? '';

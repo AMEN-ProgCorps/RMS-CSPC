@@ -185,7 +185,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $seedOffices = array_values(array_unique(array_merge([$reqOfficeId], $seedOffices)));
         }
 
+        $authUser = auth()->user();
+        $authDetails = $authUser?->details;
+        $defaultPreparedByName = preg_replace(
+            '/\s+/',
+            ' ',
+            trim((string) (($authDetails->first_name ?? '') . ' ' . ($authDetails->last_name ?? '')))
+        ) ?? '';
+        $defaultPreparedByDesignation = trim((string) ($authDetails->position ?? ''));
+
         return [
+            'defaultPreparedByName' => $defaultPreparedByName,
+            'defaultPreparedByDesignation' => $defaultPreparedByDesignation,
             'offices' => RegisterQueryHelper::jsCatalog()['offices'] ?? [],
             'clusters' => RegisterQueryHelper::jsCatalog()['clusters'] ?? [],
             'oldDistributeOfficeIds' => $seedOffices,
@@ -502,7 +513,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <div class="reg-field">
                                     <label for="preparedByName">Name <span class="ofi-req">*</span></label>
                                     <input type="text" id="preparedByName" name="preparedByName"
-                                        value="{{ old('preparedByName') }}"
+                                        value="{{ old('preparedByName', $templateSig['prepared_by_name'] ?? $defaultPreparedByName ?? '') }}"
                                         required maxlength="255"
                                         autocomplete="off"
                                         placeholder="Prepared by name">
@@ -511,7 +522,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <div class="reg-field">
                                     <label for="preparedByDesignation">Designation <span class="ofi-req">*</span></label>
                                     <input type="text" id="preparedByDesignation" name="preparedByDesignation"
-                                        value="{{ old('preparedByDesignation') }}"
+                                        value="{{ old('preparedByDesignation', $templateSig['prepared_by_designation'] ?? $defaultPreparedByDesignation ?? '') }}"
                                         required maxlength="255"
                                         autocomplete="off"
                                         placeholder="Prepared by designation">

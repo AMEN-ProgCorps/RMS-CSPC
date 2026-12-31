@@ -223,16 +223,69 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     </section>
 
     <div class="rpt-body-slot">
+        @php
+            $adminSylLoadingTarget = ($collegeId !== '' && $schoolYearId !== '' && $semesterId !== '')
+                ? 'collegeId,schoolYearId,semesterId,curriculumId,courseType'
+                : (($collegeId !== '' && $schoolYearId !== '')
+                    ? 'semesterId,curriculumId,courseType'
+                    : 'curriculumId,courseType');
+        @endphp
         <div
-            class="rpt-preview-loading rpt-body-loading"
-            wire:loading.flex
-            wire:target="collegeId,schoolYearId,semesterId,courseType,saveRemark"
+            wire:loading
+            wire:target="{{ $adminSylLoadingTarget }}"
+            style="width:100%;"
+            aria-hidden="true"
         >
-            <div class="rpt-state-spinner" aria-hidden="true"></div>
-            <h4>Loading report…</h4>
-            <p>Fetching records and preparing the preview.</p>
+            <section class="mon-kpi-strip">
+                @for($k = 0; $k < 4; $k++)
+                    <div class="mon-kpi-card" style="gap:12px;">
+                        <span class="ofi-ghost-bar" style="width:40px;height:40px;border-radius:10px;flex-shrink:0;"></span>
+                        <div class="mon-kpi-body" style="display:flex;flex-direction:column;gap:8px;flex:1;">
+                            <span class="ofi-ghost-bar" style="width:55%;height:11px;"></span>
+                            <span class="ofi-ghost-bar" style="width:42%;height:22px;"></span>
+                            <span class="ofi-ghost-bar" style="width:74%;height:10px;"></span>
+                        </div>
+                    </div>
+                @endfor
+            </section>
+            <section class="rpt-results">
+                <div class="rpt-results-head">
+                    <div class="rpt-results-meta">
+                        <span class="ofi-ghost-bar" style="width:260px;height:15px;"></span>
+                    </div>
+                </div>
+                <div class="rpt-table-scroll">
+                    <table class="rpt-table">
+                        <thead>
+                            <tr>
+                                <th>Program</th>
+                                <th>Syllabi</th>
+                                <th>Syllabi %</th>
+                                <th>Syllabi Remarks</th>
+                                <th>TOS / Rubrics</th>
+                                <th>TOS %</th>
+                                <th>TOS Remarks</th>
+                            </tr>
+                        </thead>
+                        <tbody class="ofi-ghost-tbody">
+                            @for($gr = 0; $gr < 6; $gr++)
+                                <tr class="ofi-ghost-row">
+                                    <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '72%' : '56%' }};"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:58px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:48px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:92px;height:24px;border-radius:7px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:58px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:48px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:92px;height:24px;border-radius:7px;"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div>
 
+        <div wire:loading.remove wire:target="{{ $adminSylLoadingTarget }}">
     @if(! $report['ready'])
         <section
             class="rpt-state-pick"
@@ -646,5 +699,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </section>
     @endif
+        </div>
     </div>
 </main>

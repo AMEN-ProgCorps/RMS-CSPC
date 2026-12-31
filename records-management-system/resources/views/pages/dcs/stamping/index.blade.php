@@ -19,6 +19,7 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
     public string $search = '';
     public string $typeId = 'all';
     public string $stampType = 'all';
@@ -91,12 +92,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
     }
 
+    public function loadDocuments(): void
+    {
+        $this->ready = true;
+    }
+
     /**
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
      */
     public function with(): array
     {
+        if (! $this->ready) {
+            return [
+                'documents' => new \Illuminate\Pagination\LengthAwarePaginator([], 0, $this->perPage, 1),
+                'docTypes' => RegisterQueryHelper::parentDocTypes(),
+                'availableStamps' => [],
+                'stampSummaryByReq' => [],
+            ];
+        }
+
         $query = DB::table('dcs_document_requests as dr')
             ->join('dcs_masterlist_registration as ml', 'ml.request_id', '=', 'dr.id')
             ->whereNotNull('ml.scanned_masterlist')
@@ -367,13 +382,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,500&display=swap" rel="stylesheet">
 @endpush
 
-<div>
-    <div class="dcs-loading-overlay is-page" wire:loading.flex>
-        <div class="dcs-loading-spinner" aria-hidden="true"></div>
-        <h4>Loading stamp documents…</h4>
-        <p>Fetching records and preparing the list.</p>
-    </div>
-
+<div wire:init="loadDocuments">
     <div class="st-container main-content">
 
         {{-- ═══ Header ═══ --}}
@@ -385,7 +394,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="st-header-right">
                 <div class="st-stat-pill">
                     <i class="fa-solid fa-file-lines"></i>
-                    <span>{{ $documents->total() }} Document{{ $documents->total() !== 1 ? 's' : '' }}</span>
+                    <span>@if($ready){{ $documents->total() }} Document{{ $documents->total() !== 1 ? 's' : '' }}@else Loading… @endif</span>
                 </div>
             </div>
         </header>
@@ -419,7 +428,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
         {{-- ═══ Table ═══ --}}
-        <div class="st-table-card" style="position:relative;" wire:loading.class="is-loading" x-data="{ open: {} }">
+        <div class="st-table-card" style="position:relative;" x-data="{ open: {} }">
             <div class="st-table-scroll">
                 <table class="st-table">
                     <thead>
@@ -434,7 +443,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <th class="col-action">Action</th>
                         </tr>
                     </thead>
-                    <tbody id="stTableBody">
+                    <tbody class="ofi-ghost-tbody" @if($ready) wire:loading wire:target="search,typeId,stampType,goToPage" @endif aria-hidden="true">
+                        @for($gr = 0; $gr < 7; $gr++)
+                            <tr class="ofi-ghost-row">
+                                <td><span class="ofi-ghost-bar" style="width:22px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:82px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:118px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '72%' : '56%' }};"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:30px;height:20px;border-radius:999px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:66px;height:20px;border-radius:999px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:112px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:76px;height:28px;border-radius:7px;"></span></td>
+                            </tr>
+                        @endfor
+                    </tbody>
+                    @if($ready)
+                    <tbody id="stTableBody" wire:loading.remove wire:target="search,typeId,stampType,goToPage">
                         @forelse($documents as $i => $family)
                             @php $revKey = (int) ($family['parent']->id ?? 0); $childCount = $family['children']->count(); @endphp
                             @foreach(collect([$family['parent']])->merge($family['children']) as $memberIndex => $doc)
@@ -560,6 +584,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </tr>
                         @endforelse
                     </tbody>
+                    @endif
                 </table>
             </div>
 

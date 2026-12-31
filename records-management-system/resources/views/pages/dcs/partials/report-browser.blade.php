@@ -285,10 +285,32 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
         </div>
     @endif
 
+    @php
+        $rptSkeletonTargets = 'selectSubType,toggleSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage';
+        if ($isMonitoring) {
+            $parentMap = \App\Helpers\RegisterQueryHelper::parentTypeIdMap();
+            $parentIdsWithChildren = \Illuminate\Support\Facades\DB::table('dcs_doc_types')
+                ->whereNotNull('parent_id')
+                ->distinct()
+                ->pluck('parent_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $directSubs = ['drf', 'dcn'];
+            foreach (['internal_docs', 'internal_forms', 'external_docs', 'forms', 'logbooks'] as $subKey) {
+                $pid = (int) ($parentMap[$subKey] ?? 0);
+                if ($pid === 0 || ! in_array($pid, $parentIdsWithChildren, true)) {
+                    $directSubs[] = $subKey;
+                }
+            }
+            $rptSkeletonTargets = implode(',', array_map(fn ($s) => "selectSub('{$s}')", $directSubs)) . ',' . $rptSkeletonTargets;
+        } else {
+            $rptSkeletonTargets = 'selectSub,' . $rptSkeletonTargets;
+        }
+    @endphp
     <div
         class="rpt-body-slot"
         wire:loading.class="is-skeleton-loading"
-        wire:target="selectSub,selectSubType,toggleSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage"
+        wire:target="{{ $rptSkeletonTargets }}"
     >
         <section class="rpt-results rpt-ghost-card" aria-hidden="true">
             <div class="rpt-results-head">
@@ -453,6 +475,56 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                                 @endfor
                             </tbody>
                         @endif
+                    @elseif($isMonitoring)
+                        <colgroup>
+                            <col style="width:3.5%;">
+                            <col style="width:6.5%;">
+                            <col style="width:7%;">
+                            <col style="width:6%;">
+                            <col style="width:7%;">
+                            <col style="width:6%;">
+                            <col style="width:6%;">
+                            <col style="width:11%;">
+                            <col style="width:14%;">
+                            <col style="width:12%;">
+                            <col style="width:21%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:20px;"></span></th>
+                                <th colspan="3"><span class="rpt-ghost-th" style="width:86px;"></span></th>
+                                <th colspan="3"><span class="rpt-ghost-th" style="width:130px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:52px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:68px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:94px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:104px;"></span></th>
+                            </tr>
+                            <tr>
+                                <th><span class="rpt-ghost-th is-sub" style="width:26px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:56px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:30px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:30px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:56px;"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for($rg = 0; $rg < 9; $rg++)
+                                <tr>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:52px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:64px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:46px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:64px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:46px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:24px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:68%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '80%' : '62%' }};"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
                     @else
                         <colgroup>
                             @if($category === 'masterlist')

@@ -22,6 +22,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      * A full Livewire redraw (especially with a sibling <script> root) shifts
      * .ofi-page and throws "Snapshot missing". Incoming badges/stats update via JS.
      */
+    public bool $ready = false;
+
+    public function loadDashboard(): void
+    {
+        $this->ready = true;
+    }
 
     public function with(): array
     {
@@ -53,6 +59,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         if (RegisterQueryHelper::isLimitedDcsUser() && RegisterQueryHelper::canAccessOfficeIntake()) {
+            $officeName = auth()->user()?->details?->office?->office_name
+                ?? auth()->user()?->details?->office?->office_code
+                ?? 'Your office';
+
+            if (! $this->ready) {
+                return [
+                    'isDcsPathPending' => false,
+                    'isLimitedDcs' => true,
+                    'officeName' => $officeName,
+                    'userDisplayName' => $userDisplayName,
+                    'officeDrfCount' => 0,
+                    'officeDcnCount' => 0,
+                    'officeDocTotal' => 0,
+                    'officeIncomingTotal' => 0,
+                    'officeDocGroups' => [],
+                    'officeDrfPipeline' => ['total' => 0, 'registered' => 0, 'correction' => 0, 'print_ready' => 0, 'submitted' => 0],
+                    'officeDcnPipeline' => ['total' => 0, 'registered' => 0, 'correction' => 0, 'print_ready' => 0, 'submitted' => 0],
+                    'officeAttention' => collect(),
+                    'officeAttentionTotal' => 0,
+                    'officeAttentionUrl' => route('dcs.api.office-intake.attention', absolute: false),
+                    'recentDrf' => collect(),
+                    'recentDcn' => collect(),
+                    'headerDate' => $headerDate,
+                    'headerTime' => $headerTime,
+                    'stats' => [],
+                    'holidays' => [],
+                ];
+            }
+
             $docGroups = OfficeIntakeHelper::officeDocumentGroups(null, false, 'received');
             $docTotal = OfficeIntakeHelper::officeDocumentTotal(null, 'received');
             $drfPipeline = OfficeIntakeHelper::officeIntakePipelineCounts('drf');
@@ -71,9 +106,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return [
                 'isDcsPathPending' => false,
                 'isLimitedDcs' => true,
-                'officeName' => auth()->user()?->details?->office?->office_name
-                    ?? auth()->user()?->details?->office?->office_code
-                    ?? 'Your office',
+                'officeName' => $officeName,
                 'userDisplayName' => $userDisplayName,
                 'officeDrfCount' => (int) ($drfPipeline['total'] ?? 0),
                 'officeDcnCount' => (int) ($dcnPipeline['total'] ?? 0),
@@ -94,8 +127,34 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ];
         }
 
-        $dashboardCounts = RegisterQueryHelper::adminDashboardStats();
+        $canDatabase = RegisterQueryHelper::canAccessDcsModule('database');
         $canRegister = RegisterQueryHelper::canAccessDcsModule('register');
+        $canReports = RegisterQueryHelper::canAccessDcsModule('reports');
+
+        if (! $this->ready) {
+            return [
+                'isDcsPathPending' => false,
+                'isLimitedDcs' => false,
+                'officeDrfCount' => 0,
+                'officeDcnCount' => 0,
+                'stats' => [],
+                'typeIds' => [],
+                'userDisplayName' => $userDisplayName,
+                'roleName' => $roleName,
+                'headerDate' => $headerDate,
+                'headerTime' => $headerTime,
+                'canDatabase' => $canDatabase,
+                'canRegister' => $canRegister,
+                'canReports' => $canReports,
+                'dashAttentionItems' => [],
+                'dashAttentionTotal' => 0,
+                'dashDraftTotal' => 0,
+                'dashDraftItems' => [],
+                'calendarPeek' => ['label' => $headerDate, 'holiday' => null, 'events' => [], 'upcoming' => []],
+            ];
+        }
+
+        $dashboardCounts = RegisterQueryHelper::adminDashboardStats();
         $canBrowseIntake = RegisterQueryHelper::canBrowseAllOfficeIntake();
         $attentionItems = $canBrowseIntake
             ? OfficeIntakeHelper::dashboardRequestAttentionItems(6)
@@ -107,7 +166,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             ? RegisterQueryHelper::dashboardRecentDrafts(5)
             : ['total' => 0, 'items' => []];
         $calendarPeek = \App\Helpers\CalendarHelper::todayPeek();
-        $canReports = RegisterQueryHelper::canAccessDcsModule('reports');
 
         return [
             'isDcsPathPending' => false,
@@ -120,7 +178,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'roleName' => $roleName,
             'headerDate' => $headerDate,
             'headerTime' => $headerTime,
-            'canDatabase' => RegisterQueryHelper::canAccessDcsModule('database'),
+            'canDatabase' => $canDatabase,
             'canRegister' => $canRegister,
             'canReports' => $canReports,
             'dashAttentionItems' => $attentionItems,
@@ -132,6 +190,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
+<div style="display:contents;" @if(! $ready && empty($isDcsPathPending)) wire:init="loadDashboard" @endif>
 @if(!empty($isDcsPathPending))
 <div class="ofi-page ofi-dash" x-data="ofiDashboardClock()">
     <div class="ofi-inner ofi-inner-wide">
@@ -181,6 +240,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     $dcnPipe = $officeDcnPipeline ?? ['total' => 0, 'registered' => 0, 'correction' => 0, 'print_ready' => 0, 'submitted' => 0];
     $attention = $officeAttention ?? collect();
     $attentionTotal = (int) ($officeAttentionTotal ?? $attention->count());
+    $attentionItemsJs = collect($attention)->map(fn ($item) => [
+        'kind' => $item->kind ?? '',
+        'type' => $item->type ?? '',
+        'title' => $item->title ?? '',
+        'meta' => $item->meta ?? '',
+        'meta_label' => $item->meta_label ?? null,
+        'href' => $item->href ?? '#',
+    ])->values()->all();
     $statusLabel = [
         'registered' => 'Registered',
         'correction' => 'Needs correction',
@@ -196,14 +263,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     x-data="ofiDashboardClock(@js([
         'attentionUrl' => $officeAttentionUrl ?? route('dcs.api.office-intake.attention', absolute: false),
         'attentionTotal' => (int) $attentionTotal,
-        'attentionItems' => collect($attention)->map(fn ($item) => [
-            'kind' => $item->kind ?? '',
-            'type' => $item->type ?? '',
-            'title' => $item->title ?? '',
-            'meta' => $item->meta ?? '',
-            'meta_label' => $item->meta_label ?? null,
-            'href' => $item->href ?? '#',
-        ])->values()->all(),
+        'attentionItems' => $attentionItemsJs,
         'headerTime' => $headerTime ?? '',
     ]))"
 >
@@ -233,6 +293,107 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
 
+        @if(! $ready)
+        <section class="ofi-dash-stats" aria-label="Office overview">
+            <div class="ofi-dash-stat is-drf">
+                <div class="ofi-dash-stat-icon"><i class="fa-regular fa-file-lines"></i></div>
+                <div class="ofi-dash-stat-body">
+                    <span class="ofi-dash-stat-label">My DRF</span>
+                    <strong class="ofi-dash-stat-value"><span class="ofi-ghost-bar" style="width:44px;height:24px;"></span></strong>
+                    <span class="ofi-dash-stat-hint">Request forms you created</span>
+                </div>
+            </div>
+            <div class="ofi-dash-stat is-dcn">
+                <div class="ofi-dash-stat-icon"><i class="fa-solid fa-file-pen"></i></div>
+                <div class="ofi-dash-stat-body">
+                    <span class="ofi-dash-stat-label">My DCN</span>
+                    <strong class="ofi-dash-stat-value"><span class="ofi-ghost-bar" style="width:44px;height:24px;"></span></strong>
+                    <span class="ofi-dash-stat-hint">Change notices you created</span>
+                </div>
+            </div>
+            <div class="ofi-dash-stat is-incoming">
+                <div class="ofi-dash-stat-icon"><i class="fa-solid fa-inbox"></i></div>
+                <div class="ofi-dash-stat-body">
+                    <span class="ofi-dash-stat-label">Incoming</span>
+                    <strong class="ofi-dash-stat-value"><span class="ofi-ghost-bar" style="width:44px;height:24px;"></span></strong>
+                    <span class="ofi-dash-stat-hint">Waiting to be received</span>
+                </div>
+            </div>
+            <div class="ofi-dash-stat is-docs">
+                <div class="ofi-dash-stat-icon"><i class="fa-solid fa-book"></i></div>
+                <div class="ofi-dash-stat-body">
+                    <span class="ofi-dash-stat-label">Masterlist</span>
+                    <strong class="ofi-dash-stat-value"><span class="ofi-ghost-bar" style="width:44px;height:24px;"></span></strong>
+                    <span class="ofi-dash-stat-hint">Received by your office</span>
+                </div>
+            </div>
+        </section>
+
+        <div class="ofi-dash-layout">
+            <div class="ofi-dash-main">
+                <section class="ofi-dash-panel ofi-dash-types-panel">
+                    <div class="ofi-dash-panel-head">
+                        <div>
+                            <h2>Masterlist by type</h2>
+                            <p>Jump into controlled documents your office has already received.</p>
+                        </div>
+                        <a href="{{ route('dcs.office.documents', ['type' => 'all'], absolute: false) }}" class="ofi-dash-link">View all <i class="fa-solid fa-arrow-right"></i></a>
+                    </div>
+                    <div class="ofi-dash-type-grid">
+                        @foreach([
+                            ['label' => 'Internal Documents', 'icon' => 'fa-building'],
+                            ['label' => 'Internal Forms', 'icon' => 'fa-clipboard-list'],
+                            ['label' => 'External Documents', 'icon' => 'fa-globe'],
+                            ['label' => 'Forms', 'icon' => 'fa-file-lines'],
+                            ['label' => 'Logbooks', 'icon' => 'fa-book-open'],
+                        ] as $ghostType)
+                            <div class="ofi-dash-type" style="pointer-events:none;">
+                                <span class="ofi-dash-type-icon"><i class="fa-solid {{ $ghostType['icon'] }}"></i></span>
+                                <span class="ofi-dash-type-copy">
+                                    <span class="ofi-dash-type-label">{{ $ghostType['label'] }}</span>
+                                    <span class="ofi-dash-type-meta"><span class="ofi-ghost-bar" style="width:76px;height:11px;"></span></span>
+                                    <span class="ofi-dash-type-bar" aria-hidden="true"><span style="width:0%"></span></span>
+                                </span>
+                                <strong class="ofi-dash-type-count"><span class="ofi-ghost-bar" style="width:26px;height:18px;"></span></strong>
+                            </div>
+                        @endforeach
+                    </div>
+                </section>
+
+                <div class="ofi-dash-split">
+                    @foreach(['Recent DRF', 'Recent DCN'] as $ghostActTitle)
+                        <section class="ofi-dash-panel ofi-dash-activity">
+                            <div class="ofi-dash-panel-head">
+                                <div>
+                                    <h2>{{ $ghostActTitle }}</h2>
+                                    <div class="ofi-dash-activity-pills" style="margin-top:0.35rem;">
+                                        <span class="ofi-ghost-bar" style="width:92px;height:18px;border-radius:999px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:86px;height:18px;border-radius:999px;"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <ul class="ofi-dash-list">
+                                @for($gi = 0; $gi < 3; $gi++)
+                                    <li style="padding:0.7rem 0.9rem;display:flex;align-items:center;gap:0.75rem;">
+                                        <span class="ofi-ghost-bar" style="width:32px;height:32px;border-radius:8px;flex-shrink:0;"></span>
+                                        <span style="flex:1;display:flex;flex-direction:column;gap:0.35rem;">
+                                            <span class="ofi-ghost-bar" style="width:{{ $gi % 2 === 0 ? '68%' : '54%' }};height:13px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:38%;height:10px;"></span>
+                                        </span>
+                                        <span class="ofi-ghost-bar" style="width:74px;height:20px;border-radius:999px;flex-shrink:0;"></span>
+                                    </li>
+                                @endfor
+                            </ul>
+                        </section>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+        @else
+        <div
+            wire:key="ofi-dash-hydrated"
+            x-init="attentionTotal = @js((int) $attentionTotal); attentionItems = @js($attentionItemsJs);"
+        >
         <section class="ofi-dash-stats" aria-label="Office overview">
             <a href="{{ route('dcs.office.drf.index', absolute: false) }}" class="ofi-dash-stat is-drf">
                 <div class="ofi-dash-stat-icon"><i class="fa-regular fa-file-lines"></i></div>
@@ -457,6 +618,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
         </div>
+        </div>
+        @endif
 
         <section class="ofi-dash-panel ofi-dash-guide">
             <div class="ofi-dash-panel-head">
@@ -492,19 +655,136 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     </div>
 </div>
 @else
-<main class="dashboard-main" wire:ignore x-data>
+<main class="dashboard-main" x-data>
     <div class="dash-shell">
-        @include('pages.dcs.partials.admin-dashboard.hero')
+        <div wire:ignore>
+            @include('pages.dcs.partials.admin-dashboard.hero')
+        </div>
 
         <div class="dash-stack">
-            @include('pages.dcs.partials.admin-dashboard.overview')
-            @include('pages.dcs.partials.admin-dashboard.search')
-            @include('pages.dcs.partials.admin-dashboard.quick-actions')
-            @if(!empty($canReports))
-                <livewire:pages.dcs.partials.admin-dashboard.distribution-retrieval-widget />
+            @if(! $ready)
+                <section class="dash-overview-section" aria-label="Document overview">
+                    <div class="dash-queue-bar" role="group" aria-label="Document revision queues">
+                        @foreach([
+                            ['label' => 'Total', 'class' => ''],
+                            ['label' => 'Latest', 'class' => 'is-latest'],
+                            ['label' => 'Superseded', 'class' => 'is-superseded'],
+                            ['label' => 'Obsolete', 'class' => 'is-obsolete'],
+                        ] as $gChip)
+                            <div class="dash-queue-chip {{ $gChip['class'] }}">
+                                <span class="dash-queue-dot" aria-hidden="true"></span>
+                                <span>{{ $gChip['label'] }}</span>
+                                <span class="ofi-ghost-bar" style="width:32px;height:15px;"></span>
+                            </div>
+                        @endforeach
+                    </div>
+
+                    <div class="stats-row">
+                        @foreach([
+                            ['label' => 'Internal Documents', 'icon' => 'fa-file-shield', 'accent' => 'blue'],
+                            ['label' => 'Internal Forms', 'icon' => 'fa-file-contract', 'accent' => 'slate'],
+                            ['label' => 'External Documents', 'icon' => 'fa-file-export', 'accent' => 'navy'],
+                            ['label' => 'Forms', 'icon' => 'fa-file-signature', 'accent' => 'red'],
+                            ['label' => 'Logbooks', 'icon' => 'fa-book', 'accent' => 'green'],
+                        ] as $gBox)
+                            <div class="stat-box" data-accent="{{ $gBox['accent'] }}">
+                                <div class="stat-icon-wrap"><i class="fa-solid {{ $gBox['icon'] }}" aria-hidden="true"></i></div>
+                                <div class="stat-body">
+                                    <p class="stat-label">{{ $gBox['label'] }}</p>
+                                    <div class="stat-number-row">
+                                        <span class="ofi-ghost-bar" style="width:52px;height:26px;margin-top:4px;"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+                </section>
+            @else
+                @include('pages.dcs.partials.admin-dashboard.overview')
             @endif
-            @include('pages.dcs.partials.admin-dashboard.workspace-grid')
+
+            <div wire:ignore>
+                @include('pages.dcs.partials.admin-dashboard.search')
+            </div>
+
+            <div wire:ignore>
+                @include('pages.dcs.partials.admin-dashboard.quick-actions')
+            </div>
+
+            @if(!empty($canReports))
+                @if(! $ready)
+                    <section class="dash-access-card" aria-label="Distribution and Retrieval">
+                        <div class="dash-access-head">
+                            <div>
+                                <h2>Distribution &amp; Retrieval</h2>
+                                <p>Active documents pending handover, office receipt, or old-copy retrieval</p>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <span class="ofi-ghost-bar" style="width:104px;height:26px;border-radius:999px;"></span>
+                                <span class="ofi-ghost-bar" style="width:116px;height:26px;border-radius:999px;"></span>
+                                <span class="ofi-ghost-bar" style="width:94px;height:26px;border-radius:999px;"></span>
+                                <span class="ofi-ghost-bar" style="width:112px;height:28px;border-radius:999px;"></span>
+                            </div>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.85rem;padding:0.9rem 1.15rem 1.15rem;">
+                            @for($di = 0; $di < 3; $di++)
+                                <div style="border:1px solid rgba(148,163,184,0.18);border-radius:10px;padding:0.95rem 1rem;display:flex;flex-direction:column;gap:0.65rem;">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                        <div style="display:flex;align-items:center;gap:6px;">
+                                            <span class="ofi-ghost-bar" style="width:82px;height:13px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:38px;height:18px;border-radius:6px;"></span>
+                                        </div>
+                                        <span class="ofi-ghost-bar" style="width:108px;height:20px;border-radius:999px;"></span>
+                                    </div>
+                                    <span class="ofi-ghost-bar" style="width:{{ $di === 1 ? '68%' : '82%' }};height:15px;"></span>
+                                    <div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.25rem;">
+                                        <span class="ofi-ghost-bar" style="width:100%;height:6px;border-radius:999px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:100%;height:6px;border-radius:999px;"></span>
+                                    </div>
+                                </div>
+                            @endfor
+                        </div>
+                    </section>
+                @else
+                    <livewire:pages.dcs.partials.admin-dashboard.distribution-retrieval-widget wire:key="dash-dist-ret-widget" />
+                @endif
+            @endif
+
+            @if(! $ready)
+                <section class="dash-access-row" aria-label="Workspace queues and schedule">
+                    @foreach([
+                        ['title' => 'Needs attention', 'sub' => 'Office DRF/DCN waiting in Request'],
+                        ['title' => 'Continue draft', 'sub' => 'Unfinished registrations'],
+                        ['title' => 'Today', 'sub' => $headerDate],
+                    ] as $gCard)
+                        <article class="dash-access-card">
+                            <div class="dash-access-head">
+                                <div>
+                                    <h2>{{ $gCard['title'] }}</h2>
+                                    <p>{{ $gCard['sub'] }}</p>
+                                </div>
+                            </div>
+                            <div class="dash-access-body" style="padding:0.75rem 1rem 1rem;">
+                                <ul class="dash-access-list" style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0.65rem;">
+                                    @for($ri = 0; $ri < 3; $ri++)
+                                        <li style="display:flex;align-items:center;gap:0.7rem;padding:0.45rem 0.25rem;">
+                                            <span class="ofi-ghost-bar" style="width:30px;height:30px;border-radius:8px;flex-shrink:0;"></span>
+                                            <span style="flex:1;display:flex;flex-direction:column;gap:0.35rem;">
+                                                <span class="ofi-ghost-bar" style="width:{{ $ri % 2 === 0 ? '74%' : '58%' }};height:13px;"></span>
+                                                <span class="ofi-ghost-bar" style="width:44%;height:10px;"></span>
+                                            </span>
+                                        </li>
+                                    @endfor
+                                </ul>
+                            </div>
+                        </article>
+                    @endforeach
+                </section>
+            @else
+                @include('pages.dcs.partials.admin-dashboard.workspace-grid')
+            @endif
         </div>
     </div>
 </main>
 @endif
+</div>

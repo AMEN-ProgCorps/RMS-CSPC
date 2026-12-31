@@ -236,7 +236,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
 
         @if($errors->any())
-            <div class="ofi-alert err">
+            <div class="ofi-alert err" id="ofiDrfTopErrors">
                 <ul>@foreach($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul>
             </div>
         @endif
@@ -1159,6 +1159,212 @@ window.__ofiSourceConfigs = [
             }
         });
     });
+
+    // Inline field-level error highlighting + auto-scroll (both server-side & client-side).
+    (function initInlineFieldErrors() {
+        if (!document.getElementById('ofiInlineFieldErrStyles')) {
+            const st = document.createElement('style');
+            st.id = 'ofiInlineFieldErrStyles';
+            st.textContent = `
+                .ofi-field-invalid,
+                input.ofi-field-invalid,
+                select.ofi-field-invalid,
+                textarea.ofi-field-invalid,
+                button.ofi-field-invalid {
+                    border-color: #dc2626 !important;
+                    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.22) !important;
+                }
+                [data-theme="dark"] .ofi-field-invalid,
+                [data-theme="dark"] input.ofi-field-invalid,
+                [data-theme="dark"] select.ofi-field-invalid,
+                [data-theme="dark"] textarea.ofi-field-invalid,
+                [data-theme="dark"] button.ofi-field-invalid {
+                    border-color: #f87171 !important;
+                    box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.28) !important;
+                }
+                .ofi-inline-err {
+                    margin: 5px 0 0;
+                    font-size: 0.78rem;
+                    font-weight: 600;
+                    color: #dc2626;
+                    display: flex;
+                    align-items: center;
+                    gap: 5px;
+                    line-height: 1.35;
+                }
+                [data-theme="dark"] .ofi-inline-err {
+                    color: #fca5a5;
+                }
+                form.is-new-syl-blocked #ofiDrfSaveBtn {
+                    opacity: 0.52;
+                    cursor: not-allowed;
+                }
+                .ofi-recur-locked {
+                    opacity: 0.42 !important;
+                    pointer-events: none !important;
+                    user-select: none !important;
+                    filter: grayscale(0.25);
+                    transition: opacity 0.15s ease;
+                }
+            `;
+            document.head.appendChild(st);
+        }
+
+        // Lock all downstream form inputs while the "Use Recurring DRF instead" guard is active,
+        // keeping the top context selectors, "Allow additional faculty submission", and "Switch to Recurring DRF" interactive.
+        function syncRecurringBlockLock() {
+            const blocked = form.classList.contains('is-new-syl-blocked');
+            ['ofiDrfBatchWrap', 'ofiDrfBatchDrfsWrap', 'ofiDrfSingleCourseWrap'].forEach(function (id) {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.classList.toggle('ofi-recur-locked', blocked);
+                el.inert = blocked;
+            });
+            const ctxEl = document.getElementById('ofiDrfSyllabiContext');
+            const ctxOuter = ctxEl ? ctxEl.parentElement : null;
+            if (ctxOuter && ctxOuter.parentElement) {
+                let sib = ctxOuter.nextElementSibling;
+                while (sib) {
+                    sib.classList.toggle('ofi-recur-locked', blocked);
+                    sib.inert = blocked;
+                    sib = sib.nextElementSibling;
+                }
+            }
+            const actionsRow = form.querySelector('.ofi-form-actions, .ofi-actions, .reg-actions');
+            if (actionsRow) {
+                actionsRow.classList.toggle('ofi-recur-locked', blocked);
+                actionsRow.inert = blocked;
+            }
+            if (confirmBox && confirmBox.closest('div, label')) {
+                const cWrap = confirmBox.closest('.ofi-confirm-box, .ofi-confirm-wrap') || confirmBox.parentElement;
+                if (cWrap) {
+                    cWrap.classList.toggle('ofi-recur-locked', blocked);
+                    cWrap.inert = blocked;
+                }
+            }
+        }
+        const recurLockObserver = new MutationObserver(syncRecurringBlockLock);
+        recurLockObserver.observe(form, { attributes: true, attributeFilter: ['class'] });
+        syncRecurringBlockLock();
+
+        function clearFieldError(el) {
+            if (!el) return;
+            el.classList.remove('ofi-field-invalid');
+            const wrap = el.closest('.ofi-field, .reg-field, .ofi-batch-drf-full, .ofi-batch-orig-row, .ofi-sig-col') || el.parentElement;
+            if (wrap) {
+                wrap.querySelectorAll('.ofi-inline-err').forEach(function (n) { n.remove(); });
+            }
+        }
+
+        function attachFieldError(el, message) {
+            if (!el || !message) return false;
+            el.classList.add('ofi-field-invalid');
+            const wrap = el.closest('.ofi-field, .reg-field, .ofi-batch-drf-full, .ofi-batch-orig-row, .ofi-sig-col') || el.parentElement;
+            if (wrap) {
+                const existing = wrap.querySelector('.ofi-inline-err');
+                if (existing) existing.remove();
+                const p = document.createElement('p');
+                p.className = 'ofi-inline-err';
+                p.setAttribute('role', 'alert');
+                p.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> ';
+                const sp = document.createElement('span');
+                sp.textContent = String(message);
+                p.appendChild(sp);
+                wrap.appendChild(p);
+            }
+            const clearOnce = function () { clearFieldError(el); };
+            el.addEventListener('input', clearOnce, { once: true });
+            el.addEventListener('change', clearOnce, { once: true });
+            return true;
+        }
+
+        function resolveFieldElement(key) {
+            if (!key) return null;
+            // Exact name match first (e.g. drfTitle, originatorName, date, docTypeId, subTypeId, collegeId, etc.)
+            const direct = form.querySelector('[name="' + CSS.escape(key) + '"]:not([type="hidden"])');
+            if (direct && !direct.hidden && direct.offsetParent !== null) return direct;
+
+            // Special compound / custom widget mappings
+            const map = {
+                programId: '#ofiDrfMultiProgramTrigger',
+                programIds: '#ofiDrfMultiProgramTrigger',
+                courseType: '#ofiDrfCourseTypeMulti',
+                courseTypes: '#ofiDrfCourseTypeMulti',
+                courseIds: '#ofiDrfBatchList',
+                distributeToOffice: '#ofiDrfDistributeWrap',
+                documentLink: '#ofiDrfDocLink',
+                drfTitle: '#ofiDrfTitle',
+                originatorName: '#ofiDrfOriginator',
+                descriptionReason: '#ofiDrfDescription',
+                date: '#ofiDrfDate',
+                docTypeId: '#ofiDrfDocTypeId',
+                subTypeId: '#ofiDrfSubTypeId',
+                collegeId: '#ofiDrfCollegeId',
+                semesterId: '#ofiDrfSemesterId',
+                schoolYearId: '#ofiDrfSchoolYearId',
+                courseId: '#ofiDrfCourseId',
+            };
+            const baseKey = key.split('.')[0];
+            if (map[key]) {
+                const target = form.querySelector(map[key]);
+                if (target && target.offsetParent !== null) return target;
+            }
+            if (map[baseKey]) {
+                const target = form.querySelector(map[baseKey]);
+                if (target && target.offsetParent !== null) return target;
+            }
+            // Bracketed array names like batchItems.0.originator -> batchItems[0][originator]
+            if (key.indexOf('.') !== -1) {
+                const parts = key.split('.');
+                const bracketName = parts[0] + parts.slice(1).map(function (p) { return '[' + p + ']'; }).join('');
+                const arrEl = form.querySelector('[name="' + CSS.escape(bracketName) + '"]');
+                if (arrEl && arrEl.offsetParent !== null) return arrEl;
+            }
+            return null;
+        }
+
+        const serverErrors = @json($errors->getMessages());
+        const errorKeys = Object.keys(serverErrors || {});
+        if (errorKeys.length > 0) {
+            setTimeout(function () {
+                let firstTarget = null;
+                let unmappedCount = 0;
+                errorKeys.forEach(function (k) {
+                    const msgs = serverErrors[k];
+                    const msg = Array.isArray(msgs) ? msgs[0] : String(msgs || '');
+                    const target = resolveFieldElement(k);
+                    if (target && attachFieldError(target, msg)) {
+                        if (!firstTarget) firstTarget = target;
+                    } else {
+                        unmappedCount++;
+                    }
+                });
+                const topBox = document.getElementById('ofiDrfTopErrors');
+                if (topBox && firstTarget && unmappedCount === 0) {
+                    topBox.style.display = 'none';
+                }
+                if (firstTarget) {
+                    firstTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    if (typeof firstTarget.focus === 'function') {
+                        try { firstTarget.focus({ preventScroll: true }); } catch (_) {}
+                    }
+                }
+            }, 120);
+        }
+
+        // Also highlight & scroll directly to the first invalid control on HTML5 submit validation
+        let firstInvalidHandled = false;
+        form.addEventListener('invalid', function (ev) {
+            const el = ev.target;
+            if (!el || el.type === 'hidden') return;
+            attachFieldError(el, el.validationMessage || 'Please fill out this required field.');
+            if (!firstInvalidHandled) {
+                firstInvalidHandled = true;
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(function () { firstInvalidHandled = false; }, 250);
+            }
+        }, true);
+    })();
 
     if (@json(!empty($templateSig))) {
         form.querySelectorAll('#ofiDrfSigBlock [data-sig-key]').forEach(function (input) {

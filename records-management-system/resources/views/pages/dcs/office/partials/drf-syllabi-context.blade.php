@@ -59,7 +59,7 @@ All course types require college + program (catalog is per program).
         <input type="hidden" id="ofiDrfSyllabiMode" name="syllabiMode" value="{{ $sylOldMode }}" @disabled(! $sylVisible)>
     </div>
     <p id="ofiDrfRecurSyllabiHint" class="ofi-hint" hidden style="margin:0 0 10px;"></p>
-    <div id="ofiDrfNewSylGuard" class="ofi-alert err" hidden style="margin:0 0 12px;align-items:flex-start;justify-content:space-between;gap:12px;">
+    <div id="ofiDrfNewSylGuard" class="ofi-alert err" hidden style="margin:0 0 12px;align-items:center;justify-content:space-between;gap:14px;">
         <div>
             <strong id="ofiDrfNewSylGuardTitle">Use Recurring DRF instead</strong>
             <p id="ofiDrfNewSylGuardText" style="margin:4px 0 0;"></p>

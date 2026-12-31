@@ -110,7 +110,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'syllabiCatalog' => RegisterQueryHelper::canRequestSyllabiTos()
                 ? OfficeIntakeHelper::officeDrfSyllabiCatalog((int) ($drf->id ?? 0))
                 : [],
-            'lockedCollegeId' => RegisterQueryHelper::isFullDcsUser() ? 0 : (int) (RegisterQueryHelper::currentCollege()['id'] ?? 0),
+            'lockedCollegeId' => RegisterQueryHelper::isFullDcsUser() ? 0 : (int) (RegisterQueryHelper::currentCollege()->id ?? 0),
             'isNonCollegeOffice' => ! RegisterQueryHelper::canRequestSyllabiTos(),
             'isCollegeMissingClearance' => RegisterQueryHelper::currentCollege() !== null && ! RegisterQueryHelper::canRequestSyllabiTos(),
             'isSyllabiLikeEdit' => RegisterQueryHelper::isSyllabiLikeName($subTypeName),

@@ -432,6 +432,8 @@ All course types use college + program (per-program catalog).
         if (resolved) ids.push(resolved);
         const selVal = collegeSel ? String(collegeSel.value || '') : '';
         if (selVal && ids.indexOf(selVal) === -1) ids.push(selVal);
+        const pid = String(programIdOverride || (programSel ? programSel.value : '') || '');
+        if (pid && pid !== '0' && ids.indexOf('0') === -1) ids.push('0');
         return ids;
     }
 
@@ -1773,8 +1775,25 @@ All course types use college + program (per-program catalog).
 
         const syLabel = selectText(schoolYearSel);
         const selStart = parseSchoolYearStart(syLabel);
-        const ctxKey = collegeId + ':' + semesterId + ':' + courseType.toLowerCase() + ':' + subTypeId;
-        const regList = (catalog.registeredContexts || {})[ctxKey] || [];
+        const regCtxMap = catalog.registeredContexts || {};
+        const ctxCollegeIds = [collegeId];
+        activeProgramIds().forEach(function (pid) {
+            const pMeta = programMetaById(pid);
+            const pcid = pMeta && pMeta._college_id ? String(pMeta._college_id) : '';
+            if (pcid && ctxCollegeIds.indexOf(pcid) === -1) ctxCollegeIds.push(pcid);
+        });
+        const regList = [];
+        const seenRegSy = new Set();
+        ctxCollegeIds.forEach(function (cidKey) {
+            const list = regCtxMap[cidKey + ':' + semesterId + ':' + courseType.toLowerCase() + ':' + subTypeId] || [];
+            list.forEach(function (item) {
+                const k = String(item.school_year_id || '');
+                if (k && !seenRegSy.has(k)) {
+                    seenRegSy.add(k);
+                    regList.push(item);
+                }
+            });
+        });
         const collegeName = selectText(collegeSel) || 'this college';
         const semesterName = selectText(semesterSel) || 'this semester';
 

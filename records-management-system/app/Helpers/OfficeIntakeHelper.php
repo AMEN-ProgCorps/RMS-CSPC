@@ -5116,7 +5116,7 @@ class OfficeIntakeHelper
         }
         if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser()) {
             $ownCol = RegisterQueryHelper::currentCollege();
-            $ownColId = (int) ($ownCol['id'] ?? 0);
+            $ownColId = (int) (is_array($ownCol) ? ($ownCol['id'] ?? 0) : ($ownCol->id ?? 0));
             if ($ownColId > 0) {
                 $allowedTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($ownColId);
                 $allowedLow = array_map(fn ($t) => strtolower(trim((string) $t)), $allowedTypes);
@@ -8567,12 +8567,17 @@ class OfficeIntakeHelper
             if ($collegeId < 1 || $programId < 0 || $semesterId < 1 || $courseId < 1 || $schoolYearId < 1 || $subTypeId < 1) {
                 return;
             }
-            $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
-            if (! isset($map[$key])) {
-                $map[$key] = [];
+            $keys = [$collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId];
+            if ($programId > 0) {
+                $keys[] = '0:' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
             }
-            if (! in_array($schoolYearId, $map[$key], true)) {
-                $map[$key][] = $schoolYearId;
+            foreach ($keys as $key) {
+                if (! isset($map[$key])) {
+                    $map[$key] = [];
+                }
+                if (! in_array($schoolYearId, $map[$key], true)) {
+                    $map[$key][] = $schoolYearId;
+                }
             }
         };
 
@@ -8749,12 +8754,17 @@ class OfficeIntakeHelper
             if ($collegeId < 1 || $programId < 0 || $semesterId < 1 || $courseId < 1 || $schoolYearId < 1 || $subTypeId < 1) {
                 continue;
             }
-            $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
-            if (! isset($registered[$key])) {
-                $registered[$key] = [];
+            $keys = [$collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId];
+            if ($programId > 0) {
+                $keys[] = '0:' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
             }
-            if (! in_array($schoolYearId, $registered[$key], true)) {
-                $registered[$key][] = $schoolYearId;
+            foreach ($keys as $key) {
+                if (! isset($registered[$key])) {
+                    $registered[$key] = [];
+                }
+                if (! in_array($schoolYearId, $registered[$key], true)) {
+                    $registered[$key][] = $schoolYearId;
+                }
             }
         }
 
@@ -8781,10 +8791,13 @@ class OfficeIntakeHelper
         }
         $registered = self::officeDrfSyllabiRegisteredSchoolYearsByCourse();
         $collegeIds = [$collegeId];
-        if ($programId > 0 && self::hasTableCached('dcs_programs')) {
-            $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
-            if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
-                $collegeIds[] = $ownerCollegeId;
+        if ($programId > 0) {
+            $collegeIds[] = 0;
+            if (self::hasTableCached('dcs_programs')) {
+                $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+                if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                    $collegeIds[] = $ownerCollegeId;
+                }
             }
         }
         foreach ($collegeIds as $cid) {
@@ -8821,17 +8834,26 @@ class OfficeIntakeHelper
             if ($orig === '') {
                 $orig = 'Existing submission';
             }
-            $key = $c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
-            if (! isset($target[$key])) {
-                $target[$key] = [];
+            $keys = [$c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy];
+            if ($p > 0) {
+                $keys[] = '0:' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
             }
             $lower = mb_strtolower($orig);
-            foreach ($target[$key] as $existing) {
-                if (mb_strtolower($existing) === $lower) {
-                    return;
+            foreach ($keys as $key) {
+                if (! isset($target[$key])) {
+                    $target[$key] = [];
+                }
+                $dup = false;
+                foreach ($target[$key] as $existing) {
+                    if (mb_strtolower($existing) === $lower) {
+                        $dup = true;
+                        break;
+                    }
+                }
+                if (! $dup) {
+                    $target[$key][] = $orig;
                 }
             }
-            $target[$key][] = $orig;
         };
 
         // 1. Open office DRF intake (single + batch items)
@@ -8952,12 +8974,30 @@ class OfficeIntakeHelper
                     ->orWhereRaw("LOWER(TRIM(ml.revision_status)) NOT IN ('obsolete', 'archived', 'superseded')");
             });
 
-            $regCols = ['s.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
+            $regCols = ['s.id as syllabi_id', 's.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
             $hasDrOrig = self::hasColumnCached('dcs_document_requests', 'originator_name');
             if ($hasDrOrig) {
                 $regCols[] = 'dr.originator_name';
             }
             $regRows = $regQ->get($regCols);
+
+            // Per-course faculty names from dcs_syllabi_drf -> dcs_faculties (primary source for Syllabi/TOS).
+            $sylFacMap = [];
+            $sylIds = $regRows->pluck('syllabi_id')->unique()->filter()->map(fn ($v) => (int) $v)->values()->all();
+            if ($sylIds !== [] && self::hasTableCached('dcs_syllabi_drf') && self::hasTableCached('dcs_faculties')) {
+                $fRows = DB::table('dcs_syllabi_drf as sdf')
+                    ->join('dcs_faculties as f', 'f.id', '=', 'sdf.faculty_id')
+                    ->whereIn('sdf.syllabi_id', $sylIds)
+                    ->orderBy('sdf.id')
+                    ->get(['sdf.syllabi_id', 'f.faculty_name']);
+                foreach ($fRows as $fRow) {
+                    $sidKey = (int) ($fRow->syllabi_id ?? 0);
+                    $fn = trim((string) ($fRow->faculty_name ?? ''));
+                    if ($sidKey > 0 && $fn !== '') {
+                        $sylFacMap[$sidKey][] = $fn;
+                    }
+                }
+            }
 
             $reqOrigMap = [];
             $reqIds = $regRows->pluck('request_id')->unique()->filter()->values()->all();
@@ -8986,6 +9026,14 @@ class OfficeIntakeHelper
             }
 
             foreach ($regRows as $row) {
+                $sidKey = (int) ($row->syllabi_id ?? 0);
+                $facNames = $sylFacMap[$sidKey] ?? [];
+                if ($facNames !== []) {
+                    foreach ($facNames as $fn) {
+                        $pushOrig($map, $row->college_id, $row->program_id, $row->semester_id, $row->course_id, $row->sub_type_id, $row->school_year_id, $fn);
+                    }
+                    continue;
+                }
                 $rid = (int) ($row->request_id ?? 0);
                 $orig = ! empty($reqOrigMap[$rid])
                     ? implode(', ', $reqOrigMap[$rid])
@@ -9598,12 +9646,14 @@ class OfficeIntakeHelper
             ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
             ->join('dcs_school_years as sy', 'sy.id', '=', 's.school_year_id')
             ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+            ->leftJoin('dcs_programs as p', 'p.id', '=', 's.program_id')
             ->leftJoin(
                 DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status, doc_no FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
                 'ml.request_id',
                 '=',
                 's.request_id'
             )
+            ->where('s.is_available', true)
             ->whereNotNull('s.college_id')
             ->whereNotNull('s.semester_id')
             ->whereNotNull('s.school_year_id')
@@ -9623,6 +9673,7 @@ class OfficeIntakeHelper
 
         $rows = $q->orderByDesc('dr.id')->get([
             's.college_id',
+            'p.college_id as program_college_id',
             's.semester_id',
             's.school_year_id',
             'sy.school_year',
@@ -9634,6 +9685,7 @@ class OfficeIntakeHelper
 
         foreach ($rows as $row) {
             $cid = (int) ($row->college_id ?? 0);
+            $progCid = (int) ($row->program_college_id ?? 0);
             $sid = (int) ($row->semester_id ?? 0);
             $syId = (int) ($row->school_year_id ?? 0);
             $subId = (int) ($row->sub_type_id ?? 0);
@@ -9643,25 +9695,31 @@ class OfficeIntakeHelper
             if ($cid < 1 || $sid < 1 || $syId < 1 || $subId < 1 || $ct === '' || $range === null) {
                 continue;
             }
-            $key = $cid . ':' . $sid . ':' . $ct . ':' . $subId;
-            if (! isset($map[$key])) {
-                $map[$key] = [];
+            $cids = [$cid];
+            if ($progCid > 0 && $progCid !== $cid) {
+                $cids[] = $progCid;
             }
-            $already = false;
-            foreach ($map[$key] as $existing) {
-                if ($existing['school_year_id'] === $syId) {
-                    $already = true;
-                    break;
+            foreach ($cids as $keyCid) {
+                $key = $keyCid . ':' . $sid . ':' . $ct . ':' . $subId;
+                if (! isset($map[$key])) {
+                    $map[$key] = [];
                 }
-            }
-            if (! $already) {
-                $map[$key][] = [
-                    'school_year_id' => $syId,
-                    'school_year' => $syLabel,
-                    'start_year' => $range[0],
-                    'request_id' => (int) ($row->request_id ?? 0),
-                    'document_no' => trim((string) ($row->document_no ?? '')),
-                ];
+                $already = false;
+                foreach ($map[$key] as $existing) {
+                    if ($existing['school_year_id'] === $syId) {
+                        $already = true;
+                        break;
+                    }
+                }
+                if (! $already) {
+                    $map[$key][] = [
+                        'school_year_id' => $syId,
+                        'school_year' => $syLabel,
+                        'start_year' => $range[0],
+                        'request_id' => (int) ($row->request_id ?? 0),
+                        'document_no' => trim((string) ($row->document_no ?? '')),
+                    ];
+                }
             }
         }
 
@@ -9717,10 +9775,13 @@ class OfficeIntakeHelper
         }
         $taken = self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId);
         $collegeIds = [$collegeId];
-        if ($programId > 0 && self::hasTableCached('dcs_programs')) {
-            $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
-            if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
-                $collegeIds[] = $ownerCollegeId;
+        if ($programId > 0) {
+            $collegeIds[] = 0;
+            if (self::hasTableCached('dcs_programs')) {
+                $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+                if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                    $collegeIds[] = $ownerCollegeId;
+                }
             }
         }
         foreach ($collegeIds as $cid) {

@@ -624,12 +624,20 @@ class RegisterUpdateHelper
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
                     $masterlistData['originator_name'] = $originator['originator_name'];
                 }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
+                }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id')) {
                     $masterlistData['originator_account_id'] = RegisterQueryHelper::resolveOriginatorAccountIdForName($originator['originator_name']);
                 }
                 $keywordVal = $request->keywords ?? $request->briefPurpose;
                 if (Schema::hasColumn('dcs_masterlist_registration', 'keywords')) {
                     $masterlistData['keywords'] = $keywordVal;
+                }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
                 }
                 if (RegisterQueryHelper::supportsRevisionStatus()) {
                     $masterlistData['revision_status'] = $saveAsDraft ? 'obsolete' : 'latest';
@@ -752,6 +760,10 @@ class RegisterUpdateHelper
                 }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
                     $masterlistData['originator_name'] = $originator['originator_name'];
+                }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
                 }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id')) {
                     $masterlistData['originator_account_id'] = RegisterQueryHelper::resolveOriginatorAccountIdForName($originator['originator_name']);

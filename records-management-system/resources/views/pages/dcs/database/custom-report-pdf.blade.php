@@ -235,8 +235,13 @@
                             $tdClass = str_contains($hdrLower, 'document no') || str_contains($hdrLower, 'doc. no')
                                 ? 'is-doc-no'
                                 : (str_contains($hdrLower, 'originator') || str_contains($hdrLower, 'source') || str_contains($hdrLower, 'office') || str_contains($hdrLower, 'remarks') ? 'is-left' : '');
+                            $isTitleCol = str_contains($hdrLower, 'title');
+                            $mlNoteRaw = $isTitleCol ? trim((string) ($r['masterlist_note'] ?? '')) : '';
+                            $mlNoteFmt = $mlNoteRaw !== ''
+                                ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                : '';
                         @endphp
-                        <td class="{{ $tdClass }}">{{ $val !== '' ? $val : '—' }}</td>
+                        <td class="{{ $tdClass }}">{{ $val !== '' ? $val : '—' }}@if($mlNoteFmt !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFmt }}</span>@endif</td>
                     @endforeach
                 </tr>
             @empty

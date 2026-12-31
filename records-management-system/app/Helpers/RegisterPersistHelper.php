@@ -2506,6 +2506,10 @@ class RegisterPersistHelper
                 if (Schema::hasColumn('dcs_masterlist_registration', 'keywords')) {
                     $masterlistRow['keywords'] = $keywordVal;
                 }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistRow['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
+                }
                 self::applyRelatedStackGroup($masterlistRow, $request);
                 if ($mode === 'revised' && Schema::hasColumn('dcs_masterlist_registration', 'revised_from_doc_no')) {
                     $fromDocNo = self::resolveRevisedFromDocNo(
@@ -2588,6 +2592,10 @@ class RegisterPersistHelper
                 );
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_id')) {
                     $masterlistData['originator_id'] = $originator['originator_id'];
+                }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
                 }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
                     $masterlistData['originator_name'] = $originator['originator_name'];

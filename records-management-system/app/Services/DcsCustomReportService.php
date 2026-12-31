@@ -413,6 +413,7 @@ class DcsCustomReportService
 
             $rows[] = [
                 'is_child' => $isChild,
+                'masterlist_note' => trim((string) ($ml->masterlist_note ?? '')),
                 'cells' => array_map(fn (int $idx) => (string) ($full[$idx] ?? ''), $selected),
             ];
             $item++;
@@ -509,8 +510,18 @@ class DcsCustomReportService
                 echo '</tr></thead><tbody>';
                 foreach ($rows as $idx => $r) {
                     echo '<tr' . ($idx % 2 === 1 ? ' class="even"' : '') . '>';
-                    foreach ($r['cells'] as $val) {
-                        echo '<td>' . e($val !== '' ? $val : '—') . '</td>';
+                    $mlNoteRaw = trim((string) ($r['masterlist_note'] ?? ''));
+                    $mlNoteFmt = $mlNoteRaw !== ''
+                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                        : '';
+                    foreach ($r['cells'] as $ci => $val) {
+                        $hdrLower = mb_strtolower((string) ($headers[$ci] ?? ''));
+                        $isTitleCol = str_contains($hdrLower, 'title');
+                        $cellHtml = e($val !== '' ? $val : '—');
+                        if ($isTitleCol && $mlNoteFmt !== '') {
+                            $cellHtml .= ' <span style="color:#dc2626;font-size:9pt;font-weight:400;">' . e($mlNoteFmt) . '</span>';
+                        }
+                        echo '<td>' . $cellHtml . '</td>';
                     }
                     echo '</tr>';
                 }

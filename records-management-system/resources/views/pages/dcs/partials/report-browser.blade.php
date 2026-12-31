@@ -163,6 +163,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         <label>Sort by</label>
                         <select wire:model="sortBy">
                             <option value="effectivity_date">Effectivity date</option>
+                            <option value="office">Office / Source Unit (Grouped)</option>
                             <option value="doc_no">Doc. No.</option>
                             <option value="doc_title">Document title</option>
                             <option value="originator">Originator</option>
@@ -594,6 +595,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         · {{ match(true) {
                             $sub === 'drf' => 'DRF date',
                             $sub === 'dcn' => 'DCN date',
+                            $sortBy === 'office' => 'Office (Grouped)',
                             $sortBy === 'doc_no' => 'Doc. No.',
                             $sortBy === 'doc_title' => 'Title',
                             $sortBy === 'originator' => 'Originator',
@@ -1000,6 +1002,15 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                                                         <x-dcs.originator-lines :name="$row[$key] ?? ''" />
                                                     </td>
                                                 @endif
+                                            @elseif($key === 'doc_title')
+                                                @php
+                                                    $mlTitleCell = ($row[$key] ?? '') !== '' && ($row[$key] ?? null) !== null ? $row[$key] : '—';
+                                                    $mlNoteRaw = trim((string) ($row['masterlist_note'] ?? ''));
+                                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                                        : '';
+                                                @endphp
+                                                <td class="rpt-ml-center">{{ $mlTitleCell }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
                                             @else
                                                 <td class="{{ in_array($key, ['doc_no', 'rev_no', 'doc_title', 'effectivity_date'], true) ? 'rpt-ml-center' : '' }}">{{ ($row[$key] ?? '') !== '' && ($row[$key] ?? null) !== null ? $row[$key] : '—' }}</td>
                                             @endif

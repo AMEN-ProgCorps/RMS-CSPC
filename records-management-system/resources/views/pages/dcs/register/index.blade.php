@@ -719,6 +719,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </div>
                 </div>
 
+                <div class="reg-field">
+                    <label for="masterlistNote">Masterlist Note</label>
+                    <input type="text" id="masterlistNote" name="masterlistNote" list="masterlistNoteSuggestions" maxlength="255" placeholder="Enter note (optional)" autocomplete="off">
+                    <datalist id="masterlistNoteSuggestions">
+                        <option value="not in use"></option>
+                        <option value="Transferred to "></option>
+                    </datalist>
+                </div>
+
                 <!-- Row 5: Full width -->
                 <div class="reg-field">
                     <label>Upload Scanned Copy</label>

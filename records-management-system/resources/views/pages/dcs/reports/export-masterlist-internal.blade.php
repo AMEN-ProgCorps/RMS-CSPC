@@ -1154,7 +1154,14 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 <td class="c1">{{ $item !== '' && $item !== null ? $item : '' }}</td>
                                 <td class="c2 is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
                                 <td class="c3 is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
-                                <td class="c4 is-title is-center">{{ is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—') }}</td>
+                                @php
+                                    $mlTitleText = is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—');
+                                    $mlNoteRaw = trim((string) (is_array($row) ? ($row['masterlist_note'] ?? '') : ($row->masterlist_note ?? '')));
+                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                        : '';
+                                @endphp
+                                <td class="c4 is-title is-center">{{ $mlTitleText }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
                                 <td class="c5 is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
                                 @unless($origSkip)
                                     <td class="c6 is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>
@@ -1252,7 +1259,14 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 <td class="c1">{{ $item !== '' && $item !== null ? $item : '' }}</td>
                                 <td class="c2 is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
                                 <td class="c3 is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
-                                <td class="c4 is-title is-center">{{ is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—') }}</td>
+                                @php
+                                    $mlTitleText = is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—');
+                                    $mlNoteRaw = trim((string) (is_array($row) ? ($row['masterlist_note'] ?? '') : ($row->masterlist_note ?? '')));
+                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                        : '';
+                                @endphp
+                                <td class="c4 is-title is-center">{{ $mlTitleText }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
                                 <td class="c5 is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
                                 @unless($origSkip)
                                     <td class="c6 is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>

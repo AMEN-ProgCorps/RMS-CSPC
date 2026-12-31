@@ -17197,4 +17197,292 @@ class OfficeIntakeHelper
 
         return $changes;
     }
+
+    // =====================================================================
+    // SECTION: CLIENT-SIDE LIST PAYLOADS & LIGHTWEIGHT FINGERPRINTS
+    // =====================================================================
+
+    /**
+     * Compact JSON payload for client-side Incoming Documents list.
+     *
+     * @return array{items: list<array<string, mixed>>, group_defs: array<string, string>}
+     */
+    public static function incomingClientPayload(?int $officeId = null, int $maxRows = 2500): array
+    {
+        $officeId = $officeId ?? RegisterQueryHelper::currentOfficeId();
+        $groupDefs = self::documentGroupDefs();
+        if (! $officeId) {
+            return ['items' => [], 'group_defs' => $groupDefs];
+        }
+
+        $typeIdToGroup = [];
+        foreach (array_keys($groupDefs) as $gk) {
+            foreach (self::docTypeIdsForGroup($gk) as $tid) {
+                $typeIdToGroup[(int) $tid] = $gk;
+            }
+        }
+
+        $pendingRecords = self::officeDocumentsDistinctQuery('all', (int) $officeId, 'pending')
+            ->orderByRaw("CASE WHEN COALESCE(TRIM(doc_no), '') = '' THEN 1 ELSE 0 END")
+            ->orderBy('doc_no')
+            ->orderByDesc('revise_no')
+            ->orderBy('id')
+            ->limit($maxRows)
+            ->get();
+        $pendingRows = self::mapOfficeDocumentRows($pendingRecords, (int) $officeId, 1);
+
+        $remaining = max(0, $maxRows - count($pendingRows));
+        $appraisalRows = [];
+        if ($remaining > 0) {
+            $appraisalRecords = self::officeDocumentsDistinctQuery('all', (int) $officeId, 'received_for_appraisal')
+                ->orderByRaw("CASE WHEN COALESCE(TRIM(doc_no), '') = '' THEN 1 ELSE 0 END")
+                ->orderBy('doc_no')
+                ->orderByDesc('revise_no')
+                ->orderBy('id')
+                ->limit($remaining)
+                ->get();
+            $appraisalRows = self::mapOfficeDocumentRows($appraisalRecords, (int) $officeId, count($pendingRows) + 1);
+            $canAppraise = (bool) (auth()->user()?->permissions?->is_sadm
+                || auth()->user()?->permissions?->can_access_rdp);
+            $officeCode = RegisterQueryHelper::currentOfficeCode();
+            $appraisalUrls = \App\Services\RdpIntakeService::appraisalUrlsForReceivedOfficeDocs(
+                $officeCode,
+                $appraisalRows
+            );
+            foreach ($appraisalRows as &$ar) {
+                $reqId = (int) ($ar['request_id'] ?? 0);
+                $docNo = trim((string) ($ar['doc_no'] ?? ''));
+                $url = ($docNo !== '' ? ($appraisalUrls[$docNo] ?? null) : null)
+                    ?? ($appraisalUrls['request:'.$reqId] ?? null)
+                    ?? ($appraisalUrls[\App\Services\RdpIntakeService::documentCodeForRequest($reqId, $docNo)] ?? null);
+                $ar['appraisal_url'] = ($canAppraise && $url) ? $url : null;
+                $ar['awaiting_appraisal'] = true;
+                $ar['can_receive'] = false;
+            }
+            unset($ar);
+        }
+
+        $all = array_merge($pendingRows, $appraisalRows);
+        $items = [];
+        foreach ($all as $r) {
+            $tid = (int) ($r['doc_type_id'] ?? 0);
+            $sid = (int) ($r['sub_type_id'] ?? 0);
+            $gk = $typeIdToGroup[$sid] ?? $typeIdToGroup[$tid] ?? 'internal_docs';
+            $reqId = (int) ($r['request_id'] ?? 0);
+            $canReceive = ! empty($r['can_receive']) && $reqId > 0;
+            $appraisalUrl = (string) ($r['appraisal_url'] ?? '');
+            $awaitingAppraisal = ! $canReceive && ($appraisalUrl !== '' || ! empty($r['awaiting_appraisal']));
+
+            $items[] = [
+                'request_id' => $reqId,
+                'group_key' => $gk,
+                'doc_no' => (string) ($r['doc_no'] ?? ''),
+                'rev_no' => (int) ($r['rev_no'] ?? 0),
+                'doc_title' => (string) ($r['doc_title'] ?? ''),
+                'effectivity_date' => (string) ($r['effectivity_date'] ?? '—'),
+                'pages' => (string) ($r['pages'] ?? ''),
+                'can_receive' => $canReceive,
+                'appraisal_url' => $appraisalUrl,
+                'awaiting_appraisal' => $awaitingAppraisal,
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'group_defs' => $groupDefs,
+        ];
+    }
+
+    /**
+     * Lightweight change-detection fingerprint for My DRF or My DCN.
+     */
+    public static function intakeListFingerprint(string $kind = 'drf'): string
+    {
+        $table = $kind === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
+        if (! self::hasTableCached($table)) {
+            return '0|';
+        }
+        $alias = $kind === 'dcn' ? 'dcn' : 'drf';
+        $q = DB::table($table . ' as ' . $alias);
+        self::applyOwnOfficeIntakeScope($q, $alias, $kind === 'dcn' ? 'dcn' : 'drf');
+        if (self::hasColumnCached($table, 'deleted_at')) {
+            $q->whereNull($alias . '.deleted_at');
+        }
+        $row = $q->selectRaw("COUNT(*) as cnt, MAX({$alias}.updated_at) as max_upd")->first();
+
+        return ((int) ($row->cnt ?? 0)) . '|' . ((string) ($row->max_upd ?? ''));
+    }
+
+    /**
+     * Compact JSON payload for client-side My DRF list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myDrfClientPayload(int $maxRows = 2500): array
+    {
+        $paginator = self::paginateMyDrf($maxRows, false, '', 'all');
+        $rows = $paginator->items();
+        $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+        $items = [];
+        $maxUpd = '';
+
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $isReg = ! empty($row->is_registered);
+            $editUnlocked = ! $isReg && ! empty($row->edit_unlocked_at);
+            $printNotified = ! empty($row->rfio_print_notified_at);
+            $printed = ! empty($row->office_printed_at);
+
+            if ($isReg) {
+                $statusKey = 'registered';
+                $statusLabel = 'Registered';
+                $statusClass = 'is-registered';
+            } elseif ($editUnlocked) {
+                $statusKey = 'correction';
+                $statusLabel = 'Needs correction';
+                $statusClass = 'is-correction';
+            } elseif ($printNotified && ! $printed) {
+                $statusKey = 'print_ready';
+                $statusLabel = 'Ready to print';
+                $statusClass = 'is-print-ready';
+            } elseif ($printNotified && $printed) {
+                $statusKey = 'printed';
+                $statusLabel = 'Printed';
+                $statusClass = 'is-printed';
+            } else {
+                $statusKey = 'submitted';
+                $statusLabel = 'Awaiting RFIU';
+                $statusClass = 'is-pending';
+            }
+
+            $isQueued = $whNowRestricted
+                && ! $isReg
+                && ! empty($row->visible_to_rfiu_at)
+                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
+
+            $canPrint = self::officeMayPrintIntake($row);
+            $orig = trim((string) data_get($row, 'originator_name', ''));
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'title' => (string) ($row->doc_title ?: 'Untitled DRF'),
+                'drf_no' => (string) ($row->drf_no ?? ''),
+                'doc_no' => (string) ($row->document_no ?? $row->doc_no ?? ''),
+                'originator' => $orig,
+                'status_key' => $statusKey,
+                'status_label' => $statusLabel,
+                'status_class' => $statusClass,
+                'is_queued' => $isQueued,
+                'date' => $row->drf_date ? RegisterQueryHelper::formatRdpPeriodDate($row->drf_date) : '—',
+                'created_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.drf.show', $row->id, absolute: false),
+                'edit_url' => $editUnlocked ? route('dcs.office.drf.edit', $row->id, absolute: false) : '',
+                'print_url' => $canPrint ? route('dcs.office.drf.print', $row->id, absolute: false) : '',
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
+    }
+
+    /**
+     * Compact JSON payload for client-side My DCN list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myDcnClientPayload(int $maxRows = 2500): array
+    {
+        $paginator = self::paginateMyDcn($maxRows, false, '', 'all');
+        $rows = $paginator->items();
+        $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+        $items = [];
+        $maxUpd = '';
+
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $isReg = ! empty($row->is_registered);
+            $nonOriginSt = strtolower(trim((string) ($row->non_origin_approval_status ?? '')));
+            $editUnlocked = ! $isReg && ! empty($row->edit_unlocked_at);
+            $printNotified = ! empty($row->rfio_print_notified_at);
+            $printed = ! empty($row->office_printed_at);
+
+            if ($isReg) {
+                $statusKey = 'registered';
+                $statusLabel = 'Registered';
+                $statusClass = 'is-registered';
+            } elseif ($nonOriginSt === 'rejected') {
+                $statusKey = 'rejected';
+                $statusLabel = 'Rejected';
+                $statusClass = 'is-rejected';
+            } elseif ($nonOriginSt === 'pending') {
+                $statusKey = 'pending_approval';
+                $statusLabel = 'Awaiting approval';
+                $statusClass = 'is-approval';
+            } elseif ($editUnlocked) {
+                $statusKey = 'correction';
+                $statusLabel = 'Needs correction';
+                $statusClass = 'is-correction';
+            } elseif ($printNotified && ! $printed) {
+                $statusKey = 'print_ready';
+                $statusLabel = 'Ready to print';
+                $statusClass = 'is-print-ready';
+            } elseif ($printNotified && $printed) {
+                $statusKey = 'printed';
+                $statusLabel = 'Printed';
+                $statusClass = 'is-printed';
+            } else {
+                $statusKey = 'submitted';
+                $statusLabel = 'Awaiting RFIU';
+                $statusClass = 'is-pending';
+            }
+
+            $isQueued = $whNowRestricted
+                && ! $isReg
+                && $nonOriginSt !== 'rejected'
+                && ! empty($row->visible_to_rfiu_at)
+                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
+
+            $canPrint = self::officeMayPrintIntake($row);
+            $orig = trim((string) data_get($row, 'originator_name', ''));
+            $linkedDrfId = (int) ($row->linked_drf_id ?? 0);
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'title' => (($row->document_title ?? '') !== '' ? (string) $row->document_title : 'Untitled DCN'),
+                'doc_no' => (string) ($row->document_no ?? $row->doc_no ?? ''),
+                'originator' => $orig,
+                'status_key' => $statusKey,
+                'status_label' => $statusLabel,
+                'status_class' => $statusClass,
+                'rejection_reason' => (string) ($row->non_origin_rejection_reason ?? ''),
+                'is_queued' => $isQueued,
+                'date' => $row->dcn_date ? RegisterQueryHelper::formatRdpPeriodDate($row->dcn_date) : '—',
+                'created_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.dcn.show', $row->id, absolute: false),
+                'edit_url' => $editUnlocked ? route('dcs.office.dcn.edit', $row->id, absolute: false) : '',
+                'linked_drf_url' => $linkedDrfId > 0 ? route('dcs.office.drf.show', $linkedDrfId, absolute: false) : '',
+                'create_drf_url' => ($linkedDrfId < 1 && ! empty($row->expects_drf))
+                    ? route('dcs.office.drf.create', ['from_dcn' => $row->id], absolute: false)
+                    : '',
+                'print_url' => $canPrint ? route('dcs.office.dcn.print', $row->id, absolute: false) : '',
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
+    }
 }

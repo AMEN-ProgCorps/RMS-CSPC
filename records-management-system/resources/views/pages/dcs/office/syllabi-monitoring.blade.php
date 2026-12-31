@@ -194,6 +194,61 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         </div>
     </section>
 
+    {{-- Ghost skeleton shown only when a report is actually loading (after Semester is selected) --}}
+    @php
+        $monLoadingTarget = $semesterId !== ''
+            ? 'schoolYearId,semesterId,curriculumId,courseType'
+            : 'semesterId,curriculumId,courseType';
+    @endphp
+    <div wire:loading wire:target="{{ $monLoadingTarget }}" style="width:100%;" aria-hidden="true">
+        <section class="ofi-mon-ghost-grid">
+            @for($k = 0; $k < 5; $k++)
+                <div class="ofi-mon-ghost-kpi">
+                    <span class="ofi-ghost-bar" style="width:62%;height:11px;"></span>
+                    <span class="ofi-ghost-bar" style="width:42%;height:24px;"></span>
+                    <span class="ofi-ghost-bar" style="width:78%;height:10px;"></span>
+                </div>
+            @endfor
+        </section>
+        <section class="ofi-mon-card">
+            <div class="ofi-mon-card-bar">
+                <span class="ofi-mon-card-title">PROGRAM COMPLIANCE SUMMARY</span>
+                <span class="ofi-mon-card-count">Loading…</span>
+            </div>
+            <div class="ofi-mon-table-wrap">
+                <table class="ofi-mon-table">
+                    <thead>
+                        <tr>
+                            <th>Program</th>
+                            <th>Syllabi (Controlled / Target)</th>
+                            <th>Syllabi %</th>
+                            <th>Syllabi Status</th>
+                            <th>TOS/Rubrics (Controlled / Target)</th>
+                            <th>TOS/Rubrics %</th>
+                            <th>TOS Status</th>
+                            <th style="width:155px;text-align:right;">Courses Breakdown</th>
+                        </tr>
+                    </thead>
+                    <tbody class="ofi-ghost-tbody">
+                        @for($gr = 0; $gr < 6; $gr++)
+                            <tr class="ofi-ghost-row">
+                                <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '72%' : '58%' }};"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:64px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:52px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:74px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:64px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:52px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:74px;"></span></td>
+                                <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:96px;"></span></td>
+                            </tr>
+                        @endfor
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <div wire:loading.remove wire:target="{{ $monLoadingTarget }}">
     @if(! ($report['ready'] ?? false))
         <div class="ofi-mon-empty">
             <div class="ofi-mon-empty-ico"><i class="fa-solid fa-chart-column"></i></div>
@@ -631,6 +686,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
             </div>
         </section>
     @endif
+    </div>
 </div>
 </div>
 

@@ -1,12 +1,13 @@
 {{--
   DCS PAGE: Office My DCN list
   FILE: resources/views/pages/dcs/office/dcn-index.blade.php
-  DEBUG: OfficeIntakeHelper::listMyDcn; hydrateIntakeOriginators
+  DEBUG: OfficeIntakeHelper::myDcnClientPayload / intakeListFingerprint
 --}}
 <?php
 
 /**
- * DCS file: My DCN list. Same print lock as My DRF.
+ * DCS file: My DCN list.
+ * Deferred client-side loading with ghost skeleton, 0ms search/status/pagination, and lightweight 15s fingerprint sync.
  */
 
 use App\Helpers\OfficeIntakeHelper;
@@ -15,21 +16,14 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
-use Livewire\WithPagination;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
-    use WithPagination;
-
     #[Url]
     public string $search = '';
 
     #[Url]
     public string $status = 'all';
 
-    /**
-     * Initializes component state, authorization gates, and default configurations.
-     * @return void
-     */
     public function mount(): void
     {
         OfficeIntakeHelper::assertCanAccessIntake();
@@ -43,115 +37,239 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
     }
 
-    public function updatedSearch(): void
+    /**
+     * Deferred client-side payload fetch.
+     *
+     * @return array<string, mixed>
+     */
+    public function fetchDcnPayload(): array
     {
-        $this->resetPage();
-    }
-
-    public function setStatus(string $status): void
-    {
-        if (in_array($status, ['all', 'submitted', 'pending_approval', 'correction', 'print_ready', 'printed', 'rejected', 'registered'], true)) {
-            $this->status = $status;
-            $this->resetPage();
-        }
+        return OfficeIntakeHelper::myDcnClientPayload();
     }
 
     /**
-     * Supplies view data, query collections, and metrics to the Blade template.
-     * @return array
+     * Lightweight change-detection check — only returns full payload if something changed.
+     *
+     * @return array<string, mixed>
      */
+    public function syncDcnIfChanged(string $clientFingerprint): array
+    {
+        $fp = OfficeIntakeHelper::intakeListFingerprint('dcn');
+        if ($fp === $clientFingerprint) {
+            return ['changed' => false, 'fingerprint' => $fp];
+        }
+
+        $payload = OfficeIntakeHelper::myDcnClientPayload();
+
+        return [
+            'changed' => true,
+            'fingerprint' => $payload['fingerprint'] ?? $fp,
+            'items' => $payload['items'] ?? [],
+        ];
+    }
+
     public function with(): array
     {
         return [
-            'rows' => OfficeIntakeHelper::paginateMyDcn(25, false, $this->search, $this->status),
-            'counts' => OfficeIntakeHelper::officeIntakePipelineCounts('dcn'),
-            'search' => $this->search,
-            'status' => $this->status,
-            'isLimited' => RegisterQueryHelper::isLimitedDcsUser(),
-            'isReviewer' => false,
+            'initialSearch' => $this->search,
+            'initialStatus' => $this->status,
+            'ofiFrozen' => \App\Services\DcsGovernanceService::isIntakeFrozen(),
+            'ofiFreezeMessage' => \App\Services\DcsGovernanceService::intakeFreezeMessage(),
+            'selfPrintAllowed' => \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed(),
         ];
     }
 }; ?>
 
-<div class="ofi-page" wire:poll.5s.visible>
+<div
+    class="ofi-page"
+    x-data="{
+        loading: true,
+        allItems: [],
+        fingerprint: '',
+        pollTimer: null,
+        search: @js($initialSearch),
+        status: @js($initialStatus),
+        page: 1,
+        perPage: 25,
+        tabs: [
+            { key: 'all', label: 'All' },
+            { key: 'submitted', label: 'Awaiting RFIU' },
+            { key: 'pending_approval', label: 'Awaiting Approval' },
+            { key: 'correction', label: 'Needs Correction' },
+            { key: 'print_ready', label: 'Ready to Print' },
+            { key: 'printed', label: 'Printed' },
+            { key: 'rejected', label: 'Rejected' },
+            { key: 'registered', label: 'Registered' },
+        ],
+
+        async init() {
+            try {
+                const res = await $wire.fetchDcnPayload();
+                this.allItems = Array.isArray(res?.items) ? res.items : [];
+                this.fingerprint = String(res?.fingerprint || '');
+            } catch (e) {
+                console.error('Failed to load DCN list:', e);
+            } finally {
+                this.loading = false;
+            }
+            this.pollTimer = setInterval(() => this.pollChanges(), 15000);
+        },
+
+        destroy() {
+            if (this.pollTimer) {
+                clearInterval(this.pollTimer);
+                this.pollTimer = null;
+            }
+        },
+
+        async pollChanges() {
+            if (document.visibilityState !== 'visible' || this.loading) return;
+            try {
+                const res = await $wire.syncDcnIfChanged(this.fingerprint);
+                if (res && res.changed && Array.isArray(res.items)) {
+                    this.allItems = res.items;
+                    this.fingerprint = String(res.fingerprint || '');
+                }
+            } catch (_) {}
+        },
+
+        syncUrl() {
+            try {
+                const url = new URL(window.location.href);
+                if (this.status && this.status !== 'all') url.searchParams.set('status', this.status);
+                else url.searchParams.delete('status');
+                if (this.search.trim() !== '') url.searchParams.set('search', this.search.trim());
+                else url.searchParams.delete('search');
+                window.history.replaceState({}, '', url.toString());
+            } catch (_) {}
+        },
+
+        setStatus(key) {
+            this.status = key;
+            this.page = 1;
+            this.syncUrl();
+        },
+
+        onSearchInput() {
+            this.page = 1;
+            this.syncUrl();
+        },
+
+        clearSearch() {
+            this.search = '';
+            this.page = 1;
+            this.syncUrl();
+        },
+
+        statusCount(key) {
+            if (key === 'all') return this.allItems.length;
+            let n = 0;
+            for (let i = 0; i < this.allItems.length; i++) {
+                if (this.allItems[i].status_key === key) n++;
+            }
+            return n;
+        },
+
+        get filteredItems() {
+            const needle = this.search.trim().toLowerCase();
+            const st = this.status;
+            return this.allItems.filter(r => {
+                if (st !== 'all' && r.status_key !== st) return false;
+                if (needle !== '') {
+                    return String(r.title || '').toLowerCase().includes(needle)
+                        || String(r.doc_no || '').toLowerCase().includes(needle)
+                        || String(r.originator || '').toLowerCase().includes(needle);
+                }
+                return true;
+            });
+        },
+
+        get totalFiltered() { return this.filteredItems.length; },
+        get lastPage() { return Math.max(1, Math.ceil(this.totalFiltered / this.perPage)); },
+        get safePage() { return Math.min(Math.max(1, this.page), this.lastPage); },
+        get pagedItems() {
+            const start = (this.safePage - 1) * this.perPage;
+            return this.filteredItems.slice(start, start + this.perPage).map((r, idx) => ({
+                ...r,
+                item_no: start + idx + 1,
+            }));
+        },
+        get fromItem() { return this.totalFiltered === 0 ? 0 : ((this.safePage - 1) * this.perPage) + 1; },
+        get toItem() { return Math.min(this.safePage * this.perPage, this.totalFiltered); },
+        get pageNumbers() {
+            const start = Math.max(1, this.safePage - 2);
+            const end = Math.min(this.lastPage, this.safePage + 2);
+            const arr = [];
+            for (let p = start; p <= end; p++) arr.push(p);
+            return arr;
+        }
+    }"
+>
     <div class="ofi-inner ofi-inner-wide">
         <div class="ofi-header">
             <div>
-                @if($isReviewer ?? false)
-                    <h1>Office Document Change Notices</h1>
-                    <p>Review DCN submissions from offices. Open a form to view the official print template.</p>
-                @else
-                    <h1>My Document Change Notices</h1>
-                    <p>{{ \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() ? 'Create a DCN and save it. You can print your saved form immediately to sign and submit to RFIU.' : 'Create a DCN and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.' }}</p>
-                @endif
+                <h1>My Document Change Notices</h1>
+                <p>{{ $selfPrintAllowed ? 'Create a DCN and save it. You can print your saved form immediately to sign and submit to RFIU.' : 'Create a DCN and save it. Print stays locked until RFIU confirms the form and notifies you to print and sign.' }}</p>
             </div>
         </div>
 
+        <div class="ofi-list-search">
+            <label class="ofi-list-search-field" for="ofiListSearch">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input
+                    type="text"
+                    id="ofiListSearch"
+                    class="ofi-list-search-input"
+                    x-model="search"
+                    @input="onSearchInput()"
+                    placeholder="Search by title, document no., or originator…"
+                    autocomplete="off"
+                    aria-label="Search by title, document no., or originator…"
+                >
+                <button
+                    type="button"
+                    class="ofi-list-search-clear"
+                    x-show="search.trim() !== ''"
+                    x-cloak
+                    @click="clearSearch()"
+                    title="Clear search"
+                    aria-label="Clear search"
+                >
+                    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
+            </label>
+        </div>
 
-        @php
-            $totalRows = method_exists($rows, 'total') ? (int) $rows->total() : (is_countable($rows) ? count($rows) : 0);
-            $hasRows = $totalRows > 0 || (method_exists($rows, 'count') ? $rows->count() > 0 : false);
-        @endphp
-
-        @include('pages.dcs.office.partials.ofi-list-search', [
-            'search' => $search ?? '',
-            'placeholder' => 'Search by title, document no., or originator…',
-        ])
-
-        @php
-            $dcnTabs = [
-                ['key' => 'all', 'label' => 'All', 'count' => (int) ($counts['total'] ?? 0)],
-                ['key' => 'submitted', 'label' => 'Awaiting RFIU', 'count' => (int) ($counts['submitted'] ?? 0)],
-                ['key' => 'pending_approval', 'label' => 'Awaiting Approval', 'count' => (int) ($counts['pending_approval'] ?? 0)],
-                ['key' => 'correction', 'label' => 'Needs Correction', 'count' => (int) ($counts['correction'] ?? 0)],
-                ['key' => 'print_ready', 'label' => 'Ready to Print', 'count' => (int) ($counts['print_ready'] ?? 0)],
-                ['key' => 'printed', 'label' => 'Printed', 'count' => (int) ($counts['printed'] ?? 0)],
-                ['key' => 'rejected', 'label' => 'Rejected', 'count' => (int) ($counts['rejected'] ?? 0)],
-                ['key' => 'registered', 'label' => 'Registered', 'count' => (int) ($counts['registered'] ?? 0)],
-            ];
-            $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
-        @endphp
         <div class="ofi-status-filter-row">
             <div class="ofi-status-filter-bar" role="tablist" aria-label="Filter DCNs by status">
-                @foreach($dcnTabs as $tab)
+                <template x-for="tab in tabs" :key="tab.key">
                     <button
                         type="button"
                         role="tab"
-                        class="ofi-status-filter-pill {{ ($status ?? 'all') === $tab['key'] ? 'is-active' : '' }}"
-                        aria-selected="{{ ($status ?? 'all') === $tab['key'] ? 'true' : 'false' }}"
-                        wire:click="setStatus('{{ $tab['key'] }}')"
+                        class="ofi-status-filter-pill"
+                        :class="{ 'is-active': status === tab.key }"
+                        :aria-selected="status === tab.key ? 'true' : 'false'"
+                        @click="setStatus(tab.key)"
                     >
-                        <span>{{ $tab['label'] }}</span>
-                        <span class="ofi-status-filter-count">{{ $tab['count'] }}</span>
+                        <span x-text="tab.label"></span>
+                        <span class="ofi-status-filter-count" x-text="loading ? '…' : statusCount(tab.key)">…</span>
                     </button>
-                @endforeach
+                </template>
             </div>
-            @unless($isReviewer ?? false)
-                @php $ofiFrozen = \App\Services\DcsGovernanceService::isIntakeFrozen(); @endphp
-                <div class="ofi-header-actions ofi-filter-bar-actions">
-                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ \App\Services\DcsGovernanceService::intakeFreezeMessage() }}" style="opacity:0.55;" @endif>
-                        <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
-                    </a>
-                </div>
-            @endunless
+            <div class="ofi-header-actions ofi-filter-bar-actions">
+                <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary {{ $ofiFrozen ? 'ofi-btn-frozen' : '' }}" @if($ofiFrozen) title="{{ $ofiFreezeMessage }}" style="opacity:0.55;" @endif>
+                    <i class="fa-solid {{ $ofiFrozen ? 'fa-snowflake' : 'fa-plus' }}"></i> New DCN
+                </a>
+            </div>
         </div>
 
-        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;" wire:loading.class="is-loading" wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
-            <div class="dcs-loading-overlay" wire:loading.flex wire:target="search,status,setStatus,previousPage,nextPage,gotoPage">
-                <div class="dcs-loading-spinner" aria-hidden="true"></div>
-                <h4>Loading DCN…</h4>
-                <p>Fetching your document change notices.</p>
-            </div>
+        <div class="ofi-card ofi-list-card" style="position:relative;overflow:hidden;">
             <div class="ofi-table-scroll">
-                <table class="ofi-table ofi-flb-table ofi-intake-list-table{{ ($isReviewer ?? false) ? ' is-reviewer' : '' }}">
+                <table class="ofi-table ofi-flb-table ofi-intake-list-table">
                     <colgroup>
                         <col style="width:76px;">
                         <col class="col-title">
                         <col class="col-originator">
-                        @if($isReviewer ?? false)
-                            <col class="col-office">
-                            <col class="col-submitter">
-                        @endif
                         <col class="col-status">
                         <col class="col-date">
                         <col class="col-created">
@@ -162,144 +280,128 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <th style="width:76px;text-align:center;">Item No.</th>
                             <th>Title</th>
                             <th>Originator</th>
-                            @if($isReviewer ?? false)
-                                <th>Office</th>
-                                <th>Submitted by</th>
-                            @endif
                             <th class="ofi-status-col">Status</th>
                             <th class="ofi-nowrap">Date</th>
                             <th class="ofi-nowrap">Date Created</th>
                             <th class="ofi-actions-col">Actions</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        @forelse($rows as $row)
-                                <tr>
-                                    <td style="text-align:center;font-weight:700;color:#64748b;font-variant-numeric:tabular-nums;">{{ ((int) ($rows->firstItem() ?? 1)) + $loop->index }}</td>
-                                    <td class="ofi-title-cell">
-                                        <a href="{{ route('dcs.office.dcn.show', $row->id, absolute: false) }}" class="ofi-title-link">
-                                            {{ ($row->document_title ?? '') !== '' ? $row->document_title : 'Untitled DCN' }}
-                                        </a>
-                                    </td>
-                                    @php $origName = trim((string) data_get($row, 'originator_name', '')); @endphp
-                                    <td class="ofi-originator-cell">
-                                        <span class="ofi-originator-clamp" @if($origName !== '') title="{{ $origName }}" @endif><x-dcs.originator-lines :name="$origName" /></span>
-                                    </td>
-                                    @if($isReviewer ?? false)
-                                        <td>{{ $row->submitting_office ?? '—' }}</td>
-                                        <td>{{ $row->submitter_name ?? '—' }}</td>
-                                    @endif
-                                    <td class="ofi-status-col">
-                                        @php
-                                            $nonOriginSt = strtolower(trim((string) ($row->non_origin_approval_status ?? '')));
-                                            $isQueuedRow = $whNowRestricted
-                                                && empty($row->is_registered)
-                                                && $nonOriginSt !== 'rejected'
-                                                && ! empty($row->visible_to_rfiu_at)
-                                                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
-                                        @endphp
-                                        <div class="ofi-status-stack">
-                                            @if(!empty($row->is_registered))
-                                                <span class="ofi-status-pill is-registered">Registered</span>
-                                            @elseif($nonOriginSt === 'rejected')
-                                                <span class="ofi-status-pill is-rejected" title="{{ $row->non_origin_rejection_reason ?? 'Rejected by Admin' }}">Rejected</span>
-                                            @elseif($nonOriginSt === 'pending')
-                                                <span class="ofi-status-pill is-approval" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}" title="Waiting for Admin approval for non-originating office revision">Awaiting approval</span>
-                                            @elseif(! ($isReviewer ?? false) && ! empty($row->edit_unlocked_at))
-                                                <span class="ofi-status-pill is-correction" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Needs correction</span>
-                                            @elseif(! empty($row->rfio_print_notified_at) && empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-print-ready" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Ready to print</span>
-                                            @elseif(! empty($row->rfio_print_notified_at) && ! empty($row->office_printed_at))
-                                                <span class="ofi-status-pill is-printed" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Printed</span>
-                                            @else
-                                                <span class="ofi-status-pill is-pending" data-status-pill data-status-watch data-intake-type="dcn" data-intake-id="{{ $row->id }}">Awaiting RFIU</span>
-                                            @endif
-                                            @if($isQueuedRow)
-                                                <span class="ofi-status-pill is-queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">
-                                                    <i class="fa-regular fa-clock" aria-hidden="true"></i> Queued
-                                                </span>
-                                            @endif
-                                        </div>
-                                    </td>
-                                    <td class="ofi-nowrap">{{ $row->dcn_date ? \App\Helpers\RegisterQueryHelper::formatRdpPeriodDate($row->dcn_date) : '—' }}</td>
-                                    <td class="ofi-nowrap">{{ $row->created_at ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A') : '—' }}</td>
-                                    <td class="ofi-actions"
-                                        @if(! ($isReviewer ?? false) && empty($row->is_registered) && empty($row->edit_unlocked_at))
-                                            data-edit-watch
-                                            data-intake-type="dcn"
-                                            data-intake-id="{{ $row->id }}"
-                                            data-edit-url="{{ route('dcs.office.dcn.edit', $row->id, false) }}"
-                                        @endif>
-                                        <a href="{{ route('dcs.office.dcn.show', $row->id, absolute: false) }}" class="ofi-icon-action" title="View">
-                                            <i class="fa-solid fa-eye"></i><span>View</span>
-                                        </a>
-                                        @if(! ($isReviewer ?? false) && empty($row->is_registered) && ! empty($row->edit_unlocked_at))
-                                            <a href="{{ route('dcs.office.dcn.edit', $row->id, absolute: false) }}" class="ofi-icon-action is-accent" data-edit-link title="Edit form">
-                                                <i class="fa-solid fa-pen"></i><span>Edit</span>
-                                            </a>
-                                        @endif
-                                        @unless($isReviewer ?? false)
-                                            @if(! empty($row->linked_drf_id))
-                                                <a href="{{ route('dcs.office.drf.show', $row->linked_drf_id, absolute: false) }}" class="ofi-icon-action" title="View linked DRF">
-                                                    <i class="fa-solid fa-file-lines"></i><span>DRF</span>
-                                                </a>
-                                            @elseif(! empty($row->expects_drf))
-                                                <a href="{{ route('dcs.office.drf.create', ['from_dcn' => $row->id], absolute: false) }}" class="ofi-icon-action is-accent" title="Create DRF">
-                                                    <i class="fa-solid fa-file-circle-plus"></i><span>Create DRF</span>
-                                                </a>
-                                            @endif
-                                        @endunless
-                                        @if(\App\Helpers\OfficeIntakeHelper::officeMayPrintIntake($row))
-                                            <a href="{{ route('dcs.office.dcn.print', $row->id, absolute: false) }}" class="ofi-icon-action" target="_blank" title="{{ ($isReviewer ?? false) ? 'Open print form' : 'Print' }}"
-                                                @if(! ($isReviewer ?? false) && empty($row->is_registered))
-                                                    data-print-watch data-print-locked="0" data-intake-type="dcn" data-intake-id="{{ $row->id }}" data-print-url="{{ route('dcs.office.dcn.print', $row->id, false) }}"
-                                                @endif>
-                                                <i class="fa-solid fa-print"></i><span>Print</span>
-                                            </a>
-                                        @else
-                                            <span class="ofi-print-locked ofi-icon-action is-locked" data-print-watch data-print-locked="1" data-intake-type="dcn" data-intake-id="{{ $row->id }}" data-print-url="{{ route('dcs.office.dcn.print', $row->id, false) }}" title="Print stays locked until RFIU notifies you to print and sign.">
-                                                <i class="fa-solid fa-print"></i><span>Locked</span>
-                                            </span>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="{{ ($isReviewer ?? false) ? 9 : 7 }}" style="padding:0;border:none;">
-                                        <div class="ofi-doc-empty ofi-list-empty" role="status">
-                                            <i class="fa-solid fa-file-pen" aria-hidden="true"></i>
-                                            @if(trim((string) ($search ?? '')) !== '')
-                                                <strong>No notices match “{{ $search }}”</strong>
-                                                <p>Try another title, document number, or originator, or clear the search.</p>
-                                            @else
-                                                <strong>{{ ($isReviewer ?? false) ? 'No office DCN submissions yet' : 'No Document Change Notices yet' }}</strong>
-                                                @unless($isReviewer ?? false)
-                                                    <p>Start a DCN for a registered document. You can also create the matching DRF right after save.</p>
-                                                    <div class="ofi-empty-actions">
-                                                        <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary">
-                                                            <i class="fa-solid fa-plus"></i> New Document Change Notice
-                                                        </a>
-                                                    </div>
-                                                @endunless
-                                            @endif
-                                        </div>
-                                    </td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
 
-                @if($hasRows)
-                    @include('pages.dcs.partials.list-pagination', [
-                        'from' => (int) $rows->firstItem(),
-                        'to' => (int) $rows->lastItem(),
-                        'total' => (int) $rows->total(),
-                        'page' => (int) $rows->currentPage(),
-                        'lastPage' => (int) $rows->lastPage(),
-                        'goToMethod' => 'gotoPage',
+                    @include('pages.dcs.office.partials.ofi-ghost-rows', [
+                        'cols' => ['32px', '74%', '64%', '92px', '88px', '120px', '132px'],
+                        'rows' => 6,
                     ])
-                @endif
+
+                    <tbody x-show="!loading" x-cloak>
+                        <template x-if="totalFiltered < 1">
+                            <tr>
+                                <td colspan="7" style="padding:0;border:none;">
+                                    <div class="ofi-doc-empty ofi-list-empty" role="status">
+                                        <i class="fa-solid fa-file-pen" aria-hidden="true"></i>
+                                        <template x-if="search.trim() !== ''">
+                                            <div>
+                                                <strong x-text="'No notices match “' + search.trim() + '”'"></strong>
+                                                <p>Try another title, document number, or originator, or clear the search.</p>
+                                            </div>
+                                        </template>
+                                        <template x-if="search.trim() === ''">
+                                            <div>
+                                                <strong>No Document Change Notices yet</strong>
+                                                <p>Start a DCN for a registered document. You can also create the matching DRF right after save.</p>
+                                                <div class="ofi-empty-actions">
+                                                    <a href="{{ route('dcs.office.dcn.create', absolute: false) }}" class="ofi-btn primary">
+                                                        <i class="fa-solid fa-plus"></i> New Document Change Notice
+                                                    </a>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+
+                        <template x-for="row in pagedItems" :key="'dcn-' + row.id">
+                            <tr>
+                                <td style="text-align:center;font-weight:700;color:#64748b;font-variant-numeric:tabular-nums;" x-text="row.item_no"></td>
+                                <td class="ofi-title-cell">
+                                    <a :href="row.show_url" class="ofi-title-link" x-text="row.title"></a>
+                                </td>
+                                <td class="ofi-originator-cell">
+                                    <span class="ofi-originator-clamp" :title="row.originator || ''" x-text="row.originator || '—'"></span>
+                                </td>
+                                <td class="ofi-status-col">
+                                    <div class="ofi-status-stack">
+                                        <span
+                                            class="ofi-status-pill"
+                                            :class="row.status_class"
+                                            :title="row.status_key === 'rejected' ? (row.rejection_reason || 'Rejected by Admin') : ''"
+                                            x-text="row.status_label"
+                                        ></span>
+                                        <span class="ofi-status-pill is-queued" x-show="row.is_queued" title="Submitted outside DCS working hours; queued for RFIU on the next working day.">
+                                            <i class="fa-regular fa-clock" aria-hidden="true"></i> Queued
+                                        </span>
+                                    </div>
+                                </td>
+                                <td class="ofi-nowrap" x-text="row.date"></td>
+                                <td class="ofi-nowrap" x-text="row.created_at"></td>
+                                <td class="ofi-actions">
+                                    <a :href="row.show_url" class="ofi-icon-action" title="View">
+                                        <i class="fa-solid fa-eye"></i><span>View</span>
+                                    </a>
+                                    <a x-show="row.edit_url" :href="row.edit_url" class="ofi-icon-action is-accent" title="Edit form">
+                                        <i class="fa-solid fa-pen"></i><span>Edit</span>
+                                    </a>
+                                    <a x-show="row.linked_drf_url" :href="row.linked_drf_url" class="ofi-icon-action" title="View linked DRF">
+                                        <i class="fa-solid fa-file-lines"></i><span>DRF</span>
+                                    </a>
+                                    <a x-show="!row.linked_drf_url && row.create_drf_url" :href="row.create_drf_url" class="ofi-icon-action is-accent" title="Create DRF">
+                                        <i class="fa-solid fa-file-circle-plus"></i><span>Create DRF</span>
+                                    </a>
+                                    <a x-show="row.print_url" :href="row.print_url" class="ofi-icon-action" target="_blank" title="Print">
+                                        <i class="fa-solid fa-print"></i><span>Print</span>
+                                    </a>
+                                    <span x-show="!row.print_url" class="ofi-print-locked ofi-icon-action is-locked" title="Print stays locked until RFIU notifies you to print and sign.">
+                                        <i class="fa-solid fa-print"></i><span>Locked</span>
+                                    </span>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <template x-if="loading">
+                <div class="dcs-pagination" aria-hidden="true">
+                    <span class="ofi-ghost-bar" style="width:110px;height:13px;"></span>
+                    <div class="dcs-pagination-links">
+                        <span class="ofi-ghost-bar" style="width:32px;height:32px;border-radius:8px;"></span>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="!loading && totalFiltered > 0">
+                <div class="dcs-pagination">
+                    <div class="dcs-pagination-info" x-text="'Showing ' + fromItem + '–' + toItem + ' of ' + totalFiltered"></div>
+                    <div class="dcs-pagination-links">
+                        <template x-if="safePage > 1">
+                            <button type="button" class="dcs-pg" @click="page = safePage - 1">Prev</button>
+                        </template>
+                        <template x-for="p in pageNumbers" :key="p">
+                            <button
+                                type="button"
+                                class="dcs-pg"
+                                :class="{ 'is-active': p === safePage }"
+                                :disabled="p === safePage"
+                                @click="page = p"
+                                x-text="p"
+                            ></button>
+                        </template>
+                        <template x-if="safePage < lastPage">
+                            <button type="button" class="dcs-pg" @click="page = safePage + 1">Next</button>
+                        </template>
+                    </div>
+                </div>
+            </template>
         </div>
     </div>
 </div>

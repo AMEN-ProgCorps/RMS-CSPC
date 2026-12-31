@@ -16,6 +16,7 @@ use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class extends Component
 {
+    public bool $ready = false;
     public bool $isAdminMode = false;
     public int $collegeId = 0;
     public string $collegeCode = '';
@@ -1625,8 +1626,37 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
         $this->flashSuccess = 'Removed course equivalency.';
     }
 
+    public function loadCatalog(): void
+    {
+        $this->ready = true;
+    }
+
     public function with(): array
     {
+        if (! $this->ready) {
+            return [
+                'colleges' => $this->isAdminMode ? $this->allColleges() : collect(),
+                'canManagePrograms' => $this->isAdminMode || RegisterQueryHelper::canManageCollegePrograms(),
+                'canManageSchoolYears' => $this->isAdminMode || RegisterQueryHelper::canManageSchoolYears(),
+                'canDeleteCurricula' => $this->isAdminMode || RegisterQueryHelper::canDeleteCurricula(),
+                'schoolYears' => collect(),
+                'programs' => collect(),
+                'curricula' => collect(),
+                'selectedCurriculum' => null,
+                'courseCountsByCurriculum' => [],
+                'copySourceCurricula' => collect(),
+                'copySourceCourseCounts' => [],
+                'copySourceCourses' => collect(),
+                'copyCatalog' => [],
+                'activeSyLabel' => '',
+                'cohortServingByCurriculum' => [],
+                'semesters' => collect(),
+                'yearLevels' => [],
+                'courseTypes' => CourseTypeRules::ALL_TYPES,
+                'courses' => collect(),
+            ];
+        }
+
         $programs = $this->collegePrograms();
         $curricula = $this->programCurricula($this->selectedProgramId);
 
@@ -1849,7 +1879,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
     }
 }; ?>
 
-<div>
+<div wire:init="loadCatalog">
 <div class="ofi-page">
 <div class="ofi-inner ofi-inner-wide ofi-cur-shell">
     <header class="ofi-cur-hdr">
@@ -1893,7 +1923,126 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
 
     {{-- Notifications now use the unified floating DCS toast (<x-dcs.toast />) --}}
 
-    @if($programs->isEmpty())
+    @if(! $ready)
+        {{-- Ghost skeleton matching Program chips, Curriculum Versions card, and Course Lists card --}}
+        <div aria-hidden="true">
+            <div class="ofi-cur-prog-bar" style="pointer-events:none;">
+                @for($gp = 0; $gp < 4; $gp++)
+                    <div class="ofi-cur-prog-chip {{ $gp === 0 ? 'is-active' : '' }}" style="align-items:flex-start;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;">
+                            <span class="ofi-ghost-bar" style="width:52px;height:14px;"></span>
+                            <span class="ofi-ghost-bar" style="width:14px;height:14px;border-radius:4px;"></span>
+                        </div>
+                        <span class="ofi-ghost-bar" style="width:88%;height:11px;margin-top:6px;"></span>
+                        <span class="ofi-ghost-bar" style="width:54%;height:11px;margin-top:4px;"></span>
+                    </div>
+                @endfor
+                @if(! empty($canManagePrograms))
+                    <div class="ofi-cur-prog-chip ofi-cur-prog-add" style="pointer-events:none;">
+                        <span class="ofi-ghost-bar" style="width:96px;height:13px;"></span>
+                        <span class="ofi-ghost-bar" style="width:68px;height:10px;margin-top:5px;"></span>
+                    </div>
+                @endif
+            </div>
+
+            <section class="ofi-cur-card">
+                <div class="ofi-cur-card-head">
+                    <div>
+                        <h2>Curriculum Versions</h2>
+                        <p>Each curriculum version holds its own courses. Old versions stay in the database for 2nd–4th year and irregular students.</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span class="ofi-ghost-bar" style="width:196px;height:36px;border-radius:9px;"></span>
+                        <span class="ofi-ghost-bar" style="width:176px;height:36px;border-radius:9px;"></span>
+                    </div>
+                </div>
+                <div class="ofi-cur-version-grid">
+                    <div class="ofi-cur-version-card is-selected" style="pointer-events:none;">
+                        <div class="ofi-cur-version-top">
+                            <div style="display:flex;flex-direction:column;gap:6px;flex:1;">
+                                <span class="ofi-ghost-bar" style="width:82%;height:14px;"></span>
+                                <span class="ofi-ghost-bar" style="width:48%;height:14px;"></span>
+                            </div>
+                            <div class="ofi-cur-version-badges">
+                                <span class="ofi-ghost-bar" style="width:64px;height:20px;border-radius:999px;"></span>
+                                <span class="ofi-ghost-bar" style="width:50px;height:20px;border-radius:999px;"></span>
+                            </div>
+                        </div>
+                        <div class="ofi-cur-version-meta" style="margin-top:6px;">
+                            <span class="ofi-ghost-bar" style="width:140px;height:11px;"></span>
+                        </div>
+                        <div style="margin-top:8px;">
+                            <span class="ofi-ghost-bar" style="width:205px;height:24px;border-radius:7px;"></span>
+                        </div>
+                        <div class="ofi-cur-version-actions" style="display:flex;gap:8px;margin-top:10px;padding-top:10px;">
+                            <span class="ofi-ghost-bar" style="width:56px;height:26px;border-radius:7px;"></span>
+                            <span class="ofi-ghost-bar" style="width:88px;height:26px;border-radius:7px;"></span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="ofi-cur-card">
+                <div class="ofi-cur-card-head">
+                    <div style="display:flex;flex-direction:column;gap:7px;">
+                        <span class="ofi-ghost-bar" style="width:290px;max-width:75%;height:17px;"></span>
+                        <span class="ofi-ghost-bar" style="width:210px;height:12px;"></span>
+                    </div>
+                    <div class="ofi-cur-head-actions">
+                        <span class="ofi-ghost-bar" style="width:94px;height:36px;border-radius:9px;"></span>
+                        <span class="ofi-ghost-bar" style="width:168px;height:36px;border-radius:9px;"></span>
+                        <span class="ofi-ghost-bar" style="width:138px;height:36px;border-radius:9px;"></span>
+                    </div>
+                </div>
+
+                <div class="ofi-cur-filters">
+                    <span class="ofi-ghost-bar" style="width:100%;height:38px;border-radius:9px;"></span>
+                    <span class="ofi-ghost-bar" style="width:100%;height:38px;border-radius:9px;"></span>
+                    <span class="ofi-ghost-bar" style="width:100%;height:38px;border-radius:9px;"></span>
+                    <span class="ofi-ghost-bar" style="width:100%;height:38px;border-radius:9px;"></span>
+                </div>
+
+                <div class="ofi-cur-table-wrap">
+                    <table class="ofi-cur-table">
+                        <thead>
+                            <tr>
+                                <th style="width:140px;">Course Type</th>
+                                <th style="width:170px;">Course Code</th>
+                                <th>Course Name</th>
+                                <th style="width:120px;text-align:right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="ofi-ghost-tbody">
+                            <tr class="ofi-cur-group-row">
+                                <td colspan="4">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                                        <div style="display:inline-flex;align-items:center;gap:8px;">
+                                            <span class="ofi-ghost-bar" style="width:150px;height:14px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:66px;height:18px;border-radius:999px;"></span>
+                                        </div>
+                                        <span class="ofi-ghost-bar" style="width:112px;height:26px;border-radius:7px;"></span>
+                                    </div>
+                                </td>
+                            </tr>
+                            @for($gr = 0; $gr < 4; $gr++)
+                                <tr class="ofi-ghost-row">
+                                    <td><span class="ofi-ghost-bar" style="width:{{ $gr === 0 ? '82px' : '58px' }};height:20px;border-radius:999px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:76px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '36%' : '28%' }};"></span></td>
+                                    <td style="text-align:right;">
+                                        <span style="display:inline-flex;gap:6px;">
+                                            <span class="ofi-ghost-bar" style="width:28px;height:26px;border-radius:7px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:28px;height:26px;border-radius:7px;"></span>
+                                        </span>
+                                    </td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    @elseif($programs->isEmpty())
         <div class="ofi-cur-empty-card">
             <i class="fa-solid fa-graduation-cap"></i>
             <h3>No Programs Configured Yet</h3>
@@ -2124,7 +2273,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Curriculum & Courses')] class exten
                                     <th style="width:120px;text-align:right;">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody class="ofi-ghost-tbody" wire:loading wire:target="selectCollege,selectProgram,selectCurriculum,filterSemesterId,filterYearLevel,filterCourseType,searchCourse" aria-hidden="true">
+                                @for($gr = 0; $gr < 6; $gr++)
+                                    <tr class="ofi-ghost-row">
+                                        <td><span class="ofi-ghost-bar" style="width:74px;height:20px;border-radius:999px;"></span></td>
+                                        <td><span class="ofi-ghost-bar" style="width:92px;"></span></td>
+                                        <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '68%' : '52%' }};"></span></td>
+                                        <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:68px;"></span></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                            <tbody wire:loading.remove wire:target="selectCollege,selectProgram,selectCurriculum,filterSemesterId,filterYearLevel,filterCourseType,searchCourse">
                                 @php
                                     $groupedCourses = $courses->groupBy(function ($c) {
                                         return ($c->year_level ?: 'Unassigned') . '||' . ((int) ($c->semester_id ?? 0)) . '||' . ($c->semester_name ?: 'No Semester');

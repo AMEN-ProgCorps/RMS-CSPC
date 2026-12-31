@@ -908,6 +908,107 @@ class FormLogbookRequestHelper
     }
 
     /**
+     * Lightweight change-detection fingerprint for the signed-in office's Form & Logbook requests.
+     */
+    public static function myRequestsFingerprint(): string
+    {
+        if (! self::tableReady()) {
+            return '0|';
+        }
+        $userId = (int) auth()->id();
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        if ($userId < 1 && $officeId < 1) {
+            return '0|';
+        }
+        $row = DB::table(self::TABLE . ' as flr')
+            ->where(function ($q) use ($userId, $officeId) {
+                if ($userId > 0) {
+                    $q->where('flr.created_by', $userId);
+                }
+                if ($officeId > 0) {
+                    $q->orWhere('flr.office_id', $officeId);
+                }
+            })
+            ->selectRaw('COUNT(*) as cnt, MAX(flr.updated_at) as max_upd')
+            ->first();
+
+        return ((int) ($row->cnt ?? 0)) . '|' . ((string) ($row->max_upd ?? ''));
+    }
+
+    /**
+     * Compact JSON payload for client-side Form & Logbook Requests list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myRequestsClientPayload(int $maxRows = 2500): array
+    {
+        if (! self::tableReady()) {
+            return ['items' => [], 'fingerprint' => '0|'];
+        }
+
+        $userId = (int) auth()->id();
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        if ($userId < 1 && $officeId < 1) {
+            return ['items' => [], 'fingerprint' => '0|'];
+        }
+
+        $rows = DB::table(self::TABLE . ' as flr')
+            ->where(function ($q) use ($userId, $officeId) {
+                if ($userId > 0) {
+                    $q->where('flr.created_by', $userId);
+                }
+                if ($officeId > 0) {
+                    $q->orWhere('flr.office_id', $officeId);
+                }
+            })
+            ->orderByDesc('flr.updated_at')
+            ->orderByDesc('flr.id')
+            ->limit($maxRows)
+            ->get();
+
+        $items = [];
+        $maxUpd = '';
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $st = strtolower(trim((string) ($row->status ?? 'pending')));
+            $kind = strtolower(trim((string) ($row->request_kind ?? 'form')));
+            $canEdit = self::canOfficeEdit($row);
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'kind' => $kind === 'logbook' ? 'logbook' : 'form',
+                'kind_label' => $kind === 'logbook' ? 'LOGBOOK' : 'FORM',
+                'title' => (string) ($row->proposed_title ?? ''),
+                'purpose' => (string) ($row->purpose ?? ''),
+                'rev_no' => (string) ($row->revision_no ?? '0'),
+                'effectivity_date' => $row->proposed_effectivity_date
+                    ? RegisterQueryHelper::formatRdpPeriodDate($row->proposed_effectivity_date)
+                    : '—',
+                'status' => $st,
+                'proceeded' => ! empty($row->proceeded_at),
+                'admin_remarks' => (! empty($row->admin_remarks) && $st === 'returned')
+                    ? \Illuminate\Support\Str::limit((string) $row->admin_remarks, 90)
+                    : '',
+                'submitted_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.form-requests.show', $row->id, absolute: false),
+                'edit_url' => $canEdit ? route('dcs.office.form-requests.edit', $row->id, absolute: false) : '',
+                'edit_label' => $st === 'returned' ? 'Revise' : 'Edit',
+                'template_link' => (string) ($row->template_link ?? ''),
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
+    }
+
+    /**
      * Pipeline counts for the signed-in office's Form & Logbook list.
      *
      * @return array{total: int, pending: int, returned: int, approved: int, completed: int}

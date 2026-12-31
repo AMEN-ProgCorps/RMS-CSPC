@@ -468,6 +468,72 @@ class OfficeMasterlistHelper
     }
 
     /**
+     * Compact JSON payload for client-side Masterlist filtering, tabbing, search, and pagination.
+     *
+     * @return array{
+     *   groups: list<array<string, mixed>>,
+     *   group_defs: array<string, string>,
+     *   pending_total: int
+     * }
+     */
+    public static function clientPayload(?int $officeId = null): array
+    {
+        $officeId = $officeId ?? RegisterQueryHelper::currentOfficeId();
+        $groupDefs = OfficeIntakeHelper::documentGroupDefs();
+
+        if (! $officeId) {
+            return [
+                'groups' => [],
+                'group_defs' => $groupDefs,
+                'pending_total' => 0,
+            ];
+        }
+
+        $typeIdToGroup = [];
+        foreach (array_keys($groupDefs) as $gk) {
+            foreach (OfficeIntakeHelper::docTypeIdsForGroup($gk) as $tid) {
+                $typeIdToGroup[(int) $tid] = $gk;
+            }
+        }
+
+        $rawGroups = self::buildGroups('all', (int) $officeId, '', 'all');
+        $compact = [];
+        foreach ($rawGroups as $g) {
+            $parent = $g['parent'];
+            $pTypeId = (int) ($parent['doc_type_id'] ?? 0);
+            $pSubId = (int) ($parent['sub_type_id'] ?? 0);
+            $gk = $typeIdToGroup[$pSubId] ?? $typeIdToGroup[$pTypeId] ?? 'internal_docs';
+
+            $slimRow = static fn (array $r): array => [
+                'ml_id' => (int) ($r['ml_id'] ?? 0),
+                'request_id' => (int) ($r['request_id'] ?? 0),
+                'doc_no' => (string) ($r['doc_no'] ?? ''),
+                'rev_no' => (int) ($r['rev_no'] ?? 0),
+                'doc_title' => (string) ($r['doc_title'] ?? ''),
+                'status' => (string) ($r['status'] ?? 'Latest'),
+                'status_class' => strtolower((string) ($r['status'] ?? 'latest')),
+                'effectivity_date' => $r['effectivity_date'] ?? '—',
+                'pages' => (string) ($r['pages'] ?? ''),
+            ];
+
+            $children = array_map($slimRow, (array) ($g['children'] ?? []));
+            $compact[] = [
+                'rev_key' => (string) ($g['rev_key'] ?? ''),
+                'group_key' => $gk,
+                'parent' => $slimRow($parent),
+                'children' => $children,
+                'has_revisions' => $children !== [],
+            ];
+        }
+
+        return [
+            'groups' => $compact,
+            'group_defs' => $groupDefs,
+            'pending_total' => (int) OfficeIntakeHelper::officeDocumentTotal((int) $officeId, 'pending'),
+        ];
+    }
+
+    /**
      * Checks whether a single row matches the search needle.
      */
     private static function rowMatchesSearch(array $row, string $needle): bool

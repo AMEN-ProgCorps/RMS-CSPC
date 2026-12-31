@@ -2332,6 +2332,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     'NSTP' => $this->dcsServicingNstpCollegeId !== '' ? (int) $this->dcsServicingNstpCollegeId : null,
                 ]);
                 \App\Services\DcsGovernanceService::setSelfContainedCollegeIds($this->dcsSelfContainedCollegeIds);
+                \App\Helpers\OfficeIntakeHelper::bumpOfficeInventoryCache();
 
                 \App\Services\DcsGovernanceService::savePairs([
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,

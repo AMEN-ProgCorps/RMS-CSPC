@@ -175,6 +175,9 @@ DCS file: DCS toast. Same look on every DCS screen.
                     preventDefault();
                     return;
                 }
+                if (Number(status) >= 500 && document.querySelector('script[src*="rms-error.js"]')) {
+                    return;
+                }
                 window.dcsShowToast(diagnosed.message, 'error', diagnosed.title);
                 if (diagnosed.skipDefault) {
                     preventDefault();

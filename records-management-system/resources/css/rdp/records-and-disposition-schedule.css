@@ -697,3 +697,824 @@ textarea.rds-input {
     border-color: rgba(16, 185, 129, 0.3) !important;
     color: #34d399 !important;
 }
+
+/* ==========================================================================
+   RDS Entry Mode / Tools Header Bar & Split Dropdown (mirrors IA)
+   ========================================================================== */
+.rds-mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 28px;
+    background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom: 1px solid var(--ia-slate-200);
+    border-top-left-radius: var(--ia-radius-lg);
+    border-top-right-radius: var(--ia-radius-lg);
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.rds-mode-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.rds-mode-pill {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    padding: 4px 10px;
+    border-radius: 6px;
+    transition: var(--ia-transition);
+}
+
+.rds-mode-pill.is-single {
+    background: #e2e8f0;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+}
+
+.rds-mode-pill.is-batch {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+
+.rds-mode-pill.is-multi {
+    background: #e0e7ff;
+    color: #4338ca;
+    border: 1px solid #c7d2fe;
+}
+
+.rds-mode-pill.is-hyper {
+    background: #f3e8ff;
+    color: #6d28d9;
+    border: 1px solid #d8b4fe;
+}
+
+.rds-mode-desc {
+    font-size: 12.5px;
+    color: #64748b;
+    font-weight: 500;
+}
+
+.rds-mode-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.rds-mode-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+    min-width: 285px;
+    z-index: 1000;
+    padding: 4px 0;
+    overflow: hidden;
+}
+
+.rds-mode-option {
+    width: 100%;
+    text-align: left;
+    padding: 9px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #1e293b;
+    background: transparent;
+    border: none;
+    border-top: 1px solid transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    transition: background 0.1s ease;
+    font-family: var(--ia-font);
+}
+
+.rds-mode-option + .rds-mode-option {
+    border-top-color: #f1f5f9;
+}
+
+.rds-mode-option:hover {
+    background: #f1f5f9;
+}
+
+.rds-mode-option.is-single.is-active {
+    background: #eff6ff;
+}
+
+.rds-mode-option.is-batch.is-active {
+    background: #ecfdf5;
+}
+
+.rds-mode-option.is-multi.is-active {
+    background: #f5f3ff;
+}
+
+.rds-mode-option.is-hyper.is-active {
+    background: #faf5ff;
+}
+
+.rds-mode-option-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+}
+
+.rds-mode-option-icon {
+    margin-top: 2px;
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.rds-mode-option.is-single .rds-mode-option-icon,
+.rds-mode-option.is-single .rds-mode-option-title svg {
+    color: #2563eb;
+}
+
+.rds-mode-option.is-batch .rds-mode-option-icon,
+.rds-mode-option.is-batch .rds-mode-option-title svg {
+    color: #059669;
+}
+
+.rds-mode-option.is-multi .rds-mode-option-icon,
+.rds-mode-option.is-multi .rds-mode-option-title svg {
+    color: #7c3aed;
+}
+
+.rds-mode-option.is-hyper .rds-mode-option-icon,
+.rds-mode-option.is-hyper .rds-mode-option-title svg {
+    color: #6d28d9;
+}
+
+.rds-mode-option-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.rds-mode-option-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.rds-mode-option-desc {
+    font-size: 11px;
+    color: #64748b;
+    font-weight: 400;
+    margin-top: 1px;
+}
+
+.rds-mode-option-tag {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.rds-mode-option.is-single .rds-mode-option-tag {
+    color: #2563eb;
+    background: #dbeafe;
+}
+
+.rds-mode-option.is-batch .rds-mode-option-tag {
+    color: #059669;
+    background: #d1fae5;
+}
+
+.rds-mode-option.is-multi .rds-mode-option-tag {
+    color: #7c3aed;
+    background: #ede9fe;
+}
+
+/* ==========================================================================
+   RDS Hyper Mode Manager Strip
+   ========================================================================== */
+.rds-hyper-panel {
+    background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%);
+    border: 1.5px solid #d8b4fe;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.rds-hyper-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.rds-hyper-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: linear-gradient(135deg, #7c3aed, #4f46e5);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 4px 10px;
+    border-radius: 999px;
+}
+
+.rds-hyper-stats {
+    font-size: 12px;
+    color: #4c1d95;
+    font-weight: 500;
+}
+
+.rds-hyper-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid #c4b5fd;
+    background: #ffffff;
+    color: #5b21b6;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: var(--ia-font);
+}
+
+.rds-hyper-add-btn:hover {
+    background: #f3e8ff;
+    border-color: #7c3aed;
+}
+
+.rds-hyper-add-btn.is-batch {
+    color: #047857;
+    border-color: #a7f3d0;
+}
+
+.rds-hyper-add-btn.is-batch:hover {
+    background: #ecfdf5;
+}
+
+.rds-hyper-add-btn.is-multi {
+    color: #4338ca;
+    border-color: #c7d2fe;
+}
+
+.rds-hyper-add-btn.is-multi:hover {
+    background: #eef2ff;
+}
+
+.rds-hyper-exit-btn {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--ia-font);
+}
+
+.rds-hyper-exit-btn:hover {
+    background: #fee2e2;
+}
+
+.rds-hyper-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 8px;
+}
+
+.rds-hyper-box-card {
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 9px;
+    padding: 9px 11px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.rds-hyper-box-card:hover {
+    border-color: #a78bfa;
+    box-shadow: 0 2px 6px rgba(124, 58, 237, 0.1);
+}
+
+.rds-hyper-box-card.is-active {
+    border-color: #7c3aed;
+    background: #f5f3ff;
+    box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.18);
+}
+
+.rds-hyper-box-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.rds-hyper-box-num {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #1e293b;
+}
+
+.rds-hyper-mode-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.rds-hyper-mode-pill.is-batch {
+    background: #d1fae5;
+    color: #047857;
+}
+
+.rds-hyper-mode-pill.is-multi {
+    background: #ede9fe;
+    color: #6d28d9;
+}
+
+.rds-hyper-box-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rds-hyper-box-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: #64748b;
+}
+
+.rds-hyper-editing-tag {
+    font-weight: 700;
+    color: #ffffff;
+    background: #7c3aed;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+}
+
+.rds-hyper-ready-tag {
+    font-weight: 700;
+    color: #15803d;
+    background: #dcfce7;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+}
+
+.rds-hyper-icon-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.rds-hyper-icon-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+.rds-hyper-icon-btn.is-del:hover {
+    background: #fee2e2;
+    color: #dc2626;
+}
+
+.rds-hyper-active-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px dashed #d8b4fe;
+}
+
+.rds-hyper-tool-pill {
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--ia-font);
+}
+
+.rds-hyper-tool-pill.is-selected {
+    background: #7c3aed;
+    border-color: #7c3aed;
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   RDS Batch Mode & Multi Mode Form Helpers
+   ========================================================================== */
+.rds-batch-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.rds-batch-index {
+    min-width: 30px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #047857;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+
+.rds-paste-box {
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 4px;
+}
+
+.rds-multi-card {
+    background: #f8fafc;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    transition: border-color 0.15s ease;
+}
+
+.rds-multi-card:hover {
+    border-color: #c7d2fe;
+}
+
+.rds-multi-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #e2e8f0;
+    flex-wrap: wrap;
+}
+
+.rds-multi-badge {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #ede9fe;
+    color: #6d28d9;
+}
+
+.rds-multi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.rds-multi-field-label {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #475569;
+    margin-bottom: 5px;
+}
+
+/* ==========================================================================
+   RDS NAP Form 2 Review / Verification Modal
+   ========================================================================== */
+.rds-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.rds-modal-card {
+    width: 100%;
+    max-width: 980px;
+    max-height: 88vh;
+    background: #ffffff;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 25px 50px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: ia-fadeInScale 0.2s ease-out;
+}
+
+.rds-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 24px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.rds-modal-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+}
+
+.rds-modal-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: none;
+    background: #e2e8f0;
+    color: #475569;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.rds-modal-close:hover {
+    background: #ef4444;
+    color: #ffffff;
+}
+
+.rds-modal-body {
+    padding: 20px 24px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.rds-modal-footer {
+    padding: 16px 24px;
+    background: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.rds-modal-hyper-summary {
+    background: #faf5ff;
+    border: 1.5px solid #d8b4fe;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+}
+
+.rds-preview-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.rds-preview-table th {
+    background: #f1f5f9;
+    color: #1e293b;
+    font-weight: 800;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 9px 10px;
+    border-bottom: 1.5px solid #cbd5e1;
+    text-align: left;
+}
+
+.rds-preview-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #0f172a;
+    vertical-align: top;
+}
+
+.rds-preview-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* ==========================================================================
+   Dark Mode Overrides for RDS Tools, Hyper Bar & Review Modal
+   ========================================================================== */
+[data-theme="dark"] .rds-mode-bar {
+    background: linear-gradient(180deg, #0f172a 0%, #131c2e 100%) !important;
+    border-bottom-color: #1e293b !important;
+}
+
+[data-theme="dark"] .rds-mode-pill.is-single {
+    background: #1e293b;
+    color: #cbd5e1;
+    border-color: #334155;
+}
+
+[data-theme="dark"] .rds-mode-pill.is-batch {
+    background: rgba(5, 150, 105, 0.2);
+    color: #6ee7b7;
+    border-color: rgba(5, 150, 105, 0.4);
+}
+
+[data-theme="dark"] .rds-mode-pill.is-multi {
+    background: rgba(99, 102, 241, 0.22);
+    color: #c7d2fe;
+    border-color: rgba(129, 140, 248, 0.4);
+}
+
+[data-theme="dark"] .rds-mode-pill.is-hyper {
+    background: rgba(124, 58, 237, 0.24);
+    color: #ddd6fe;
+    border-color: rgba(167, 139, 250, 0.45);
+}
+
+[data-theme="dark"] .rds-mode-desc {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .rds-mode-menu {
+    background: #0f172a;
+    border-color: #334155;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="dark"] .rds-mode-option {
+    color: #e2e8f0;
+}
+
+[data-theme="dark"] .rds-mode-option + .rds-mode-option {
+    border-top-color: #1e293b;
+}
+
+[data-theme="dark"] .rds-mode-option:hover {
+    background: #1e293b;
+}
+
+[data-theme="dark"] .rds-mode-option.is-single.is-active {
+    background: rgba(37, 99, 235, 0.18);
+}
+
+[data-theme="dark"] .rds-mode-option.is-batch.is-active {
+    background: rgba(5, 150, 105, 0.18);
+}
+
+[data-theme="dark"] .rds-mode-option.is-multi.is-active,
+[data-theme="dark"] .rds-mode-option.is-hyper.is-active {
+    background: rgba(124, 58, 237, 0.22);
+}
+
+[data-theme="dark"] .rds-mode-option-title {
+    color: #f8fafc;
+}
+
+[data-theme="dark"] .rds-mode-option-desc {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .rds-mode-option.is-single .rds-mode-option-tag {
+    color: #93c5fd;
+    background: rgba(37, 99, 235, 0.22);
+}
+
+[data-theme="dark"] .rds-mode-option.is-batch .rds-mode-option-tag {
+    color: #6ee7b7;
+    background: rgba(5, 150, 105, 0.22);
+}
+
+[data-theme="dark"] .rds-mode-option.is-multi .rds-mode-option-tag {
+    color: #c4b5fd;
+    background: rgba(124, 58, 237, 0.24);
+}
+
+[data-theme="dark"] .rds-hyper-panel {
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.16), rgba(37, 99, 235, 0.14));
+    border-color: rgba(167, 139, 250, 0.4);
+}
+
+[data-theme="dark"] .rds-hyper-stats {
+    color: #e9d5ff;
+}
+
+[data-theme="dark"] .rds-hyper-box-card {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+[data-theme="dark"] .rds-hyper-box-card.is-active {
+    background: rgba(124, 58, 237, 0.25);
+    border-color: #a78bfa;
+}
+
+[data-theme="dark"] .rds-hyper-box-num,
+[data-theme="dark"] .rds-hyper-box-title {
+    color: #f1f5f9;
+}
+
+[data-theme="dark"] .rds-hyper-add-btn,
+[data-theme="dark"] .rds-hyper-tool-pill {
+    background: #0f172a;
+    border-color: #475569;
+    color: #e2e8f0;
+}
+
+[data-theme="dark"] .rds-hyper-tool-pill.is-selected {
+    background: #7c3aed;
+    border-color: #7c3aed;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .rds-batch-index {
+    background: rgba(5, 150, 105, 0.2);
+    color: #6ee7b7;
+    border-color: rgba(5, 150, 105, 0.4);
+}
+
+[data-theme="dark"] .rds-paste-box,
+[data-theme="dark"] .rds-multi-card {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+[data-theme="dark"] .rds-multi-card-header {
+    border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .rds-multi-field-label {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .rds-modal-hyper-summary {
+    background: rgba(124, 58, 237, 0.16);
+    border-color: rgba(167, 139, 250, 0.4);
+}
+
+[data-theme="dark"] .rds-preview-table {
+    background: #0f172a;
+    border-color: #334155;
+}
+
+[data-theme="dark"] .rds-preview-table th {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-bottom-color: #334155;
+}
+
+[data-theme="dark"] .rds-preview-table td {
+    color: #f1f5f9;
+    border-bottom-color: #1e293b;
+}

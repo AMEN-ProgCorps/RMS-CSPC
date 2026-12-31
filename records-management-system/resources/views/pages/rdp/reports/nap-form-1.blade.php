@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Auth;
 use Carbon\Carbon;
 
 new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')] class extends Component {
+    use \App\Traits\WithEditAccessRequest;
+
     public string $search = '';
     public string $retentionFilter = ''; // 'all', 'permanent', 'temporary'
     public string $officeFilter = ''; // '' for all, or office_code
@@ -26,6 +28,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
     // Print Modal Properties
     public bool $showPrintModal = false;
     public bool $includeDescriptionOnPrint = false;
+    public bool $shortenDuplicationOnPrint = true;
 
     // View Modal Properties
     public bool $showViewModal = false;
@@ -121,6 +124,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
 
         $sysTable = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
         $this->includeDescriptionOnPrint = (\Illuminate\Support\Facades\DB::table($sysTable)->where('key', 'rdp_include_description_on_print')->value('value') === 'true');
+        $shortenDupVal = \Illuminate\Support\Facades\DB::table($sysTable)->where('key', 'rdp_shorten_duplication_on_print')->value('value');
+        $this->shortenDuplicationOnPrint = ($shortenDupVal === null) ? true : ($shortenDupVal === 'true');
     }
 
     /**
@@ -393,6 +398,8 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
         }
         $sysTable = \Illuminate\Support\Facades\Schema::hasTable('sys_system_settings') ? 'sys_system_settings' : 'system_settings';
         $this->includeDescriptionOnPrint = (\Illuminate\Support\Facades\DB::table($sysTable)->where('key', 'rdp_include_description_on_print')->value('value') === 'true');
+        $shortenDupVal = \Illuminate\Support\Facades\DB::table($sysTable)->where('key', 'rdp_shorten_duplication_on_print')->value('value');
+        $this->shortenDuplicationOnPrint = ($shortenDupVal === null) ? true : ($shortenDupVal === 'true');
         $this->showPrintModal = true;
     }
 
@@ -470,8 +477,10 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                 $officeTbl = \Illuminate\Support\Facades\Schema::hasTable('sys_office') ? 'sys_office' : 'office';
                 $userOffice = DB::table($officeTbl)->where('id', $user->details->office_id)->value('office_code');
             }
-            $this->canEditDescription = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
-            $this->canCancelRecord = $this->canEditDescription;
+            $hasRoleEdit = $isSadm || (bool)($perms->can_rdp_modify_series ?? true);
+            $this->syncEditAccessRequestState('rdp', 'rdp_record', (string) $rec->id, $hasRoleEdit);
+            $this->canEditDescription = $hasRoleEdit || $this->hasApprovedEditGrant;
+            $this->canCancelRecord = $hasRoleEdit;
 
             $this->editingSubjectId = $rec->id;
             $this->editingPeriodId = $periodId;
@@ -806,12 +815,27 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
 
             DB::commit();
 
+            if ($this->hasApprovedEditGrant && $this->editingSubjectId) {
+                $this->consumeEditAccessGrantFor('rdp', 'rdp_record', (string) $this->editingSubjectId);
+            }
+
             $this->successMessage = $this->editingPeriodId ? "Batch item record updated successfully." : "Record subject updated successfully.";
             $this->closeEditSubjectModal();
         } catch (\Exception $e) {
             DB::rollBack();
             $this->errorMessage = 'Failed to update record: ' . $e->getMessage();
         }
+    }
+
+    public function submitRecordEditRequest(): void
+    {
+        if (!$this->editingSubjectId) {
+            return;
+        }
+        $label = trim($this->editSubjectDescription) !== ''
+            ? 'NAP Form 1: ' . $this->editSubjectDescription
+            : 'NAP Form 1 Record #' . $this->editingSubjectId;
+        $this->submitEditAccessRequestFor('rdp', 'rdp_record', (string) $this->editingSubjectId, $label);
     }
 
     /**
@@ -1214,7 +1238,7 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
         if (empty($unique)) {
             return '—';
         }
-        if (count($unique) > 5) {
+        if ($this->shortenDuplicationOnPrint && (count($unique) > 5 || in_array('Office Concern', $unique, true))) {
             return 'Office Concern';
         }
         return implode(', ', $unique);
@@ -4441,6 +4465,11 @@ new #[Layout('layouts.rdp')] #[Title('Records Disposition Program - NAP Form 1')
                             </a>
                         </div>
                     @endif
+
+                    @include('pages.rdp.reports.partials.edit-access-request-banner', [
+                        'hasPermanentEdit' => $canEditDescription && !$hasApprovedEditGrant,
+                        'requestSubmitAction' => 'submitRecordEditRequest',
+                    ])
 
                     <!-- Footer Action Bar -->
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 12px;">

@@ -1985,7 +1985,7 @@ new #[Layout('layouts.dts')] #[Title('Document Tracking System - Create Issuance
                             <!-- Live Inline Flow Diagram Display Panel (100% Client-Side Instant Editing) -->
                             <div
                                 x-data="{
-                                    steps: @entangle('flow_offices'),
+                                    steps: $wire.entangle('flow_offices'),
                                     allOffices: @js($offices),
                                     addSearch: '',
                                     addCode: '',

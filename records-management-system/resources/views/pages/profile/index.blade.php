@@ -247,4 +247,6 @@ new #[Layout('layouts.profile')] #[Title('Profile Manager - Details')] class ext
             </div>
         </div>
     </div>
+
+    @livewire('components.my-assigned-tasks')
 </div>

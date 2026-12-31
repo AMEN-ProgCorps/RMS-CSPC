@@ -82,6 +82,27 @@ class User extends Authenticatable
         return $this->details?->last_name;
     }
 
+    public function isOfficeHead(): bool
+    {
+        return (bool) ($this->details?->is_office_head ?? false);
+    }
+
+    public function positionTitle(): ?string
+    {
+        $pos = trim((string) ($this->details?->position ?? ''));
+        return $pos !== '' ? $pos : null;
+    }
+
+    public function officeId(): ?int
+    {
+        return $this->details?->office_id ? (int) $this->details->office_id : null;
+    }
+
+    public function officeCode(): ?string
+    {
+        return $this->details?->office?->office_code ?: null;
+    }
+
     public function details(): HasOne
     {
         return $this->hasOne(AccountDetail::class, 'account_id');

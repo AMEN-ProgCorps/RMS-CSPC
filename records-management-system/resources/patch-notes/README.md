@@ -2,6 +2,28 @@
 
 All notable updates, fixes, improvements, and changes across the Records Management System (RMS) are documented here.
 
+## [DCS v1.2.2] - 2026-12-31
+### Added
+- **40-Column Custom Report Builder & Masterlist Notes**: Added a shared 40-column Custom Report builder and exporter (Preview, Excel, and PDF) under **Generate Report → Others** with multi-select **Document Type** filter pills and official CSPC Masterlist letterhead formatting; added an optional **Masterlist Note** field across Register/Edit and Masterlist/Custom exports, plus **Source Office** clustering and sorting in Masterlist reports.
+- **Calendar Non-Working Day Exclusions**: Added an **Exclude from working days** toggle to DCS Calendar events (auto-enabled for existing Suspensions) so holidays and excluded events are automatically respected across both **DCS** and **DTS** working-hours/working-day calculations and Document Registration.
+- **Selectable Paper Sizes for Distribution & Retrieval Print Preview**: Added a paper-size selector (**Letter / Short**, **A4**, **Folio / Long**, **Legal**) directly inside the Distribution & Retrieval print preview modal on Register and Edit.
+- **Self-Contained Campus Isolation & Configurable Program Duration**: Added Admin Governance support for self-contained colleges/campuses (e.g., Buhi Campus) so their GE/PE/NSTP courses stay isolated from Main Campus servicing colleges, and added configurable program durations (**2 to 6 years**) across Curriculum & Courses.
+- **Form & Logbook Request Letter Upload & Doc-No Auto-Suggest**: Added a governance-gated **Request Letter** upload and viewer on Form & Logbook requests, automatic next document-number suggestions (including lettered series continuation like `02E → 03`), and atomic saving of assigned doc no./effectivity/revision on Proceed to Registration.
+- **Global Always-Included DCN Approver, Signatory Mirroring & Office Head Fallback**: Added a global **Always-Included DCN Approver** setting in DCS Settings, automatic DRF-to-DCN signatory mirroring, active **Office Head** fallback for DRF/DCN Reviewer when unconfigured, current-user **Prepared by** prefill with office-account suggestions, and dismissible autocomplete suggestions.
+- **Historical Backfill Mode, Date-Edit Toggle & Live Recurring-Doc Hint**: Added `is_historical_backfill` separation with a live-distribution bypass while client notifications are muted, a governance toggle to enable/disable **Request Date Edit**, a live recurring-document hint banner on **New DRF** when a title matches an existing controlled copy, and a one-time green **Account Ready** notice on the login page after an Admin registers a previously unregistered user.
+
+### Changed
+- **Instant Office Intake Tables & Deferred DCS Admin Loading**: Migrated Office Intake list pages (**My DRF**, **My DCN**, **Form & Logbook Requests**, **Incoming Documents**, **Masterlist**, **Courses**, and **Syllabi Monitoring**) to deferred client-side Alpine.js tables with shared ghost skeleton rows, 0ms search/status/pagination, and lightweight 15s fingerprint sync; added `wire:init` deferred loading with ghost skeletons across DCS Admin pages, Database, and Generate Report; and defaulted **OPCR** and **Monitoring** reports to all revision statuses.
+- **Syllabi/TOS Monitoring Grouping, Access Gating & Batch UX**: Scoped Syllabi/TOS monitoring course types per college, grouped serviced-college courses by **Course Type · Year Level · Program** subgroups in **View Courses**, gated Syllabi/TOS DRF creation by academic college & clearance, stacked additional faculty cleanly under the 1st originator (still separated when printing), and added inline field-level validation error highlighting & auto-scroll on DRF Create.
+- **Dark Mode & Admin Console Polish**: Fixed low-contrast dark-navy icons and active revision dots in the **Document Detail** modal, replaced bright white dividers in Generate Report and DCS Settings **Copy Courses** preview, improved dark-mode styling across Review, Random Check, modals, and Office Intake partials, made Admin Console toggle-switch rows full-row clickable, and redesigned Register/Edit source-unit, originator, and Related Documents pickers.
+
+### Fixed
+- **Submitting-Office Notification Binding on User Transfer**: Kept office-intake notifications bound to the form's original submitting office even if the creator transfers to a different office later, and held paired DCN+DRF requests from Admin Requests until the paired DRF is submitted.
+- **Syllabi Prefill, Duplicate Faculty & Recurring Auto-Select**: Separated servicing college vs. program college on Syllabi DRF Register prefill, prevented duplicate faculty originators on the same course in batch DRFs, resolved per-course faculty names from `dcs_syllabi_drf`, and fixed `purpose=recur` auto-selection when switching from New DRF to Recurring DRF.
+- **Draft Saves, Dropdown Positioning & Duplicate Toasts**: Skipped synchronous Google Drive scan renames during draft saves, synced lifecycle folder placement on publish/obsolete, fixed Register/Edit fixed dropdown positioning under CSS `zoom`, fixed Masterlist download templates, and suppressed duplicate DCS 500 toasts when `rms-error.js` is active.
+
+---
+
 ## [DCS v1.2.1] - 2026-12-14
 ### Added
 - **Collapsible Parent–Child Revision History in Office Masterlist**: Upgraded the Office Intake **Masterlist** to match the Admin Database's parent–child family model—keeping complete distributed revision chains intact (latest revision as the parent row, superseded/obsolete revisions as collapsible child rows underneath), with **Item No.** and **Status** (`Latest`, `Superseded`, `Obsolete`) columns, `+N` revision pills, and an **Expand / Collapse all revisions** button.

@@ -4749,3 +4749,101 @@
         0 0 0 1px rgba(148, 163, 184, 0.16),
         inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
 }
+
+/* ── Document Detail modal icons & active revision node in dark mode ── */
+[data-theme="dark"] .dash-cl-btn i {
+    color: #94a3b8 !important;
+    opacity: 1 !important;
+}
+
+[data-theme="dark"] .dash-cl-btn:hover i {
+    color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .dash-cl-btn.is-active i,
+[data-theme="dark"] .dash-cl-btn.is-active:hover i {
+    color: #ffffff !important;
+}
+
+[data-theme="dark"] .dash-cl-section h4 i,
+[data-theme="dark"] .dash-detail-revisions h4 i {
+    color: #60a5fa !important;
+}
+
+[data-theme="dark"] .dash-cl-action-btn i {
+    color: #60a5fa !important;
+}
+
+[data-theme="dark"] .dash-cl-action-btn:hover i {
+    color: #93c5fd !important;
+}
+
+[data-theme="dark"] .dash-detail-rev-btn.is-active .dash-detail-rev-node {
+    background: #60a5fa !important;
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.32) !important;
+}
+
+[data-theme="dark"] .dash-detail-rev-date i,
+[data-theme="dark"] .dash-cl-rev-date-tag i {
+    color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .dash-cl-rev-title strong {
+    color: #93c5fd !important;
+}
+
+/* ── Global DCS dark-mode fixes: report pager divider, dark-navy icons, & inline light boxes ── */
+[data-theme="dark"] .rpt-preview-pager {
+    border-top-color: #1e293b !important;
+    background: transparent !important;
+}
+
+[data-theme="dark"] .rpt-preview-pager > span {
+    color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .ofi-revised-doc-grid .reg-field > label i,
+[data-theme="dark"] .dash-file-verify-label i,
+[data-theme="dark"] .dash-file-verify-btn i,
+[data-theme="dark"] .reg-review-saving-banner i {
+    color: #60a5fa !important;
+}
+
+[data-theme="dark"] .stat-box[data-accent="navy"] .stat-icon-wrap {
+    background: rgba(59, 130, 246, 0.16) !important;
+    color: #60a5fa !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box {
+    background: #0b1220 !important;
+    border-color: #1e293b !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box > div {
+    background: #0f172a !important;
+    border-color: #1e293b !important;
+    color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box details {
+    background: #0f172a !important;
+    border-color: #334155 !important;
+    color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box details > div {
+    background: #0b1220 !important;
+    border-color: #1e293b !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box button {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #93c5fd !important;
+}
+
+[data-theme="dark"] .st-copy-preview-box [style*="border-top:1px solid #e2e8f0"],
+[data-theme="dark"] .st-copy-preview-box [style*="border-bottom:1px solid #e2e8f0"],
+[data-theme="dark"] [style*="border-top:1px dashed #cbd5e1"] {
+    border-color: #1e293b !important;
+}

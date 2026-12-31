@@ -1200,7 +1200,7 @@ window.addEventListener("dcs-calendar-events-updated", function (ev) {
                             +   '</div>'
                             + '</div>'
                             + '<div style="padding:14px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;align-items:center;justify-content:flex-end;gap:8px;">'
-                            +   (canDraft ? '<button type="button" id="dcsWhSaveDraftBtn" style="height:36px;padding:0 14px;border-radius:8px;border:1px solid #cbd5e1;background:' + cardBg + ';color:' + titleColor + ';font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-floppy-disk"></i><span>Save as Draft</span></button>' : '')
+                            +   (canDraft ? '<button type="button" id="dcsWhSaveDraftBtn" style="height:36px;padding:0 14px;border-radius:8px;border:1px solid ' + (isDark ? '#334155' : '#cbd5e1') + ';background:' + cardBg + ';color:' + titleColor + ';font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-floppy-disk"></i><span>Save as Draft</span></button>' : '')
                             +   '<button type="button" id="dcsWhBlockedOk" style="height:36px;padding:0 20px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">OK</button>'
                             + '</div>';
 

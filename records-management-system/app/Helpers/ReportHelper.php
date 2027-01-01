@@ -1028,11 +1028,15 @@ class ReportHelper
         $list = collect($records);
         $mlIds = $list->pluck('id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
         $officeMap = [];
+        $filteredOfficeId = ! empty($filters['source_unit']) && ctype_digit((string) $filters['source_unit'])
+            ? (int) $filters['source_unit']
+            : null;
         if ($mlIds !== [] && Schema::hasTable('dcs_masterlist_source_offices')) {
             $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
             $rows = DB::table('dcs_masterlist_source_offices as so')
                 ->join($officeTbl . ' as o', 'o.id', '=', 'so.office_id')
                 ->whereIn('so.masterlist_id', $mlIds)
+                ->orderByRaw($filteredOfficeId ? "CASE WHEN so.office_id = {$filteredOfficeId} THEN 0 ELSE 1 END" : '1')
                 ->orderBy('so.id')
                 ->get(['so.masterlist_id', 'o.office_name', 'o.office_code']);
             foreach ($rows as $r) {

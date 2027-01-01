@@ -2990,3 +2990,458 @@ mark.db-office-hit {
     border-color: #334155;
     color: #e2e8f0;
 }
+
+/* ── Unified Inventory Filter Drawer (matches Report Filters) ── */
+.db-filter-head-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.db-filter-head-copy h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 700;
+}
+
+.db-filter-head-copy span {
+    font-size: 0.74rem;
+    color: #64748b;
+    font-weight: 400;
+}
+
+.db-filter-section {
+    padding: 0 0 16px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
+.db-filter-section:last-child {
+    border-bottom: none;
+    padding-bottom: 4px;
+}
+
+.db-filter-section-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #0d2a7a;
+}
+
+.db-filter-two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.db-rev-segment {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+}
+
+.db-rev-segment--3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.db-rev-seg-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    padding: 0 6px;
+    margin: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    text-align: center;
+    line-height: 1;
+    white-space: nowrap;
+    user-select: none;
+}
+
+.db-rev-seg-btn:hover {
+    color: #0f172a;
+    background: rgba(15, 23, 42, 0.05);
+}
+
+.db-rev-seg-btn.is-active {
+    background: #2563eb;
+    color: #ffffff;
+    font-weight: 700;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+}
+
+.db-combo {
+    position: relative;
+}
+
+.db-combo-trigger {
+    width: 100%;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s ease;
+}
+
+.db-combo-trigger:hover {
+    border-color: #94a3b8;
+}
+
+.db-combo-val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+}
+
+.db-combo-val.is-placeholder {
+    color: #64748b;
+}
+
+.db-combo-icons {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    color: #64748b;
+    font-size: 0.72rem;
+}
+
+.db-combo-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    line-height: 1;
+    color: #64748b;
+}
+
+.db-combo-clear:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+.db-combo-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 40;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+    overflow: hidden;
+}
+
+.db-combo-search {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #64748b;
+    font-size: 0.76rem;
+}
+
+.db-combo-search input {
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    height: 22px !important;
+    font-size: 0.8rem !important;
+    width: 100%;
+    color: #0f172a;
+}
+
+.db-combo-list {
+    max-height: 196px;
+    overflow-y: auto;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.db-combo-opt {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 7px 9px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    color: #1e293b;
+    cursor: pointer;
+}
+
+.db-combo-opt:hover {
+    background: #f1f5f9;
+}
+
+.db-combo-opt.is-selected {
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 700;
+}
+
+.db-combo-empty {
+    padding: 12px 10px;
+    text-align: center;
+    font-size: 0.78rem;
+    color: #64748b;
+}
+
+.db-drawer-active-chips {
+    padding: 10px 20px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.db-drawer-active-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #475569;
+}
+
+.db-drawer-chips-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.db-active-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-height: 28px;
+    padding: 3px 7px 3px 10px;
+    border-radius: 999px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #1e40af;
+    font-size: 0.73rem;
+    font-weight: 600;
+}
+
+.db-active-chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[data-theme="dark"] .db-drawer-active-chips {
+    background: #0b0f19;
+    border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .db-drawer-active-head {
+    color: #94a3b8;
+}
+
+.db-active-chip button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border: none;
+    border-radius: 999px;
+    background: rgba(37, 99, 235, 0.14);
+    color: #1d4ed8;
+    font-size: 0.8rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+}
+
+.db-active-chip button:hover {
+    background: #2563eb;
+    color: #ffffff;
+}
+
+.db-active-chips-clear {
+    border: 1px solid transparent;
+    background: transparent;
+    color: #64748b;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 7px;
+    white-space: nowrap;
+}
+
+.db-active-chips-clear:hover {
+    color: #dc2626;
+    background: rgba(220, 38, 38, 0.08);
+    border-color: rgba(220, 38, 38, 0.25);
+}
+
+.db-filter-count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #1d4ed8;
+    color: #ffffff;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+[data-theme="dark"] .db-filter-panel {
+    border-left: 1px solid rgba(148, 163, 184, 0.32) !important;
+    box-shadow: -18px 0 48px rgba(0, 0, 0, 0.72) !important;
+}
+
+[data-theme="dark"] .db-filter-head-copy span {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .db-filter-section {
+    border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .db-filter-section-title {
+    color: #93c5fd;
+}
+
+[data-theme="dark"] .db-rev-segment {
+    background: #0b0f19;
+    border-color: #334155;
+}
+
+[data-theme="dark"] .db-rev-seg-btn {
+    color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .db-rev-seg-btn:hover {
+    color: #ffffff !important;
+    background: rgba(148, 163, 184, 0.12);
+}
+
+[data-theme="dark"] .db-rev-seg-btn.is-active {
+    background: #2563eb !important;
+    color: #ffffff !important;
+    box-shadow: 0 2px 10px rgba(37, 99, 235, 0.45);
+}
+
+[data-theme="dark"] .db-combo-trigger {
+    background: #0b0f19;
+    border-color: #334155;
+    color: #f1f5f9;
+}
+
+[data-theme="dark"] .db-combo-trigger:hover {
+    border-color: #475569;
+}
+
+[data-theme="dark"] .db-combo-val.is-placeholder {
+    color: #64748b;
+}
+
+[data-theme="dark"] .db-combo-clear:hover {
+    background: #1e293b;
+    color: #f8fafc;
+}
+
+[data-theme="dark"] .db-combo-menu {
+    background: #0f172a;
+    border-color: rgba(148, 163, 184, 0.32);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+}
+
+[data-theme="dark"] .db-combo-search {
+    border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .db-combo-search input {
+    color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .db-combo-opt {
+    color: #e2e8f0;
+}
+
+[data-theme="dark"] .db-combo-opt:hover {
+    background: #1e293b;
+}
+
+[data-theme="dark"] .db-combo-opt.is-selected {
+    background: rgba(37, 99, 235, 0.22);
+    color: #93c5fd;
+}
+
+[data-theme="dark"] .db-active-chip {
+    background: rgba(37, 99, 235, 0.16);
+    border-color: rgba(59, 130, 246, 0.35);
+    color: #93c5fd;
+}
+
+[data-theme="dark"] .db-active-chip button {
+    background: rgba(59, 130, 246, 0.24);
+    color: #bfdbfe;
+}
+
+[data-theme="dark"] .db-active-chip button:hover {
+    background: #2563eb;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .db-active-chips-clear {
+    color: #94a3b8;
+}
+
+[data-theme="dark"] .db-active-chips-clear:hover {
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.14);
+}

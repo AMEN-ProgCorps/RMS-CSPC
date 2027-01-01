@@ -31,7 +31,7 @@ trait InteractsWithDcsReport
     public string $dateTo = '';
     public string $originator = '';
     public string $sourceUnit = '';
-    public string $revisionStatus = 'latest';
+    public string $revisionStatus = 'all';
     public string $revNo = '';
     public array $subTypeIds = [];
     public string $monitoringDocType = '';
@@ -482,7 +482,7 @@ trait InteractsWithDcsReport
         $this->dateTo = '';
         $this->originator = '';
         $this->sourceUnit = '';
-        $this->revisionStatus = in_array($this->category, ['opcr', 'monitoring'], true) ? 'all' : 'latest';
+        $this->revisionStatus = 'all';
         $this->revNo = '';
         $this->monitoringSubTypeIds = [];
         $this->formYear = '';
@@ -495,6 +495,28 @@ trait InteractsWithDcsReport
             $this->loadReport();
         }
         $this->filterOpen = false;
+    }
+
+    /**
+     * Clear a single active filter chip without resetting other filters.
+     */
+    public function clearFilter(string $key): void
+    {
+        match ($key) {
+            'originator' => $this->originator = '',
+            'sourceUnit' => $this->sourceUnit = '',
+            'revisionStatus' => $this->revisionStatus = 'all',
+            'period' => (function () {
+                $this->period = in_array($this->category, ['masterlist', 'monitoring', 'opcr', 'others'], true) ? 'all' : 'annually';
+                $this->dateFrom = '';
+                $this->dateTo = '';
+                $this->asOf = now('Asia/Manila')->toDateString();
+            })(),
+            'formYear' => $this->formYear = '',
+            'sortBy' => $this->sortBy = 'effectivity_date',
+            default => null,
+        };
+        $this->loadReport();
     }
 
     /**

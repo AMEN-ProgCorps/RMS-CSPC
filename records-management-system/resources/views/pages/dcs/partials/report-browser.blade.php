@@ -75,11 +75,66 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                 </div>
                 <button type="button" class="rpt-filter-close" wire:click="closeFilters" aria-label="Close filters">&times;</button>
             </div>
+            @php
+                $defaultRevStatus = 'all';
+                $defaultPeriod = in_array($category, ['masterlist', 'monitoring', 'opcr', 'others'], true) ? 'all' : 'annually';
+                $activeChips = [];
+                if ($period !== $defaultPeriod) {
+                    $activeChips[] = ['key' => 'period', 'label' => 'Period: ' . $periodWindow['label']];
+                }
+                if ($revisionStatus !== $defaultRevStatus) {
+                    $activeChips[] = ['key' => 'revisionStatus', 'label' => 'Revision: ' . ucfirst($revisionStatus)];
+                }
+                if ($originator !== '') {
+                    $activeChips[] = ['key' => 'originator', 'label' => 'Originator: ' . $originator];
+                }
+                if ($sourceUnit !== '') {
+                    $srcOfficeName = collect($offices)->firstWhere('id', (int) $sourceUnit)?->office_name ?? $sourceUnit;
+                    $activeChips[] = ['key' => 'sourceUnit', 'label' => 'Office: ' . $srcOfficeName];
+                }
+                if ($isMonitoring && $formYear !== '') {
+                    $activeChips[] = ['key' => 'formYear', 'label' => 'Year: ' . $formYear];
+                }
+                if ($sortBy !== 'effectivity_date') {
+                    $sortChipLabel = match ($sortBy) {
+                        'office' => 'Office (Grouped)',
+                        'doc_no' => 'Doc. No.',
+                        'doc_title' => 'Title',
+                        'originator' => 'Originator',
+                        'rev_no' => 'Rev. No.',
+                        'registered' => 'Date registered',
+                        default => $sortBy,
+                    };
+                    $activeChips[] = ['key' => 'sortBy', 'label' => 'Sort: ' . $sortChipLabel];
+                }
+                $activeFilterCount = count($activeChips);
+            @endphp
+            @if($activeFilterCount > 0)
+                <div class="rpt-drawer-active-chips" aria-label="Active filters">
+                    <div class="rpt-drawer-active-head">
+                        <span>Active filters ({{ $activeFilterCount }})</span>
+                        <button type="button" class="rpt-active-chips-clear" wire:click="resetFilters">Clear all</button>
+                    </div>
+                    <div class="rpt-drawer-chips-list">
+                        @foreach($activeChips as $chip)
+                            <span class="rpt-active-chip" title="{{ $chip['label'] }}">
+                                <span class="rpt-active-chip-text">{{ $chip['label'] }}</span>
+                                <button
+                                    type="button"
+                                    wire:click="clearFilter('{{ $chip['key'] }}')"
+                                    aria-label="Remove {{ $chip['label'] }}"
+                                    title="Remove filter"
+                                >&times;</button>
+                            </span>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
             <div class="rpt-filter-form">
                 <div class="rpt-filter-section">
                     <div class="rpt-filter-section-title"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Date Range</div>
                     <div class="rpt-filter-group">
-                        <label>Show documents from</label>
+                        <label>Period</label>
                         <select wire:model.live="period">
                             @if(in_array($category, ['masterlist', 'monitoring', 'opcr', 'others'], true))
                                 <option value="all">Up to a date (As of)</option>
@@ -98,17 +153,17 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         <div class="rpt-filter-two-col">
                             <div class="rpt-filter-group">
                                 <label>From</label>
-                                <input type="date" wire:model.live="dateFrom">
+                                <input type="date" wire:model="dateFrom">
                             </div>
                             <div class="rpt-filter-group">
                                 <label>To</label>
-                                <input type="date" wire:model.live="dateTo">
+                                <input type="date" wire:model="dateTo">
                             </div>
                         </div>
                     @else
                         <div class="rpt-filter-group">
                             <label>{{ $periodWindow['dateLabel'] }}</label>
-                            <input type="date" wire:model.live="asOf">
+                            <input type="date" wire:model="asOf">
                         </div>
                     @endif
                     @if($isMonitoring && $formYears !== [])
@@ -124,15 +179,19 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     @endif
                 </div>
 
-                <div class="rpt-filter-section">
+                <div class="rpt-filter-section" x-data="{ rev: @entangle('revisionStatus') }">
                     <div class="rpt-filter-section-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Revision Status</div>
                     <div class="rpt-filter-group">
-                        <div class="rpt-rev-pills" role="radiogroup" aria-label="Revision status">
-                            @foreach(['latest' => 'Latest', 'superseded' => 'Superseded', 'obsolete' => 'Obsolete', 'all' => 'All'] as $revVal => $revLbl)
-                                <label class="rpt-rev-pill {{ $revisionStatus === $revVal ? 'is-active' : '' }}">
-                                    <input type="radio" name="rptRevisionStatus" value="{{ $revVal }}" wire:model.live="revisionStatus">
-                                    <span>{{ $revLbl }}</span>
-                                </label>
+                        <div class="rpt-rev-segment" role="radiogroup" aria-label="Revision status">
+                            @foreach(['all' => 'All', 'latest' => 'Latest', 'superseded' => 'Superseded', 'obsolete' => 'Obsolete'] as $revVal => $revLbl)
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="rpt-rev-seg-btn"
+                                    :class="{ 'is-active': rev === '{{ $revVal }}' }"
+                                    :aria-checked="(rev === '{{ $revVal }}').toString()"
+                                    @click="rev = '{{ $revVal }}'"
+                                >{{ $revLbl }}</button>
                             @endforeach
                         </div>
                         <span class="rpt-filter-hint">Blank Item No. = older revision of the row above.</span>
@@ -140,27 +199,93 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                 </div>
 
                 <div class="rpt-filter-section">
-                    <div class="rpt-filter-section-title"><i class="fa-solid fa-building-user" aria-hidden="true"></i> Document Scope &amp; Sorting</div>
-                    <div class="rpt-filter-group">
+                    <div class="rpt-filter-section-title"><i class="fa-solid fa-building-user" aria-hidden="true"></i> Scope &amp; Sorting</div>
+                    @php
+                        $origOptions = collect($originators)->map(fn ($o) => (string) $o->originator_name)->filter()->values()->all();
+                        $officeOptions = collect($offices)->map(fn ($o) => ['id' => (string) $o->id, 'name' => (string) $o->office_name])->values()->all();
+                    @endphp
+                    <div
+                        class="rpt-filter-group rpt-combo"
+                        x-data="{
+                            open: false,
+                            q: '',
+                            val: @entangle('originator'),
+                            items: @js($origOptions),
+                            filtered() {
+                                const s = this.q.trim().toLowerCase();
+                                return s === '' ? this.items : this.items.filter(n => n.toLowerCase().includes(s));
+                            },
+                            pick(v) { this.val = v; this.q = ''; this.open = false; }
+                        }"
+                        @click.outside="open = false"
+                    >
                         <label>Originator</label>
-                        <select wire:model="originator">
-                            <option value="">All Originators</option>
-                            @foreach($originators as $o)
-                                <option value="{{ $o->originator_name }}">{{ $o->originator_name }}</option>
-                            @endforeach
-                        </select>
+                        <button type="button" class="rpt-combo-trigger" @click="open = !open" :aria-expanded="open">
+                            <span class="rpt-combo-val" :class="{ 'is-placeholder': !val }" x-text="val || 'All Originators'"></span>
+                            <span class="rpt-combo-icons">
+                                <span x-show="val" x-cloak class="rpt-combo-clear" @click.stop="pick('')" title="Clear originator">&times;</span>
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </span>
+                        </button>
+                        <div class="rpt-combo-menu" x-show="open" x-cloak>
+                            <div class="rpt-combo-search">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                                <input type="text" x-model="q" placeholder="Search originator..." autocomplete="off">
+                            </div>
+                            <div class="rpt-combo-list">
+                                <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Originators</button>
+                                <template x-for="name in filtered()" :key="name">
+                                    <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': val === name }" @click="pick(name)" x-text="name"></button>
+                                </template>
+                                <div class="rpt-combo-empty" x-show="filtered().length === 0">No matching originators</div>
+                            </div>
+                        </div>
                     </div>
-                    <div class="rpt-filter-group">
+
+                    <div
+                        class="rpt-filter-group rpt-combo"
+                        x-data="{
+                            open: false,
+                            q: '',
+                            val: @entangle('sourceUnit'),
+                            items: @js($officeOptions),
+                            label() {
+                                const found = this.items.find(o => String(o.id) === String(this.val));
+                                return found ? found.name : '';
+                            },
+                            filtered() {
+                                const s = this.q.trim().toLowerCase();
+                                return s === '' ? this.items : this.items.filter(o => o.name.toLowerCase().includes(s));
+                            },
+                            pick(id) { this.val = String(id); this.q = ''; this.open = false; }
+                        }"
+                        @click.outside="open = false"
+                    >
                         <label>Source Office</label>
-                        <select wire:model="sourceUnit">
-                            <option value="">All Offices</option>
-                            @foreach($offices as $o)
-                                <option value="{{ $o->id }}">{{ $o->office_name }}</option>
-                            @endforeach
-                        </select>
+                        <button type="button" class="rpt-combo-trigger" @click="open = !open" :aria-expanded="open">
+                            <span class="rpt-combo-val" :class="{ 'is-placeholder': !val }" x-text="label() || 'All Offices'"></span>
+                            <span class="rpt-combo-icons">
+                                <span x-show="val" x-cloak class="rpt-combo-clear" @click.stop="pick('')" title="Clear source office">&times;</span>
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </span>
+                        </button>
+                        <div class="rpt-combo-menu" x-show="open" x-cloak>
+                            <div class="rpt-combo-search">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                                <input type="text" x-model="q" placeholder="Search office..." autocomplete="off">
+                            </div>
+                            <div class="rpt-combo-list">
+                                <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Offices</button>
+                                <template x-for="o in filtered()" :key="o.id">
+                                    <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': String(val) === String(o.id) }" @click="pick(o.id)" x-text="o.name"></button>
+                                </template>
+                                <div class="rpt-combo-empty" x-show="filtered().length === 0">No matching offices</div>
+                            </div>
+                        </div>
                     </div>
+
                     <div class="rpt-filter-group">
-                        <label>Sort by</label>
+                        <label>Sort &amp; Grouping</label>
                         <select wire:model="sortBy">
                             <option value="effectivity_date">Effectivity date</option>
                             <option value="office">Office / Source Unit (Grouped)</option>
@@ -287,7 +412,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
     @endif
 
     @php
-        $rptSkeletonTargets = 'selectSubType,toggleSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage';
+        $rptSkeletonTargets = 'selectSubType,toggleSubType,applyFilters,resetFilters,clearFilter,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage';
         if ($isMonitoring) {
             $parentMap = \App\Helpers\RegisterQueryHelper::parentTypeIdMap();
             $parentIdsWithChildren = \Illuminate\Support\Facades\DB::table('dcs_doc_types')
@@ -616,15 +741,6 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                             <i class="fa-solid fa-file-export"></i> Custom Report
                         </button>
                     @endif
-                    @php
-                        $defaultRevStatus = in_array($category, ['opcr', 'monitoring'], true) ? 'all' : 'latest';
-                        $activeFilterCount = 0;
-                        if ($originator !== '') $activeFilterCount++;
-                        if ($sourceUnit !== '') $activeFilterCount++;
-                        if ($revisionStatus !== $defaultRevStatus) $activeFilterCount++;
-                        if ($period === 'custom') $activeFilterCount++;
-                        if ($isMonitoring && $formYear !== '') $activeFilterCount++;
-                    @endphp
                     <button type="button" class="rpt-btn rpt-btn-outline {{ $activeFilterCount > 0 ? 'has-active-filters' : '' }}" wire:click="openFilters" x-on:click.prevent="$wire.openFilters()">
                         <i class="fa-solid fa-sliders"></i> Filter
                         @if($activeFilterCount > 0)

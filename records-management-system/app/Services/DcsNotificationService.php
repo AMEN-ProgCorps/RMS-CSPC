@@ -623,6 +623,69 @@ class DcsNotificationService
         }
     }
 
+    public static function notifyCopyRequestSubmitted(
+        string $refNo,
+        string $requesterName,
+        string $officeLabel,
+        string $docNo,
+        string $reasonLabel,
+        string $format
+    ): void {
+        $name = static::displayName($requesterName);
+        $fmt = $format === 'hard' ? 'Hard Copy' : 'Soft Copy';
+        $message = "New Controlled Copy Request ({$refNo}) for {$docNo} [{$fmt} · {$reasonLabel}] submitted by {$name} ({$officeLabel}).";
+        $adminOffice = \App\Helpers\RegisterQueryHelper::rfioNotificationOfficeCode();
+        static::createNotification($adminOffice, $message, '/dcs/monitoring/copy-requests');
+    }
+
+    public static function notifyCopyRequestHardReceived(
+        string $refNo,
+        string $receiverName,
+        string $officeLabel,
+        string $docNo
+    ): void {
+        $name = static::displayName($receiverName);
+        $message = "{$officeLabel} confirmed receipt of replacement Hard Copy {$refNo} for {$docNo} (marked by {$name}).";
+        $adminOffice = \App\Helpers\RegisterQueryHelper::rfioNotificationOfficeCode();
+        static::createNotification($adminOffice, $message, '/dcs/monitoring/copy-requests');
+    }
+
+    public static function notifyCopyRequestApproved(
+        string $targetOfficeCode,
+        string $refNo,
+        string $docNo,
+        string $format,
+        string $remarks = ''
+    ): void {
+        $note = trim($remarks) !== '' ? ' Note: ' . mb_substr(trim($remarks), 0, 160) : '';
+        $message = $format === 'hard'
+            ? "Your Hard Copy request ({$refNo}) for {$docNo} has been approved and is ready for pickup.{$note}"
+            : "Your password-protected Soft Copy request ({$refNo}) for {$docNo} is approved. Open Copy Requests to reveal the password and download.{$note}";
+        static::createNotification($targetOfficeCode, $message, '/dcs/office/copy-requests');
+    }
+
+    public static function notifyCopyRequestRejected(
+        string $targetOfficeCode,
+        string $refNo,
+        string $docNo,
+        string $remarks
+    ): void {
+        $note = trim($remarks) !== '' ? ' Reason: ' . mb_substr(trim($remarks), 0, 180) : '';
+        $message = "Your Controlled Copy Request ({$refNo}) for {$docNo} was rejected by the Document Controller.{$note}";
+        static::createNotification($targetOfficeCode, $message, '/dcs/office/copy-requests');
+    }
+
+    public static function notifyCopyRequestRevoked(
+        string $targetOfficeCode,
+        string $refNo,
+        string $docNo,
+        string $reason
+    ): void {
+        $note = trim($reason) !== '' ? ' Reason: ' . mb_substr(trim($reason), 0, 180) : '';
+        $message = "Soft-copy access for Controlled Copy Request ({$refNo} · {$docNo}) has been revoked by the Document Controller.{$note}";
+        static::createNotification($targetOfficeCode, $message, '/dcs/office/copy-requests');
+    }
+
     /**
      * Notification: notify document stamped.
      *

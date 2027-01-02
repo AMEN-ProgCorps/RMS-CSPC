@@ -63,6 +63,7 @@
                     ? []
                     : \App\Helpers\OfficeIntakeHelper::officeDocumentGroups(null, false, 'received');
                 $incomingCount = \App\Helpers\OfficeIntakeHelper::officeIncomingAttentionTotal();
+                $copyReqAttentionCount = \App\Services\DcsCopyRequestService::officeAttentionCount();
                 $activeDocType = request()->query('type', 'all');
                 $canManageCollegeCourses = \App\Helpers\RegisterQueryHelper::canManageCollegeCourses();
                 $canViewCollegeSyllabiMon = \App\Helpers\RegisterQueryHelper::canViewCollegeSyllabiMonitoring();
@@ -104,6 +105,17 @@
                     <i class="fa-solid fa-clipboard-list"></i>
                     <span>Form &amp; Logbook Requests</span>
                     <span class="tooltip">{{ $navGuides['Form & Logbook Requests'] ?? 'Form & Logbook Registration Requests' }}</span>
+                </a>
+            </li>
+            <li class="nav-item {{ request()->routeIs('dcs.office.copy-requests.*') ? 'active' : '' }}"
+                data-nav-guide="{{ $navGuides['Copy Requests'] ?? 'Request replacement hard or password-protected soft copies of received controlled documents' }}">
+                <a href="{{ route('dcs.office.copy-requests.index', absolute: false) }}">
+                    <i class="fa-regular fa-copy"></i>
+                    <span>Copy Requests</span>
+                    @if($copyReqAttentionCount > 0)
+                        <span class="ofi-nav-badge" title="{{ $copyReqAttentionCount }} ready for download or receipt confirmation">{{ $copyReqAttentionCount }}</span>
+                    @endif
+                    <span class="tooltip">{{ $navGuides['Copy Requests'] ?? 'Replacement Copy Requests' }}</span>
                 </a>
             </li>
             @if($enableTopTabs)
@@ -263,9 +275,11 @@
 
             @if($canReports)
                 @php
-                    $onMonitoring = request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos');
+                    $onMonitoring = request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos', 'dcs.reports.copyRequests');
                     $onGenerateReport = request()->routeIs('dcs.reports.masterlist', 'dcs.reports.opcr', 'dcs.reports.others');
                     $pendingDistCount = \App\Helpers\DistributionRetrievalMonitorHelper::pendingDistributionOfficeCount();
+                    $pendingCopyReqCount = \App\Services\DcsCopyRequestService::pendingCount();
+                    $totalMonBadge = $pendingDistCount + $pendingCopyReqCount;
                 @endphp
                 @if($enableTopTabs)
                     <li class="nav-item {{ $onGenerateReport ? 'active' : '' }}"
@@ -281,10 +295,10 @@
                         <a href="{{ route('dcs.reports.monitoring', absolute: false) }}">
                             <i class="fa-solid fa-chart-line"></i>
                             <span>Monitoring</span>
-                            @if($pendingDistCount > 0)
-                                <span class="ofi-nav-badge" title="{{ $pendingDistCount }} {{ $pendingDistCount === 1 ? 'office' : 'offices' }} awaiting distribution">{{ $pendingDistCount }}</span>
+                            @if($totalMonBadge > 0)
+                                <span class="ofi-nav-badge" title="{{ $pendingDistCount }} pending distribution · {{ $pendingCopyReqCount }} pending copy requests">{{ $totalMonBadge }}</span>
                             @endif
-                            <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}{{ $pendingDistCount > 0 ? ' · ' . $pendingDistCount . ' pending distribution' : '' }}</span>
+                            <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}{{ $totalMonBadge > 0 ? ' · ' . $totalMonBadge . ' pending' : '' }}</span>
                         </a>
                     </li>
                 @else
@@ -310,8 +324,8 @@
                             <summary class="dropdown-trigger">
                                 <i class="fa-solid fa-chart-line"></i>
                                 <span>Monitoring</span>
-                                @if($pendingDistCount > 0)
-                                    <span class="ofi-nav-badge ofi-nav-badge-parent" title="{{ $pendingDistCount }} {{ $pendingDistCount === 1 ? 'office' : 'offices' }} awaiting distribution">{{ $pendingDistCount }}</span>
+                                @if($totalMonBadge > 0)
+                                    <span class="ofi-nav-badge ofi-nav-badge-parent" title="{{ $pendingDistCount }} pending distribution · {{ $pendingCopyReqCount }} pending copy requests">{{ $totalMonBadge }}</span>
                                 @endif
                                 <i class="fas fa-caret-down arrow"></i>
                                 <span class="tooltip">{{ $navGuides['Monitoring'] ?? 'Monitoring' }}</span>
@@ -327,6 +341,14 @@
                                     </a>
                                 </li>
                                 <li><a href="{{ route('dcs.reports.syllabiTos', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.syllabiTos') ? 'active-sub' : '' }}">Syllabi &amp; TOS/Rubrics Monitoring</a></li>
+                                <li>
+                                    <a href="{{ route('dcs.reports.copyRequests', absolute: false) }}" class="{{ request()->routeIs('dcs.reports.copyRequests') ? 'active-sub' : '' }}">
+                                        Copy Requests &amp; Sharing
+                                        @if($pendingCopyReqCount > 0)
+                                            <span class="ofi-nav-badge ofi-nav-badge-inline">{{ $pendingCopyReqCount }}</span>
+                                        @endif
+                                    </a>
+                                </li>
                             </ul>
                         </details>
                     </li>

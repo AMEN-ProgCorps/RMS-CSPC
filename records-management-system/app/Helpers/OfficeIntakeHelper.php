@@ -1505,6 +1505,10 @@ class OfficeIntakeHelper
             ]);
         }
 
+        foreach (\App\Services\DcsCopyRequestService::officeDashboardAttentionItems() as $copyItem) {
+            $items->push($copyItem);
+        }
+
         $sorted = $items->sortByDesc('sort')->values();
         $shown = $sorted->take(8)->map(function (array $item) {
             unset($item['sort']);

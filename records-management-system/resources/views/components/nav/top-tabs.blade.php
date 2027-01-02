@@ -471,9 +471,10 @@
             ];
         }
         // 4. Monitoring
-        elseif (request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos')) {
+        elseif (request()->routeIs('dcs.reports.monitoring', 'dcs.reports.distributionRetrieval', 'dcs.reports.syllabiTos', 'dcs.reports.copyRequests')) {
             $sectionTitle = 'Monitoring';
             $pendingDistCount = \App\Helpers\DistributionRetrievalMonitorHelper::pendingDistributionOfficeCount();
+            $pendingCopyReqCount = \App\Services\DcsCopyRequestService::pendingCount();
             $tabs = [
                 [
                     'label' => 'Monitoring Reports',
@@ -490,6 +491,12 @@
                     'label' => 'Syllabi & TOS/Rubrics',
                     'url' => route('dcs.reports.syllabiTos'),
                     'active' => request()->routeIs('dcs.reports.syllabiTos'),
+                ],
+                [
+                    'label' => 'Copy Requests & Sharing',
+                    'url' => route('dcs.reports.copyRequests'),
+                    'active' => request()->routeIs('dcs.reports.copyRequests'),
+                    'badge' => $pendingCopyReqCount,
                 ],
             ];
         }

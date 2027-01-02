@@ -157,10 +157,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $dashboardCounts = RegisterQueryHelper::adminDashboardStats();
         $canBrowseIntake = RegisterQueryHelper::canBrowseAllOfficeIntake();
         $attentionItems = $canBrowseIntake
-            ? OfficeIntakeHelper::dashboardRequestAttentionItems(6)
+            ? array_slice(
+                array_merge(
+                    \App\Services\DcsCopyRequestService::adminDashboardAttentionItems(6),
+                    OfficeIntakeHelper::dashboardRequestAttentionItems(6)
+                ),
+                0,
+                6
+            )
             : [];
         $attentionTotal = $canBrowseIntake
-            ? OfficeIntakeHelper::pendingOfficeRequestTotal()
+            ? OfficeIntakeHelper::pendingOfficeRequestTotal() + \App\Services\DcsCopyRequestService::pendingCount()
             : 0;
         $draftPayload = $canRegister
             ? RegisterQueryHelper::dashboardRecentDrafts(5)

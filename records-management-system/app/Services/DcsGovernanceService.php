@@ -18,6 +18,7 @@ class DcsGovernanceService
     public const KEY_OFFICE_SELF_PRINT_ENABLED = 'dcs_office_self_print_enabled';
     public const KEY_DATE_EDIT_REQUEST_ENABLED = 'dcs_date_edit_request_enabled';
     public const KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED = 'dcs_form_request_letter_upload_enabled';
+    public const KEY_COPY_REQUEST_ATTACHMENT_UPLOAD_ENABLED = 'dcs_copy_request_attachment_upload_enabled';
     public const KEY_DCN_ALWAYS_APPROVAL_POSITION = 'dcs_dcn_always_approval_position';
     public const KEY_DCN_ALWAYS_APPROVAL_NAME = 'dcs_dcn_always_approval_name';
     public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
@@ -80,6 +81,7 @@ class DcsGovernanceService
             'office_self_print_enabled' => false,
             'date_edit_request_enabled' => false,
             'form_request_letter_upload_enabled' => false,
+            'copy_request_attachment_upload_enabled' => false,
             'non_origin_dcn_allowed' => true,
             'non_origin_approval_required' => true,
             'draft_expiry_days' => 30,
@@ -164,6 +166,7 @@ class DcsGovernanceService
                     'office_self_print_enabled' => $bool(self::KEY_OFFICE_SELF_PRINT_ENABLED, $defaults['office_self_print_enabled']),
                     'date_edit_request_enabled' => $bool(self::KEY_DATE_EDIT_REQUEST_ENABLED, $defaults['date_edit_request_enabled']),
                     'form_request_letter_upload_enabled' => $bool(self::KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED, $defaults['form_request_letter_upload_enabled']),
+                    'copy_request_attachment_upload_enabled' => $bool(self::KEY_COPY_REQUEST_ATTACHMENT_UPLOAD_ENABLED, $defaults['copy_request_attachment_upload_enabled']),
                     'non_origin_dcn_allowed' => $bool(self::KEY_NON_ORIGIN_DCN_ALLOWED, $defaults['non_origin_dcn_allowed']),
                     'non_origin_approval_required' => $bool(self::KEY_NON_ORIGIN_APPROVAL_REQUIRED, $defaults['non_origin_approval_required']),
                     'draft_expiry_days' => $int(self::KEY_DRAFT_EXPIRY_DAYS, $defaults['draft_expiry_days'], 0, 365),
@@ -274,6 +277,11 @@ class DcsGovernanceService
     public static function isFormRequestLetterUploadEnabled(): bool
     {
         return (bool) (self::config()['form_request_letter_upload_enabled'] ?? false);
+    }
+
+    public static function isCopyRequestAttachmentUploadEnabled(): bool
+    {
+        return (bool) (self::config()['copy_request_attachment_upload_enabled'] ?? false);
     }
 
     /**

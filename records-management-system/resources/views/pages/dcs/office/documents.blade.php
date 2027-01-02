@@ -370,11 +370,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             <th style="width:118px;text-align:center;">Status</th>
                             <th style="width:140px;">Effectivity Date</th>
                             <th style="width:92px;">Pages</th>
+                            <th style="width:128px;text-align:center;">Action</th>
                         </tr>
                     </thead>
 
                     @include('pages.dcs.office.partials.ofi-ghost-rows', [
-                        'cols' => ['42px', '132px', '50px', '72%', '74px', '96px', '38px'],
+                        'cols' => ['42px', '132px', '50px', '72%', '74px', '96px', '38px', '84px'],
                         'rows' => 7,
                     ])
 
@@ -415,6 +416,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 </td>
                                 <td class="ofi-nowrap" x-text="group.parent.effectivity_date || '—'"></td>
                                 <td><span class="ofi-pages-pill" x-text="group.parent.pages || '—'"></span></td>
+                                <td style="text-align:center;">
+                                    <a
+                                        x-show="group.parent.status_class === 'latest'"
+                                        :href="'{{ route('dcs.office.copy-requests.index', absolute: false) }}?doc=' + group.parent.ml_id"
+                                        class="ofi-ml-copy-btn"
+                                        title="Request a replacement hard or password-protected soft copy"
+                                    >
+                                        <i class="fa-regular fa-copy" aria-hidden="true"></i>
+                                        <span>Request Copy</span>
+                                    </a>
+                                    <span x-show="group.parent.status_class !== 'latest'" style="font-size:11px;color:#94a3b8;">—</span>
+                                </td>
                             </tr>
                             <template x-for="(child, ci) in group.children" :key="group.rev_key + '-c-' + child.ml_id + '-' + ci">
                                 <tr class="ofi-ml-child-row" x-show="isExpanded(group)" x-cloak>
@@ -431,6 +444,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </td>
                                     <td class="ofi-nowrap" x-text="child.effectivity_date || '—'"></td>
                                     <td><span class="ofi-pages-pill" x-text="child.pages || '—'"></span></td>
+                                    <td style="text-align:center;"><span style="font-size:11px;color:#94a3b8;">—</span></td>
                                 </tr>
                             </template>
                         </tbody>

@@ -721,11 +721,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
                 <div class="reg-field">
                     <label for="masterlistNote">Masterlist Note</label>
-                    <input type="text" id="masterlistNote" name="masterlistNote" list="masterlistNoteSuggestions" maxlength="255" placeholder="Enter note (optional)" autocomplete="off">
-                    <datalist id="masterlistNoteSuggestions">
-                        <option value="not in use"></option>
-                        <option value="Transferred to "></option>
-                    </datalist>
+                    @include('pages.dcs.register.partials.masterlist-note-input', ['value' => ''])
                 </div>
 
                 <!-- Row 5: Full width -->

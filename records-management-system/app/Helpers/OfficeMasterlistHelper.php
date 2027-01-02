@@ -118,13 +118,30 @@ class OfficeMasterlistHelper
         string $search = '',
         string $revisionStatus = 'all'
     ): array {
-        // 1. Identify which masterlist rows this office has already received & appraised.
+        // 1. Identify which masterlist rows this office has already received & appraised,
+        //    and capture each request's latest received timestamp so newest received docs sort first.
         $receivedQuery = OfficeIntakeHelper::officeDocumentsFilteredQuery($groupKey, $officeId, 'received');
         $receivedMlIds = array_flip(
             $receivedQuery->select('ml.id')->pluck('ml.id')->map(fn ($id) => (int) $id)->all()
         );
         if ($receivedMlIds === []) {
             return [];
+        }
+
+        $receivedAtByReq = [];
+        if (Schema::hasTable('dcs_document_distribution') && Schema::hasColumn('dcs_document_distribution', 'received_at')) {
+            $distRows = DB::table('dcs_document_distribution')
+                ->where('office_id', $officeId)
+                ->whereNotNull('received_at')
+                ->selectRaw('request_id, MAX(received_at) as latest_received_at')
+                ->groupBy('request_id')
+                ->get();
+            foreach ($distRows as $dr) {
+                $ts = strtotime((string) $dr->latest_received_at);
+                if ($ts !== false) {
+                    $receivedAtByReq[(int) $dr->request_id] = $ts;
+                }
+            }
         }
 
         // 2. Fetch all non-draft, non-deleted distributed rows for this office so complete families
@@ -292,6 +309,13 @@ class OfficeMasterlistHelper
             }
 
             $revKey = 'ofi-rev-' . (int) ($parent['request_id'] ?? 0) . '-' . (int) ($parent['ml_id'] ?? 0);
+            $latestReceivedTs = (int) ($receivedAtByReq[(int) ($parent['request_id'] ?? 0)] ?? 0);
+            foreach ($children as $c) {
+                $cTs = (int) ($receivedAtByReq[(int) ($c['request_id'] ?? 0)] ?? 0);
+                if ($cTs > $latestReceivedTs) {
+                    $latestReceivedTs = $cTs;
+                }
+            }
             $filtered[] = [
                 'rev_key' => $revKey,
                 'doc_no' => (string) ($parent['doc_no'] ?? ''),
@@ -300,29 +324,30 @@ class OfficeMasterlistHelper
                 'has_revisions' => $children !== [],
                 'obsolete_count' => count($children),
                 'auto_expand' => $autoExpand,
+                '_received_ts' => $latestReceivedTs,
             ];
         }
 
-        // Sort parent rows: non-empty doc_no first, doc_no ASC, rev_no DESC, ml_id ASC.
+        // Sort parent rows: most recently received document first, then newest ml_id DESC.
         usort($filtered, static function (array $a, array $b): int {
-            $aNo = trim((string) ($a['doc_no'] ?? ''));
-            $bNo = trim((string) ($b['doc_no'] ?? ''));
-            $aEmpty = $aNo === '' ? 1 : 0;
-            $bEmpty = $bNo === '' ? 1 : 0;
-            if ($aEmpty !== $bEmpty) {
-                return $aEmpty <=> $bEmpty;
+            $aTs = (int) ($a['_received_ts'] ?? 0);
+            $bTs = (int) ($b['_received_ts'] ?? 0);
+            if ($aTs !== $bTs) {
+                return $bTs <=> $aTs;
             }
-            $cmp = strnatcasecmp($aNo, $bNo);
-            if ($cmp !== 0) {
-                return $cmp;
-            }
-            $revCmp = ((int) ($b['parent']['rev_no'] ?? 0)) <=> ((int) ($a['parent']['rev_no'] ?? 0));
-            if ($revCmp !== 0) {
-                return $revCmp;
+            $aId = (int) ($a['parent']['ml_id'] ?? 0);
+            $bId = (int) ($b['parent']['ml_id'] ?? 0);
+            if ($aId !== $bId) {
+                return $bId <=> $aId;
             }
 
-            return ((int) ($a['parent']['ml_id'] ?? 0)) <=> ((int) ($b['parent']['ml_id'] ?? 0));
+            return strnatcasecmp((string) ($a['doc_no'] ?? ''), (string) ($b['doc_no'] ?? ''));
         });
+
+        foreach ($filtered as &$item) {
+            unset($item['_received_ts']);
+        }
+        unset($item);
 
         return $filtered;
     }

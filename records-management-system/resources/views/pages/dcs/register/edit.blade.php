@@ -846,11 +846,7 @@ window.addEventListener("dcs-calendar-events-updated", function (ev) {
                     </div>
                     <div class="reg-field">
                         <label for="masterlistNote">Masterlist Note</label>
-                        <input type="text" id="masterlistNote" name="masterlistNote" list="masterlistNoteSuggestions" maxlength="255" value="{{ $masterlist->masterlist_note ?? '' }}" placeholder="Enter note (optional)" autocomplete="off">
-                        <datalist id="masterlistNoteSuggestions">
-                            <option value="not in use"></option>
-                            <option value="Transferred to "></option>
-                        </datalist>
+                        @include('pages.dcs.register.partials.masterlist-note-input', ['value' => $masterlist->masterlist_note ?? ''])
                     </div>
                     <div class="reg-field">
                         <label>Upload Scanned Copy</label>

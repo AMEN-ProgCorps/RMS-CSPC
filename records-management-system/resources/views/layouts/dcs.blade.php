@@ -87,24 +87,26 @@
         html.dcs-sidebar-booting .dcs-top-tabs-host {
             transition: none !important;
         }
-        html[data-dcs-sidebar-collapsed="1"] .side-nav {
-            width: var(--dcs-sidebar-collapsed, 68px) !important;
-        }
-        html[data-dcs-sidebar-collapsed="1"] .dashboard-main,
-        html[data-dcs-sidebar-collapsed="1"] .rpt-page,
-        html[data-dcs-sidebar-collapsed="1"] .db-page,
-        html[data-dcs-sidebar-collapsed="1"] .mf-page,
-        html[data-dcs-sidebar-collapsed="1"] .rc-page,
-        html[data-dcs-sidebar-collapsed="1"] .st-container,
-        html[data-dcs-sidebar-collapsed="1"] .reg-container,
-        html[data-dcs-sidebar-collapsed="1"] .upd-container,
-        html[data-dcs-sidebar-collapsed="1"] .hst-container,
-        html[data-dcs-sidebar-collapsed="1"] .drr-container,
-        html[data-dcs-sidebar-collapsed="1"] .rb-container,
-        html[data-dcs-sidebar-collapsed="1"] .ofi-page,
-        html[data-dcs-sidebar-collapsed="1"] .settings-main,
-        html[data-dcs-sidebar-collapsed="1"] .dcs-top-tabs-host {
-            left: var(--dcs-sidebar-collapsed, 68px) !important;
+        @media (min-width: 901px) {
+            html[data-dcs-sidebar-collapsed="1"] .side-nav {
+                width: var(--dcs-sidebar-collapsed, 68px) !important;
+            }
+            html[data-dcs-sidebar-collapsed="1"] .dashboard-main,
+            html[data-dcs-sidebar-collapsed="1"] .rpt-page,
+            html[data-dcs-sidebar-collapsed="1"] .db-page,
+            html[data-dcs-sidebar-collapsed="1"] .mf-page,
+            html[data-dcs-sidebar-collapsed="1"] .rc-page,
+            html[data-dcs-sidebar-collapsed="1"] .st-container,
+            html[data-dcs-sidebar-collapsed="1"] .reg-container,
+            html[data-dcs-sidebar-collapsed="1"] .upd-container,
+            html[data-dcs-sidebar-collapsed="1"] .hst-container,
+            html[data-dcs-sidebar-collapsed="1"] .drr-container,
+            html[data-dcs-sidebar-collapsed="1"] .rb-container,
+            html[data-dcs-sidebar-collapsed="1"] .ofi-page,
+            html[data-dcs-sidebar-collapsed="1"] .settings-main,
+            html[data-dcs-sidebar-collapsed="1"] .dcs-top-tabs-host {
+                left: var(--dcs-sidebar-collapsed, 68px) !important;
+            }
         }
     </style>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -263,6 +265,18 @@
                     document.documentElement.setAttribute('data-dcs-sidebar-collapsed', '1');
                 } else {
                     document.documentElement.removeAttribute('data-dcs-sidebar-collapsed');
+                }
+            });
+            // On mobile/tablet (<= 900px), clicking the sidebar header toggle closes the drawer
+            // instead of toggling the desktop icon-only rail state.
+            document.addEventListener('click', function (e) {
+                var btn = e.target.closest('#collapseBtn');
+                if (!btn) return;
+                if (e.target.closest('.subsystem-version')) return;
+                if (window.innerWidth <= 900) {
+                    e.preventDefault();
+                    var navOpen = document.getElementById('dcs-nav-open');
+                    if (navOpen) navOpen.checked = false;
                 }
             });
             document.addEventListener('livewire:navigated', function () {

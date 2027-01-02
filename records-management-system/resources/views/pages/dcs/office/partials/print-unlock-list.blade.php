@@ -22,7 +22,7 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
     var hiddenMs = 30000;
 
     function pendingPrint() {
-        return Array.prototype.slice.call(document.querySelectorAll('[data-print-locked]'));
+        return Array.prototype.slice.call(document.querySelectorAll('[data-print-watch], [data-print-locked]'));
     }
     function pendingEdit() {
         return Array.prototype.slice.call(document.querySelectorAll('[data-edit-watch]'));
@@ -108,25 +108,55 @@ DCS file: Same print-ready poll for the lock icons on My DRF and My DCN.
                 var editReady = data && Array.isArray(data.edit_ready) ? data.edit_ready.map(String) : [];
                 var statuses = (data && data.statuses && typeof data.statuses === 'object') ? data.statuses : {};
 
-                if (ready.length) {
+                if (bucket.print.length) {
                     bucket.print.forEach(function (node) {
                         if (!node.isConnected) return;
                         var id = String(node.getAttribute('data-intake-id') || '');
-                        if (ready.indexOf(id) === -1) return;
+                        var printUrl = node.getAttribute('data-print-url') || '#';
+                        var isReady = ready.indexOf(id) !== -1;
+                        var isLockedNow = node.getAttribute('data-print-locked') !== '0';
                         var row = node.closest('tr');
-                        var link = document.createElement('a');
-                        link.className = 'ofi-icon-action';
-                        link.href = node.getAttribute('data-print-url') || '#';
-                        link.target = '_blank';
-                        link.title = 'Print';
-                        link.innerHTML = '<i class="fa-solid fa-print"></i><span>Print</span>';
-                        node.replaceWith(link);
-                        if (row && !statuses[id]) {
-                            var pill = row.querySelector('[data-status-pill]');
-                            if (pill) {
-                                pill.className = 'ofi-status-pill is-print-ready';
-                                pill.textContent = 'Ready to print';
+                        var st = statuses[id] || null;
+                        var isFinished = !!(st && (st.key === 'registered' || st.key === 'rejected'));
+
+                        if (isReady && isLockedNow) {
+                            var link = document.createElement('a');
+                            link.className = 'ofi-icon-action';
+                            link.href = printUrl;
+                            link.target = '_blank';
+                            link.title = 'Print';
+                            if (!isFinished) {
+                                link.setAttribute('data-print-watch', '');
+                                link.setAttribute('data-print-locked', '0');
+                                link.setAttribute('data-intake-type', type);
+                                link.setAttribute('data-intake-id', id);
+                                link.setAttribute('data-print-url', printUrl);
                             }
+                            link.innerHTML = '<i class="fa-solid fa-print"></i><span>Print</span>';
+                            node.replaceWith(link);
+                            if (row && !st) {
+                                var pill = row.querySelector('[data-status-pill]');
+                                if (pill) {
+                                    pill.className = 'ofi-status-pill is-print-ready';
+                                    pill.textContent = 'Ready to print';
+                                }
+                            }
+                        } else if (!isReady && !isLockedNow) {
+                            var span = document.createElement('span');
+                            span.className = 'ofi-print-locked ofi-icon-action is-locked';
+                            span.title = 'Print stays locked until RFIU notifies you to print and sign.';
+                            if (!isFinished) {
+                                span.setAttribute('data-print-watch', '');
+                                span.setAttribute('data-print-locked', '1');
+                                span.setAttribute('data-intake-type', type);
+                                span.setAttribute('data-intake-id', id);
+                                span.setAttribute('data-print-url', printUrl);
+                            }
+                            span.innerHTML = '<i class="fa-solid fa-print"></i><span>Locked</span>';
+                            node.replaceWith(span);
+                        } else if (isFinished) {
+                            node.removeAttribute('data-print-watch');
+                            node.removeAttribute('data-print-locked');
                         }
                     });
                 }

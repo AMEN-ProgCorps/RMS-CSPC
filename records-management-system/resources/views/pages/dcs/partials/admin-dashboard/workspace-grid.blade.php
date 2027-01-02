@@ -8,7 +8,9 @@
     $dashDraftItems = $dashDraftItems ?? [];
     $dashDraftTotal = (int) ($dashDraftTotal ?? 0);
     $calendarPeek = $calendarPeek ?? ['label' => '', 'holiday' => null, 'events' => [], 'upcoming' => []];
-    $dashAttentionUrl = route('dcs.api.dashboard.request-attention', absolute: false);
+    $dashAttentionUrl = \App\Helpers\RegisterQueryHelper::canBrowseAllOfficeIntake()
+        ? route('dcs.api.dashboard.request-attention', absolute: false)
+        : '';
     $formatEventTime = static function (?string $time): string {
         $raw = trim((string) $time);
         if ($raw === '') {

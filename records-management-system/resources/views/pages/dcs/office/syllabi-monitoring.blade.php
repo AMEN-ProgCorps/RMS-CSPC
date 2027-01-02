@@ -38,11 +38,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         $this->collegeCode = (string) ($college->college_code ?? '');
         $this->collegeName = (string) ($college->college_name ?? '');
 
-        // User selects Academic Year first, then Semester; Curriculum and Course Type default to All.
+        // User selects Academic Year first, then Semester; Curriculum and Course Type default to All
+        // (or the single allowed type when the college only manages one course type, e.g. Major).
+        $allowedTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($this->collegeId);
         $this->schoolYearId = '';
         $this->semesterId = '';
         $this->curriculumId = '';
-        $this->courseType = '';
+        $this->courseType = count($allowedTypes) === 1 ? $allowedTypes[0] : '';
     }
 
     public function updatedSchoolYearId(): void
@@ -86,7 +88,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         $curriculumId = $this->curriculumId !== '' ? (int) $this->curriculumId : null;
         $courseType = $this->courseType !== '' ? $this->courseType : null;
 
-        if ($courseType && ! in_array($courseType, SyllabiMonitoringHelper::COURSE_TYPES, true)) {
+        $allowedCourseTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($this->collegeId);
+        if (count($allowedCourseTypes) === 1) {
+            $this->courseType = $allowedCourseTypes[0];
+            $courseType = $allowedCourseTypes[0];
+        } elseif ($courseType && ! in_array($courseType, $allowedCourseTypes, true)) {
             $this->courseType = '';
             $courseType = null;
         }
@@ -121,7 +127,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
             'schoolYears' => $schoolYears,
             'semesters' => $semesters,
             'curricula' => $curricula,
-            'courseTypes' => SyllabiMonitoringHelper::COURSE_TYPES,
+            'courseTypes' => $allowedCourseTypes,
             'remarksLabels' => SyllabiMonitoringHelper::REMARKS,
             'report' => $report,
         ];
@@ -178,7 +184,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         <div class="ofi-mon-filter-field">
             <label>Course Type</label>
             <select wire:model.live="courseType" @disabled($schoolYearId === '' || $semesterId === '')>
-                <option value="">All course types</option>
+                @if(count($courseTypes) > 1)
+                    <option value="">All course types</option>
+                @endif
                 @foreach($courseTypes as $ct)
                     <option value="{{ $ct }}">{{ $ct }}</option>
                 @endforeach
@@ -186,6 +194,61 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
         </div>
     </section>
 
+    {{-- Ghost skeleton shown only when a report is actually loading (after Semester is selected) --}}
+    @php
+        $monLoadingTarget = $semesterId !== ''
+            ? 'schoolYearId,semesterId,curriculumId,courseType'
+            : 'semesterId,curriculumId,courseType';
+    @endphp
+    <div wire:loading wire:target="{{ $monLoadingTarget }}" style="width:100%;" aria-hidden="true">
+        <section class="ofi-mon-ghost-grid">
+            @for($k = 0; $k < 5; $k++)
+                <div class="ofi-mon-ghost-kpi">
+                    <span class="ofi-ghost-bar" style="width:62%;height:11px;"></span>
+                    <span class="ofi-ghost-bar" style="width:42%;height:24px;"></span>
+                    <span class="ofi-ghost-bar" style="width:78%;height:10px;"></span>
+                </div>
+            @endfor
+        </section>
+        <section class="ofi-mon-card">
+            <div class="ofi-mon-card-bar">
+                <span class="ofi-mon-card-title">PROGRAM COMPLIANCE SUMMARY</span>
+                <span class="ofi-mon-card-count">Loading…</span>
+            </div>
+            <div class="ofi-mon-table-wrap">
+                <table class="ofi-mon-table">
+                    <thead>
+                        <tr>
+                            <th>Program</th>
+                            <th>Syllabi (Controlled / Target)</th>
+                            <th>Syllabi %</th>
+                            <th>Syllabi Status</th>
+                            <th>TOS/Rubrics (Controlled / Target)</th>
+                            <th>TOS/Rubrics %</th>
+                            <th>TOS Status</th>
+                            <th style="width:155px;text-align:right;">Courses Breakdown</th>
+                        </tr>
+                    </thead>
+                    <tbody class="ofi-ghost-tbody">
+                        @for($gr = 0; $gr < 6; $gr++)
+                            <tr class="ofi-ghost-row">
+                                <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '72%' : '58%' }};"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:64px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:52px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:74px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:64px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:52px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:74px;"></span></td>
+                                <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:96px;"></span></td>
+                            </tr>
+                        @endfor
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <div wire:loading.remove wire:target="{{ $monLoadingTarget }}">
     @if(! ($report['ready'] ?? false))
         <div class="ofi-mon-empty">
             <div class="ofi-mon-empty-ico"><i class="fa-solid fa-chart-column"></i></div>
@@ -373,22 +436,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-ok">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-ok">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-ok">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box">No controlled syllabi yet.</div>
@@ -409,22 +498,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-warn">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-warn">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-warn">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box is-done"><i class="fa-solid fa-check-double"></i> All syllabi submitted!</div>
@@ -447,22 +562,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-ok">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-ok">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-ok">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box">No controlled TOS / Rubrics yet.</div>
@@ -483,22 +624,48 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
                                                                 <span class="ofi-mon-yr-lbl">{{ $grp['year'] }}</span>
                                                                 <span class="ofi-mon-yr-cnt">{{ count($grp['courses']) }} {{ count($grp['courses']) === 1 ? 'course' : 'courses' }}</span>
                                                             </div>
-                                                            <div class="ofi-mon-course-list">
-                                                                @foreach($grp['courses'] as $cName)
-                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
-                                                                    <div class="ofi-mon-course-item is-warn">
-                                                                        <div class="ofi-mon-course-main">
-                                                                            @if($parsed['code'] !== '')
-                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
-                                                                            @endif
-                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                            @if(! empty($grp['subgroups']))
+                                                                <div class="ofi-mon-subprog-wrap">
+                                                                    @foreach($grp['subgroups'] as $sub)
+                                                                        <div class="ofi-mon-subprog-block">
+                                                                            <div class="ofi-mon-subprog-lbl">{{ $sub['label'] }}</div>
+                                                                            <div class="ofi-mon-course-list">
+                                                                                @foreach($sub['courses'] as $cName)
+                                                                                    @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                                    <div class="ofi-mon-course-item is-warn">
+                                                                                        <div class="ofi-mon-course-main">
+                                                                                            @if($parsed['code'] !== '')
+                                                                                                <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                            @endif
+                                                                                            <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                                        </div>
+                                                                                        @if($parsed['curriculum'] !== '')
+                                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                @endforeach
+                                                                            </div>
                                                                         </div>
-                                                                        @if($parsed['curriculum'] !== '')
-                                                                            <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                @endforeach
-                                                            </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @else
+                                                                <div class="ofi-mon-course-list">
+                                                                    @foreach($grp['courses'] as $cName)
+                                                                        @php $parsed = $this->parseCourseDisplay((string) $cName); @endphp
+                                                                        <div class="ofi-mon-course-item is-warn">
+                                                                            <div class="ofi-mon-course-main">
+                                                                                @if($parsed['code'] !== '')
+                                                                                    <span class="ofi-mon-code-chip is-warn">{{ $parsed['code'] }}</span>
+                                                                                @endif
+                                                                                <span class="ofi-mon-course-name">{{ $parsed['name'] }}</span>
+                                                                            </div>
+                                                                            @if($parsed['curriculum'] !== '')
+                                                                                <span class="ofi-mon-curr-chip">{{ $parsed['curriculum'] }}</span>
+                                                                            @endif
+                                                                        </div>
+                                                                    @endforeach
+                                                                </div>
+                                                            @endif
                                                         </div>
                                                     @empty
                                                         <div class="ofi-mon-none-box is-done"><i class="fa-solid fa-check-double"></i> All TOS / Rubrics submitted!</div>
@@ -519,6 +686,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
             </div>
         </section>
     @endif
+    </div>
 </div>
 </div>
 
@@ -630,15 +798,96 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - College Syllabi & TOS Monitoring')]
 .ofi-mon-yr-cnt { font-size: 0.71rem; font-weight: 600; color: #64748b; }
 
 .ofi-mon-course-list { display: flex; flex-direction: column; gap: 6px; }
-.ofi-mon-course-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid #f1f5f9; background: #f8fafc; transition: border-color 0.15s ease, background-color 0.15s ease; }
-.ofi-mon-course-item:hover { background: #f1f5f9; border-color: #e2e8f0; }
-.ofi-mon-course-item.is-ok { border-left: 3px solid #22c55e; }
-.ofi-mon-course-item.is-warn { border-left: 3px solid #f59e0b; background: #fffdf7; }
+.ofi-mon-course-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid #e2e8f0; background: #ffffff; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.ofi-mon-course-item:hover { background: #f8fafc; border-color: #cbd5e1; }
 .ofi-mon-course-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1; }
-.ofi-mon-code-chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: #e0f2fe; color: #0369a1; white-space: nowrap; flex-shrink: 0; }
-.ofi-mon-code-chip.is-warn { background: #fef3c7; color: #92400e; }
-.ofi-mon-course-name { font-size: 0.81rem; font-weight: 600; color: #1e293b; line-height: 1.35; word-break: break-word; }
-.ofi-mon-curr-chip { font-size: 0.68rem; font-weight: 600; color: #475569; background: #e2e8f0; padding: 2px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }
+.ofi-mon-code-chip,
+.ofi-mon-code-chip.is-warn { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: #eff6ff; color: #0d2a7a; white-space: nowrap; flex-shrink: 0; }
+.ofi-mon-course-name { font-size: 0.81rem; font-weight: 600; color: #0f172a; line-height: 1.35; word-break: break-word; }
+.ofi-mon-curr-chip { font-size: 0.68rem; font-weight: 600; color: #1e40af; background: #eff6ff; border: 1px solid #dbeafe; padding: 2px 8px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }
 .ofi-mon-none-box { padding: 14px 12px; border-radius: 8px; background: #f8fafc; color: #64748b; font-size: 0.8rem; font-style: italic; text-align: center; }
 .ofi-mon-none-box.is-done { background: #f0fdf4; color: #15803d; font-style: normal; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* Dark mode */
+[data-theme="dark"] .ofi-mon-hdr h1 { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-sub { color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-sub strong { color: #e2e8f0; }
+[data-theme="dark"] .ofi-mon-college-badge { background: #131c2e; border-color: #1e3a5f; color: #93c5fd; box-shadow: none; }
+[data-theme="dark"] .ofi-mon-ro-tag { background: rgba(59, 130, 246, 0.2); color: #bfdbfe; }
+
+[data-theme="dark"] .ofi-mon-filters { background: #0f172a; border-color: #1e293b; box-shadow: none; }
+[data-theme="dark"] .ofi-mon-filter-field label { color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-step-dot { background: #2563eb; color: #fff; }
+[data-theme="dark"] .ofi-mon-filter-field select { background: #0b0f19; border-color: #334155; color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-filter-field select:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2); }
+[data-theme="dark"] .ofi-mon-filter-field select:disabled { background: #111827; color: #64748b; border-color: #1e293b; }
+
+[data-theme="dark"] .ofi-mon-empty { background: linear-gradient(180deg, #0f172a 0%, #0b1120 100%); border-color: #334155; color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-empty-ico { background: rgba(37, 99, 235, 0.16); border: 1px solid rgba(59, 130, 246, 0.28); color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-empty h3 { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-empty strong { color: #e2e8f0; }
+
+[data-theme="dark"] .ofi-mon-kpi { background: #0f172a; border-color: #1e293b; box-shadow: none; }
+[data-theme="dark"] .ofi-mon-kpi:hover { box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35); }
+[data-theme="dark"] .ofi-mon-kpi.is-navy { border-top-color: #3b82f6; }
+[data-theme="dark"] .ofi-mon-kpi-lbl,
+[data-theme="dark"] .ofi-mon-kpi-sub { color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-kpi-val { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-kpi-bar { background: #1e293b; }
+[data-theme="dark"] .ofi-mon-kpi.is-navy .ofi-mon-kpi-ico { background: rgba(37, 99, 235, 0.2); color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-kpi.is-ok .ofi-mon-kpi-ico { background: rgba(22, 163, 74, 0.2); color: #86efac; }
+[data-theme="dark"] .ofi-mon-kpi.is-warn .ofi-mon-kpi-ico { background: rgba(217, 119, 6, 0.2); color: #fcd34d; }
+
+[data-theme="dark"] .ofi-mon-card { background: #0f172a; border-color: #1e293b; box-shadow: none; }
+[data-theme="dark"] .ofi-mon-card-bar { background: #0d2a7a; }
+[data-theme="dark"] .ofi-mon-table th { background: #111827; color: #94a3b8; border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-mon-table td { border-bottom-color: #1e293b; color: #e2e8f0; }
+[data-theme="dark"] .ofi-mon-table tbody tr:not(.ofi-mon-detail-row):hover { background: rgba(30, 41, 59, 0.55); }
+[data-theme="dark"] .ofi-mon-table tbody tr.is-expanded-row { background: rgba(30, 58, 138, 0.2); }
+[data-theme="dark"] .ofi-mon-prog-code,
+[data-theme="dark"] .ofi-mon-pct-cell strong { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-muted,
+[data-theme="dark"] .ofi-mon-count-sep { color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-count-ok { color: #4ade80; }
+[data-theme="dark"] .ofi-mon-count-tot { color: #cbd5e1; }
+[data-theme="dark"] .ofi-mon-lacking-pill { background: rgba(217, 119, 6, 0.22); color: #fcd34d; }
+[data-theme="dark"] .ofi-mon-mini-bar { background: #1e293b; }
+[data-theme="dark"] .ofi-mon-status.is-controlled,
+[data-theme="dark"] .ofi-mon-status.is-released { background: rgba(22, 163, 74, 0.2); color: #86efac; }
+[data-theme="dark"] .ofi-mon-status.is-incomplete,
+[data-theme="dark"] .ofi-mon-status.is-late_submission { background: rgba(217, 119, 6, 0.2); color: #fcd34d; }
+[data-theme="dark"] .ofi-mon-status.is-none { background: #1e293b; color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-toggle-btn { background: #111827; border-color: #334155; color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-toggle-btn:hover,
+[data-theme="dark"] .ofi-mon-toggle-btn.is-open { background: rgba(37, 99, 235, 0.2); border-color: #3b82f6; color: #bfdbfe; }
+
+[data-theme="dark"] .ofi-mon-detail-row td { background: #0b1120; border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-mon-drawer-title { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-drawer-title i { color: #60a5fa; }
+[data-theme="dark"] .ofi-mon-drawer-tabs { background: #1e293b; }
+[data-theme="dark"] .ofi-mon-drawer-tabs button { color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-drawer-tabs button.is-active { background: #0f172a; color: #93c5fd; box-shadow: none; }
+
+[data-theme="dark"] .ofi-mon-box { background: #0f172a; border-color: #1e293b; box-shadow: none; }
+[data-theme="dark"] .ofi-mon-box-head { background: #111827; border-bottom-color: #1e293b; }
+[data-theme="dark"] .ofi-mon-box-head h4 { color: #f8fafc; }
+[data-theme="dark"] .ofi-mon-box-badge.is-ok { background: rgba(22, 163, 74, 0.2); color: #86efac; }
+[data-theme="dark"] .ofi-mon-box-badge.is-warn { background: rgba(217, 119, 6, 0.2); color: #fcd34d; }
+[data-theme="dark"] .ofi-mon-yr-lbl { background: rgba(37, 99, 235, 0.18); border-color: rgba(96, 165, 250, 0.3); color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-yr-cnt { background: rgba(59, 130, 246, 0.25); color: #bfdbfe; padding: 1px 8px; border-radius: 999px; font-weight: 700; }
+[data-theme="dark"] .ofi-mon-course-item,
+[data-theme="dark"] .ofi-mon-course-item.is-ok,
+[data-theme="dark"] .ofi-mon-course-item.is-warn { background: #162032; border-color: #263449; }
+[data-theme="dark"] .ofi-mon-course-item:hover { background: #1e293b; border-color: #334155; }
+[data-theme="dark"] .ofi-mon-code-chip,
+[data-theme="dark"] .ofi-mon-code-chip.is-warn { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-course-name { color: #f1f5f9; }
+[data-theme="dark"] .ofi-mon-curr-chip { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.3); color: #93c5fd; }
+[data-theme="dark"] .ofi-mon-none-box { background: #111827; color: #94a3b8; }
+[data-theme="dark"] .ofi-mon-none-box.is-done { background: rgba(22, 163, 74, 0.15); color: #86efac; }
+.ofi-mon-subprog-wrap { display: flex; flex-direction: column; gap: 10px; padding-left: 6px; border-left: 2px solid #e2e8f0; margin-left: 4px; }
+.ofi-mon-subprog-block { display: flex; flex-direction: column; gap: 5px; }
+.ofi-mon-subprog-lbl { font-size: 0.74rem; font-weight: 800; color: #334155; letter-spacing: 0.03em; text-transform: uppercase; padding-left: 2px; }
+[data-theme="dark"] .ofi-mon-subprog-wrap { border-left-color: #334155; }
+[data-theme="dark"] .ofi-mon-subprog-lbl { color: #cbd5e1; }
 </style>

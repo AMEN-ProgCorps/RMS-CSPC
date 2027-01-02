@@ -118,7 +118,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         @endif
 
-        <form method="POST" action="{{ route('dcs.office.form-requests.update', $req->id, absolute: false) }}" class="ofi-flb-form">
+        <form method="POST" action="{{ route('dcs.office.form-requests.update', $req->id, absolute: false) }}" enctype="multipart/form-data" class="ofi-flb-form">
             @csrf
             @method('PUT')
             <section class="reg-card ofi-flb-card">
@@ -187,6 +187,17 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         'subtitle' => 'Share a Google Docs / Drive / Sheets link so the Document Controller can review and comment on your proposed form or logbook.',
                         'required' => true,
                     ])
+
+                    @if(\App\Services\DcsGovernanceService::isFormRequestLetterUploadEnabled())
+                        @include('pages.dcs.office.partials.request-letter-field', [
+                            'inputId' => 'flbRequestLetter',
+                            'existingPath' => $req->request_letter_path ?? null,
+                            'existingName' => $req->request_letter_original_name ?? null,
+                            'viewUrl' => !empty($req->request_letter_path)
+                                ? route('dcs.office.form-requests.request-letter', $req->id, absolute: false)
+                                : null,
+                        ])
+                    @endif
 
                     @if($st === 'returned')
                         <div class="ofi-flb-field">

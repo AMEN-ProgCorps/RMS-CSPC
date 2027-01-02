@@ -107,7 +107,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'lockedTypeLabel' => $lockedTypeLabel,
             'optInTypeRadios' => OfficeIntakeHelper::enabledOfficeDrfTypeRadios(),
             'preparedBySuggestions' => OfficeIntakeHelper::preparedBySuggestionsForOffice($reqOfficeId > 0 ? $reqOfficeId : null),
-            'syllabiCatalog' => OfficeIntakeHelper::officeDrfSyllabiCatalog((int) ($drf->id ?? 0)),
+            'syllabiCatalog' => RegisterQueryHelper::canRequestSyllabiTos()
+                ? OfficeIntakeHelper::officeDrfSyllabiCatalog((int) ($drf->id ?? 0))
+                : [],
+            'lockedCollegeId' => RegisterQueryHelper::isFullDcsUser() ? 0 : (int) (RegisterQueryHelper::currentCollege()->id ?? 0),
+            'isNonCollegeOffice' => ! RegisterQueryHelper::canRequestSyllabiTos(),
+            'isCollegeMissingClearance' => RegisterQueryHelper::currentCollege() !== null && ! RegisterQueryHelper::canRequestSyllabiTos(),
             'isSyllabiLikeEdit' => RegisterQueryHelper::isSyllabiLikeName($subTypeName),
             'docTypeName' => $docTypeName,
             'subTypeName' => $subTypeName,

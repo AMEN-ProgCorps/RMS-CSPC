@@ -937,3 +937,205 @@
 
 .ev-empty i    { font-size: 2rem; opacity: 0.2; }
 .ev-empty span { font-size: 0.82rem; font-weight: 500; }
+
+/* Refined New / Edit Event modal UI */
+.ev-modal-form {
+    padding: 0;
+}
+
+.ev-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--dash-border, #e2e8f0);
+}
+
+.ev-modal-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.ev-modal-header .ev-modal-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    flex-shrink: 0;
+}
+
+.ev-modal-header-text {
+    min-width: 0;
+}
+
+.ev-modal-header .ev-modal-title {
+    font-size: 1rem;
+    line-height: 1.25;
+    margin: 0;
+}
+
+.ev-modal-header .ev-modal-desc {
+    font-size: 0.74rem;
+    margin: 2px 0 0;
+}
+
+.ev-form-body {
+    padding: 16px 20px 18px;
+}
+
+.ev-modal-form .ev-field {
+    margin-bottom: 12px;
+}
+
+.ev-modal-form .ev-label {
+    font-size: 0.68rem;
+    letter-spacing: 0.05em;
+    margin-bottom: 5px;
+}
+
+.ev-modal-form .ev-input,
+.ev-modal-form .ev-textarea {
+    padding: 9px 12px;
+    font-size: 0.875rem;
+    border-radius: 9px;
+}
+
+.ev-modal-form .ev-input::placeholder,
+.ev-modal-form .ev-textarea::placeholder {
+    color: var(--dash-text-subtle, #94a3b8);
+    opacity: 0.75;
+}
+
+.ev-modal-form .ev-cat-icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    border: 1.5px solid var(--dash-border, #e2e8f0);
+    background: var(--dash-surface, #ffffff);
+    color: var(--dash-text-muted, #64748b);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.ev-modal-form .ev-cat-icon-btn:hover,
+.ev-modal-form .ev-cat-icon-btn.is-open {
+    border-color: var(--dash-accent, #2563eb);
+    color: var(--dash-accent, #2563eb);
+    background: var(--dash-accent-subtle, rgba(37, 99, 235, 0.08));
+}
+
+.ev-modal-form .ev-cat-icon-btn.ev-cat-row-del:hover {
+    border-color: var(--dash-red, #dc2626);
+    color: var(--dash-red, #dc2626);
+    background: var(--dash-red-bg, rgba(220, 38, 38, 0.1));
+}
+
+.ev-modal-form .ev-actions-row {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--dash-border, #e2e8f0);
+}
+
+/* Exclude from working days clickable toggle row & badge */
+.ev-exclude-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1.5px solid var(--dash-border, #e2e8f0);
+    background: var(--dash-border-light, #f8fafc);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ev-exclude-toggle:hover {
+    border-color: var(--dash-accent, #2563eb);
+}
+
+.ev-exclude-toggle-label {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--dash-text, #1e293b);
+}
+
+.ev-toggle-switch {
+    position: relative;
+    display: inline-flex;
+    width: 38px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.ev-toggle-switch input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.ev-toggle-slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: #cbd5e1;
+    transition: background-color 0.18s ease;
+}
+
+.ev-toggle-slider::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ev-toggle-switch input:checked + .ev-toggle-slider {
+    background: var(--dash-accent, #2563eb);
+}
+
+.ev-toggle-switch input:checked + .ev-toggle-slider::before {
+    transform: translateX(16px);
+}
+
+[data-theme="dark"] .ev-toggle-slider {
+    background: #334155;
+}
+
+[data-theme="dark"] .ev-exclude-toggle {
+    background: rgba(30, 41, 59, 0.55);
+}
+
+.ev-nonworking-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+    border: 1px solid rgba(217, 119, 6, 0.28);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+[data-theme="dark"] .ev-nonworking-badge {
+    background: rgba(251, 191, 36, 0.16);
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.3);
+}

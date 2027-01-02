@@ -384,7 +384,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
         .ml-table tr:last-child td { border-bottom: 0 !important; }
         .ml-table tr.series-sep td {
             background: var(--dcs-thead-bg, #8db3e2) !important;
-            border-right: 0 !important;
+            border-right: 0.5pt solid #000 !important;
             border-bottom: 0.5pt solid #000 !important;
             font-family: Arial, Helvetica, sans-serif !important;
             font-size: 10pt !important;
@@ -394,6 +394,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
         }
+        .ml-table tr.series-sep td:last-child { border-right: 0 !important; }
         .ml-table td.is-title,
         .ml-table td.is-doc-no,
         .ml-table td.is-center { text-align: center; }
@@ -581,23 +582,32 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             margin: 0.07in 0;
         }
         body.is-pdf .pdf-rule {
-            width: 7.42in;
-            margin: 0.02in 0.54in 0;
+            width: 7.36in;
+            margin: 0.02in 0.56in 0;
+            border-collapse: collapse;
         }
         body.is-pdf .pdf-line {
-            border-bottom: 1.5pt solid #0070C0;
-            height: 4px;
+            width: 6.22in;
+            padding: 0;
+            vertical-align: middle;
+        }
+        body.is-pdf .pdf-line-bar {
+            width: 100%;
+            height: 0;
+            border: 0;
+            border-top: 1.5pt solid #0070C0;
+            font-size: 0;
+            line-height: 0;
         }
         body.is-pdf .pdf-code {
-            width: 1.15in;
+            width: 1.14in;
             text-align: right;
             font-family: Arial, Helvetica, sans-serif;
             font-size: 9pt;
             font-weight: 700;
             white-space: nowrap;
-            vertical-align: bottom;
-            padding-left: 0.11in;
-            padding-bottom: 0;
+            vertical-align: middle;
+            padding: 0 0 0 0.08in;
         }
         body.is-pdf .pdf-title {
             margin: 0.14in 0.56in 0;
@@ -667,14 +677,14 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             margin-right: 0.05in;
             font-weight: 700;
         }
-        /* Two-table layout like preview: header band, then 0.18in gap, then body. */
+        /* Two-table layout like preview: header band, then 0.18in gap, then body.
+           Do NOT use table-layout: fixed in DomPDF — DomPDF divides fixed tables equally! */
         body.is-pdf .pdf-table {
             width: 7.36in;
             margin: 0 0.56in;
             border: 0.5pt solid #000;
-            border-collapse: separate;
+            border-collapse: collapse;
             border-spacing: 0;
-            table-layout: fixed;
             font-family: Arial, Helvetica, sans-serif;
             font-size: 10pt;
             line-height: 1;
@@ -691,58 +701,56 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             font-size: 0;
             overflow: hidden;
         }
+        /* Explicit per-column widths on th/td matching Print preview (sum = 100%) */
+        body.is-pdf .pdf-table .c1 { width: 6%; }
+        body.is-pdf .pdf-table .c2 { width: 19%; }
+        body.is-pdf .pdf-table .c3 { width: 5.5%; }
+        body.is-pdf .pdf-table .c4 { width: 31.5%; }
+        body.is-pdf .pdf-table .c5 { width: 15%; }
+        body.is-pdf .pdf-table .c6 { width: 15.5%; }
+        body.is-pdf .pdf-table .c7 { width: 7.5%; }
         body.is-pdf .pdf-table th {
-            background: var(--dcs-thead-bg, #8db3e2);
-            color: var(--dcs-thead-fg, #000);
-            border: 0;
-            border-right: 0.5pt solid #000;
-            border-bottom: 0.5pt solid #000;
-            font-family: var(--dcs-thead-ff, Arial, Helvetica, sans-serif);
-            font-size: var(--dcs-thead-fs, 10pt);
-            font-weight: var(--dcs-thead-fw, 700);
-            font-style: var(--dcs-thead-fi, normal);
+            background-color: {{ $hdrBg }};
+            color: {{ $hdrFg }};
+            border: 0.5pt solid #000;
+            font-family: {{ $hdrFf }}, Helvetica, sans-serif;
+            font-size: {{ $hdrFs }}pt;
+            font-weight: {{ $hdrFw }};
+            font-style: {{ $hdrFi }};
             text-align: center;
             vertical-align: middle;
             height: 0.49in;
             padding: 0 2px;
         }
-        body.is-pdf .pdf-table th:last-child { border-right: 0; }
         body.is-pdf .pdf-table td {
-            border: 0;
-            border-right: 0.5pt solid #000;
-            border-bottom: 0.5pt solid #000;
+            border: 0.5pt solid #000;
             text-align: center;
             vertical-align: middle;
             padding: 0.05in 0.04in;
             font-size: 10pt;
-            line-height: 1;
+            line-height: 1.15;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
         }
-        body.is-pdf .pdf-table td:last-child { border-right: 0; }
-        body.is-pdf .pdf-table tr:last-child td { border-bottom: 0; }
         body.is-pdf .pdf-table td.is-title,
         body.is-pdf .pdf-table td.is-center { text-align: center; }
-        body.is-pdf .pdf-table td.is-originator { text-align: left; vertical-align: top; line-height: 1; }
+        body.is-pdf .pdf-table td.is-originator { text-align: left; vertical-align: top; line-height: 1.15; }
         body.is-pdf .pdf-table td.is-originator.is-span {
             text-align: center;
             vertical-align: middle;
             font-family: Arial, Helvetica, sans-serif;
             font-size: 10pt;
-            line-height: 1;
+            line-height: 1.15;
             font-weight: 400;
         }
         body.is-pdf .pdf-table td.is-doc-no,
         body.is-pdf .pdf-table td.is-doc-no b { font-weight: 700; }
         body.is-pdf .pdf-table tr.series-sep td {
-            background: var(--dcs-thead-bg, #8db3e2) !important;
-            border-right: 0 !important;
-            border-bottom: 0.5pt solid #000 !important;
-            font-family: Arial, Helvetica, sans-serif !important;
-            font-size: 10pt !important;
-            line-height: 1 !important;
-            height: 1em;
-            padding: 0.05em 0 !important;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
+            background-color: {{ $hdrBg }};
+            border: 0.5pt solid #000;
+            font-size: 6pt;
+            line-height: 6pt;
+            padding: 3pt 2px;
         }
         /* Same footer band as preview (.ml-footer / .ml-ft). */
         body.is-pdf .pdf-footer {
@@ -896,29 +904,42 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
             margin-left: -0.264in !important;
             margin-top: -0.272in !important;
         }
+        /* Dompdf can't do flex/inline margins reliably: pin each checkbox at the same x as print. */
         body.is-dompdf .ml-filters {
-            display: table !important;
+            display: block !important;
+            position: relative !important;
             width: 7.38in !important;
-            table-layout: fixed !important;
-            border-collapse: separate !important;
+            height: 10pt !important;
+            white-space: nowrap !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
         }
         body.is-dompdf .ml-filters.has-box {
             border: 0.5pt solid #000 !important;
-            margin-left: 0 !important;
-            margin-right: 0 !important;
-            padding: 0.06in 0 !important;
+            height: calc(10pt + 0.12in) !important;
+            height: 0.26in !important;
+            padding: 0 !important;
         }
         body.is-dompdf .ml-fi {
-            display: table-cell !important;
-            width: 25% !important;
+            display: block !important;
+            position: absolute !important;
+            top: 0 !important;
             margin-left: 0 !important;
-            text-align: center !important;
-            vertical-align: middle !important;
         }
-        body.is-dompdf .ml-fi.is-external,
-        body.is-dompdf .ml-fi.is-forms,
-        body.is-dompdf .ml-fi.is-logbooks {
-            margin-left: 0 !important;
+        body.is-dompdf .ml-filters.has-box .ml-fi { top: 0.06in !important; }
+        body.is-dompdf .ml-fi:nth-child(1) { left: 0.92in !important; }
+        body.is-dompdf .ml-fi.is-external { left: 2.34in !important; margin-left: 0 !important; }
+        body.is-dompdf .ml-fi.is-forms { left: 3.67in !important; margin-left: 0 !important; }
+        body.is-dompdf .ml-fi.is-logbooks { left: 5.03in !important; margin-left: 0 !important; }
+        body.is-dompdf .ml-filters.has-box .ml-fi:nth-child(1) { left: 0.55in !important; }
+        body.is-dompdf .ml-filters.has-box .ml-fi.is-external { left: 2.30in !important; }
+        body.is-dompdf .ml-filters.has-box .ml-fi.is-forms { left: 4.10in !important; }
+        body.is-dompdf .ml-filters.has-box .ml-fi.is-logbooks { left: 5.70in !important; }
+        /* DejaVu Sans is the Verdana-metric font bundled with Dompdf. */
+        body.is-dompdf .ml-hdr-republic,
+        body.is-dompdf .ml-hdr-location {
+            font-family: "DejaVu Sans", Verdana, sans-serif !important;
+            font-size: 10pt !important;
         }
         body.is-dompdf .ml-cb {
             display: inline-block !important;
@@ -936,25 +957,63 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
         }
         body.is-dompdf .ml-hdr-rule {
             display: table !important;
-            width: 7.32in !important;
-            table-layout: fixed !important;
+            width: 7.36in !important;
+            table-layout: auto !important;
+            border-collapse: collapse !important;
             transform: none !important;
             height: auto !important;
         }
         body.is-dompdf .ml-hdr-rule-line {
             display: table-cell !important;
-            width: auto !important;
-            height: 1.5pt !important;
-            background: #0070C0 !important;
-            vertical-align: middle !important;
+            width: 6.20in !important;
+            height: 4pt !important;
+            min-height: 0 !important;
+            max-height: none !important;
+            background: transparent !important;
+            border: 0 !important;
+            border-bottom: 1.5pt solid #0070C0 !important;
+            vertical-align: bottom !important;
+            padding: 0 !important;
         }
         body.is-dompdf .ml-hdr-code {
             display: table-cell !important;
-            width: 1.15in !important;
+            width: 1.16in !important;
             text-align: right !important;
-            vertical-align: middle !important;
-            padding-left: 0.11in !important;
+            vertical-align: bottom !important;
+            padding-left: 0.08in !important;
             white-space: nowrap !important;
+        }
+        /* DomPDF divides fixed tables equally and hides borders under separate+background */
+        body.is-dompdf .ml-table {
+            width: 7.36in !important;
+            table-layout: auto !important;
+            border-collapse: collapse !important;
+            border: 0.5pt solid #000 !important;
+        }
+        body.is-dompdf .ml-table .c1 { width: 6% !important; }
+        body.is-dompdf .ml-table .c2 { width: 19% !important; }
+        body.is-dompdf .ml-table .c3 { width: 5.5% !important; }
+        body.is-dompdf .ml-table .c4 { width: 31.5% !important; }
+        body.is-dompdf .ml-table .c5 { width: 15% !important; }
+        body.is-dompdf .ml-table .c6 { width: 15.5% !important; }
+        body.is-dompdf .ml-table .c7 { width: 7.5% !important; }
+        body.is-dompdf .ml-table th {
+            background: {{ $hdrBg }} !important;
+            color: {{ $hdrFg }} !important;
+            border: 0.5pt solid #000 !important;
+        }
+        body.is-dompdf .ml-table td {
+            border: 0.5pt solid #000 !important;
+            word-wrap: break-word !important;
+            overflow-wrap: break-word !important;
+        }
+        body.is-dompdf .ml-table tr.series-sep td {
+            background: {{ $hdrBg }} !important;
+            border: 0.5pt solid #000 !important;
+            font-size: 6pt !important;
+            line-height: 6pt !important;
+            height: auto !important;
+            padding: 3pt 2px !important;
         }
         body.is-dompdf .ml-footer {
             position: absolute !important;
@@ -1041,7 +1100,7 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                 </table>
                 <table class="pdf-rule">
                     <tr>
-                        <td class="pdf-line"></td>
+                        <td class="pdf-line"><div class="pdf-line-bar"></div></td>
                         <td class="pdf-code"><b>{{ $letterNumber }}</b></td>
                     </tr>
                 </table>
@@ -1061,36 +1120,18 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                     <div class="pdf-filter-rule"></div>
                 @endif
                 <table class="pdf-table pdf-thead">
-                    <colgroup>
-                        <col style="width:0.44in">
-                        <col style="width:1.38in">
-                        <col style="width:0.39in">
-                        <col style="width:2.3in">
-                        <col style="width:1.13in">
-                        <col style="width:1.17in">
-                        <col style="width:0.55in">
-                    </colgroup>
                     <tr>
-                        <th>Item<br>No.</th>
-                        <th>Doc. No.</th>
-                        <th>Rev<br>No.</th>
-                        <th>Document Title</th>
-                        <th>Effectivity<br>Date</th>
-                        <th>Originator</th>
-                        <th>No.<br>of pages</th>
+                        <th class="c1">Item<br>No.</th>
+                        <th class="c2">Doc. No.</th>
+                        <th class="c3">Rev<br>No.</th>
+                        <th class="c4">Document Title</th>
+                        <th class="c5">Effectivity<br>Date</th>
+                        <th class="c6">Originator</th>
+                        <th class="c7">No.<br>of pages</th>
                     </tr>
                 </table>
                 <div class="pdf-thead-gap"></div>
                 <table class="pdf-table">
-                    <colgroup>
-                        <col style="width:0.44in">
-                        <col style="width:1.38in">
-                        <col style="width:0.39in">
-                        <col style="width:2.3in">
-                        <col style="width:1.13in">
-                        <col style="width:1.17in">
-                        <col style="width:0.55in">
-                    </colgroup>
                     <tbody>
                         @forelse($pageRows as $row)
                             @php
@@ -1107,20 +1148,27 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 $origName = is_array($row) ? ($row['originator'] ?? '') : ($row->originator ?? '');
                             @endphp
                             @if($showSeriesSep)
-                                <tr class="series-sep"><td colspan="7"></td></tr>
+                                <tr class="series-sep"><td class="c1">&nbsp;</td><td class="c2">&nbsp;</td><td class="c3">&nbsp;</td><td class="c4">&nbsp;</td><td class="c5">&nbsp;</td><td class="c6">&nbsp;</td><td class="c7">&nbsp;</td></tr>
                             @endif
                             <tr>
-                                <td>{{ $item !== '' && $item !== null ? $item : '' }}</td>
-                                <td class="is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
-                                <td class="is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
-                                <td class="is-title is-center">{{ is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—') }}</td>
-                                <td class="is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
+                                <td class="c1">{{ $item !== '' && $item !== null ? $item : '' }}</td>
+                                <td class="c2 is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
+                                <td class="c3 is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
+                                @php
+                                    $mlTitleText = is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—');
+                                    $mlNoteRaw = trim((string) (is_array($row) ? ($row['masterlist_note'] ?? '') : ($row->masterlist_note ?? '')));
+                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                        : '';
+                                @endphp
+                                <td class="c4 is-title is-center">{{ $mlTitleText }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
+                                <td class="c5 is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
                                 @unless($origSkip)
-                                    <td class="is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>
+                                    <td class="c6 is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>
                                         <x-dcs.originator-lines :name="$origName" :empty="!empty($previewPadRows) ? '' : '—'" />
                                     </td>
                                 @endunless
-                                <td>{{ is_array($row) ? ($row['no_pages'] ?? '—') : ($row->no_pages ?? '—') }}</td>
+                                <td class="c7">{{ is_array($row) ? ($row['no_pages'] ?? '—') : ($row->no_pages ?? '—') }}</td>
                             </tr>
                         @empty
                             <tr>
@@ -1173,22 +1221,22 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                 @endif
 
                 <table class="ml-table ml-thead">
-                    {!! $colgroup !!}
+                    @if(empty($isDompdf)){!! $colgroup !!}@endif
                     <thead>
                         <tr>
-                            <th>Item<br>No.</th>
-                            <th>Doc. No.</th>
-                            <th>Rev<br>No.</th>
-                            <th>Document Title</th>
-                            <th>Effectivity<br>Date</th>
-                            <th>Originator</th>
-                            <th>No.<br>of pages</th>
+                            <th class="c1">Item<br>No.</th>
+                            <th class="c2">Doc. No.</th>
+                            <th class="c3">Rev<br>No.</th>
+                            <th class="c4">Document Title</th>
+                            <th class="c5">Effectivity<br>Date</th>
+                            <th class="c6">Originator</th>
+                            <th class="c7">No.<br>of pages</th>
                         </tr>
                     </thead>
                 </table>
                 <div class="ml-thead-gap"></div>
                 <table class="ml-table">
-                    {!! $colgroup !!}
+                    @if(empty($isDompdf)){!! $colgroup !!}@endif
                     <tbody>
                         @forelse($pageRows as $i => $row)
                             @php
@@ -1205,20 +1253,27 @@ DCS file: Masterlist print table. Document number, revision, title, and effectiv
                                 $origName = is_array($row) ? ($row['originator'] ?? '') : ($row->originator ?? '');
                             @endphp
                             @if($showSeriesSep)
-                                <tr class="series-sep"><td colspan="7"></td></tr>
+                                <tr class="series-sep"><td class="c1">&nbsp;</td><td class="c2">&nbsp;</td><td class="c3">&nbsp;</td><td class="c4">&nbsp;</td><td class="c5">&nbsp;</td><td class="c6">&nbsp;</td><td class="c7">&nbsp;</td></tr>
                             @endif
                             <tr>
-                                <td>{{ $item !== '' && $item !== null ? $item : '' }}</td>
-                                <td class="is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
-                                <td class="is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
-                                <td class="is-title is-center">{{ is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—') }}</td>
-                                <td class="is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
+                                <td class="c1">{{ $item !== '' && $item !== null ? $item : '' }}</td>
+                                <td class="c2 is-doc-no is-center"><b>{{ is_array($row) ? ($row['doc_no'] ?? '—') : ($row->doc_no ?? '—') }}</b></td>
+                                <td class="c3 is-center">{{ is_array($row) ? ($row['rev_no'] ?? '—') : ($row->rev_no ?? '—') }}</td>
+                                @php
+                                    $mlTitleText = is_array($row) ? ($row['doc_title'] ?? '—') : ($row->doc_title ?? '—');
+                                    $mlNoteRaw = trim((string) (is_array($row) ? ($row['masterlist_note'] ?? '') : ($row->masterlist_note ?? '')));
+                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                        : '';
+                                @endphp
+                                <td class="c4 is-title is-center">{{ $mlTitleText }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
+                                <td class="c5 is-center">{{ is_array($row) ? ($row['effectivity_date'] ?? '—') : ($row->effectivity_date ?? '—') }}</td>
                                 @unless($origSkip)
-                                    <td class="is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>
+                                    <td class="c6 is-originator {{ $origSpan > 1 ? 'is-span' : '' }}" @if($origSpan > 1) rowspan="{{ $origSpan }}" @endif>
                                         <x-dcs.originator-lines :name="$origName" :empty="!empty($previewPadRows) ? '' : '—'" />
                                     </td>
                                 @endunless
-                                <td>{{ is_array($row) ? ($row['no_pages'] ?? '—') : ($row->no_pages ?? '—') }}</td>
+                                <td class="c7">{{ is_array($row) ? ($row['no_pages'] ?? '—') : ($row->no_pages ?? '—') }}</td>
                             </tr>
                         @empty
                             <tr>

@@ -940,7 +940,10 @@ class DocumentStorageService
                     'cluster' => $source['cluster'],
                     'office_name' => $source['office_name'],
                 ];
+                $expectedPrefix = self::DCC_DOCINFO_GROUPS[$group] ?? '';
+                $wrongGroupFolder = $expectedPrefix !== '' && ! str_contains($path, "/{$expectedPrefix}_DOCINFO_ECOPY/");
                 $needsMove = ! self::pathMatchesLifecycle($path, $lifecycle)
+                    || $wrongGroupFolder
                     || ($lifecycle === 'obsolete' && self::isLegacyObsoleteLeaf($path));
                 if ($needsMove) {
                     $moved = self::relocateDocinfoToLifecycle($path, $lifecycle, $context);

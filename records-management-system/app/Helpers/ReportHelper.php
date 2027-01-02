@@ -71,8 +71,8 @@ class ReportHelper
             'icon'  => 'fa-solid fa-clipboard-list',
             'subs'  => [
                 'internal_docs'  => 'Internal',
-                'external_docs'  => 'External',
                 'internal_forms' => 'Internal Forms',
+                'external_docs'  => 'External',
                 'forms'          => 'Forms',
                 'logbooks'       => 'Logbooks',
             ],
@@ -82,8 +82,8 @@ class ReportHelper
                 'icon'  => 'fa-solid fa-chart-line',
                 'subs'  => [
                     'internal_docs'  => 'Internal',
-                    'external_docs'  => 'External',
                     'internal_forms' => 'Internal Forms',
+                    'external_docs'  => 'External',
                     'forms'          => 'Forms',
                     'logbooks'       => 'Logbooks',
                     'drf'            => 'DRF',
@@ -94,12 +94,12 @@ class ReportHelper
                 'label' => 'OPCR Targets (PMT Report Accomplishment Evidence)',
                 'icon'  => 'fa-solid fa-bullseye',
                 'subs'  => [
-                    'update_masterlist'     => 'Updating of Masterlist',
-                    'issuance_internal'     => 'Issuance of Controlled Internal Documents',
-                    'issuance_external'     => 'Issuance of Controlled External Documents',
-                    'control_forms'         => 'Controlling of Forms',
-                    'control_logbooks'      => 'Controlling of Logbooks',
-                    'control_internal_forms'=> 'Controlling of Internal Forms',
+                    'update_masterlist'      => 'Updating of Masterlist',
+                    'issuance_internal'      => 'Issuance of Controlled Internal Documents',
+                    'control_internal_forms' => 'Controlling of Internal Forms',
+                    'issuance_external'      => 'Issuance of Controlled External Documents',
+                    'control_forms'          => 'Controlling of Forms',
+                    'control_logbooks'       => 'Controlling of Logbooks',
                 ],
             ],
             'others' => [
@@ -173,6 +173,14 @@ class ReportHelper
             case 'quarterly':
                 $start = $end->copy()->firstOfQuarter();
                 break;
+            case 'sem1':
+                $start = $end->copy()->setMonth(1)->startOfMonth();
+                $end = $end->copy()->setMonth(6)->endOfMonth()->startOfDay();
+                break;
+            case 'sem2':
+                $start = $end->copy()->setMonth(7)->startOfMonth();
+                $end = $end->copy()->setMonth(12)->endOfMonth()->startOfDay();
+                break;
             case 'annually':
             default:
                 $start = $end->copy()->startOfYear();
@@ -189,10 +197,12 @@ class ReportHelper
     private function periodLabel(string $period): string
     {
         return match ($period) {
-            'weekly'    => 'This week',
-            'monthly'   => 'This month',
-            'quarterly' => 'This quarter',
-            'annually'  => 'This year',
+            'weekly'    => 'Weekly',
+            'monthly'   => 'Monthly',
+            'quarterly' => 'Quarterly',
+            'sem1'      => '1st Semester (Jan–Jun)',
+            'sem2'      => '2nd Semester (Jul–Dec)',
+            'annually'  => 'Annually',
             'all'       => 'Up to date',
             default     => 'Custom dates',
         };
@@ -581,7 +591,7 @@ class ReportHelper
     private function normalizedSort(mixed $sort): string
     {
         $sort = trim((string) $sort);
-        $allowed = ['effectivity_date', 'doc_no', 'doc_title', 'originator', 'rev_no', 'registered'];
+        $allowed = ['effectivity_date', 'doc_no', 'doc_title', 'originator', 'office', 'rev_no', 'registered'];
 
         return in_array($sort, $allowed, true) ? $sort : 'effectivity_date';
     }
@@ -1010,6 +1020,97 @@ class ReportHelper
     }
 
     /**
+     * Cluster revision families by primary Source Office (falling back to originator_name),
+     * ordering documents naturally by Doc. No. within each office.
+     */
+    private function clusterMasterlistByOffice($records, array $filters = [])
+    {
+        $list = collect($records);
+        $mlIds = $list->pluck('id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $officeMap = [];
+        $filteredOfficeId = ! empty($filters['source_unit']) && ctype_digit((string) $filters['source_unit'])
+            ? (int) $filters['source_unit']
+            : null;
+        if ($mlIds !== [] && Schema::hasTable('dcs_masterlist_source_offices')) {
+            $officeTbl = Schema::hasTable('sys_office') ? 'sys_office' : 'office';
+            $rows = DB::table('dcs_masterlist_source_offices as so')
+                ->join($officeTbl . ' as o', 'o.id', '=', 'so.office_id')
+                ->whereIn('so.masterlist_id', $mlIds)
+                ->orderByRaw($filteredOfficeId ? "CASE WHEN so.office_id = {$filteredOfficeId} THEN 0 ELSE 1 END" : '1')
+                ->orderBy('so.id')
+                ->get(['so.masterlist_id', 'o.office_name', 'o.office_code']);
+            foreach ($rows as $r) {
+                $mid = (int) $r->masterlist_id;
+                if (! isset($officeMap[$mid])) {
+                    $label = trim((string) ($r->office_name ?? ''));
+                    if ($label === '') {
+                        $label = trim((string) ($r->office_code ?? ''));
+                    }
+                    if ($label !== '') {
+                        $officeMap[$mid] = $label;
+                    }
+                }
+            }
+        }
+
+        foreach ($list as $row) {
+            if (! is_object($row)) {
+                continue;
+            }
+            $mid = (int) ($row->id ?? 0);
+            $row->_office_group = $officeMap[$mid] ?? trim((string) ($row->originator_name ?? ''));
+        }
+
+        $chunks = [];
+        $current = null;
+        foreach ($list as $row) {
+            if (is_object($row) && ! empty($row->_family_lead)) {
+                if ($current !== null) {
+                    $chunks[] = $current;
+                }
+                $current = collect([$row]);
+            } else {
+                if ($current === null) {
+                    $current = collect();
+                }
+                $current->push($row);
+            }
+        }
+        if ($current !== null && $current->isNotEmpty()) {
+            $chunks[] = $current;
+        }
+
+        $descending = ($filters['sort_dir'] ?? 'asc') === 'desc';
+        $sorted = collect($chunks)->sort(function ($a, $b) use ($descending) {
+            $la = $a->first();
+            $lb = $b->first();
+            $oa = trim((string) ($la->_office_group ?? ''));
+            $ob = trim((string) ($lb->_office_group ?? ''));
+            if ($oa === '' && $ob !== '') {
+                return 1;
+            }
+            if ($ob === '' && $oa !== '') {
+                return -1;
+            }
+            $cmp = strnatcasecmp($oa, $ob);
+            if ($cmp !== 0) {
+                return $descending ? -$cmp : $cmp;
+            }
+
+            return strnatcasecmp((string) ($la->doc_no ?? ''), (string) ($lb->doc_no ?? ''));
+        })->values();
+
+        $flat = collect();
+        foreach ($sorted as $chunk) {
+            foreach ($chunk as $row) {
+                $flat->push($row);
+            }
+        }
+
+        return $flat->values();
+    }
+
+    /**
      * Recompute prefix bands after a row subset is selected for export/print.
      * Item numbers restart at each series band (same as full masterlist).
      */
@@ -1187,7 +1288,7 @@ class ReportHelper
      */
     private function isDateSort(string $sort): bool
     {
-        return ! in_array($sort, ['doc_no', 'doc_title', 'originator', 'rev_no'], true);
+        return ! in_array($sort, ['doc_no', 'doc_title', 'originator', 'office', 'rev_no'], true);
     }
 
     /**
@@ -1415,13 +1516,18 @@ class ReportHelper
         $sort = (string) ($filters['sort'] ?? 'effectivity_date');
         if ($sort === 'doc_no') {
             $records = $this->clusterMasterlistByDocSeries($records, $filters);
+        } elseif ($sort === 'office') {
+            $records = $this->clusterMasterlistByOffice($records, $filters);
         }
 
         $counter = 0;
         $lastSeries = null;
-        $rows = $records->map(function ($ml) use (&$counter, &$lastSeries, $filters) {
+        $rows = $records->map(function ($ml) use (&$counter, &$lastSeries, $filters, $sort) {
             $doc = $ml->request;
-            $seriesKey = DocumentNumberSeriesHelper::prefixGroupKey((string) ($ml->doc_no ?? ''));
+            $officeGroup = $sort === 'office' ? trim((string) ($ml->_office_group ?? '')) : '';
+            $seriesKey = $sort === 'office'
+                ? ('office:' . mb_strtolower($officeGroup !== '' ? $officeGroup : 'unassigned'))
+                : DocumentNumberSeriesHelper::prefixGroupKey((string) ($ml->doc_no ?? ''));
             $showSeparator = false;
             if (is_object($ml) && ! empty($ml->_family_lead)) {
                 if ($lastSeries !== null && $seriesKey !== '' && $seriesKey !== $lastSeries) {
@@ -1439,9 +1545,12 @@ class ReportHelper
                 'doc_no'           => $ml->doc_no,
                 'rev_no'           => (int) ($ml->revise_no ?? 0),
                 'doc_title'        => $ml->doc_title,
+                'masterlist_note'  => trim((string) ($ml->masterlist_note ?? '')),
                 'effectivity_date' => $ml->effectivity_date
                     ? RegisterQueryHelper::formatSmartDate($ml->effectivity_date) : null,
-                'originator'       => $ml->originator_name ?? null,
+                'originator'       => ($sort === 'office' && $officeGroup !== '')
+                    ? $officeGroup
+                    : ($ml->originator_name ?? null),
                 'no_pages'         => $ml->no_pages,
                 'doc_type'         => $doc?->docType?->doc_type_name ?? $ml->docType?->doc_type_name ?? 'N/A',
                 'sub_type'         => $doc?->subType?->doc_type_name ?? null,
@@ -2209,31 +2318,44 @@ class ReportHelper
                     : null;
             }
 
-            $compareEnd = $layout === 'masterlist'
-                ? (($ml && $ml->doc_registered_date)
-                    ? \Carbon\Carbon::parse($ml->doc_registered_date)->startOfDay()
-                    : null)
-                : $releasedAt;
+            $compareEndDateRaw = $layout === 'masterlist'
+                ? ($ml && $ml->doc_registered_date ? $ml->doc_registered_date : null)
+                : ($dist && $dist->doc_distribution_date_actual ? $dist->doc_distribution_date_actual : null);
+            $compareEndTimeRaw = $layout === 'masterlist'
+                ? ($ml && $ml->doc_registered_time ? $ml->doc_registered_time : null)
+                : ($dist && $dist->doc_distribution_time_actual ? $dist->doc_distribution_time_actual : null);
 
-            // Days Advance (+) / Delay (−) uses the two dates shown on the row:
-            // masterlist = registered − received; all others = released − received.
+            $compareEnd = $compareEndDateRaw
+                ? \Carbon\Carbon::parse($compareEndDateRaw)->startOfDay()
+                : null;
+
+            // OPCR Turnaround Days:
+            // When both Received and Registered/Released have timestamps, compute exact working
+            // minutes inside configured working hours and divide by daily working minutes.
+            // Falls back to date-based working days when time is not recorded.
             $daysDiff = null;
             $daysType = null;
-            if ($receivedAt && $compareEnd) {
-                $daysDiff = (int) $receivedAt->diffInDays($compareEnd, false);
-            }
-            if ($daysDiff !== null) {
-                if ($daysDiff > 0) {
-                    $daysType = 'advanced';
-                } elseif ($daysDiff < 0) {
-                    $daysType = 'delayed';
-                } else {
-                    $daysType = 'on_time';
+            if ($recvDateRaw && $compareEndDateRaw) {
+                $startDt = $recvTimeRaw ? $this->combineDateTime($recvDateRaw, $recvTimeRaw) : null;
+                $endDt = $compareEndTimeRaw ? $this->combineDateTime($compareEndDateRaw, $compareEndTimeRaw) : null;
+
+                if ($startDt && $endDt) {
+                    $mins = CalendarHelper::workingMinutesBetween($startDt, $endDt);
+                    $daysDiff = $mins !== null
+                        ? intdiv($mins, CalendarHelper::dailyWorkingMinutes())
+                        : 0;
+                } elseif ($receivedAt && $compareEnd) {
+                    $daysDiff = CalendarHelper::workingDaysBetween($receivedAt, $compareEnd);
+                }
+
+                if ($daysDiff !== null) {
+                    $daysType = $daysDiff === 0 ? 'on_time' : 'elapsed';
                 }
             }
 
             $opcrRating = $ratingsByRequest->get($doc->id);
-            $docNo = $ml ? $ml->doc_no : null;
+            $docNoRaw = $ml ? trim((string) ($ml->doc_no ?? '')) : '';
+            $docNo = $docNoRaw !== '' ? $docNoRaw : ($ml && trim((string) ($ml->doc_title ?? '')) !== '' ? trim((string) $ml->doc_title) : 'N/A');
             // Editable remarks start empty — user enters them like Q/E/T/A (do not auto-fill DCN).
             $remarksOverride = ($opcrRating && isset($opcrRating->remarks_override) && $opcrRating->remarks_override !== null && $opcrRating->remarks_override !== '')
                 ? $opcrRating->remarks_override
@@ -2378,9 +2500,7 @@ class ReportHelper
         $query = DB::table('dcs_document_requests as dr')
             ->whereExists(function ($q) use ($startDate, $endDate) {
                 $q->select(DB::raw(1))->from('dcs_masterlist_registration as ml')
-                    ->whereColumn('ml.request_id', 'dr.id')
-                    ->whereNotNull('ml.doc_no')
-                    ->where('ml.doc_no', '!=', '');
+                    ->whereColumn('ml.request_id', 'dr.id');
                 $this->applyMasterlistPeriodFilter($q, $startDate, $endDate);
             });
         RegisterQueryHelper::applyNotDeleted($query, 'dr');
@@ -3247,6 +3367,13 @@ HTML;
             $line = [];
             foreach ($colKeys as $key) {
                 $val = is_array($row) ? ($row[$key] ?? '') : ($row->$key ?? '');
+                if ($key === 'doc_title') {
+                    $mlNote = trim((string) (is_array($row) ? ($row['masterlist_note'] ?? '') : ($row->masterlist_note ?? '')));
+                    if ($mlNote !== '') {
+                        $wrappedNote = (str_starts_with($mlNote, '(') && str_ends_with($mlNote, ')')) ? $mlNote : '(' . $mlNote . ')';
+                        $val = trim((string) $val) . ' ' . $wrappedNote;
+                    }
+                }
                 if ($key === 'forwarded_drr') {
                     $val = !empty($val) ? 'Yes' : 'No';
                 }

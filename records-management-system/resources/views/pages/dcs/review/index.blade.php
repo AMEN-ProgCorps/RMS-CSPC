@@ -16,6 +16,8 @@ use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
+
     #[Url]
     public string $search = '';
 
@@ -36,12 +38,35 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     public string $tab = 'masterlist';
 
+    public function loadReviewList(): void
+    {
+        $this->ready = true;
+    }
+
     /**
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
      */
     public function with(): array
     {
+        if (! $this->ready && $this->selectedDocNo === '') {
+            return [
+                'docTypes' => RegisterQueryHelper::parentDocTypes(),
+                'list' => [
+                    'rows' => [],
+                    'total' => 0,
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $this->pageSize(),
+                    'filtered' => false,
+                ],
+                'compare' => [],
+                'pair' => null,
+                'activeTab' => $this->tab,
+                'pairOptions' => [],
+            ];
+        }
+
         $pdfCompareEnabled = \App\Services\DcsGovernanceService::isPdfCompareEnabled();
 
         $compare = ($this->selectedDocNo !== '' && $pdfCompareEnabled)
@@ -287,7 +312,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div>
+<div @if(! $ready && $selectedDocNo === '') wire:init="loadReviewList" @endif>
 {{-- Full-viewport overlay (outside .drr-container so fixed covers header + sidenav) --}}
 @if($selectedDocNo === '')
     <div
@@ -427,7 +452,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
 
             <div class="drr-table-card">
-                <div class="drr-table-scroll" @if(count($list['rows']) === 0) style="display:none" @endif>
+                <div class="drr-table-scroll" @if($ready && count($list['rows']) === 0) style="display:none" @endif>
                     <table class="drr-table">
                         <thead>
                             <tr>
@@ -439,7 +464,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 <th style="width:130px; text-align:right;">Action</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody class="ofi-ghost-tbody" @if($ready) wire:loading wire:target="search,docTypeId,setDocType,clearFilters,goToPage,perPage" @endif aria-hidden="true">
+                            @for($gr = 0; $gr < 7; $gr++)
+                                <tr class="ofi-ghost-row">
+                                    <td><span class="ofi-ghost-bar" style="width:86px;height:20px;border-radius:999px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '74%' : '58%' }};"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:124px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:52px;height:20px;border-radius:999px;"></span></td>
+                                    <td><span class="ofi-ghost-bar" style="width:48px;"></span></td>
+                                    <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:84px;height:30px;border-radius:8px;"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                        @if($ready)
+                        <tbody wire:loading.remove wire:target="search,docTypeId,setDocType,clearFilters,goToPage,perPage">
                             @foreach($list['rows'] as $doc)
                                 <tr class="drr-row" wire:key="drr-row-{{ $doc['doc_no'] }}">
                                     <td>
@@ -470,9 +508,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                 </tr>
                             @endforeach
                         </tbody>
+                        @endif
                     </table>
                 </div>
-                <div class="drr-empty" @if(count($list['rows']) > 0) style="display:none" @endif>
+                <div class="drr-empty" @if(! $ready || count($list['rows']) > 0) style="display:none" @endif>
                     <i class="fa-solid fa-folder-open" aria-hidden="true"></i>
                     @if($list['filtered'])
                         <p>No documents match these filters.</p>

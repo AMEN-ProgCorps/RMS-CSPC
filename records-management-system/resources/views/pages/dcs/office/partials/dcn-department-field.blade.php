@@ -31,3 +31,15 @@ DCS file: Locked Department / source unit on office DCN and DRF. Always the sign
     >
     <input type="hidden" name="departmentOfficeId" value="{{ (int) ($userOfficeId ?? 0) }}">
 </div>
+<style>
+[data-theme="dark"] #ofiDepartmentDisplay.ofi-input-locked,
+[data-theme="dark"] .reg-field input#ofiDepartmentDisplay.ofi-input-locked:disabled,
+[data-theme="dark"] .reg-field input#ofiDepartmentDisplay.ofi-input-locked[readonly] {
+    background: #111827 !important;
+    background-color: #111827 !important;
+    border-color: #334155 !important;
+    color: #cbd5e1 !important;
+    -webkit-text-fill-color: #cbd5e1 !important;
+    opacity: 1 !important;
+}
+</style>

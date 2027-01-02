@@ -16,7 +16,13 @@ class DcsGovernanceService
     public const KEY_INTAKE_FREEZE_MESSAGE = 'dcs_intake_freeze_message';
     public const KEY_MUTE_CLIENT_NOTIFS = 'dcs_mute_client_notifications_enabled';
     public const KEY_OFFICE_SELF_PRINT_ENABLED = 'dcs_office_self_print_enabled';
+    public const KEY_DATE_EDIT_REQUEST_ENABLED = 'dcs_date_edit_request_enabled';
+    public const KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED = 'dcs_form_request_letter_upload_enabled';
+    public const KEY_COPY_REQUEST_ATTACHMENT_UPLOAD_ENABLED = 'dcs_copy_request_attachment_upload_enabled';
+    public const KEY_DCN_ALWAYS_APPROVAL_POSITION = 'dcs_dcn_always_approval_position';
+    public const KEY_DCN_ALWAYS_APPROVAL_NAME = 'dcs_dcn_always_approval_name';
     public const KEY_COURSE_TYPE_SERVICING_OFFICES = 'dcs_course_type_servicing_offices';
+    public const KEY_SELF_CONTAINED_COLLEGES = 'dcs_self_contained_colleges';
 
     public const SERVICING_COURSE_TYPES = [
         'GE Courses',
@@ -73,6 +79,9 @@ class DcsGovernanceService
             'intake_freeze_message' => 'Office Intake DRF/DCN submissions are temporarily paused for ISO audit / inventory reconciliation. Please contact RFIU for urgent requests.',
             'mute_client_notifications_enabled' => false,
             'office_self_print_enabled' => false,
+            'date_edit_request_enabled' => false,
+            'form_request_letter_upload_enabled' => false,
+            'copy_request_attachment_upload_enabled' => false,
             'non_origin_dcn_allowed' => true,
             'non_origin_approval_required' => true,
             'draft_expiry_days' => 30,
@@ -107,6 +116,8 @@ class DcsGovernanceService
                     self::KEY_INTAKE_FREEZE_MESSAGE,
                     self::KEY_MUTE_CLIENT_NOTIFS,
                     self::KEY_OFFICE_SELF_PRINT_ENABLED,
+                    self::KEY_DATE_EDIT_REQUEST_ENABLED,
+                    self::KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED,
                     self::KEY_NON_ORIGIN_DCN_ALLOWED,
                     self::KEY_NON_ORIGIN_APPROVAL_REQUIRED,
                     self::KEY_DRAFT_EXPIRY_DAYS,
@@ -153,6 +164,9 @@ class DcsGovernanceService
                     'intake_freeze_message' => $msg !== '' ? mb_substr($msg, 0, 300) : $defaults['intake_freeze_message'],
                     'mute_client_notifications_enabled' => $bool(self::KEY_MUTE_CLIENT_NOTIFS, $defaults['mute_client_notifications_enabled']),
                     'office_self_print_enabled' => $bool(self::KEY_OFFICE_SELF_PRINT_ENABLED, $defaults['office_self_print_enabled']),
+                    'date_edit_request_enabled' => $bool(self::KEY_DATE_EDIT_REQUEST_ENABLED, $defaults['date_edit_request_enabled']),
+                    'form_request_letter_upload_enabled' => $bool(self::KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED, $defaults['form_request_letter_upload_enabled']),
+                    'copy_request_attachment_upload_enabled' => $bool(self::KEY_COPY_REQUEST_ATTACHMENT_UPLOAD_ENABLED, $defaults['copy_request_attachment_upload_enabled']),
                     'non_origin_dcn_allowed' => $bool(self::KEY_NON_ORIGIN_DCN_ALLOWED, $defaults['non_origin_dcn_allowed']),
                     'non_origin_approval_required' => $bool(self::KEY_NON_ORIGIN_APPROVAL_REQUIRED, $defaults['non_origin_approval_required']),
                     'draft_expiry_days' => $int(self::KEY_DRAFT_EXPIRY_DAYS, $defaults['draft_expiry_days'], 0, 365),
@@ -177,6 +191,13 @@ class DcsGovernanceService
     {
         try {
             Cache::forget(self::CACHE_KEY);
+        } catch (\Throwable) {
+            // Non-fatal.
+        }
+        try {
+            if (class_exists(\App\Helpers\OfficeIntakeHelper::class)) {
+                \App\Helpers\OfficeIntakeHelper::bumpOfficeInventoryCache();
+            }
         } catch (\Throwable) {
             // Non-fatal.
         }
@@ -207,7 +228,97 @@ class DcsGovernanceService
 
     public static function isOfficeSelfPrintAllowed(): bool
     {
+        try {
+            if (Schema::hasTable('sys_system_settings')) {
+                $raw = DB::table('sys_system_settings')
+                    ->where('key', self::KEY_OFFICE_SELF_PRINT_ENABLED)
+                    ->value('value');
+                if ($raw !== null) {
+                    return in_array(strtolower(trim((string) $raw)), ['1', 'true', 'yes', 'on'], true);
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to cached config.
+        }
+
         return (bool) (self::config()['office_self_print_enabled'] ?? false);
+    }
+
+    /**
+     * Ensures dcs_document_requests.is_historical_backfill exists so live/backfill
+     * separation works immediately even before running artisan migrate.
+     */
+    public static function ensureHistoricalBackfillColumn(): bool
+    {
+        if (isset(self::$ensured['dcs_document_requests.is_historical_backfill'])) {
+            return self::$ensured['dcs_document_requests.is_historical_backfill'];
+        }
+        try {
+            if (! Schema::hasTable('dcs_document_requests')) {
+                return self::$ensured['dcs_document_requests.is_historical_backfill'] = false;
+            }
+            if (! Schema::hasColumn('dcs_document_requests', 'is_historical_backfill')) {
+                Schema::table('dcs_document_requests', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->boolean('is_historical_backfill')->default(false)->index();
+                });
+            }
+
+            return self::$ensured['dcs_document_requests.is_historical_backfill'] = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill');
+        } catch (\Throwable) {
+            return self::$ensured['dcs_document_requests.is_historical_backfill'] = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill');
+        }
+    }
+
+    public static function isDateEditRequestEnabled(): bool
+    {
+        return (bool) (self::config()['date_edit_request_enabled'] ?? false);
+    }
+
+    public static function isFormRequestLetterUploadEnabled(): bool
+    {
+        return (bool) (self::config()['form_request_letter_upload_enabled'] ?? false);
+    }
+
+    public static function isCopyRequestAttachmentUploadEnabled(): bool
+    {
+        return (bool) (self::config()['copy_request_attachment_upload_enabled'] ?? false);
+    }
+
+    /**
+     * Global approver that always appears in every DCN's Approvals section.
+     *
+     * @return array{position: string, name: string}|null
+     */
+    public static function dcnAlwaysApprover(): ?array
+    {
+        try {
+            if (! Schema::hasTable('sys_system_settings')) {
+                return null;
+            }
+            $rows = DB::table('sys_system_settings')
+                ->whereIn('key', [self::KEY_DCN_ALWAYS_APPROVAL_POSITION, self::KEY_DCN_ALWAYS_APPROVAL_NAME])
+                ->pluck('value', 'key');
+            $position = trim((string) ($rows[self::KEY_DCN_ALWAYS_APPROVAL_POSITION] ?? ''));
+            $name = trim((string) ($rows[self::KEY_DCN_ALWAYS_APPROVAL_NAME] ?? ''));
+            if ($position === '' && $name === '') {
+                return null;
+            }
+
+            return [
+                'position' => mb_substr($position, 0, 255),
+                'name' => mb_substr($name, 0, 255),
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    public static function setDcnAlwaysApprover(string $position, string $name, ?int $actorId = null): void
+    {
+        self::savePairs([
+            self::KEY_DCN_ALWAYS_APPROVAL_POSITION => mb_substr(trim($position), 0, 255),
+            self::KEY_DCN_ALWAYS_APPROVAL_NAME => mb_substr(trim($name), 0, 255),
+        ], $actorId);
     }
 
     public static function intakeFreezeMessage(): string
@@ -640,5 +751,108 @@ class DcsGovernanceService
             ]);
         }
         Cache::forget('sys_setting:' . self::KEY_COURSE_TYPE_SERVICING_OFFICES);
+    }
+
+    /**
+     * College IDs (`dcs_colleges.id`) that operate as self-contained campuses/colleges
+     * managing their own Major, GE, PE, and NSTP independently (e.g., Buhi Campus).
+     * Their GE/PE/NSTP courses stay isolated from Main Campus servicing colleges (CAS/CTDE).
+     *
+     * @return list<int>
+     */
+    public static function selfContainedCollegeIds(): array
+    {
+        try {
+            $table = Schema::hasTable('sys_system_settings')
+                ? 'sys_system_settings'
+                : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+            if (! $table) {
+                return [];
+            }
+            $raw = Cache::remember('sys_setting:' . self::KEY_SELF_CONTAINED_COLLEGES, 60, function () use ($table) {
+                return DB::table($table)->where('key', self::KEY_SELF_CONTAINED_COLLEGES)->value('value');
+            });
+            if (! is_string($raw) || trim($raw) === '') {
+                return [];
+            }
+            $decoded = json_decode($raw, true);
+            if (! is_array($decoded)) {
+                return [];
+            }
+
+            return array_values(array_unique(array_filter(array_map('intval', $decoded), fn ($id) => $id > 0)));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    public static function isSelfContainedCollege(int $collegeId): bool
+    {
+        return $collegeId > 0 && in_array($collegeId, self::selfContainedCollegeIds(), true);
+    }
+
+    /**
+     * @param  array<int, mixed>  $ids
+     */
+    public static function setSelfContainedCollegeIds(array $ids): void
+    {
+        $table = Schema::hasTable('sys_system_settings')
+            ? 'sys_system_settings'
+            : (Schema::hasTable('system_settings') ? 'system_settings' : null);
+        if (! $table) {
+            return;
+        }
+        $clean = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+        $json = json_encode($clean);
+        $exists = DB::table($table)->where('key', self::KEY_SELF_CONTAINED_COLLEGES)->exists();
+        if ($exists) {
+            DB::table($table)
+                ->where('key', self::KEY_SELF_CONTAINED_COLLEGES)
+                ->update(['value' => $json, 'updated_at' => now()]);
+        } else {
+            DB::table($table)->insert([
+                'key' => self::KEY_SELF_CONTAINED_COLLEGES,
+                'value' => $json,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        Cache::forget('sys_setting:' . self::KEY_SELF_CONTAINED_COLLEGES);
+    }
+
+    /**
+     * Course types that a given college is allowed to request & monitor.
+     * - Self-contained colleges (e.g., Buhi Campus) always handle all 4 course types for their own campus.
+     * - Main Campus colleges always handle Major, plus any shared course type (GE/PE/NSTP)
+     *   either unassigned or assigned to them in courseTypeServicingMap().
+     *
+     * @return list<string>
+     */
+    public static function allowedCourseTypesForCollege(int $collegeId): array
+    {
+        $all = \App\Helpers\CourseTypeRules::ALL_TYPES;
+        if ($collegeId < 1 || self::isSelfContainedCollege($collegeId)) {
+            return $all;
+        }
+        $map = self::courseTypeServicingMap();
+        $allowed = [];
+        foreach ($all as $ct) {
+            if (strcasecmp($ct, 'Major') === 0) {
+                $allowed[] = $ct;
+                continue;
+            }
+            $ownerId = null;
+            foreach ($map as $key => $cid) {
+                if (strcasecmp($key, $ct) === 0) {
+                    $ownerId = $cid;
+                    break;
+                }
+            }
+            if ($ownerId === null || $ownerId < 1 || (int) $ownerId === $collegeId) {
+                $allowed[] = $ct;
+            }
+        }
+
+        return $allowed;
     }
 }

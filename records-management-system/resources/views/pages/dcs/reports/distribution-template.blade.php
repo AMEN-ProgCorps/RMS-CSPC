@@ -20,9 +20,31 @@ DCS file: Print layout for a distribution and retrieval sheet.
         $hdrFs = (float) ($ths['header_font_size_pt'] ?? 11);
         $hdrFw = (int) ($ths['header_font_weight'] ?? 700);
         $hdrFi = (string) ($ths['header_font_style'] ?? 'normal');
+
+        $paperKey = strtolower(trim((string) request()->query('paper', 'letter')));
+        $paperPresets = [
+            'letter' => ['w' => '8.5in',  'h' => '11in',    'css' => 'letter portrait'],
+            'a4'     => ['w' => '8.27in', 'h' => '11.69in', 'css' => 'A4 portrait'],
+            'folio'  => ['w' => '8.5in',  'h' => '13in',    'css' => '8.5in 13in'],
+            'legal'  => ['w' => '8.5in',  'h' => '14in',    'css' => 'legal portrait'],
+        ];
+        if (! isset($paperPresets[$paperKey])) {
+            $paperKey = 'letter';
+        }
+        $activePaper = $paperPresets[$paperKey];
     @endphp
+    <style id="dcsDistPageSizeStyle">
+        @media print {
+            @page {
+                size: {{ $activePaper['css'] }};
+                margin: 0;
+            }
+        }
+    </style>
     <style>
         :root {
+            --paper-w: {{ $activePaper['w'] }};
+            --paper-h: {{ $activePaper['h'] }};
             --dcs-thead-bg: {{ $hdrBg }};
             --dcs-thead-fg: {{ $hdrFg }};
             --dcs-thead-ff: {{ $hdrFf }}, Helvetica, sans-serif;
@@ -74,15 +96,15 @@ DCS file: Print layout for a distribution and retrieval sheet.
          * Footer: left 0.59in | right 0.36in | bottom 0.28in
          */
         .sheet {
-            width: 8.5in;
-            height: 11in;
-            min-height: 11in;
-            max-height: 11in;
+            width: var(--paper-w, 8.5in);
+            height: var(--paper-h, 11in);
+            min-height: var(--paper-h, 11in);
+            max-height: var(--paper-h, 11in);
             margin: 16px auto;
             padding: 0 0 0.28in;
             background: #fff;
             position: relative;
-            box-shadow: 0 1px 6px rgba(15, 23, 42, 0.12);
+            box-shadow: 0 4px 18px rgba(15, 23, 42, 0.22);
             overflow: hidden;
             page-break-inside: avoid;
             break-inside: avoid;
@@ -94,7 +116,7 @@ DCS file: Print layout for a distribution and retrieval sheet.
             break-after: auto;
         }
         .sheet-body {
-            height: calc(11in - 0.28in);
+            height: calc(var(--paper-h, 11in) - 0.28in);
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -108,7 +130,7 @@ DCS file: Print layout for a distribution and retrieval sheet.
         /* Fixed band: logo top+height+bottom-gap pins the blue line */
         .hdr-band {
             position: relative !important;
-            width: 8.5in !important;
+            width: var(--paper-w, 8.5in) !important;
             height: calc(0.28in + 0.66in + 0.06in) !important; /* 1.00in */
             min-height: calc(0.28in + 0.66in + 0.06in) !important;
             max-height: calc(0.28in + 0.66in + 0.06in) !important;
@@ -281,7 +303,7 @@ DCS file: Print layout for a distribution and retrieval sheet.
         }
 
         .data-table {
-            width: calc(8.5in - 0.76in - 0.70in);
+            width: calc(var(--paper-w, 8.5in) - 0.76in - 0.70in);
             margin-left: 0.76in;
             margin-right: 0.70in;
             border-collapse: collapse;
@@ -292,13 +314,13 @@ DCS file: Print layout for a distribution and retrieval sheet.
             background: #fff;
             line-height: 1;
         }
-        /* DISTRIBUTION 5.19in + RETRIEVAL 1.87in (scaled into 7.04in content width) */
-        .data-table col.col-dept { width: 2.38in; }
-        .data-table col.col-sig { width: 1.13in; }
-        .data-table col.col-date { width: 1.06in; }
-        .data-table col.col-copies { width: 0.63in; }
-        .data-table col.col-by { width: 1.13in; }
-        .data-table col.col-ret-date { width: 0.74in; }
+        /* DISTRIBUTION + RETRIEVAL proportional column widths across any paper width */
+        .data-table col.col-dept { width: 33.8%; }
+        .data-table col.col-sig { width: 16.0%; }
+        .data-table col.col-date { width: 15.0%; }
+        .data-table col.col-copies { width: 8.9%; }
+        .data-table col.col-by { width: 16.0%; }
+        .data-table col.col-ret-date { width: 10.3%; }
         .data-table th,
         .data-table td {
             border: 1px solid #000;
@@ -388,7 +410,7 @@ DCS file: Print layout for a distribution and retrieval sheet.
             margin-right: 0.36in;
             background: #fff;
             padding-top: 8px;
-            width: calc(8.5in - 0.59in - 0.36in);
+            width: calc(var(--paper-w, 8.5in) - 0.59in - 0.36in);
         }
         .sheet-footer-line {
             border-top: 2px solid #0070C0;
@@ -415,10 +437,16 @@ DCS file: Print layout for a distribution and retrieval sheet.
         .ft-r { text-align: right; width: 40%; }
         .ft-table strong { font-weight: 700; }
 
-        body.is-embed { background: #fff; }
+        body.is-embed {
+            background: #cbd5e1;
+            padding: 16px 12px;
+        }
         body.is-embed .sheet {
-            margin: 0 auto 12px;
-            box-shadow: none;
+            margin: 0 auto 16px;
+            box-shadow: 0 4px 18px rgba(15, 23, 42, 0.24);
+        }
+        body.is-embed .sheet:last-child {
+            margin-bottom: 0;
         }
 
         /* Form Templates preview: true 1.0 line spacing + room for rows above footer */
@@ -446,17 +474,13 @@ DCS file: Print layout for a distribution and retrieval sheet.
         }
 
         @media print {
-            @page {
-                size: letter portrait;
-                margin: 0;
-            }
-            body { background: #fff; }
+            body { background: #fff; padding: 0; }
             .print-toolbar { display: none !important; }
             .sheet {
-                width: 8.5in;
-                height: 11in;
-                min-height: 11in;
-                max-height: 11in;
+                width: var(--paper-w, 8.5in);
+                height: var(--paper-h, 11in);
+                min-height: var(--paper-h, 11in);
+                max-height: var(--paper-h, 11in);
                 margin: 0;
                 padding: 0 0 0.28in;
                 box-shadow: none;
@@ -602,7 +626,7 @@ DCS file: Print layout for a distribution and retrieval sheet.
                 <div class="sheet-main">
                     {{-- Every page keeps the institutional header; only page 1 has form title + table header --}}
                     <div class="{{ $pageIndex === 0 ? 'form-header' : 'cont-header' }}">
-                        <div class="hdr-band" style="position:relative;width:8.5in;height:calc(0.28in + 0.66in + 0.06in);margin:0;padding:0">
+                        <div class="hdr-band" style="position:relative;height:calc(0.28in + 0.66in + 0.06in);margin:0;padding:0">
                             <div class="hdr-logo-cell" style="position:absolute;top:0.28in;left:0.5in;width:0.64in;height:0.66in;margin:0;padding:0">
                                 @if(!empty($logoSrc))
                                     <span class="hdr-logo-wrap" style="display:block;width:0.64in;height:0.66in;overflow:hidden;line-height:0">
@@ -976,6 +1000,25 @@ DCS file: Print layout for a distribution and retrieval sheet.
             dropEmptyTrailingSheets();
             updatePageNumbers();
         }
+
+        window.setDistributionPaperSize = function (sizeKey) {
+            const presets = {
+                letter: { w: '8.5in',  h: '11in',    css: 'letter portrait' },
+                a4:     { w: '8.27in', h: '11.69in', css: 'A4 portrait' },
+                folio:  { w: '8.5in',  h: '13in',    css: '8.5in 13in' },
+                legal:  { w: '8.5in',  h: '14in',    css: 'legal portrait' },
+            };
+            const p = presets[String(sizeKey || '').toLowerCase()] || presets.letter;
+            document.documentElement.style.setProperty('--paper-w', p.w);
+            document.documentElement.style.setProperty('--paper-h', p.h);
+            const styleEl = document.getElementById('dcsDistPageSizeStyle');
+            if (styleEl) {
+                styleEl.textContent = '@media print { @page { size: ' + p.css + '; margin: 0; } }';
+            }
+            if (typeof reflowDistributionSheets === 'function') {
+                requestAnimationFrame(() => reflowDistributionSheets());
+            }
+        };
     </script>
 </body>
 </html>

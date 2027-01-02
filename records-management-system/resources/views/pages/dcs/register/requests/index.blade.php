@@ -18,6 +18,8 @@ use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
+
     #[Url]
     public string $filter = 'all';
 
@@ -60,8 +62,36 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->page = max(1, $page);
     }
 
+    public function loadQueue(): void
+    {
+        $this->ready = true;
+    }
+
     public function with(): array
     {
+        if (! $this->ready) {
+            return [
+                'rows' => collect(),
+                'filter' => $this->filter,
+                'status' => $this->status,
+                'search' => $this->search,
+                'page' => 1,
+                'lastPage' => 1,
+                'filteredTotal' => 0,
+                'totalCount' => 0,
+                'approvalsCount' => 0,
+                'drfCount' => 0,
+                'dcnCount' => 0,
+                'formReqCount' => 0,
+                'pendingCount' => 0,
+                'receivedCount' => 0,
+                'completedCount' => 0,
+                'completedDrfCount' => 0,
+                'completedDcnCount' => 0,
+                'completedFormReqCount' => 0,
+            ];
+        }
+
         $allRows = OfficeIntakeHelper::listPendingOfficeRequests('all')
             ->concat(FormLogbookRequestHelper::listPendingForAdminQueue())
             ->sortByDesc(fn ($row) => $row->created_at ? strtotime((string) $row->created_at) : 0)
@@ -150,7 +180,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     ];
 @endphp
 
-<div class="upd-container main-content ofi-request-page ofi-req-overhaul" wire:poll.5s.visible>
+<div class="upd-container main-content ofi-request-page ofi-req-overhaul" wire:init="loadQueue" wire:poll.15s.visible>
     <div class="ofi-req-header">
         <div>
             <div class="upd-breadcrumb">Document Control System / Document Registration / <span>Request</span></div>
@@ -266,12 +296,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </div>
 
-    <div class="upd-table-card ofi-request-card ofi-req-table-card" style="position:relative;" wire:loading.class="is-loading" wire:target="filter,status,search">
-        <div class="dcs-loading-overlay" wire:loading.flex wire:target="filter,status,search">
-            <div class="dcs-loading-spinner" aria-hidden="true"></div>
-            <h4>Loading requests…</h4>
-            <p>Fetching records and preparing the list.</p>
-        </div>
+    <div class="upd-table-card ofi-request-card ofi-req-table-card" style="position:relative;">
         <div class="upd-table-scroll">
             <table class="upd-table ofi-request-table ofi-req-table">
                 <thead>
@@ -286,7 +311,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <th style="width:118px;text-align:right;">Action</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody class="ofi-ghost-tbody" @if($ready) wire:loading wire:target="filter,status,search,goToPage" @endif aria-hidden="true">
+                    @for($gr = 0; $gr < 7; $gr++)
+                        <tr class="ofi-ghost-row">
+                            <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:22px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:52px;height:20px;border-radius:999px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:82%;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '74%' : '58%' }};"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:88px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:108px;height:20px;border-radius:999px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:106px;"></span></td>
+                            <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:76px;height:28px;border-radius:7px;"></span></td>
+                        </tr>
+                    @endfor
+                </tbody>
+                @if($ready)
+                <tbody wire:loading.remove wire:target="filter,status,search,goToPage">
                     @forelse($rows as $row)
                         @php
                             $isFormRequest = ($row->type ?? '') === 'form_request';
@@ -427,6 +467,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </tr>
                     @endforelse
                 </tbody>
+                @endif
             </table>
         </div>
         @php

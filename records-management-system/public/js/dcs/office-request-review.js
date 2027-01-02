@@ -209,11 +209,26 @@
 
     function syncUnlock(received) {
         if (!unlockBlock) return;
-        unlockBlock.hidden = !!received;
+        unlockBlock.hidden = !!received || !!printNotified;
         renumberSteps();
     }
 
     function renumberSteps() {
+        const receiveBlock = root.querySelector('[data-ofi-receive-block]');
+        if (receiveBlock && unlockBlock && receiveBlock.parentNode === unlockBlock.parentNode) {
+            const notified = !!printNotified;
+            if (notified) {
+                // Once notified, "I have received..." moves up to Step 2 (before "Return for correction").
+                if (unlockBlock.nextElementSibling === receiveBlock) {
+                    receiveBlock.parentNode.insertBefore(receiveBlock, unlockBlock);
+                }
+            } else {
+                // Before notifying, "Return for correction" sits at Step 2 right under Notify.
+                if (receiveBlock.nextElementSibling === unlockBlock) {
+                    receiveBlock.parentNode.insertBefore(unlockBlock, receiveBlock);
+                }
+            }
+        }
         let n = 0;
         root.querySelectorAll('.ofi-request-step').forEach(function (step) {
             if (step.hasAttribute('hidden') || step.hidden) return;
@@ -576,6 +591,7 @@
                 other.dispatchEvent(new CustomEvent('ofi-pair-notified'));
             });
             const receivedNow = check ? check.checked : root.getAttribute('data-received') === '1';
+            syncUnlock(receivedNow);
             syncProceed(receivedNow);
             renumberSteps();
         } catch (err) {

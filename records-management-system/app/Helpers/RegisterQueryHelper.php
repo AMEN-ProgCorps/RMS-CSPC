@@ -1714,6 +1714,24 @@ class RegisterQueryHelper
     }
 
     /**
+     * Whether the current user may submit Syllabi / TOS / Rubrics DRFs.
+     * Full DCS users / Super Admins always have access.
+     * Office Intake users must belong to an academic college AND have College Records Custodian
+     * syllabi/course clearance (`dcs_can_manage_courses` or `dcs_can_view_syllabi_monitoring`).
+     */
+    public static function canRequestSyllabiTos(): bool
+    {
+        if (self::isFullDcsUser()) {
+            return true;
+        }
+        if (! self::canAccessOfficeIntake() || self::currentCollege() === null) {
+            return false;
+        }
+
+        return self::canManageCollegeCourses() || self::canViewCollegeSyllabiMonitoring();
+    }
+
+    /**
      * Tells whether the user is a full Admin DCS user (not office-only).
      *
      * DEBUG: wrongly treated as office-only → isLimitedDcsUser vs this.
@@ -11143,15 +11161,18 @@ class RegisterQueryHelper
                 ->values()
                 ->all(),
             'originators' => (function () {
+                $hidden = class_exists(\App\Helpers\OfficeIntakeHelper::class)
+                    ? \App\Helpers\OfficeIntakeHelper::hiddenSuggestionKeys('originator')
+                    : [];
                 $seen = [];
                 $list = [];
-                $push = static function (?string $raw, int $id = 0) use (&$seen, &$list): void {
+                $push = static function (?string $raw, int $id = 0) use (&$seen, &$list, $hidden): void {
                     $name = trim((string) $raw);
                     if ($name === '') {
                         return;
                     }
                     $key = mb_strtolower($name);
-                    if (isset($seen[$key])) {
+                    if (isset($hidden[$key]) || isset($seen[$key])) {
                         return;
                     }
                     $seen[$key] = true;

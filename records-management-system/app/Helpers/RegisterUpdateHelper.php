@@ -624,12 +624,20 @@ class RegisterUpdateHelper
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
                     $masterlistData['originator_name'] = $originator['originator_name'];
                 }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
+                }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id')) {
                     $masterlistData['originator_account_id'] = RegisterQueryHelper::resolveOriginatorAccountIdForName($originator['originator_name']);
                 }
                 $keywordVal = $request->keywords ?? $request->briefPurpose;
                 if (Schema::hasColumn('dcs_masterlist_registration', 'keywords')) {
                     $masterlistData['keywords'] = $keywordVal;
+                }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
                 }
                 if (RegisterQueryHelper::supportsRevisionStatus()) {
                     $masterlistData['revision_status'] = $saveAsDraft ? 'obsolete' : 'latest';
@@ -753,6 +761,10 @@ class RegisterUpdateHelper
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_name')) {
                     $masterlistData['originator_name'] = $originator['originator_name'];
                 }
+                if (Schema::hasColumn('dcs_masterlist_registration', 'masterlist_note')) {
+                    $mlNote = trim((string) $request->input('masterlistNote', ''));
+                    $masterlistData['masterlist_note'] = $mlNote !== '' ? mb_substr($mlNote, 0, 255) : null;
+                }
                 if (Schema::hasColumn('dcs_masterlist_registration', 'originator_account_id')) {
                     $masterlistData['originator_account_id'] = RegisterQueryHelper::resolveOriginatorAccountIdForName($originator['originator_name']);
                 }
@@ -870,7 +882,7 @@ class RegisterUpdateHelper
                         $request->file('scanneddist'),
                         $uploadedFiles,
                         'distribution',
-                        RegisterPersistHelper::buildScanBasename($request, 'D&R', $request->input('distributionFormDate'))
+                        RegisterPersistHelper::buildScanBasename($request, 'D&R', $request->input('distributionFormDate') ?: $request->input('distributionDate'))
                     );
                 }
                 $distTimeSpent = null;
@@ -987,11 +999,24 @@ class RegisterUpdateHelper
                 DocumentStorageService::deleteDcsScan($file);
             }
 
+            // Invalidate office intake / syllabi catalog cache immediately so DRF course availability updates right away.
+            OfficeIntakeHelper::bumpOfficeInventoryCache();
+
             // After commit: rename scan to match title (file I/O is not transactional).
-            try {
-                RegisterPersistHelper::syncSavedScanNamesAfterCommit($request, (int) $requestId);
-            } catch (\Throwable $e) {
-                Log::warning('Masterlist scan rename after update skipped: '.$e->getMessage());
+            // Skip synchronous Drive rename checks on drafts so draft saves return immediately.
+            if (! $saveAsDraft) {
+                try {
+                    RegisterPersistHelper::syncSavedScanNamesAfterCommit($request, (int) $requestId);
+                } catch (\Throwable $e) {
+                    Log::warning('Masterlist scan rename after update skipped: '.$e->getMessage());
+                }
+                if ($isDraftRecord && $savedMl) {
+                    try {
+                        DocumentStorageService::ensureCorrectLifecyclePlacement((int) $savedMl->id);
+                    } catch (\Throwable $e) {
+                        Log::warning('Lifecycle placement after publishing draft skipped: '.$e->getMessage());
+                    }
+                }
             }
 
             $savedTitle = RegisterPersistHelper::syncedDocTitle($request)
@@ -1006,17 +1031,21 @@ class RegisterUpdateHelper
             $holdForAppraisal = (string) $request->input('open_appraisal') === '1';
             $mlRevStatus = strtolower(trim((string) ($ml->revision_status ?? 'latest')));
             $isLatestRevision = $mlRevStatus === '' || $mlRevStatus === 'latest';
+            $isBackfillDoc = Schema::hasColumn('dcs_document_requests', 'is_historical_backfill')
+                && (bool) DB::table('dcs_document_requests')->where('id', $requestId)->value('is_historical_backfill');
+            $allowNotify = ! \App\Services\DcsGovernanceService::isClientNotificationsMuted() || ! $isBackfillDoc;
             // On edit, notify ONLY newly added distribution offices (array_diff against previous offices);
             // existing offices and edits without new distribution offices are never re-notified.
-            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && ! \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+            if (! $saveAsDraft && $addedDistOfficeIds !== [] && ! $holdForAppraisal && $isLatestRevision && $allowNotify) {
                 $notifyDocNo = trim((string) ($ml->doc_no ?? $docNo ?? ''));
                 $notifyTitle = trim((string) $savedTitle);
                 $revNo = isset($ml->revise_no) ? (int) $ml->revise_no : null;
                 $actorAccountId = (int) (auth()->id() ?? 0);
                 $notifyTitleOrNull = $notifyTitle !== '' ? $notifyTitle : null;
                 $notifyRequestId = (int) $requestId;
-                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId) {
-                    if (\App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+                $bypassMute = ! $isBackfillDoc;
+                app()->terminating(function () use ($addedDistOfficeIds, $actorAccountId, $notifyDocNo, $notifyTitleOrNull, $revNo, $notifyRequestId, $bypassMute) {
+                    if (! $bypassMute && \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
                         return;
                     }
                     $reqRow = DB::table('dcs_document_requests')->where('id', $notifyRequestId)->first(['id', 'is_draft', 'deleted_at']);
@@ -1035,7 +1064,8 @@ class RegisterUpdateHelper
                             $notifyDocNo,
                             $notifyTitleOrNull,
                             $revNo,
-                            $actorAccountId > 0 ? $actorAccountId : null
+                            $actorAccountId > 0 ? $actorAccountId : null,
+                            $bypassMute
                         );
                     }
                 });

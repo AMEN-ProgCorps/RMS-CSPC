@@ -38,16 +38,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'approved' => 'Approved by Document Controller',
             'completed' => 'Completed & registered',
         ];
-        $trail = $logs->map(function ($log) use ($actionLabels) {
+        $eventTypeMap = [
+            'remarks_sent' => 'returned_for_correction',
+            'resubmitted' => 'correction_applied',
+            'proceeded' => 'proceeded_to_registration',
+            'completed' => 'registered',
+        ];
+        $trail = $logs->map(function ($log) use ($actionLabels, $eventTypeMap) {
+            $formattedAt = $log->created_at
+                ? \Carbon\Carbon::parse($log->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                : '';
+            $action = (string) ($log->action ?? '');
             return [
-                'action' => $log->action,
-                'label' => $actionLabels[$log->action] ?? ucfirst($log->action),
-                'actor' => $log->actor_name,
-                'at' => $log->created_at
-                    ? \Carbon\Carbon::parse($log->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
-                    : '',
-                'note' => $log->message,
-                'details' => [],
+                'event_type' => $eventTypeMap[$action] ?? $action,
+                'action' => $action,
+                'label' => $actionLabels[$action] ?? ucfirst($action),
+                'actor_name' => $log->actor_name,
+                'created_at' => $formattedAt,
+                'reason' => trim((string) ($log->message ?? '')),
+                'changes' => [],
             ];
         })->values()->all();
 
@@ -55,6 +64,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'req' => $req,
             'trail' => $trail,
             'submitter' => FormLogbookRequestHelper::submitterSummary($req),
+            'docNoSuggestion' => FormLogbookRequestHelper::suggestDocumentNo($req),
         ];
     }
 }; ?>
@@ -155,15 +165,58 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </a>
                         </div>
                     </div>
+
+                    @if(!empty($req->request_letter_path))
+                        <div class="ofi-flb-link-card" style="margin-top:12px;">
+                            <div style="min-width:0;flex:1;">
+                                <span class="ofi-flb-link-kicker">
+                                    <i class="fa-regular fa-file-pdf" aria-hidden="true"></i> Request Letter / Memo (PDF)
+                                </span>
+                                <div style="font-size:0.86rem;font-weight:600;word-break:break-word;margin-top:2px;">
+                                    {{ $req->request_letter_original_name ?: basename((string) $req->request_letter_path) }}
+                                </div>
+                            </div>
+                            <div class="ofi-flb-link-actions">
+                                <a href="{{ route('dcs.office.form-requests.request-letter', ['id' => $req->id, 'download' => 1], absolute: false) }}" class="ofi-flb-link-btn is-copy">
+                                    <i class="fa-solid fa-download" aria-hidden="true"></i> Download
+                                </a>
+                                <a href="{{ route('dcs.office.form-requests.request-letter', $req->id, absolute: false) }}" target="_blank" rel="noopener noreferrer" class="ofi-flb-link-btn is-open">
+                                    <i class="fa-regular fa-eye" aria-hidden="true"></i> View PDF
+                                </a>
+                            </div>
+                        </div>
+                    @endif
                 </div>
             </section>
 
-            @php $isProceeded = !empty($req->proceeded_at) && $st !== 'completed'; @endphp
+            @php
+                $isProceeded = !empty($req->proceeded_at) && $st !== 'completed';
+                $completedAtVal = $req->completed_at ?? $req->registered_at ?? $req->updated_at ?? null;
+            @endphp
             <aside class="ofi-request-actions {{ $isProceeded ? 'is-locked-overlay' : '' }}" id="flbActionsAside" style="align-self:start;position:relative;">
                 <div class="ofi-request-actions-head">
-                    <h2>{{ $kindLabel }} actions</h2>
-                    <p>Review the template link, send remarks to <strong>{{ $submitter['office'] }}</strong> if revisions are needed, or proceed to registration once ready.</p>
+                    @if($st === 'completed')
+                        <h2>Request completed</h2>
+                        <p>This {{ strtolower($kindLabel) }} request has already been registered and controlled.</p>
+                    @else
+                        <h2>{{ $kindLabel }} actions</h2>
+                        <p>Review the template link, send remarks to <strong>{{ $submitter['office'] }}</strong> if revisions are needed, or proceed to registration once ready.</p>
+                    @endif
                 </div>
+
+                @if($st === 'completed')
+                    <div class="ofi-completed-summary-card" role="status">
+                        <div class="ofi-completed-summary-head">
+                            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                            <strong>Already Registered &amp; Controlled</strong>
+                        </div>
+                        @if(! empty($completedAtVal))
+                            <p class="ofi-completed-summary-meta">
+                                Registered on {{ \Carbon\Carbon::parse($completedAtVal)->timezone('Asia/Manila')->format('M d, Y g:i A') }}
+                            </p>
+                        @endif
+                    </div>
+                @endif
 
                 @include('pages.dcs.office.partials.request-trail-card', [
                     'trail' => $trail,
@@ -243,10 +296,29 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                         class="ofi-flb-assign-input"
                                         maxlength="150"
                                         autocomplete="off"
-                                        placeholder="Enter assigned document no."
+                                        placeholder="{{ !empty($docNoSuggestion['suggested']) ? ('e.g. ' . $docNoSuggestion['suggested']) : 'Enter assigned document no.' }}"
                                         value="{{ $req->assigned_doc_no ?? '' }}"
                                         @disabled($isSentState)
                                     >
+                                    @if(!empty($docNoSuggestion['suggested']))
+                                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding:6px 9px;border-radius:8px;border:1px solid #bfdbfe;background:#eff6ff;font-size:0.75rem;color:#1e3a8a;">
+                                            <span style="min-width:0;line-height:1.35;">
+                                                Suggested: <strong>{{ $docNoSuggestion['suggested'] }}</strong>
+                                                <span style="color:#475569;">
+                                                    ({{ (int) ($docNoSuggestion['office_count'] ?? 0) }} controlled {{ (int) ($docNoSuggestion['office_count'] ?? 0) === 1 ? rtrim((string) ($docNoSuggestion['kind_plural'] ?? 'forms'), 's') : ($docNoSuggestion['kind_plural'] ?? 'forms') }} in {{ $docNoSuggestion['office_label'] ?? 'office' }})
+                                                </span>
+                                            </span>
+                                            @unless($isSentState)
+                                                <button
+                                                    type="button"
+                                                    style="flex-shrink:0;padding:3px 9px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#ffffff;font-size:0.72rem;font-weight:700;cursor:pointer;"
+                                                    onclick="(function(val){ var inp = document.getElementById('flbAssignedDocNo'); if (!inp || inp.disabled) return; inp.value = val; inp.focus(); inp.dispatchEvent(new Event('input', { bubbles: true })); })(@js($docNoSuggestion['suggested']))"
+                                                >
+                                                    Use
+                                                </button>
+                                            @endunless
+                                        </div>
+                                    @endif
                                 </div>
                                 <div class="ofi-flb-assign-field">
                                     <label for="flbAssignedEffDate">Effectivity Date</label>
@@ -339,13 +411,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             </p>
                         </div>
                     </div>
-                @else
-                    <div class="ofi-alert ok" role="status" style="margin:0;">
-                        <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
-                        This {{ strtolower($kindLabel) }} request has been registered and completed.
-                    </div>
                 @endif
 
+                @if($st !== 'completed')
                 <div class="ofi-actions-lock-overlay" id="flbLockOverlay" @if(! $isProceeded) hidden @endif role="status">
                     <div class="ofi-actions-lock-card">
                         <div class="ofi-actions-lock-ico" aria-hidden="true"><i class="fa-solid fa-lock"></i></div>
@@ -361,6 +429,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         </div>
                     </div>
                 </div>
+                @endif
             </aside>
         </div>
     </div>
@@ -505,7 +574,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         } catch (_) {}
     }
 
-    if (lockOverlay && lockOverlay.hidden) {
+    const isAlreadyCompleted = @js($st === 'completed');
+
+    if (!isAlreadyCompleted && lockOverlay && lockOverlay.hidden) {
         lockPollTimer = setInterval(checkLiveLockStatus, 3000);
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') checkLiveLockStatus();
@@ -525,10 +596,16 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     method: 'POST',
                     headers: {
                         'X-CSRF-TOKEN': csrf,
+                        'Content-Type': 'application/json',
                         'Accept': 'application/json',
                         'X-Requested-With': 'XMLHttpRequest',
                     },
                     credentials: 'same-origin',
+                    body: JSON.stringify({
+                        assignedDocNo: (docNoEl ? docNoEl.value : '').trim(),
+                        assignedEffectivityDate: (effDateEl ? effDateEl.value : '').trim(),
+                        assignedRevisionNo: (revNoEl ? revNoEl.value : '').trim(),
+                    }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.status === 409 || data.already_proceeded) {

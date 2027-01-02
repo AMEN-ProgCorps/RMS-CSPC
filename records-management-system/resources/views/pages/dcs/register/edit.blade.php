@@ -96,9 +96,25 @@ window.__registerCatalog = @json($catalog);
 window.__editReadOnly = @json($readOnly);
 window.__canEditDocument = @json($canEditDocument);
 window.__timeSpentNonWorkingDates = @json(\App\Helpers\CalendarHelper::nonWorkingDatesForTimeSpent());
+window.__timeSpentWorkWindow = @json(\App\Services\DcsWorkingHoursService::config());
 window.__timeSpentNonWorkingDateSet = Object.create(null);
 (window.__timeSpentNonWorkingDates || []).forEach(function (iso) {
     window.__timeSpentNonWorkingDateSet[iso] = true;
+});
+window.addEventListener("dcs-calendar-events-updated", function (ev) {
+    var dates = (ev && ev.detail && Array.isArray(ev.detail.nonWorkingDates)) ? ev.detail.nonWorkingDates : null;
+    if (!dates) return;
+    window.__timeSpentNonWorkingDates = dates;
+    window.__timeSpentNonWorkingDateSet = Object.create(null);
+    dates.forEach(function (iso) {
+        window.__timeSpentNonWorkingDateSet[iso] = true;
+    });
+    if (typeof window.calcMasterlistTimeSpent === "function") {
+        window.calcMasterlistTimeSpent();
+    }
+    if (typeof window.calcRetrievalTimeSpent === "function") {
+        window.calcRetrievalTimeSpent();
+    }
 });
 </script>
 <div class="reg-container main-content {{ $readOnly ? 'is-readonly-edit' : '' }}" id="dcsEditRoot" wire:ignore
@@ -268,15 +284,12 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                                 <option value="" selected disabled>Select school year</option>
                             </select>
                         </div>
-                        <div class="reg-field" id="syllabiCurriculumWrap">
-                            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                <span>Curriculum Version</span>
-                                <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;font-size:11.5px;color:#475569;cursor:pointer;margin:0;">
-                                    <input type="checkbox" id="syllabiIncludePhasedOut" style="width:auto;margin:0;">
-                                    <span>Include previous / phased-out</span>
-                                </label>
+                        <div class="reg-field" id="syllabiCurriculumWrap" style="grid-column:1 / -1;">
+                            <label style="display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:12px;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;">
+                                <input type="checkbox" id="syllabiIncludePhasedOut" style="width:15px;height:15px;margin:0;accent-color:#0d2a7a;">
+                                <span>Include previous / phased-out curricula (historical or irregular students)</span>
                             </label>
-                            <select id="syllabiCurriculum" name="curriculum_id">
+                            <select id="syllabiCurriculum" name="curriculum_id" hidden aria-hidden="true" tabindex="-1">
                                 <option value="">All active curricula</option>
                             </select>
                         </div>
@@ -832,6 +845,10 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                         </div>
                     </div>
                     <div class="reg-field">
+                        <label for="masterlistNote">Masterlist Note</label>
+                        @include('pages.dcs.register.partials.masterlist-note-input', ['value' => $masterlist->masterlist_note ?? ''])
+                    </div>
+                    <div class="reg-field">
                         <label>Upload Scanned Copy</label>
                         @if($masterlist && $masterlist->scanned_masterlist)
                             @php
@@ -1187,7 +1204,7 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
                             +   '</div>'
                             + '</div>'
                             + '<div style="padding:14px 24px;background:' + footerBg + ';border-top:1px solid ' + footerBorder + ';display:flex;align-items:center;justify-content:flex-end;gap:8px;">'
-                            +   (canDraft ? '<button type="button" id="dcsWhSaveDraftBtn" style="height:36px;padding:0 14px;border-radius:8px;border:1px solid #cbd5e1;background:' + cardBg + ';color:' + titleColor + ';font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-floppy-disk"></i><span>Save as Draft</span></button>' : '')
+                            +   (canDraft ? '<button type="button" id="dcsWhSaveDraftBtn" style="height:36px;padding:0 14px;border-radius:8px;border:1px solid ' + (isDark ? '#334155' : '#cbd5e1') + ';background:' + cardBg + ';color:' + titleColor + ';font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;"><i class="fa-regular fa-floppy-disk"></i><span>Save as Draft</span></button>' : '')
                             +   '<button type="button" id="dcsWhBlockedOk" style="height:36px;padding:0 20px;border-radius:8px;border:none;background:#0d2a7a;color:#ffffff;font-size:0.82rem;font-weight:700;cursor:pointer;">OK</button>'
                             + '</div>';
 
@@ -1288,13 +1305,26 @@ window.__timeSpentNonWorkingDateSet = Object.create(null);
             <div class="reg-modal-body reg-modal-body--preview">
                 <iframe id="distributionPrintFrame" title="Distribution and Retrieval"></iframe>
             </div>
-            <div class="reg-modal-footer">
-                <button type="button" class="reg-btn reg-btn-cancel" onclick="closeDistributionPrintModal()">
-                    <i class="fa-solid fa-xmark"></i> Close
-                </button>
-                <button type="button" class="reg-btn reg-btn-save" onclick="printDistributionPreview()">
-                    <i class="fa-solid fa-print"></i> Print
-                </button>
+            <div class="reg-modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                <div style="display:inline-flex;align-items:center;gap:8px;">
+                    <label for="distributionPaperSize" style="font-size:0.78rem;font-weight:700;margin:0;opacity:0.85;white-space:nowrap;">
+                        <i class="fa-regular fa-file-lines" aria-hidden="true"></i> Paper Size
+                    </label>
+                    <select id="distributionPaperSize" onchange="onDistributionPaperSizeChange(this.value)" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--dcs-border, #cbd5e1);background:var(--dcs-surface, #fff);color:var(--dcs-text, #0f172a);font-size:0.8rem;font-weight:600;cursor:pointer;">
+                        <option value="letter">Letter / Short (8.5 × 11 in)</option>
+                        <option value="a4">A4 (8.27 × 11.69 in)</option>
+                        <option value="folio">Folio / Long (8.5 × 13 in)</option>
+                        <option value="legal">Legal (8.5 × 14 in)</option>
+                    </select>
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:8px;">
+                    <button type="button" class="reg-btn reg-btn-cancel" onclick="closeDistributionPrintModal()">
+                        <i class="fa-solid fa-xmark"></i> Close
+                    </button>
+                    <button type="button" class="reg-btn reg-btn-save" onclick="printDistributionPreview()">
+                        <i class="fa-solid fa-print"></i> Print
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -1442,7 +1472,8 @@ function typeAllowsRevision(docTypeId, subTypeId) {
 }
 
 const ALLOWED_EXTENSIONS = ['pdf'];
-const MAX_FILE_SIZE = 200 * 1024 * 1024;
+const MAX_FILE_SIZE_MB = {{ max(1, min(200, (int) (\App\Services\DcsGovernanceService::config()['pdf_max_mb'] ?? 25))) }};
+const MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024;
 const OCR_MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 const CFG = window.APP_CONFIG || {};
@@ -1488,9 +1519,16 @@ function sanitizeFormFields(form) {
  * @param {*} file
  */
 function checkFile(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    if (!ALLOWED_EXTENSIONS.includes(ext)) return { valid: false, ext, reason: 'type' };
-    if (file.size > MAX_FILE_SIZE) return { valid: false, ext, reason: 'size', sizeMB: (file.size / (1024 * 1024)).toFixed(1) };
+    const name = String(file?.name || '');
+    const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+    const mime = String(file?.type || '').toLowerCase();
+    const isPdf = ALLOWED_EXTENSIONS.includes(ext) && (mime === '' || mime === 'application/pdf' || mime === 'application/x-pdf');
+    if (!isPdf) {
+        return { valid: false, ext: ext || 'unknown', reason: 'type' };
+    }
+    if (file.size > MAX_FILE_SIZE) {
+        return { valid: false, ext, reason: 'size', sizeMB: (file.size / (1024 * 1024)).toFixed(1) };
+    }
     return { valid: true, ext };
 }
 
@@ -1502,8 +1540,8 @@ function checkFile(file) {
  */
 function fileTypeErrorMessage(check, file) {
     return check.reason === 'type'
-        ? '"' + check.ext + '" is not allowed. Only scanned PDF files are accepted.'
-        : '"' + file.name + '" is ' + check.sizeMB + 'MB. Maximum file size is 200MB.';
+        ? '"' + (file?.name || check.ext) + '" is not a valid PDF file. Only scanned PDF (.pdf) files are accepted.'
+        : '"' + file.name + '" is ' + check.sizeMB + ' MB. Maximum allowed PDF size is ' + MAX_FILE_SIZE_MB + ' MB.';
 }
 
 /**
@@ -1567,49 +1605,80 @@ function isoDateLocal(d) {
  *
  * @param {*} day
  */
+function getWorkingWindowMeta() {
+    const cfg = window.__timeSpentWorkWindow || {};
+    const activeDays = Array.isArray(cfg.active_days) && cfg.active_days.length ? cfg.active_days.map(Number) : [1, 2, 3, 4, 5];
+    const startParts = String(cfg.start || "08:00").split(":").map(Number);
+    const endParts = String(cfg.end || "17:00").split(":").map(Number);
+    const sh = Number.isFinite(startParts[0]) ? startParts[0] : 8;
+    const sm = Number.isFinite(startParts[1]) ? startParts[1] : 0;
+    const eh = Number.isFinite(endParts[0]) ? endParts[0] : 17;
+    const em = Number.isFinite(endParts[1]) ? endParts[1] : 0;
+    const dailyMinutes = (eh * 60 + em) - (sh * 60 + sm);
+    return {
+        activeDays,
+        sh, sm, eh, em,
+        useWindow: dailyMinutes > 0,
+        dailyMinutes: dailyMinutes > 0 ? dailyMinutes : 1440,
+    };
+}
+
 function isExcludedNonWorkingDay(day) {
-    const dow = day.getDay();
-    if (dow === 0 || dow === 6) return true;
+    const meta = getWorkingWindowMeta();
+    const isoDow = day.getDay() === 0 ? 7 : day.getDay();
+    if (!meta.activeDays.includes(isoDow)) return true;
     return !!(window.__timeSpentNonWorkingDateSet && window.__timeSpentNonWorkingDateSet[isoDateLocal(day)]);
 }
 
 /**
- * Workings minutes between.
+ * Working minutes between two timestamps, counting only configured office
+ * working hours on active working days (skipping weekends, holidays, and
+ * calendar events marked "Exclude from working days").
  *
  * @param {*} start
  * @param {*} end
  */
 function workingMinutesBetween(start, end) {
+    const meta = getWorkingWindowMeta();
     let total = 0;
     const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
     const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
     const cur = new Date(startDay);
     while (cur <= endDay) {
-        const isStartDay = cur.getTime() === startDay.getTime();
-        const isEndDay = cur.getTime() === endDay.getTime();
-        // Always count the start/end days (staff timestamped work then), even on
-        // weekends/holidays. Only skip fully intervening non-working days.
-        if (isStartDay || isEndDay || !isExcludedNonWorkingDay(cur)) {
-            const dayStart = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate());
-            const nextMidnight = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1);
-            const from = isStartDay ? start : dayStart;
-            const to = isEndDay ? end : nextMidnight;
-            total += Math.max(0, Math.floor((to - from) / 60000));
+        if (!isExcludedNonWorkingDay(cur)) {
+            const winStart = meta.useWindow
+                ? new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), meta.sh, meta.sm, 0)
+                : new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), 0, 0, 0);
+            const winEnd = meta.useWindow
+                ? new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), meta.eh, meta.em, 0)
+                : new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 0);
+            const from = start > winStart ? start : winStart;
+            const to = end < winEnd ? end : winEnd;
+            if (to > from) {
+                total += Math.floor((to - from) / 60000);
+            }
         }
         cur.setDate(cur.getDate() + 1);
     }
-    return total;
+    // Same-day work done entirely outside working hours / on a non-working day:
+    // preserve actual elapsed minutes instead of showing 0 min.
+    if (total === 0 && startDay.getTime() === endDay.getTime() && end > start) {
+        total = Math.floor((end - start) / 60000);
+    }
+    return Math.max(0, total);
 }
 
 /**
- * Formats, parses, or sanitizes duration.
+ * Formats duration using configured working-day length (e.g. 9h = 1 working day).
  *
  * @param {*} totalMinutes
  */
 function formatDuration(totalMinutes) {
-    const days = Math.floor(totalMinutes / 1440);
-    const hours = Math.floor((totalMinutes % 1440) / 60);
-    const minutes = totalMinutes % 60;
+    const dayMins = getWorkingWindowMeta().dailyMinutes || 540;
+    const days = Math.floor(totalMinutes / dayMins);
+    const rem = totalMinutes % dayMins;
+    const hours = Math.floor(rem / 60);
+    const minutes = rem % 60;
     if (days > 0) return days + "d " + hours + "hr " + minutes + "min";
     if (hours > 0) return hours + "hr " + minutes + "min";
     return minutes + " min";
@@ -2080,11 +2149,19 @@ function tableIsEmpty(tbodyId) {
  * @param {*} inputEl
  */
 function positionFixedDropdown(dropdownEl, inputEl) {
+    if (!dropdownEl || !inputEl) return;
     const rect = inputEl.getBoundingClientRect();
+    let z = 1;
+    let cur = dropdownEl;
+    while (cur && cur.nodeType === 1) {
+        const cz = parseFloat(window.getComputedStyle(cur).zoom);
+        if (Number.isFinite(cz) && cz > 0 && cz !== 1) z *= cz;
+        cur = cur.parentElement;
+    }
     dropdownEl.style.position = 'fixed';
-    dropdownEl.style.top = (rect.bottom + 4) + 'px';
-    dropdownEl.style.left = rect.left + 'px';
-    dropdownEl.style.width = Math.max(rect.width, 160) + 'px';
+    dropdownEl.style.top = (rect.bottom / z + 4) + 'px';
+    dropdownEl.style.left = (rect.left / z) + 'px';
+    dropdownEl.style.width = Math.max(rect.width / z, 160) + 'px';
     dropdownEl.style.maxHeight = '220px';
     dropdownEl.style.overflowY = 'auto';
     dropdownEl.style.zIndex = 9999;
@@ -5241,14 +5318,46 @@ function createSourceUnitWidget(opts) {
 
         const chipsEl = document.getElementById(opts.chipsId);
         if (chipsEl) {
-            chipsEl.innerHTML = selected.length === 0
-                ? '<div class="reg-reldocs-empty">Nothing selected yet</div>'
-                : selected.map(item => `
-                    <div class="reg-inline-chip">
-                        <span>${escapeHtml(item.label)}</span>
-                        <button type="button" onclick="event.stopPropagation(); window.__sourceWidgets['${opts.key}'].removeItem('${item.type}','${item.id}')"><i class="fa-solid fa-xmark"></i></button>
+            const isOrig = opts.key === 'masterlistOriginator';
+            const panelTitle = isOrig ? 'Selected originators' : 'Selected source units';
+            const itemIcon = isOrig ? 'fa-regular fa-user' : 'fa-regular fa-building';
+            if (selected.length === 0) {
+                chipsEl.innerHTML = '<div class="reg-selected-empty"><i class="' + itemIcon + '" aria-hidden="true"></i><span>Nothing selected yet</span></div>';
+            } else {
+                const headHtml = '<div class="reg-office-sugg-head">'
+                    + '<span>' + panelTitle + '</span>'
+                    + '<span class="reg-office-sugg-count">' + selected.length + ' selected</span>'
+                    + '</div>';
+                const rowsHtml = selected.map(item => `
+                    <div class="reg-selected-item-row">
+                        <span class="reg-selected-item-left">
+                            <span class="reg-selected-item-icon" aria-hidden="true"><i class="${itemIcon}"></i></span>
+                            <span class="reg-selected-item-label">${escapeHtml(item.label)}</span>
+                        </span>
+                        <button type="button" class="reg-selected-item-remove" title="Remove" aria-label="Remove ${escapeHtml(item.label)}" onclick="event.stopPropagation(); window.__sourceWidgets['${opts.key}'].removeItem('${escapeHtml(item.type)}','${escapeHtml(item.id)}')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 `).join('');
+                chipsEl.innerHTML = headHtml + '<div class="reg-selected-item-list">' + rowsHtml + '</div>';
+            }
+        }
+
+        const arrowBtn = opts.arrowId ? document.getElementById(opts.arrowId) : null;
+        if (arrowBtn) {
+            let badge = arrowBtn.querySelector('.reg-reldocs-count-badge');
+            if (selected.length > 0) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'reg-reldocs-count-badge';
+                    arrowBtn.insertBefore(badge, arrowBtn.firstChild);
+                }
+                badge.textContent = String(selected.length);
+                arrowBtn.classList.add('has-count');
+                arrowBtn.title = selected.length + ' selected — click to view';
+            } else {
+                if (badge) badge.remove();
+                arrowBtn.classList.remove('has-count');
+                arrowBtn.title = 'View selected';
+            }
         }
 
         if (window.__sourceOverlayConfigs[opts.key] && document.getElementById('universalSourceOverlay')) {
@@ -5286,11 +5395,78 @@ function createSourceUnitWidget(opts) {
             dropdown.style.display = 'block';
             return;
         }
-        dropdown.innerHTML = filtered.map(o => {
-            const extra = o.office_code ? ' (' + o.office_code + ')' : '';
-            return `<div onmousedown="window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">${escapeHtml(o[labelKey])}${extra}</div>`;
+        const isOriginatorWidget = opts.key === 'masterlistOriginator';
+        const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const hlMatch = (text) => {
+            const str = String(text || '');
+            if (!q) return escapeHtml(str);
+            const re = new RegExp('(' + escRe(q) + ')', 'ig');
+            return str.split(re).map((part, idx) => (
+                idx % 2 === 1
+                    ? '<mark class="reg-office-sugg-mark">' + escapeHtml(part) + '</mark>'
+                    : escapeHtml(part)
+            )).join('');
+        };
+        const headHtml = '<div class="reg-office-sugg-head">'
+            + '<span>' + (isOriginatorWidget ? 'Suggested originators' : 'Suggested source units') + '</span>'
+            + '<span class="reg-office-sugg-count">' + filtered.length + ' ' + (filtered.length === 1 ? 'match' : 'matches') + '</span>'
+            + '</div>';
+        const itemsHtml = filtered.map(o => {
+            if (!isOriginatorWidget) {
+                const showCode = o.office_code && String(o.office_code).trim().toLowerCase() !== String(o[labelKey] || '').trim().toLowerCase();
+                const codeHtml = showCode ? '<span class="reg-office-sugg-code">' + hlMatch(o.office_code) + '</span>' : '';
+                return `<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">`
+                    + `<span class="reg-office-sugg-left">`
+                    + `<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-building"></i></span>`
+                    + `<span class="reg-office-sugg-name">${hlMatch(o[labelKey])}</span>`
+                    + `</span>`
+                    + `<span class="reg-office-sugg-right">${codeHtml}<span class="reg-office-sugg-add" aria-hidden="true"><i class="fa-solid fa-plus"></i></span></span>`
+                    + `</button>`;
+            }
+            const safeVal = escapeHtml(o[labelKey]).replace(/'/g, '&#39;');
+            return `<div class="reg-reldocs-sugg-row">`
+                + `<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); window.__sourceWidgets['${opts.key}'].pick(${o[idKey]})">`
+                + `<span class="reg-office-sugg-left">`
+                + `<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-user"></i></span>`
+                + `<span class="reg-office-sugg-name">${hlMatch(o[labelKey])}</span>`
+                + `</span>`
+                + `</button>`
+                + `<button type="button" class="reg-reldocs-sugg-remove" title="Remove suggestion" aria-label="Remove suggestion ${safeVal}" onmousedown="event.preventDefault(); event.stopPropagation(); window.__dismissAdminOriginator('${safeVal}', '${opts.inputId}')"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`
+                + `</div>`;
         }).join('');
+        dropdown.innerHTML = headHtml + '<div class="reg-office-sugg-list">' + itemsHtml + '</div>';
         dropdown.style.display = 'block';
+    }
+
+    if (opts.key === 'masterlistOriginator' && !window.__dismissAdminOriginator) {
+        window.__dismissAdminOriginator = function (name, inputId) {
+            const target = String(name || '').trim().toLowerCase();
+            if (!target) return;
+            for (let i = allOriginators.length - 1; i >= 0; i--) {
+                if (String(allOriginators[i]?.originator_name || '').trim().toLowerCase() === target) {
+                    allOriginators.splice(i, 1);
+                }
+            }
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+                || document.querySelector('input[name="_token"]')?.value
+                || '';
+            fetch('/dcs/office/suggestions/dismiss', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': csrf,
+                },
+                body: JSON.stringify({ kind: 'originator', value: name }),
+                credentials: 'same-origin',
+            }).catch(() => {});
+            const inp = document.getElementById(inputId);
+            if (inp) {
+                handleSearch(inp);
+                inp.focus();
+            }
+        };
     }
 
     /**
@@ -5350,13 +5526,26 @@ function createSourceUnitWidget(opts) {
      * @param {*} panelEl
      * @param {*} anchorEl
      */
+    function getPanelZoomScale(el) {
+        let scale = 1;
+        let cur = el || document.body;
+        while (cur && cur.nodeType === 1) {
+            const z = parseFloat(window.getComputedStyle(cur).zoom);
+            if (Number.isFinite(z) && z > 0 && z !== 1) scale *= z;
+            cur = cur.parentElement;
+        }
+        return scale || 1;
+    }
+
     function positionPanel(panelEl, anchorEl) {
+        if (!panelEl || !anchorEl) return;
         const rect = anchorEl.getBoundingClientRect();
+        const z = getPanelZoomScale(panelEl);
         panelEl.style.position = 'fixed';
-        panelEl.style.top = (rect.bottom + 6) + 'px';
-        panelEl.style.left = rect.left + 'px';
-        panelEl.style.width = rect.width + 'px';
-        panelEl.style.zIndex = 9500;
+        panelEl.style.top = (rect.bottom / z + 6) + 'px';
+        panelEl.style.left = (rect.left / z) + 'px';
+        panelEl.style.width = (rect.width / z) + 'px';
+        panelEl.style.zIndex = 80;
     }
 
     /**
@@ -5796,14 +5985,52 @@ function closeRelatedDocsSelectedPanel() {
 function renderRelatedDocsChips() {
     const container = document.getElementById('relatedDocsChips');
     if (!container) return;
+
+    const widgetEl = document.getElementById('relatedDocsWidget');
+    const arrowBtn = widgetEl ? widgetEl.querySelector('.reg-reldocs-arrow-btn') : null;
+    if (arrowBtn) {
+        let badge = arrowBtn.querySelector('.reg-reldocs-count-badge');
+        if (relatedDocsSelected.length > 0) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'reg-reldocs-count-badge';
+                arrowBtn.insertBefore(badge, arrowBtn.firstChild);
+            }
+            badge.textContent = String(relatedDocsSelected.length);
+            arrowBtn.classList.add('has-count');
+            arrowBtn.title = relatedDocsSelected.length + ' selected — click to view';
+        } else {
+            if (badge) badge.remove();
+            arrowBtn.classList.remove('has-count');
+            arrowBtn.title = 'View selected';
+        }
+    }
+
+    const panelEl = document.getElementById('relatedDocsSelectedPanel');
+    if (panelEl) {
+        let head = panelEl.querySelector('.reg-office-sugg-head');
+        if (relatedDocsSelected.length > 0) {
+            if (!head) {
+                head = document.createElement('div');
+                head.className = 'reg-office-sugg-head';
+                panelEl.insertBefore(head, panelEl.firstChild);
+            }
+            head.innerHTML = '<span>Selected related documents</span>'
+                + '<span class="reg-office-sugg-count">' + relatedDocsSelected.length + ' selected</span>';
+        } else if (head) {
+            head.remove();
+        }
+    }
+
     if (relatedDocsSelected.length === 0) {
         container.innerHTML = '<div class="reg-reldocs-empty">No documents selected yet</div>';
         return;
     }
+
     container.innerHTML = relatedDocsSelected.map(d => `
         <div class="reg-reldocs-chip">
             <input type="hidden" name="relatedDocumentIds[]" value="${d.masterlist_id}">
-            <span class="reg-reldocs-chip-title">${escapeHtml(d.doc_title)}</span>
+            <span class="reg-reldocs-chip-title">${escapeHtml(d.doc_title || '')}</span>
             <span class="reg-reldocs-chip-no">${escapeHtml(d.doc_no || '')}</span>
             <button type="button" onclick="removeRelatedDoc(${d.masterlist_id}, event)"><i class="fa-solid fa-xmark"></i></button>
         </div>`).join('');
@@ -5976,6 +6203,12 @@ function initFileInputs() {
         const icon = container.querySelector('i');
         const label = container.querySelector('span');
         const originalText = label ? label.textContent : 'Choose scanned PDF';
+        if (!container.querySelector('.reg-upload-limit-pill')) {
+            const pill = document.createElement('em');
+            pill.className = 'reg-upload-limit-pill';
+            pill.textContent = 'PDF · Max ' + MAX_FILE_SIZE_MB + ' MB';
+            container.appendChild(pill);
+        }
         input.addEventListener('change', function () { processUploadAreaFile(this, container, icon, label, originalText); });
 
         container.addEventListener('dragover', function (e) { e.preventDefault(); container.classList.add('reg-upload-drag'); });
@@ -6025,9 +6258,18 @@ function processUploadAreaFile(input, container, icon, label, originalText) {
     const check = checkFile(file);
 
     if (!check.valid) {
-        showUploadFieldError(container, fileTypeErrorMessage(check, file));
+        const errMsg = fileTypeErrorMessage(check, file);
+        showUploadFieldError(container, errMsg);
         container.classList.add('reg-upload-error');
-        clearFileIcon(icon, label, originalText);
+        if (icon) {
+            icon.className = 'fa-solid fa-circle-exclamation';
+            icon.style.color = '#dc2626';
+        }
+        if (label) {
+            label.textContent = errMsg;
+            label.style.color = '#b91c1c';
+            label.style.fontWeight = '600';
+        }
         input.value = '';
         return;
     }
@@ -6226,16 +6468,24 @@ function resolveActiveSourceUnitItems(fields) {
  */
 function showUploadFieldError(container, message) {
     removeExistingError(container);
-    const parent = container.closest('.reg-field') || container.parentElement;
-    if (parent) {
-        const err = document.createElement('div');
-        err.className = 'reg-file-error';
-        err.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' + escapeHtml(message);
-        parent.appendChild(err);
+
+    const err = document.createElement('div');
+    err.className = 'reg-file-error';
+    err.setAttribute('role', 'alert');
+    err.innerHTML = '<i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> <span>' + escapeHtml(message) + '</span>';
+
+    if (container && container.parentElement) {
+        container.insertAdjacentElement('afterend', err);
+    } else {
+        const parent = container?.closest('.reg-field') || container?.parentElement;
+        if (parent) parent.appendChild(err);
     }
-    container.style.animation = 'none';
-    container.offsetHeight;
-    container.style.animation = 'shake 0.4s ease';
+
+    if (container) {
+        container.style.animation = 'none';
+        container.offsetHeight;
+        container.style.animation = 'shake 0.4s ease';
+    }
 }
 
 /**
@@ -6441,7 +6691,7 @@ function processUploadCellFile(input, cell) {
     const file = input.files[0];
     const check = checkFile(file);
     if (!check.valid) {
-        showUploadFieldError(cell, 'Only scanned PDF files are accepted.');
+        showUploadFieldError(cell, fileTypeErrorMessage(check, file));
         clearFileIcon(icon, label, originalText);
         input.value = ''; return;
     }
@@ -6467,7 +6717,7 @@ function validateTableFile(input) {
     if (!check.valid) {
         const e = document.createElement('div'); e.className = 'reg-file-error';
         e.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> ' +
-            (check.reason === 'type' ? 'Only scanned PDF files are accepted.' : 'Max 10MB');
+            escapeHtml(fileTypeErrorMessage(check, file));
         td.appendChild(e); input.value = '';
     }
 }
@@ -6957,6 +7207,27 @@ async function loadSyllabiContextDropdowns() {
 }
 
 const SYLLABI_YEAR_LEVELS = @json(\App\Helpers\CourseTypeRules::allYearLevels());
+const SYLLABI_SERVICING_COLLEGE_MAP = @json(\App\Services\DcsGovernanceService::courseTypeServicingMap());
+const SYLLABI_SELF_CONTAINED_COLLEGES = @json(\App\Services\DcsGovernanceService::selfContainedCollegeIds());
+
+function resolveLeadSyllabiCollegeId(rawCollegeId, courseType) {
+    const chosenType = String(courseType || '').trim();
+    const curCid = Number(rawCollegeId || 0);
+    if (chosenType && chosenType.toLowerCase() !== 'major') {
+        const isSelfContained = Array.isArray(SYLLABI_SELF_CONTAINED_COLLEGES)
+            && SYLLABI_SELF_CONTAINED_COLLEGES.map(Number).includes(curCid);
+        if (!isSelfContained && SYLLABI_SERVICING_COLLEGE_MAP && typeof SYLLABI_SERVICING_COLLEGE_MAP === 'object') {
+            const matchedKey = Object.keys(SYLLABI_SERVICING_COLLEGE_MAP).find(
+                (k) => k.toLowerCase() === chosenType.toLowerCase()
+            );
+            const servicingCid = matchedKey ? Number(SYLLABI_SERVICING_COLLEGE_MAP[matchedKey] || 0) : 0;
+            if (servicingCid > 0) {
+                return String(servicingCid);
+            }
+        }
+    }
+    return String(rawCollegeId || '');
+}
 
 /**
  * Years level sort index.
@@ -8554,6 +8825,15 @@ async function initSyllabiContextWiring() {
     if (courseTypeSel && !courseTypeSel.dataset.wired) {
         courseTypeSel.dataset.wired = 'true';
         courseTypeSel.addEventListener('change', function () {
+            if (collegeSel) {
+                const leadCid = resolveLeadSyllabiCollegeId(collegeSel.value, this.value);
+                if (leadCid && String(collegeSel.value || '') !== leadCid) {
+                    const hasOpt = [...collegeSel.options].some((o) => String(o.value) === leadCid);
+                    if (hasOpt) {
+                        collegeSel.value = leadCid;
+                    }
+                }
+            }
             resetDownstreamFrom(3);
             refreshSyllabiProgramPicker(collegeSel?.value || '', []);
             syncSyllabiContextCascade();
@@ -9873,6 +10153,21 @@ async function applyOfficeIntakeStampOnEdit() {
         if (!prefill || !(prefill.isSyllabiLike && prefill.syllabi)) return;
         window.__officeIntakePrefill = prefill;
         window.__officeIntakeSyllabiLocked = true;
+        const editCollegeSel = document.getElementById('syllabiCollege');
+        const editCtSel = document.getElementById('syllabiCourseType');
+        const intakeLeadCid = resolveLeadSyllabiCollegeId(
+            prefill.syllabi.college_id || editCollegeSel?.value || '',
+            prefill.syllabi.course_type || editCtSel?.value || ''
+        );
+        if (editCollegeSel && intakeLeadCid && String(editCollegeSel.value || '') !== intakeLeadCid) {
+            const hasOpt = [...editCollegeSel.options].some((o) => String(o.value) === intakeLeadCid);
+            if (hasOpt) {
+                editCollegeSel.value = intakeLeadCid;
+                if (typeof syllabiTitleManuallyEdited !== 'undefined') syllabiTitleManuallyEdited = false;
+                if (typeof syncSyllabiContextHidden === 'function') syncSyllabiContextHidden();
+                if (typeof updateSyllabiTitle === 'function') updateSyllabiTitle();
+            }
+        }
         if (typeof lockSyllabiContextDropdowns === 'function') {
             lockSyllabiContextDropdowns();
         }
@@ -9945,8 +10240,9 @@ async function seedExistingSyllabiGroups() {
             const semSel = document.getElementById("syllabiSemester");
             const courseTypeSel = document.getElementById("syllabiCourseType");
             const sySel = document.getElementById("syllabiSchoolYear");
-            if (collegeSel && restoredDraftCtx.college_id) {
-                collegeSel.value = String(restoredDraftCtx.college_id);
+            const restoredLeadCid = resolveLeadSyllabiCollegeId(restoredDraftCtx.college_id, restoredDraftCtx.course_type);
+            if (collegeSel && restoredLeadCid) {
+                collegeSel.value = restoredLeadCid;
                 collegeSel.disabled = false;
             }
             if (courseTypeSel && restoredDraftCtx.course_type) {
@@ -9999,9 +10295,13 @@ async function seedExistingSyllabiGroups() {
 
     const courseType = String((restoredDraftCtx?.course_type || first.course_type || '')).trim();
     const seedCollegeId = String(restoredDraftCtx?.college_id || first.college_id || '');
-    if (collegeSel && seedCollegeId) {
-        collegeSel.value = seedCollegeId;
+    const leadCollegeId = resolveLeadSyllabiCollegeId(seedCollegeId, courseType);
+    if (collegeSel && leadCollegeId) {
+        collegeSel.value = leadCollegeId;
         collegeSel.disabled = false;
+        if (leadCollegeId !== seedCollegeId && typeof syllabiTitleManuallyEdited !== 'undefined') {
+            syllabiTitleManuallyEdited = false;
+        }
     }
     if (courseTypeSel && courseType) {
         courseTypeSel.value = courseType;
@@ -11141,7 +11441,7 @@ window.calcMasterlistTimeSpent = () => {
         window.calcDistributionTimeSpent();
     }
 };
-window.calcRetrievalTimeSpent = () => calcTimeDiff("retrievalFormDate", "retrievalFormTime", "retrievalDate", "retrievalTime", "retrievalTimeSpentDisplay", "retrievalTimeSpent", false);
+window.calcRetrievalTimeSpent = () => calcTimeDiff("retrievalFormDate", "retrievalFormTime", "retrievalDate", "retrievalTime", "retrievalTimeSpentDisplay", "retrievalTimeSpent", true);
 window.calcDistributionTimeSpent = () => calcTimeDiff("masterlistReceiptDate", "masterlistReceiptTime", "distributionDate", "distributionTime", "distributionTimeSpentDisplay", "distributionTimeSpent", true);
 
 /**
@@ -11234,14 +11534,39 @@ window.generateDistributionTemplate = function () {
  *
  * @param {*} params
  */
+window.onDistributionPaperSizeChange = function (sizeKey) {
+    const clean = ['letter', 'a4', 'folio', 'legal'].includes(String(sizeKey || '').toLowerCase())
+        ? String(sizeKey).toLowerCase()
+        : 'letter';
+    try { localStorage.setItem('dcs_dist_paper_size', clean); } catch (_) {}
+    const frame = document.getElementById('distributionPrintFrame');
+    try {
+        if (frame && frame.contentWindow && typeof frame.contentWindow.setDistributionPaperSize === 'function') {
+            frame.contentWindow.setDistributionPaperSize(clean);
+        }
+    } catch (_) {}
+};
+
 window.openDistributionPrintModal = function (params) {
     const overlay = document.getElementById('distributionPrintModal');
     const frame = document.getElementById('distributionPrintFrame');
     if (!overlay || !frame) return;
+    let savedPaper = 'letter';
+    try {
+        const stored = localStorage.getItem('dcs_dist_paper_size');
+        if (stored && ['letter', 'a4', 'folio', 'legal'].includes(stored)) savedPaper = stored;
+    } catch (_) {}
+    const paperSel = document.getElementById('distributionPaperSize');
+    if (paperSel) paperSel.value = savedPaper;
     params.set('embed', '1');
+    params.set('paper', savedPaper);
     frame.onload = function () {
         frame.onload = null;
-        setTimeout(function () { window.printDistributionPreview(); }, 250);
+        try {
+            if (frame.contentWindow && typeof frame.contentWindow.setDistributionPaperSize === 'function') {
+                frame.contentWindow.setDistributionPaperSize(savedPaper);
+            }
+        } catch (_) {}
     };
     frame.src = '{{ route('dcs.reports.distributionTemplate') }}?' + params.toString();
     overlay.classList.add('is-open');
@@ -11917,7 +12242,7 @@ function collectMissingFields() {
     if (sectionVisible("section-5")) {
         checkText("Distribution", "distributionFormDate", "Form Date");
         checkText("Distribution", "distributionDate", "Distribution Date");
-        if (document.querySelectorAll("#distBody input[type='hidden']").length === 0) missing.push("Distribution: At least one office");
+        if (document.querySelectorAll("#distBody input[type='hidden']").length === 0) missing.push("Document Distribution: At least one office");
     }
 
     return missing;
@@ -12256,11 +12581,24 @@ window.confirmSave = function () {
         const i = m.indexOf(':');
         return (i > -1 ? m.slice(i + 1) : m).trim().toLowerCase();
     }));
+    const reviewedSections = new Set(
+        [...reviewContent.querySelectorAll('.review-section-title')]
+            .map((el) => el.textContent.trim().toLowerCase())
+    );
+    const sectionAlias = {
+        drf: 'document request form',
+        dcn: 'document change notice',
+        masterlist: 'masterlist',
+        distribution: 'document distribution',
+    };
     const fromForm = collectMissingFields().filter((m) => {
         const i = m.indexOf(':');
+        const rawSec = (i > -1 ? m.slice(0, i) : '').trim().toLowerCase();
         const field = (i > -1 ? m.slice(i + 1) : m).trim();
         if (/^keywords$/i.test(field)) return false;
         if (/at least one|pick the document|context/i.test(field)) return true;
+        const canonicalSec = sectionAlias[rawSec] || rawSec;
+        if (reviewedSections.has(canonicalSec)) return false;
         return !coveredFields.has(field.toLowerCase());
     });
     const missing = [...new Set([...fromReview, ...fromForm])];
@@ -12417,7 +12755,10 @@ function buildMasterlistReview(reviewContent) {
     const s3 = document.getElementById("section-3");
     if (!s3 || s3.style.display === "none") return;
     const f = document.getElementById("uploadScannedCopy")?.files;
-    addReviewSection(reviewContent, "Masterlist Registration", [
+    const scannedCopyVal = f && f.length > 0
+        ? f[0].name
+        : (typeof hasMasterlistScannedCopy === 'function' && hasMasterlistScannedCopy() ? 'Existing file attached' : null);
+    addReviewSection(reviewContent, "Masterlist", [
         { label: "Doc No.", value: getInputVal("masterlistDocNo") },
         { label: "Title", value: getInputVal("masterlistDocTitle") },
         { label: "Deadline", value: isDeadlineNotApplicable() ? "N/A" : (formatInputDate("deadlineOfSubmission") || null) },
@@ -12426,12 +12767,12 @@ function buildMasterlistReview(reviewContent) {
         { label: "Time Spent", value: document.getElementById("masterlistTimeSpentDisplay")?.value || null },
         { label: "Effectivity", value: formatInputDate("masterlistEffectivityDate") || null },
         { label: "Revision No.", value: getInputVal("masterlistRevisionNo") || "0" },
-        { label: "Pages", value: getInputVal("masterlistNoOfPages") },
+        { label: "No. of Pages", value: getInputVal("masterlistNoOfPages") },
         { label: "Originator", value: window.__sourceWidgets.masterlistOriginator?.selected.length > 0 ? window.__sourceWidgets.masterlistOriginator.selected.map(o => o.label).join(', ') : null },
         { label: "Source Unit", value: window.__sourceWidgets.masterlist?.selected.length > 0 ? window.__sourceWidgets.masterlist.selected.map(i => i.label).join(', ') : null },
         { label: "Keywords", value: getInputVal("keywords"), optional: true },
         { label: "Related Docs", value: relatedDocsSelected.length > 0 ? relatedDocsSelected.map(d => d.doc_title).join(', ') : null, optional: true },
-        { label: "File", value: f && f.length > 0 ? f[0].name : null, isFile: true },
+        { label: "Scanned Copy", value: scannedCopyVal, isFile: true },
     ]);
 }
 
@@ -12752,13 +13093,60 @@ window.addRevisionRow = function () {
 // OFFICE SEARCH (Retrieval / Distribution)
 // ══════════════════════════════════════════════
 window.handleSearch = function (input, resultsId, bodyId, totalId) {
-    const dropdown = document.getElementById(resultsId); if (!dropdown) return;
+    const dropdown = document.getElementById(resultsId);
+    if (!dropdown) return;
+
+    const rawQ = String(input.value || '').trim();
     const selected = new Set(getSelectedOfficeIds(bodyId));
-    const filtered = filterOffices(input.value).filter((o) => !selected.has(String(o.office_id)));
-    if (input.value.trim().length < 1 || filtered.length === 0) { dropdown.style.display = "none"; return; }
-    dropdown.innerHTML = filtered.map(o =>
-        '<div onclick="addOffice(' + Number(o.office_id) + ", '" + escapeHtml(o.office_name).replace(/'/g, '&#39;') + "', '" + bodyId + "', '" + totalId + "', '" + resultsId + "')\">" + escapeHtml(o.office_name) + '</div>'
-    ).join("");
+    const filtered = filterOffices(rawQ)
+        .filter((o) => !selected.has(String(o.office_id)));
+
+    if (rawQ.length < 1) {
+        dropdown.style.display = "none";
+        return;
+    }
+
+    if (filtered.length === 0) {
+        dropdown.innerHTML = '<div class="reg-office-sugg-empty"><i class="fa-regular fa-building" aria-hidden="true"></i><span>No matching offices found</span></div>';
+        dropdown.style.display = "block";
+        return;
+    }
+
+    const escRe = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const highlight = (text) => {
+        const str = String(text || '');
+        if (!rawQ) return escapeHtml(str);
+        const re = new RegExp('(' + escRe(rawQ) + ')', 'ig');
+        return str.split(re).map((part, idx) => (
+            idx % 2 === 1
+                ? '<mark class="reg-office-sugg-mark">' + escapeHtml(part) + '</mark>'
+                : escapeHtml(part)
+        )).join('');
+    };
+
+    const headHtml = '<div class="reg-office-sugg-head">'
+        + '<span>Suggested offices</span>'
+        + '<span class="reg-office-sugg-count">' + filtered.length + ' ' + (filtered.length === 1 ? 'match' : 'matches') + '</span>'
+        + '</div>';
+
+    const itemsHtml = filtered.map((o) => {
+        const safeJsName = escapeHtml(o.office_name).replace(/'/g, '&#39;');
+        const codeHtml = o.office_code
+            ? '<span class="reg-office-sugg-code">' + highlight(o.office_code) + '</span>'
+            : '';
+        return '<button type="button" class="reg-office-sugg-item" onmousedown="event.preventDefault(); addOffice(' + Number(o.office_id) + ", '" + safeJsName + "', '" + bodyId + "', '" + totalId + "', '" + resultsId + "')\">"
+            + '<span class="reg-office-sugg-left">'
+            + '<span class="reg-office-sugg-icon" aria-hidden="true"><i class="fa-regular fa-building"></i></span>'
+            + '<span class="reg-office-sugg-name">' + highlight(o.office_name) + '</span>'
+            + '</span>'
+            + '<span class="reg-office-sugg-right">'
+            + codeHtml
+            + '<span class="reg-office-sugg-add" aria-hidden="true"><i class="fa-solid fa-plus"></i></span>'
+            + '</span>'
+            + '</button>';
+    }).join('');
+
+    dropdown.innerHTML = headHtml + '<div class="reg-office-sugg-list">' + itemsHtml + '</div>';
     dropdown.style.display = "block";
 };
 

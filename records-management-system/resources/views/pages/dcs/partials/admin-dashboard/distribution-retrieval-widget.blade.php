@@ -122,7 +122,7 @@ new class extends Component {
         closeInstant() { window.dispatchEvent(new CustomEvent('dcs-drt-instant-open', { detail: null })); }
     }"
     x-on:keydown.escape.window="closeInstant()"
-    wire:poll.6s.visible
+    wire:poll.15s.visible
 >
     @include('pages.dcs.partials.admin-dashboard.distribution-retrieval', [
         'dashDistRet' => $dashDistRet,

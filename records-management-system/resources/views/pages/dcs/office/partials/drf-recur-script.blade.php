@@ -89,11 +89,33 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      *
      * @param {*} locked
      */
+    function setFormLocked(isLocked) {
+        const fs = document.getElementById('ofiRecurFormFieldset');
+        const banner = document.getElementById('ofiRecurDocGateBanner');
+        if (fs) {
+            fs.disabled = !!isLocked;
+            if (isLocked) {
+                fs.setAttribute('inert', '');
+            } else {
+                fs.removeAttribute('inert');
+            }
+        }
+        if (banner) {
+            banner.hidden = !isLocked;
+        }
+    }
+
     function lockFinder(locked) {
         if (searchArea) searchArea.hidden = locked;
         if (findBtn) findBtn.hidden = locked;
         if (finderCard) finderCard.classList.toggle('is-selected', locked);
         if (selectedBox) selectedBox.hidden = !locked;
+        if (locked) {
+            const canUnlock = confirmed.value === '1' && !duplicateMessage;
+            setFormLocked(!canUnlock);
+        } else {
+            setFormLocked(true);
+        }
     }
 
     /**
@@ -229,12 +251,23 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
         form.dataset.openRequestType = duplicateType;
         form.classList.toggle('is-recur-blocked', duplicateMessage !== '');
         if (selectedBox) selectedBox.classList.toggle('is-blocked', duplicateMessage !== '');
+        if (duplicateMessage !== '') {
+            setFormLocked(true);
+        }
         const box = document.getElementById('drfSelectedDuplicate');
         const text = document.getElementById('drfSelectedDuplicateText');
         const link = document.getElementById('drfSelectedDuplicateLink');
-        const strong = box ? box.querySelector('.ofi-alert-body strong') : null;
+        const linkLabel = document.getElementById('drfSelectedDuplicateLinkLabel');
+        const pill = document.getElementById('drfSelectedDuplicatePill');
+        const strong = box ? box.querySelector('.ofi-blocked-title, .ofi-alert-body strong') : null;
         if (!box) return;
         box.hidden = duplicateMessage === '';
+        if (pill) {
+            if (duplicateType === 'dcn') pill.textContent = 'Pending DCN';
+            else if (duplicateType === 'missing_school_year') pill.textContent = 'Configuration Needed';
+            else if (duplicateType === 'all_courses_completed') pill.textContent = 'Already Completed';
+            else pill.textContent = 'Pending Recurring DRF';
+        }
         if (strong) strong.textContent = blockedBannerTitle(duplicateType);
         if (text) text.textContent = duplicateMessage;
         else box.textContent = duplicateMessage;
@@ -242,7 +275,8 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
             if (duplicateUrl) {
                 link.hidden = false;
                 link.href = duplicateUrl;
-                link.textContent = openActionLabel(duplicateType);
+                if (linkLabel) linkLabel.textContent = openActionLabel(duplicateType);
+                else link.textContent = openActionLabel(duplicateType);
             } else {
                 link.hidden = true;
                 link.removeAttribute('href');
@@ -604,6 +638,9 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
      */
     function applyMatch(data) {
         applyingMatch = true;
+        if (!data.open_request_message) {
+            setFormLocked(false);
+        }
         const scrollY = window.scrollY || window.pageYOffset || 0;
         const html = document.documentElement;
         const body = document.body;
@@ -956,15 +993,17 @@ DCS file: Looks up the DRF recurring finder values (same API as DCN) and seeds t
                 const queryStr = preDocNo !== '' ? preDocNo : String(preReqId);
                 if (searchInput && preDocNo !== '') searchInput.value = preDocNo;
                 setStatus('Loading registered document for recurring request…', true);
-                fetch(searchUrl + '?q=' + encodeURIComponent(queryStr) + '&mode=recur', {
+                fetch(searchUrl + '?q=' + encodeURIComponent(queryStr) + '&purpose=recur', {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                     credentials: 'same-origin',
                 })
                     .then(function (r) { return r.ok ? r.json() : null; })
                     .then(function (payload) {
-                        const list = Array.isArray(payload && payload.matches)
+                        const list = Array.isArray(payload && payload.matches) && payload.matches.length
                             ? payload.matches
-                            : (Array.isArray(payload && payload.documents) ? payload.documents : (payload && payload.match ? [payload.match] : []));
+                            : (Array.isArray(payload && payload.suggestions) && payload.suggestions.length
+                                ? payload.suggestions
+                                : (payload && payload.found === true && payload.document_no ? [payload] : []));
                         let picked = null;
                         if (preReqId > 0) {
                             picked = list.find(function (m) { return Number(m.request_id || 0) === preReqId; }) || null;

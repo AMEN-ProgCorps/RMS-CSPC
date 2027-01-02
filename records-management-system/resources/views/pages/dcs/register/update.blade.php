@@ -18,6 +18,8 @@ use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
+
     #[Url]
     public string $search = '';
 
@@ -32,12 +34,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $deleteReason = '';
     public string $deleteError = '';
 
+    public function loadList(): void
+    {
+        $this->ready = true;
+    }
+
     /**
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
      */
     public function with(): array
     {
+        if (! $this->ready) {
+            return [
+                'docTypes' => RegisterQueryHelper::parentDocTypes(),
+                'list' => [
+                    'rows' => [],
+                    'total' => 0,
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => 15,
+                ],
+            ];
+        }
+
         return [
             'docTypes' => RegisterQueryHelper::parentDocTypes(),
             'list' => RegisterQueryHelper::updateList($this->search, $this->docTypeId, $this->page),
@@ -165,14 +185,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="upd-container main-content">
+<div class="upd-container main-content" wire:init="loadList">
     <div class="upd-header">
         <div>
             <div class="upd-breadcrumb">Document Control System / Document Registration / <span>Update</span></div>
             <div class="upd-title">Update Documents</div>
         </div>
         <div class="upd-header-stats">
-            <span class="upd-count">{{ $list['total'] }} Document{{ $list['total'] === 1 ? '' : 's' }}</span>
+            <span class="upd-count">@if($ready){{ $list['total'] }} Document{{ $list['total'] === 1 ? '' : 's' }}@else Loading… @endif</span>
         </div>
     </div>
 
@@ -193,13 +213,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </button>
     </div>
 
-    <div class="upd-table-card" x-data="{ expanded: {} }" style="position:relative;" wire:loading.class="is-loading">
-        <div class="dcs-loading-overlay" wire:loading.flex>
-            <div class="dcs-loading-spinner" aria-hidden="true"></div>
-            <h4>Loading documents…</h4>
-            <p>Fetching records and preparing the list.</p>
-        </div>
-        <div class="upd-table-scroll" @if(count($list['rows']) === 0) style="display:none" @endif>
+    <div class="upd-table-card" x-data="{ expanded: {} }" style="position:relative;">
+        <div class="upd-table-scroll" @if($ready && count($list['rows']) === 0) style="display:none" @endif>
             <table class="upd-table">
                 <thead>
                     <tr>
@@ -212,7 +227,21 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <th style="width:160px;">Actions</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody class="ofi-ghost-tbody" @if($ready) wire:loading wire:target="search,docTypeId,clearFilters,goToPage" @endif aria-hidden="true">
+                    @for($gr = 0; $gr < 7; $gr++)
+                        <tr class="ofi-ghost-row">
+                            <td><span class="ofi-ghost-bar" style="width:24px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:92px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '74%' : '58%' }};"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:116px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:32px;height:20px;border-radius:999px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:68px;height:20px;border-radius:999px;"></span></td>
+                            <td><span class="ofi-ghost-bar" style="width:96px;height:26px;border-radius:7px;"></span></td>
+                        </tr>
+                    @endfor
+                </tbody>
+                @if($ready)
+                <tbody wire:loading.remove wire:target="search,docTypeId,clearFilters,goToPage">
                     @foreach($list['rows'] as $i => $group)
                         @php
                             $doc = $group['parent'];
@@ -312,9 +341,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         @endforeach
                     @endforeach
                 </tbody>
+                @endif
             </table>
         </div>
-        <div class="upd-empty" @if(count($list['rows']) > 0) style="display:none" @endif>
+        <div class="upd-empty" @if(! $ready || count($list['rows']) > 0) style="display:none" @endif>
             <i class="fa-solid fa-folder-open"></i>
             <p>No documents found</p>
         </div>

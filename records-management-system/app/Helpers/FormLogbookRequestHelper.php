@@ -4,14 +4,21 @@ namespace App\Helpers;
 
 use App\Services\DcsGovernanceService;
 use App\Services\DcsNotificationService;
+use App\Services\DocumentStorageService;
 use App\Services\RateLimiterService;
+use App\Support\DcsUploadGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Backend workflow for Office Intake "Form & Logbook Registration Requests".
@@ -29,6 +36,120 @@ class FormLogbookRequestHelper
     public static function tableReady(): bool
     {
         return Schema::hasTable(self::TABLE);
+    }
+
+    public static function ensureRequestLetterColumns(): bool
+    {
+        if (! self::tableReady()) {
+            return false;
+        }
+        if (Schema::hasColumn(self::TABLE, 'request_letter_path')
+            && Schema::hasColumn(self::TABLE, 'request_letter_original_name')
+        ) {
+            return true;
+        }
+        try {
+            Schema::table(self::TABLE, function ($table) {
+                if (! Schema::hasColumn(self::TABLE, 'request_letter_path')) {
+                    $table->string('request_letter_path', 512)->nullable();
+                }
+                if (! Schema::hasColumn(self::TABLE, 'request_letter_original_name')) {
+                    $table->string('request_letter_original_name', 255)->nullable();
+                }
+            });
+        } catch (\Throwable) {
+            // Non-fatal
+        }
+
+        return Schema::hasColumn(self::TABLE, 'request_letter_path');
+    }
+
+    /**
+     * Validate & store an optional Request Letter PDF when enabled in Admin Console.
+     *
+     * @return array{path: string, original_name: string}|null
+     */
+    private static function storeOptionalRequestLetter(Request $request): ?array
+    {
+        if (! DcsGovernanceService::isFormRequestLetterUploadEnabled()) {
+            return null;
+        }
+        if (! $request->hasFile('requestLetter')) {
+            return null;
+        }
+        $file = $request->file('requestLetter');
+        if (! ($file instanceof UploadedFile)) {
+            return null;
+        }
+
+        $maxMb = max(1, min(100, (int) (DcsGovernanceService::config()['pdf_max_mb'] ?? 25)));
+        $problem = DcsUploadGuard::pdfProblem($file, $maxMb * 1024);
+        if ($problem !== null) {
+            throw ValidationException::withMessages(['requestLetter' => $problem]);
+        }
+
+        $originalName = trim((string) ($file->getClientOriginalName() ?: 'request_letter.pdf'));
+        $originalName = mb_substr($originalName, 0, 240);
+        $safeBase = Str::slug(pathinfo($originalName, PATHINFO_FILENAME), '_');
+        if ($safeBase === '') {
+            $safeBase = 'request_letter';
+        }
+        $safeBase = substr($safeBase, 0, 80);
+
+        $year = now('Asia/Manila')->format('Y');
+        $date = now('Asia/Manila')->format('Y-m-d');
+        $filename = "{$date}_REQ_LETTER_" . strtoupper(Str::random(6)) . "_{$safeBase}.pdf";
+        $relativePath = "DCS/DCC_ECOPY/DCC_FORM_REQUEST_LETTERS/{$year}/{$filename}";
+
+        $localRel = DocumentStorageService::localUploadsPath($relativePath);
+        $contents = file_get_contents($file->getRealPath());
+        Storage::disk('local')->put($localRel, (string) $contents);
+
+        return [
+            'path' => $relativePath,
+            'original_name' => $originalName,
+        ];
+    }
+
+    private static function deleteRequestLetterFile(?string $relativePath): void
+    {
+        $clean = ltrim(str_replace('\\', '/', trim((string) $relativePath)), '/');
+        if ($clean === '' || str_contains($clean, '..')) {
+            return;
+        }
+        try {
+            $localRel = DocumentStorageService::localUploadsPath($clean);
+            if (Storage::disk('local')->exists($localRel)) {
+                Storage::disk('local')->delete($localRel);
+            }
+        } catch (\Throwable) {
+            // Non-fatal
+        }
+    }
+
+    public static function serveRequestLetter(int $id, bool $download = false): Response
+    {
+        $row = self::findAccessible($id, false);
+        abort_unless($row, 404);
+
+        $rel = ltrim(str_replace('\\', '/', trim((string) ($row->request_letter_path ?? ''))), '/');
+        abort_if($rel === '' || str_contains($rel, '..'), 404, 'No request letter is attached to this request.');
+
+        $localRel = DocumentStorageService::localUploadsPath($rel);
+        abort_unless(Storage::disk('local')->exists($localRel), 404, 'Request letter file not found.');
+
+        $fullPath = Storage::disk('local')->path($localRel);
+        $filename = trim((string) ($row->request_letter_original_name ?? '')) ?: basename($rel);
+        $safeHeaderName = str_replace(['"', "\r", "\n", '\\'], '', $filename);
+        if (! str_ends_with(strtolower($safeHeaderName), '.pdf')) {
+            $safeHeaderName .= '.pdf';
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => ($download ? 'attachment' : 'inline') . '; filename="' . $safeHeaderName . '"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public static function kindLabel(?string $kind): string
@@ -111,9 +232,11 @@ class FormLogbookRequestHelper
         $userId = (int) auth()->id();
         $officeId = RegisterQueryHelper::currentOfficeId();
         $now = now();
+        $letter = self::storeOptionalRequestLetter($request);
+        $hasLetterCols = $letter !== null && self::ensureRequestLetterColumns();
 
-        $id = DB::transaction(function () use ($data, $userId, $officeId, $now): int {
-            $id = (int) DB::table(self::TABLE)->insertGetId([
+        $id = DB::transaction(function () use ($data, $userId, $officeId, $now, $letter, $hasLetterCols): int {
+            $insert = [
                 'request_kind' => strtolower(trim($data['requestKind'])),
                 'proposed_title' => trim($data['proposedTitle']),
                 'proposed_effectivity_date' => $data['proposedEffectivityDate'],
@@ -125,7 +248,12 @@ class FormLogbookRequestHelper
                 'created_by' => $userId,
                 'created_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ];
+            if ($hasLetterCols && $letter !== null) {
+                $insert['request_letter_path'] = $letter['path'];
+                $insert['request_letter_original_name'] = $letter['original_name'];
+            }
+            $id = (int) DB::table(self::TABLE)->insertGetId($insert);
 
             self::appendLog($id, 'submitted', null, $userId, $now);
 
@@ -176,8 +304,12 @@ class FormLogbookRequestHelper
         $userId = (int) auth()->id();
         $now = now();
         $note = trim((string) ($data['officeNote'] ?? ''));
+        $newLetter = self::storeOptionalRequestLetter($request);
+        $removeLetter = DcsGovernanceService::isFormRequestLetterUploadEnabled() && $request->boolean('removeRequestLetter');
+        $hasLetterCols = ($newLetter !== null || $removeLetter) && self::ensureRequestLetterColumns();
+        $oldLetterPath = trim((string) ($existing->request_letter_path ?? ''));
 
-        DB::transaction(function () use ($id, $existing, $data, $wasReturned, $userId, $now, $note): void {
+        DB::transaction(function () use ($id, $existing, $data, $wasReturned, $userId, $now, $note, $newLetter, $removeLetter, $hasLetterCols): void {
             $update = [
                 'request_kind' => strtolower(trim($data['requestKind'])),
                 'proposed_title' => trim($data['proposedTitle']),
@@ -188,6 +320,15 @@ class FormLogbookRequestHelper
                 'status' => 'pending',
                 'updated_at' => $now,
             ];
+            if ($hasLetterCols) {
+                if ($newLetter !== null) {
+                    $update['request_letter_path'] = $newLetter['path'];
+                    $update['request_letter_original_name'] = $newLetter['original_name'];
+                } elseif ($removeLetter) {
+                    $update['request_letter_path'] = null;
+                    $update['request_letter_original_name'] = null;
+                }
+            }
             if ($wasReturned) {
                 $update['resubmitted_at'] = $now;
                 $update['resubmission_count'] = ((int) ($existing->resubmission_count ?? 0)) + 1;
@@ -202,6 +343,10 @@ class FormLogbookRequestHelper
                 $now
             );
         });
+
+        if ($hasLetterCols && $oldLetterPath !== '' && ($newLetter !== null || $removeLetter)) {
+            self::deleteRequestLetterFile($oldLetterPath);
+        }
 
         try {
             $submitter = self::displayNameForUser($userId);
@@ -534,14 +679,18 @@ class FormLogbookRequestHelper
     /**
      * Atomically claims a Form & Logbook request for registration (prevents double-tab duplicate proceed).
      */
-    public static function beginRegister(int $id): JsonResponse
+    public static function beginRegister(int $id, ?Request $request = null): JsonResponse
     {
         $row = self::findAccessible($id, true);
         if (! $row) {
             return response()->json(['ok' => false, 'message' => 'Request not found.'], 404);
         }
 
-        $result = DB::transaction(function () use ($id): array {
+        $assignedDocNo = $request ? trim((string) $request->input('assignedDocNo', '')) : '';
+        $assignedEffDate = $request ? trim((string) $request->input('assignedEffectivityDate', '')) : '';
+        $assignedRevNo = $request ? trim((string) $request->input('assignedRevisionNo', '')) : '';
+
+        $result = DB::transaction(function () use ($id, $assignedDocNo, $assignedEffDate, $assignedRevNo): array {
             $locked = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
             if (! $locked) {
                 return ['status' => 404, 'message' => 'Request not found.'];
@@ -562,6 +711,15 @@ class FormLogbookRequestHelper
             $update = ['updated_at' => $now];
             if (Schema::hasColumn(self::TABLE, 'proceeded_at')) {
                 $update['proceeded_at'] = $now;
+            }
+            if ($assignedDocNo !== '' && Schema::hasColumn(self::TABLE, 'assigned_doc_no')) {
+                $update['assigned_doc_no'] = mb_substr($assignedDocNo, 0, 150);
+            }
+            if ($assignedEffDate !== '' && Schema::hasColumn(self::TABLE, 'assigned_effectivity_date')) {
+                $update['assigned_effectivity_date'] = $assignedEffDate;
+            }
+            if ($assignedRevNo !== '' && Schema::hasColumn(self::TABLE, 'assigned_revision_no')) {
+                $update['assigned_revision_no'] = mb_substr($assignedRevNo, 0, 40);
             }
             DB::table(self::TABLE)->where('id', $id)->update($update);
             self::appendLog($id, 'proceeded', 'Proceeded to Document Registration.', $actorId ?: null, $now);
@@ -750,6 +908,107 @@ class FormLogbookRequestHelper
     }
 
     /**
+     * Lightweight change-detection fingerprint for the signed-in office's Form & Logbook requests.
+     */
+    public static function myRequestsFingerprint(): string
+    {
+        if (! self::tableReady()) {
+            return '0|';
+        }
+        $userId = (int) auth()->id();
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        if ($userId < 1 && $officeId < 1) {
+            return '0|';
+        }
+        $row = DB::table(self::TABLE . ' as flr')
+            ->where(function ($q) use ($userId, $officeId) {
+                if ($userId > 0) {
+                    $q->where('flr.created_by', $userId);
+                }
+                if ($officeId > 0) {
+                    $q->orWhere('flr.office_id', $officeId);
+                }
+            })
+            ->selectRaw('COUNT(*) as cnt, MAX(flr.updated_at) as max_upd')
+            ->first();
+
+        return ((int) ($row->cnt ?? 0)) . '|' . ((string) ($row->max_upd ?? ''));
+    }
+
+    /**
+     * Compact JSON payload for client-side Form & Logbook Requests list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myRequestsClientPayload(int $maxRows = 2500): array
+    {
+        if (! self::tableReady()) {
+            return ['items' => [], 'fingerprint' => '0|'];
+        }
+
+        $userId = (int) auth()->id();
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        if ($userId < 1 && $officeId < 1) {
+            return ['items' => [], 'fingerprint' => '0|'];
+        }
+
+        $rows = DB::table(self::TABLE . ' as flr')
+            ->where(function ($q) use ($userId, $officeId) {
+                if ($userId > 0) {
+                    $q->where('flr.created_by', $userId);
+                }
+                if ($officeId > 0) {
+                    $q->orWhere('flr.office_id', $officeId);
+                }
+            })
+            ->orderByDesc('flr.updated_at')
+            ->orderByDesc('flr.id')
+            ->limit($maxRows)
+            ->get();
+
+        $items = [];
+        $maxUpd = '';
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $st = strtolower(trim((string) ($row->status ?? 'pending')));
+            $kind = strtolower(trim((string) ($row->request_kind ?? 'form')));
+            $canEdit = self::canOfficeEdit($row);
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'kind' => $kind === 'logbook' ? 'logbook' : 'form',
+                'kind_label' => $kind === 'logbook' ? 'LOGBOOK' : 'FORM',
+                'title' => (string) ($row->proposed_title ?? ''),
+                'purpose' => (string) ($row->purpose ?? ''),
+                'rev_no' => (string) ($row->revision_no ?? '0'),
+                'effectivity_date' => $row->proposed_effectivity_date
+                    ? RegisterQueryHelper::formatRdpPeriodDate($row->proposed_effectivity_date)
+                    : '—',
+                'status' => $st,
+                'proceeded' => ! empty($row->proceeded_at),
+                'admin_remarks' => (! empty($row->admin_remarks) && $st === 'returned')
+                    ? \Illuminate\Support\Str::limit((string) $row->admin_remarks, 90)
+                    : '',
+                'submitted_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.form-requests.show', $row->id, absolute: false),
+                'edit_url' => $canEdit ? route('dcs.office.form-requests.edit', $row->id, absolute: false) : '',
+                'edit_label' => $st === 'returned' ? 'Revise' : 'Edit',
+                'template_link' => (string) ($row->template_link ?? ''),
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
+    }
+
+    /**
      * Pipeline counts for the signed-in office's Form & Logbook list.
      *
      * @return array{total: int, pending: int, returned: int, approved: int, completed: int}
@@ -877,6 +1136,184 @@ class FormLogbookRequestHelper
         return [
             'name' => $name,
             'office' => $office,
+        ];
+    }
+
+    /**
+     * Suggests the next per-office controlled Document No. for a Form or Logbook request
+     * based on the submitting office's existing controlled forms/logbooks in Masterlist.
+     *
+     * @return array{suggested: string, office_count: int, office_label: string, kind_plural: string}|null
+     */
+    public static function suggestDocumentNo(object $row): ?array
+    {
+        $kind = strtolower(trim((string) ($row->request_kind ?? 'form')));
+        $isLogbook = $kind === 'logbook';
+        $kindPlural = $isLogbook ? 'logbooks' : 'forms';
+
+        $officeId = (int) ($row->office_id ?? 0);
+        if ($officeId < 1 && ! empty($row->created_by)) {
+            $detailsTable = Schema::hasTable('sys_account_details')
+                ? 'sys_account_details'
+                : (Schema::hasTable('account_details') ? 'account_details' : null);
+            if ($detailsTable) {
+                $officeId = (int) (DB::table($detailsTable)->where('account_id', (int) $row->created_by)->value('office_id') ?? 0);
+            }
+        }
+        $officeCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', self::officeCodeForRequest($row)) ?? '');
+        $officeLabel = self::officeNameForRequest($row);
+
+        // Resolve Forms or Logbook doc_type_id
+        $docTypeId = 0;
+        if (Schema::hasTable('dcs_doc_types')) {
+            $needle = $isLogbook ? 'logbook' : 'forms';
+            $docTypeId = (int) (DB::table('dcs_doc_types')
+                ->whereNull('parent_id')
+                ->whereRaw('LOWER(TRIM(doc_type_name)) = ?', [$needle])
+                ->value('id') ?? 0);
+            if ($docTypeId < 1) {
+                $docTypeId = (int) (DB::table('dcs_doc_types')
+                    ->whereNull('parent_id')
+                    ->whereRaw('LOWER(TRIM(doc_type_name)) LIKE ?', ['%' . ($isLogbook ? 'logbook' : 'form') . '%'])
+                    ->orderBy('id')
+                    ->value('id') ?? 0);
+            }
+        }
+
+        // Gather this office's existing controlled Forms/Logbooks in Masterlist
+        $officeDocNos = [];
+        if (
+            $officeId > 0
+            && $docTypeId > 0
+            && Schema::hasTable('dcs_masterlist_registration')
+            && Schema::hasTable('dcs_document_requests')
+            && Schema::hasTable('dcs_masterlist_source_offices')
+        ) {
+            $q = DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->join('dcs_masterlist_source_offices as mso', 'mso.masterlist_id', '=', 'ml.id')
+                ->where('mso.office_id', $officeId)
+                ->where('dr.doc_type_id', $docTypeId)
+                ->whereNotNull('ml.doc_no')
+                ->whereRaw("TRIM(ml.doc_no) <> ''");
+            if (Schema::hasColumn('dcs_document_requests', 'deleted_at')) {
+                $q->whereNull('dr.deleted_at');
+            }
+            if (Schema::hasColumn('dcs_document_requests', 'is_draft')) {
+                $q->where(function ($d) {
+                    $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                });
+            }
+            $seen = [];
+            foreach ($q->pluck('ml.doc_no') as $dn) {
+                $clean = trim((string) $dn);
+                $low = mb_strtolower($clean);
+                if ($clean === '' || $low === 'n/a' || isset($seen[$low])) {
+                    continue;
+                }
+                $seen[$low] = true;
+                $officeDocNos[] = $clean;
+            }
+        }
+
+        $officeCount = count($officeDocNos);
+
+        // Gather all taken doc numbers for this doc type (Masterlist + pending Form/Logbook assignments)
+        $takenMap = [];
+        if ($docTypeId > 0) {
+            foreach (DocumentNumberSeriesHelper::liveDocNos($docTypeId, null) as $dn) {
+                $low = mb_strtolower(trim((string) $dn));
+                if ($low !== '') {
+                    $takenMap[$low] = true;
+                }
+            }
+        }
+        if (self::tableReady() && Schema::hasColumn(self::TABLE, 'assigned_doc_no')) {
+            $pendingAssigned = DB::table(self::TABLE)
+                ->where('id', '!=', (int) ($row->id ?? 0))
+                ->whereIn('status', ['pending', 'returned'])
+                ->whereNotNull('assigned_doc_no')
+                ->whereRaw("TRIM(assigned_doc_no) <> ''")
+                ->pluck('assigned_doc_no');
+            foreach ($pendingAssigned as $dn) {
+                $low = mb_strtolower(trim((string) $dn));
+                if ($low !== '') {
+                    $takenMap[$low] = true;
+                }
+            }
+        }
+
+        // Detect existing office series prefix & max number if this office already has controlled forms/logbooks
+        $seriesStats = [];
+        foreach ($officeDocNos as $dn) {
+            $parsed = DocumentNumberSeriesHelper::parseDocNo($dn);
+            if (! $parsed || $parsed['number'] === null || $parsed['series'] === '') {
+                continue;
+            }
+            $sKey = DocumentNumberSeriesHelper::seriesKey($parsed['series']);
+            if (! isset($seriesStats[$sKey])) {
+                $seriesStats[$sKey] = [
+                    'series' => $parsed['series'],
+                    'count' => 0,
+                    'max' => 0,
+                    'width' => 2,
+                ];
+            }
+            $seriesStats[$sKey]['count']++;
+            $seriesStats[$sKey]['max'] = max($seriesStats[$sKey]['max'], (int) $parsed['number']);
+            $seriesStats[$sKey]['width'] = max($seriesStats[$sKey]['width'], (int) $parsed['width']);
+        }
+
+        $chosenSeries = '';
+        $nextNum = $officeCount + 1;
+        $width = 2;
+
+        if ($seriesStats !== []) {
+            uasort($seriesStats, static function (array $a, array $b) use ($officeCode): int {
+                $aHasCode = $officeCode !== '' && stripos($a['series'], $officeCode) !== false ? 1 : 0;
+                $bHasCode = $officeCode !== '' && stripos($b['series'], $officeCode) !== false ? 1 : 0;
+                if ($aHasCode !== $bHasCode) {
+                    return $bHasCode <=> $aHasCode;
+                }
+                if ($a['count'] !== $b['count']) {
+                    return $b['count'] <=> $a['count'];
+                }
+
+                return $b['max'] <=> $a['max'];
+            });
+            $top = reset($seriesStats);
+            $chosenSeries = (string) $top['series'];
+            $nextNum = (int) $top['max'] + 1;
+            $width = max(2, (int) $top['width']);
+        } else {
+            $basePrefix = trim((string) (\App\Services\DcsGovernanceService::config()['doc_no_prefix'] ?? 'CSPC-'));
+            if ($basePrefix === '') {
+                $basePrefix = 'CSPC-';
+            }
+            if (! str_ends_with($basePrefix, '-')) {
+                $basePrefix .= '-';
+            }
+            $kindSeg = $isLogbook ? 'LB-' : 'F-';
+            $chosenSeries = $officeCode !== ''
+                ? ($basePrefix . $kindSeg . $officeCode . '-')
+                : ($basePrefix . $kindSeg);
+            $nextNum = $officeCount + 1;
+            $width = 2;
+        }
+
+        $suggested = DocumentNumberSeriesHelper::formatDocNo($chosenSeries, $nextNum, $width);
+        $guard = 0;
+        while (isset($takenMap[mb_strtolower($suggested)]) && $guard < 500) {
+            $nextNum++;
+            $suggested = DocumentNumberSeriesHelper::formatDocNo($chosenSeries, $nextNum, $width);
+            $guard++;
+        }
+
+        return [
+            'suggested' => $suggested,
+            'office_count' => $officeCount,
+            'office_label' => $officeLabel,
+            'kind_plural' => $kindPlural,
         ];
     }
 

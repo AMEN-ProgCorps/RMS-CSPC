@@ -118,13 +118,30 @@ class OfficeMasterlistHelper
         string $search = '',
         string $revisionStatus = 'all'
     ): array {
-        // 1. Identify which masterlist rows this office has already received & appraised.
+        // 1. Identify which masterlist rows this office has already received & appraised,
+        //    and capture each request's latest received timestamp so newest received docs sort first.
         $receivedQuery = OfficeIntakeHelper::officeDocumentsFilteredQuery($groupKey, $officeId, 'received');
         $receivedMlIds = array_flip(
             $receivedQuery->select('ml.id')->pluck('ml.id')->map(fn ($id) => (int) $id)->all()
         );
         if ($receivedMlIds === []) {
             return [];
+        }
+
+        $receivedAtByReq = [];
+        if (Schema::hasTable('dcs_document_distribution') && Schema::hasColumn('dcs_document_distribution', 'received_at')) {
+            $distRows = DB::table('dcs_document_distribution')
+                ->where('office_id', $officeId)
+                ->whereNotNull('received_at')
+                ->selectRaw('request_id, MAX(received_at) as latest_received_at')
+                ->groupBy('request_id')
+                ->get();
+            foreach ($distRows as $dr) {
+                $ts = strtotime((string) $dr->latest_received_at);
+                if ($ts !== false) {
+                    $receivedAtByReq[(int) $dr->request_id] = $ts;
+                }
+            }
         }
 
         // 2. Fetch all non-draft, non-deleted distributed rows for this office so complete families
@@ -292,6 +309,13 @@ class OfficeMasterlistHelper
             }
 
             $revKey = 'ofi-rev-' . (int) ($parent['request_id'] ?? 0) . '-' . (int) ($parent['ml_id'] ?? 0);
+            $latestReceivedTs = (int) ($receivedAtByReq[(int) ($parent['request_id'] ?? 0)] ?? 0);
+            foreach ($children as $c) {
+                $cTs = (int) ($receivedAtByReq[(int) ($c['request_id'] ?? 0)] ?? 0);
+                if ($cTs > $latestReceivedTs) {
+                    $latestReceivedTs = $cTs;
+                }
+            }
             $filtered[] = [
                 'rev_key' => $revKey,
                 'doc_no' => (string) ($parent['doc_no'] ?? ''),
@@ -300,29 +324,30 @@ class OfficeMasterlistHelper
                 'has_revisions' => $children !== [],
                 'obsolete_count' => count($children),
                 'auto_expand' => $autoExpand,
+                '_received_ts' => $latestReceivedTs,
             ];
         }
 
-        // Sort parent rows: non-empty doc_no first, doc_no ASC, rev_no DESC, ml_id ASC.
+        // Sort parent rows: most recently received document first, then newest ml_id DESC.
         usort($filtered, static function (array $a, array $b): int {
-            $aNo = trim((string) ($a['doc_no'] ?? ''));
-            $bNo = trim((string) ($b['doc_no'] ?? ''));
-            $aEmpty = $aNo === '' ? 1 : 0;
-            $bEmpty = $bNo === '' ? 1 : 0;
-            if ($aEmpty !== $bEmpty) {
-                return $aEmpty <=> $bEmpty;
+            $aTs = (int) ($a['_received_ts'] ?? 0);
+            $bTs = (int) ($b['_received_ts'] ?? 0);
+            if ($aTs !== $bTs) {
+                return $bTs <=> $aTs;
             }
-            $cmp = strnatcasecmp($aNo, $bNo);
-            if ($cmp !== 0) {
-                return $cmp;
-            }
-            $revCmp = ((int) ($b['parent']['rev_no'] ?? 0)) <=> ((int) ($a['parent']['rev_no'] ?? 0));
-            if ($revCmp !== 0) {
-                return $revCmp;
+            $aId = (int) ($a['parent']['ml_id'] ?? 0);
+            $bId = (int) ($b['parent']['ml_id'] ?? 0);
+            if ($aId !== $bId) {
+                return $bId <=> $aId;
             }
 
-            return ((int) ($a['parent']['ml_id'] ?? 0)) <=> ((int) ($b['parent']['ml_id'] ?? 0));
+            return strnatcasecmp((string) ($a['doc_no'] ?? ''), (string) ($b['doc_no'] ?? ''));
         });
+
+        foreach ($filtered as &$item) {
+            unset($item['_received_ts']);
+        }
+        unset($item);
 
         return $filtered;
     }
@@ -465,6 +490,72 @@ class OfficeMasterlistHelper
         }
 
         return collect($out);
+    }
+
+    /**
+     * Compact JSON payload for client-side Masterlist filtering, tabbing, search, and pagination.
+     *
+     * @return array{
+     *   groups: list<array<string, mixed>>,
+     *   group_defs: array<string, string>,
+     *   pending_total: int
+     * }
+     */
+    public static function clientPayload(?int $officeId = null): array
+    {
+        $officeId = $officeId ?? RegisterQueryHelper::currentOfficeId();
+        $groupDefs = OfficeIntakeHelper::documentGroupDefs();
+
+        if (! $officeId) {
+            return [
+                'groups' => [],
+                'group_defs' => $groupDefs,
+                'pending_total' => 0,
+            ];
+        }
+
+        $typeIdToGroup = [];
+        foreach (array_keys($groupDefs) as $gk) {
+            foreach (OfficeIntakeHelper::docTypeIdsForGroup($gk) as $tid) {
+                $typeIdToGroup[(int) $tid] = $gk;
+            }
+        }
+
+        $rawGroups = self::buildGroups('all', (int) $officeId, '', 'all');
+        $compact = [];
+        foreach ($rawGroups as $g) {
+            $parent = $g['parent'];
+            $pTypeId = (int) ($parent['doc_type_id'] ?? 0);
+            $pSubId = (int) ($parent['sub_type_id'] ?? 0);
+            $gk = $typeIdToGroup[$pSubId] ?? $typeIdToGroup[$pTypeId] ?? 'internal_docs';
+
+            $slimRow = static fn (array $r): array => [
+                'ml_id' => (int) ($r['ml_id'] ?? 0),
+                'request_id' => (int) ($r['request_id'] ?? 0),
+                'doc_no' => (string) ($r['doc_no'] ?? ''),
+                'rev_no' => (int) ($r['rev_no'] ?? 0),
+                'doc_title' => (string) ($r['doc_title'] ?? ''),
+                'status' => (string) ($r['status'] ?? 'Latest'),
+                'status_class' => strtolower((string) ($r['status'] ?? 'latest')),
+                'effectivity_date' => $r['effectivity_date'] ?? '—',
+                'pages' => (string) ($r['pages'] ?? ''),
+            ];
+
+            $children = array_map($slimRow, (array) ($g['children'] ?? []));
+            $compact[] = [
+                'rev_key' => (string) ($g['rev_key'] ?? ''),
+                'group_key' => $gk,
+                'parent' => $slimRow($parent),
+                'children' => $children,
+                'has_revisions' => $children !== [],
+            ];
+        }
+
+        return [
+            'groups' => $compact,
+            'group_defs' => $groupDefs,
+            'pending_total' => (int) OfficeIntakeHelper::officeDocumentTotal((int) $officeId, 'pending'),
+        ];
     }
 
     /**

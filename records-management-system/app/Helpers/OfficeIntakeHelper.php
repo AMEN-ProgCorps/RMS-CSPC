@@ -1505,6 +1505,10 @@ class OfficeIntakeHelper
             ]);
         }
 
+        foreach (\App\Services\DcsCopyRequestService::officeDashboardAttentionItems() as $copyItem) {
+            $items->push($copyItem);
+        }
+
         $sorted = $items->sortByDesc('sort')->values();
         $shown = $sorted->take(8)->map(function (array $item) {
             unset($item['sort']);
@@ -1691,6 +1695,28 @@ class OfficeIntakeHelper
             $query->where(function ($q) use ($alias) {
                 $q->whereNull($alias.'.non_origin_approval_status')
                     ->orWhere($alias.'.non_origin_approval_status', '!=', 'rejected');
+            });
+        }
+        // DCNs created with "Also create a DRF" checked must not appear in Admin Requests
+        // until the office actually submits the paired DRF.
+        if (
+            ! $isDrf
+            && ! $completedOnly
+            && self::hasColumnCached($table, 'expects_drf')
+            && self::hasTableCached('dcs_office_intake_drf')
+            && self::hasColumnCached('dcs_office_intake_drf', 'source_office_dcn_id')
+        ) {
+            $query->where(function ($q) use ($alias) {
+                $q->where($alias.'.expects_drf', false)
+                    ->orWhereNull($alias.'.expects_drf')
+                    ->orWhereExists(function ($sub) use ($alias) {
+                        $sub->select(DB::raw(1))
+                            ->from('dcs_office_intake_drf as paired_drf')
+                            ->whereColumn('paired_drf.source_office_dcn_id', $alias.'.id');
+                        if (self::hasColumnCached('dcs_office_intake_drf', 'deleted_at')) {
+                            $sub->whereNull('paired_drf.deleted_at');
+                        }
+                    });
             });
         }
         if ($isDrf && self::hasColumnCached($table, 'source_office_dcn_id') && self::hasColumnCached('dcs_office_intake_dcn', 'non_origin_approval_status')) {
@@ -2492,6 +2518,8 @@ class OfficeIntakeHelper
             $names[] = $clean;
         };
 
+        $hidden = self::hiddenSuggestionKeys('originator');
+
         try {
             $hasOriginators = self::hasTableCached('dcs_originators');
 
@@ -2514,6 +2542,9 @@ class OfficeIntakeHelper
                     foreach ($fq->pluck('faculty_name') as $n) {
                         $push($n);
                     }
+                }
+                if ($hidden !== []) {
+                    $names = array_values(array_filter($names, static fn (string $n): bool => ! isset($hidden[mb_strtolower($n)])));
                 }
                 usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
 
@@ -2638,6 +2669,10 @@ class OfficeIntakeHelper
                         }
                     }
                 }
+            }
+
+            if ($hidden !== []) {
+                $names = array_values(array_filter($names, static fn (string $n): bool => ! isset($hidden[mb_strtolower($n)])));
             }
 
             usort($names, static fn (string $a, string $b): int => strcasecmp($a, $b));
@@ -4372,8 +4407,7 @@ class OfficeIntakeHelper
         $label = trim($no.($title !== '' ? ' — '.$title : ''));
 
         return 'A Document Change Notice for '.($label !== '' ? $label : 'this document')
-            .' is already submitted and has not been registered by RFIU yet (DCN #'.(int) $row->id
-            .'). Wait until it is registered before submitting another revision.';
+            .' is already submitted and has not been registered by RFIU yet. Wait until it is registered before submitting another revision.';
     }
 
     /**
@@ -4872,6 +4906,72 @@ class OfficeIntakeHelper
     public static function storeDrf(Request $request): RedirectResponse
     {
         return self::runWithSubmissionIdempotency('drf', $request, function () use ($request): RedirectResponse {
+            $isBatch = strtolower(trim((string) $request->input('syllabiMode', ''))) === 'batch';
+            $rawItems = $request->input('batchItems');
+            if ($isBatch && is_array($rawItems) && count($rawItems) > 1) {
+                $cids = array_values(array_unique(array_filter(
+                    array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $rawItems),
+                    fn ($v) => $v > 0
+                )));
+                $courseMeta = $cids !== [] && self::hasTableCached('dcs_program_courses')
+                    ? DB::table('dcs_program_courses')
+                        ->whereIn('id', $cids)
+                        ->get(['id', 'course_type', 'program_id'])
+                        ->keyBy('id')
+                    : collect();
+
+                $groups = [];
+                foreach ($rawItems as $item) {
+                    $cid = (int) ($item['course_id'] ?? 0);
+                    $meta = $cid > 0 ? $courseMeta->get($cid) : null;
+                    $ct = trim((string) ($meta->course_type ?? ($item['course_type'] ?? $request->input('courseType', ''))));
+                    if ($ct === '') {
+                        $ct = 'Major';
+                    }
+                    $groups[$ct][] = $item;
+                }
+
+                if (count($groups) > 1) {
+                    $createdLabels = [];
+                    DB::transaction(function () use ($request, $groups, $courseMeta, &$createdLabels): void {
+                        foreach ($groups as $ct => $ctItems) {
+                            $ctCourseIds = array_values(array_unique(array_filter(
+                                array_map(fn ($i) => (int) ($i['course_id'] ?? 0), $ctItems),
+                                fn ($v) => $v > 0
+                            )));
+                            $ctProgramIds = [];
+                            foreach ($ctCourseIds as $cidTmp) {
+                                $m = $courseMeta->get($cidTmp);
+                                if ($m && ! empty($m->program_id)) {
+                                    $ctProgramIds[] = (int) $m->program_id;
+                                }
+                            }
+                            $ctProgramIds = array_values(array_unique($ctProgramIds));
+
+                            $input = $request->all();
+                            $input['courseType'] = $ct;
+                            $input['batchItems'] = array_values($ctItems);
+                            $input['courseIds'] = $ctCourseIds;
+                            if ($ctProgramIds !== []) {
+                                $input['programIds'] = $ctProgramIds;
+                                $input['programId'] = $ctProgramIds[0];
+                            } elseif (strcasecmp($ct, 'Major') !== 0) {
+                                $input['programIds'] = [];
+                                $input['programId'] = null;
+                            }
+
+                            $subReq = $request->duplicate(null, $input);
+                            self::storeDrfInternal($subReq);
+                            $createdLabels[] = $ct;
+                        }
+                    });
+
+                    return redirect()
+                        ->route('dcs.office.drf.index')
+                        ->with('success', 'Created ' . count($createdLabels) . ' separate DRF requests by course type (' . implode(', ', $createdLabels) . ').');
+                }
+            }
+
             return self::storeDrfInternal($request);
         });
     }
@@ -4957,6 +5057,24 @@ class OfficeIntakeHelper
             )));
         }
 
+        if ($isBatchRequest && ! empty($data['batchItems']) && is_array($data['batchItems'])) {
+            $seenPerCourse = [];
+            foreach ($data['batchItems'] as $bItem) {
+                $bcid = (int) ($bItem['course_id'] ?? 0);
+                $bOrigRaw = trim((string) ($bItem['originatorName'] ?? ''));
+                $bOrigNorm = mb_strtolower((string) preg_replace('/\s+/', ' ', $bOrigRaw));
+                if ($bcid < 1 || $bOrigNorm === '') {
+                    continue;
+                }
+                if (isset($seenPerCourse[$bcid][$bOrigNorm])) {
+                    throw ValidationException::withMessages([
+                        'batchItems' => "Duplicate faculty \"{$bOrigRaw}\" on the same course. Each separate DRF for a course must have a different faculty originator.",
+                    ]);
+                }
+                $seenPerCourse[$bcid][$bOrigNorm] = true;
+            }
+        }
+
         $postedKind = strtolower(trim((string) ($data['docTypeKind'] ?? '')));
         $data = self::resolveOfficeDrfTypeSelection($data);
 
@@ -4990,9 +5108,41 @@ class OfficeIntakeHelper
             isset($data['docTypeId']) ? (int) $data['docTypeId'] : null,
             isset($data['subTypeId']) ? (int) $data['subTypeId'] : null
         );
+        $subTypeIdForGuard = ! empty($catalog['sub_type_id']) ? (int) $catalog['sub_type_id'] : null;
+        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser() && ! RegisterQueryHelper::canRequestSyllabiTos()) {
+            $errMsg = RegisterQueryHelper::currentCollege() === null
+                ? 'Only academic colleges may submit Syllabi or TOS/Rubrics requests.'
+                : 'Your account does not have College Records Custodian clearance to submit Syllabi or TOS/Rubrics requests.';
+
+            throw ValidationException::withMessages([
+                'subTypeId' => $errMsg,
+            ]);
+        }
+        if ($subTypeIdForGuard && self::isOfficeDrfSyllabiLike($subTypeIdForGuard) && RegisterQueryHelper::isLimitedDcsUser()) {
+            $ownCol = RegisterQueryHelper::currentCollege();
+            $ownColId = (int) (is_array($ownCol) ? ($ownCol['id'] ?? 0) : ($ownCol->id ?? 0));
+            if ($ownColId > 0) {
+                $allowedTypes = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($ownColId);
+                $allowedLow = array_map(fn ($t) => strtolower(trim((string) $t)), $allowedTypes);
+                $postedTypes = [];
+                if (! empty($data['courseTypes']) && is_array($data['courseTypes'])) {
+                    $postedTypes = $data['courseTypes'];
+                } elseif (! empty($data['courseType'])) {
+                    $postedTypes = [(string) $data['courseType']];
+                }
+                foreach ($postedTypes as $pt) {
+                    $ptClean = trim((string) $pt);
+                    if ($ptClean !== '' && ! in_array(strtolower($ptClean), $allowedLow, true)) {
+                        throw ValidationException::withMessages([
+                            'courseType' => "Your college is not assigned to request {$ptClean} syllabi/TOS.",
+                        ]);
+                    }
+                }
+            }
+        }
         $syllabiCtx = self::resolveOfficeDrfSyllabiContext(
             $data,
-            ! empty($catalog['sub_type_id']) ? (int) $catalog['sub_type_id'] : null
+            $subTypeIdForGuard
         );
         if ($postedKind === 'internal' && ! $catalog['doc_type_id'] && ! $catalog['sub_type_id']) {
             throw ValidationException::withMessages([
@@ -7944,6 +8094,30 @@ class OfficeIntakeHelper
 
         $hit = self::signatoryTemplate($formKind, $docTypeKind, $docTypeId, null, false, true, $collegeId, $normCluster, $normOffice);
         if (! is_array($hit)) {
+            if (strtolower($formKind) === 'dcn') {
+                $drfHit = self::signatoryTemplate('drf', $docTypeKind, $docTypeId, null, false, true, $collegeId, $normCluster, $normOffice);
+                $alwaysAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
+                if (is_array($drfHit) || is_array($alwaysAppr)) {
+                    $parts = [];
+                    if (is_array($drfHit)) {
+                        $rn = trim((string) ($drfHit['reviewed_by_name'] ?? ''));
+                        $an = trim((string) ($drfHit['approved_by_name'] ?? ''));
+                        $ad = trim((string) ($drfHit['approved_by_designation'] ?? ''));
+                        if ($rn !== '') {
+                            $parts[] = 'Reviewed by: '.$rn;
+                        }
+                        if ($an !== '' || $ad !== '') {
+                            $parts[] = 'Approved by: '.trim($an.($ad !== '' ? ' ('.$ad.')' : ''));
+                        }
+                    }
+                    if (is_array($alwaysAppr)) {
+                        $aaName = trim((string) ($alwaysAppr['name'] ?? ''));
+                        $aaPos = trim((string) ($alwaysAppr['position'] ?? ''));
+                        $parts[] = 'Always-Included Approver: '.trim($aaName.($aaPos !== '' ? ' ('.$aaPos.')' : ''));
+                    }
+                    return 'Inherits DRF signatories ('.implode(' · ', $parts).').';
+                }
+            }
             return 'No assignment for this scope or its parent — office intake will leave signatories blank.';
         }
 
@@ -8397,12 +8571,17 @@ class OfficeIntakeHelper
             if ($collegeId < 1 || $programId < 0 || $semesterId < 1 || $courseId < 1 || $schoolYearId < 1 || $subTypeId < 1) {
                 return;
             }
-            $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
-            if (! isset($map[$key])) {
-                $map[$key] = [];
+            $keys = [$collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId];
+            if ($programId > 0) {
+                $keys[] = '0:' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
             }
-            if (! in_array($schoolYearId, $map[$key], true)) {
-                $map[$key][] = $schoolYearId;
+            foreach ($keys as $key) {
+                if (! isset($map[$key])) {
+                    $map[$key] = [];
+                }
+                if (! in_array($schoolYearId, $map[$key], true)) {
+                    $map[$key][] = $schoolYearId;
+                }
             }
         };
 
@@ -8579,12 +8758,17 @@ class OfficeIntakeHelper
             if ($collegeId < 1 || $programId < 0 || $semesterId < 1 || $courseId < 1 || $schoolYearId < 1 || $subTypeId < 1) {
                 continue;
             }
-            $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
-            if (! isset($registered[$key])) {
-                $registered[$key] = [];
+            $keys = [$collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId];
+            if ($programId > 0) {
+                $keys[] = '0:' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
             }
-            if (! in_array($schoolYearId, $registered[$key], true)) {
-                $registered[$key][] = $schoolYearId;
+            foreach ($keys as $key) {
+                if (! isset($registered[$key])) {
+                    $registered[$key] = [];
+                }
+                if (! in_array($schoolYearId, $registered[$key], true)) {
+                    $registered[$key][] = $schoolYearId;
+                }
             }
         }
 
@@ -8609,10 +8793,25 @@ class OfficeIntakeHelper
         if ($subTypeId < 1) {
             return false;
         }
-        $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
         $registered = self::officeDrfSyllabiRegisteredSchoolYearsByCourse();
+        $collegeIds = [$collegeId];
+        if ($programId > 0) {
+            $collegeIds[] = 0;
+            if (self::hasTableCached('dcs_programs')) {
+                $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+                if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                    $collegeIds[] = $ownerCollegeId;
+                }
+            }
+        }
+        foreach ($collegeIds as $cid) {
+            $key = $cid . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
+            if (in_array($schoolYearId, $registered[$key] ?? [], true)) {
+                return true;
+            }
+        }
 
-        return in_array($schoolYearId, $registered[$key] ?? [], true);
+        return false;
     }
 
     /**
@@ -8639,17 +8838,26 @@ class OfficeIntakeHelper
             if ($orig === '') {
                 $orig = 'Existing submission';
             }
-            $key = $c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
-            if (! isset($target[$key])) {
-                $target[$key] = [];
+            $keys = [$c . ':' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy];
+            if ($p > 0) {
+                $keys[] = '0:' . $p . ':' . $sem . ':' . $cid . ':' . $sub . ':' . $sy;
             }
             $lower = mb_strtolower($orig);
-            foreach ($target[$key] as $existing) {
-                if (mb_strtolower($existing) === $lower) {
-                    return;
+            foreach ($keys as $key) {
+                if (! isset($target[$key])) {
+                    $target[$key] = [];
+                }
+                $dup = false;
+                foreach ($target[$key] as $existing) {
+                    if (mb_strtolower($existing) === $lower) {
+                        $dup = true;
+                        break;
+                    }
+                }
+                if (! $dup) {
+                    $target[$key][] = $orig;
                 }
             }
-            $target[$key][] = $orig;
         };
 
         // 1. Open office DRF intake (single + batch items)
@@ -8770,12 +8978,30 @@ class OfficeIntakeHelper
                     ->orWhereRaw("LOWER(TRIM(ml.revision_status)) NOT IN ('obsolete', 'archived', 'superseded')");
             });
 
-            $regCols = ['s.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
+            $regCols = ['s.id as syllabi_id', 's.request_id', 's.college_id', 's.program_id', 's.semester_id', 's.course_id', 's.school_year_id', 'dr.sub_type_id'];
             $hasDrOrig = self::hasColumnCached('dcs_document_requests', 'originator_name');
             if ($hasDrOrig) {
                 $regCols[] = 'dr.originator_name';
             }
             $regRows = $regQ->get($regCols);
+
+            // Per-course faculty names from dcs_syllabi_drf -> dcs_faculties (primary source for Syllabi/TOS).
+            $sylFacMap = [];
+            $sylIds = $regRows->pluck('syllabi_id')->unique()->filter()->map(fn ($v) => (int) $v)->values()->all();
+            if ($sylIds !== [] && self::hasTableCached('dcs_syllabi_drf') && self::hasTableCached('dcs_faculties')) {
+                $fRows = DB::table('dcs_syllabi_drf as sdf')
+                    ->join('dcs_faculties as f', 'f.id', '=', 'sdf.faculty_id')
+                    ->whereIn('sdf.syllabi_id', $sylIds)
+                    ->orderBy('sdf.id')
+                    ->get(['sdf.syllabi_id', 'f.faculty_name']);
+                foreach ($fRows as $fRow) {
+                    $sidKey = (int) ($fRow->syllabi_id ?? 0);
+                    $fn = trim((string) ($fRow->faculty_name ?? ''));
+                    if ($sidKey > 0 && $fn !== '') {
+                        $sylFacMap[$sidKey][] = $fn;
+                    }
+                }
+            }
 
             $reqOrigMap = [];
             $reqIds = $regRows->pluck('request_id')->unique()->filter()->values()->all();
@@ -8804,6 +9030,14 @@ class OfficeIntakeHelper
             }
 
             foreach ($regRows as $row) {
+                $sidKey = (int) ($row->syllabi_id ?? 0);
+                $facNames = $sylFacMap[$sidKey] ?? [];
+                if ($facNames !== []) {
+                    foreach ($facNames as $fn) {
+                        $pushOrig($map, $row->college_id, $row->program_id, $row->semester_id, $row->course_id, $row->sub_type_id, $row->school_year_id, $fn);
+                    }
+                    continue;
+                }
                 $rid = (int) ($row->request_id ?? 0);
                 $orig = ! empty($reqOrigMap[$rid])
                     ? implode(', ', $reqOrigMap[$rid])
@@ -9367,9 +9601,19 @@ class OfficeIntakeHelper
             }
         }
 
+        $allowedCourseTypesByCollege = [];
+        foreach (($full['colleges'] ?? []) as $colRow) {
+            $cIdTmp = (int) (is_array($colRow) ? ($colRow['college_id'] ?? $colRow['id'] ?? 0) : ($colRow->college_id ?? $colRow->id ?? 0));
+            if ($cIdTmp > 0) {
+                $allowedCourseTypesByCollege[(string) $cIdTmp] = \App\Services\DcsGovernanceService::allowedCourseTypesForCollege($cIdTmp);
+            }
+        }
+
         return [
             'requestingOfficeName' => $reqOfficeName,
             'colleges' => $full['colleges'] ?? [],
+            'allowedCourseTypesByCollege' => $allowedCourseTypesByCollege,
+            'selfContainedCollegeIds' => \App\Services\DcsGovernanceService::selfContainedCollegeIds(),
             'programsByCollege' => $full['programsByCollege'] ?? [],
             'curriculaByProgram' => $full['curriculaByProgram'] ?? [],
             'coursesByProgramSemester' => $courses,
@@ -9406,12 +9650,14 @@ class OfficeIntakeHelper
             ->join('dcs_document_requests as dr', 'dr.id', '=', 's.request_id')
             ->join('dcs_school_years as sy', 'sy.id', '=', 's.school_year_id')
             ->leftJoin('dcs_program_courses as pc', 'pc.id', '=', 's.course_id')
+            ->leftJoin('dcs_programs as p', 'p.id', '=', 's.program_id')
             ->leftJoin(
                 DB::raw('(SELECT DISTINCT ON (request_id) request_id, revision_status, doc_no FROM dcs_masterlist_registration ORDER BY request_id, id DESC) as ml'),
                 'ml.request_id',
                 '=',
                 's.request_id'
             )
+            ->where('s.is_available', true)
             ->whereNotNull('s.college_id')
             ->whereNotNull('s.semester_id')
             ->whereNotNull('s.school_year_id')
@@ -9431,6 +9677,7 @@ class OfficeIntakeHelper
 
         $rows = $q->orderByDesc('dr.id')->get([
             's.college_id',
+            'p.college_id as program_college_id',
             's.semester_id',
             's.school_year_id',
             'sy.school_year',
@@ -9442,6 +9689,7 @@ class OfficeIntakeHelper
 
         foreach ($rows as $row) {
             $cid = (int) ($row->college_id ?? 0);
+            $progCid = (int) ($row->program_college_id ?? 0);
             $sid = (int) ($row->semester_id ?? 0);
             $syId = (int) ($row->school_year_id ?? 0);
             $subId = (int) ($row->sub_type_id ?? 0);
@@ -9451,25 +9699,31 @@ class OfficeIntakeHelper
             if ($cid < 1 || $sid < 1 || $syId < 1 || $subId < 1 || $ct === '' || $range === null) {
                 continue;
             }
-            $key = $cid . ':' . $sid . ':' . $ct . ':' . $subId;
-            if (! isset($map[$key])) {
-                $map[$key] = [];
+            $cids = [$cid];
+            if ($progCid > 0 && $progCid !== $cid) {
+                $cids[] = $progCid;
             }
-            $already = false;
-            foreach ($map[$key] as $existing) {
-                if ($existing['school_year_id'] === $syId) {
-                    $already = true;
-                    break;
+            foreach ($cids as $keyCid) {
+                $key = $keyCid . ':' . $sid . ':' . $ct . ':' . $subId;
+                if (! isset($map[$key])) {
+                    $map[$key] = [];
                 }
-            }
-            if (! $already) {
-                $map[$key][] = [
-                    'school_year_id' => $syId,
-                    'school_year' => $syLabel,
-                    'start_year' => $range[0],
-                    'request_id' => (int) ($row->request_id ?? 0),
-                    'document_no' => trim((string) ($row->document_no ?? '')),
-                ];
+                $already = false;
+                foreach ($map[$key] as $existing) {
+                    if ($existing['school_year_id'] === $syId) {
+                        $already = true;
+                        break;
+                    }
+                }
+                if (! $already) {
+                    $map[$key][] = [
+                        'school_year_id' => $syId,
+                        'school_year' => $syLabel,
+                        'start_year' => $range[0],
+                        'request_id' => (int) ($row->request_id ?? 0),
+                        'document_no' => trim((string) ($row->document_no ?? '')),
+                    ];
+                }
             }
         }
 
@@ -9523,10 +9777,25 @@ class OfficeIntakeHelper
         if ($subTypeId < 1) {
             return false;
         }
-        $key = $collegeId . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
         $taken = self::officeDrfSyllabiTakenSchoolYearsByCourse($exceptDrfId);
+        $collegeIds = [$collegeId];
+        if ($programId > 0) {
+            $collegeIds[] = 0;
+            if (self::hasTableCached('dcs_programs')) {
+                $ownerCollegeId = (int) (DB::table('dcs_programs')->where('id', $programId)->value('college_id') ?? 0);
+                if ($ownerCollegeId > 0 && ! in_array($ownerCollegeId, $collegeIds, true)) {
+                    $collegeIds[] = $ownerCollegeId;
+                }
+            }
+        }
+        foreach ($collegeIds as $cid) {
+            $key = $cid . ':' . $programId . ':' . $semesterId . ':' . $courseId . ':' . $subTypeId;
+            if (in_array($schoolYearId, $taken[$key] ?? [], true)) {
+                return true;
+            }
+        }
 
-        return in_array($schoolYearId, $taken[$key] ?? [], true);
+        return false;
     }
 
     /**
@@ -9652,7 +9921,7 @@ class OfficeIntakeHelper
         if ($collegeId < 1) {
             $errors['collegeId'] = 'Select a college.';
         }
-        if ($programId < 1) {
+        if ($programId < 1 && strcasecmp(trim((string) ($data['courseType'] ?? '')), 'Major') === 0) {
             $errors['programId'] = 'Select a program.';
         }
         if ($semesterId < 1) {
@@ -9714,14 +9983,15 @@ class OfficeIntakeHelper
         $postedCourseType = trim((string) ($data['courseType'] ?? ''));
         foreach ($courseIds as $cid) {
             $course = $matchedCourses->get($cid);
+            $isSharedCourse = $course && $course->program_id === null;
             if (! $course
-                || ! in_array((int) ($course->program_id ?? 0), $programIds, true)
+                || (! $isSharedCourse && ! in_array((int) ($course->program_id ?? 0), $programIds, true))
                 || (int) ($course->semester_id ?? 0) !== $semesterId
             ) {
                 throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not match the selected program(s) and semester.']);
             }
             $courseCurrId = $hasCourseCurr ? (int) ($course->curriculum_id ?? 0) : 0;
-            if ($hasCourseSy && $courseCurrId < 1) {
+            if ($hasCourseSy && $courseCurrId < 1 && ! $isSharedCourse) {
                 $courseSy = (int) ($course->school_year_id ?? 0);
                 if ($courseSy < 1 || $courseSy !== $schoolYearId) {
                     throw ValidationException::withMessages(['courseId' => 'One or more selected courses do not belong to the selected school year.']);
@@ -10065,12 +10335,15 @@ class OfficeIntakeHelper
             : (RegisterQueryHelper::currentOfficeId() ?: ((int) (\Illuminate\Support\Facades\Auth::user()?->office_id ?? 0) ?: null));
         $resolvedCluster = self::resolveOfficeClusterCode($resolvedOfficeId);
 
+        $dcnTemplate = null;
+        $drfTemplate = null;
+
         if ($kind === 'external' && (! $docTypeId || $docTypeId < 1) && (! $subTypeId || $subTypeId < 1)) {
             $externalId = self::catalogParentIdForKind('external');
-            if (! $externalId) {
-                return null;
+            if ($externalId) {
+                $drfTemplate = self::signatoryTemplate('drf', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
+                $dcnTemplate = self::signatoryTemplate('dcn', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
             }
-            $template = self::signatoryTemplate('dcn', 'external', $externalId, null, false, false, null, $resolvedCluster, $resolvedOfficeId);
         } else {
             $resolved = self::resolveIntakeCatalogSelection($docTypeId, $subTypeId);
             $lookupId = $resolved['sub_type_id'] ?: $resolved['doc_type_id'];
@@ -10078,38 +10351,84 @@ class OfficeIntakeHelper
                 // Fall back to kind parent (e.g. External whole type) when the row has no ids.
                 $lookupId = self::catalogParentIdForKind($kind);
             }
-            if (! $lookupId) {
-                return null;
+            if ($lookupId) {
+                $kind = in_array($docTypeKind, ['internal', 'external'], true)
+                    ? $docTypeKind
+                    : ($resolved['doc_type_kind'] ?? $kind);
+                $drfTemplate = self::signatoryTemplate('drf', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
+                $dcnTemplate = self::signatoryTemplate('dcn', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
             }
-            $kind = in_array($docTypeKind, ['internal', 'external'], true)
-                ? $docTypeKind
-                : ($resolved['doc_type_kind'] ?? $kind);
-            $template = self::signatoryTemplate('dcn', $kind, $lookupId, null, false, true, null, $resolvedCluster, $resolvedOfficeId);
-        }
-
-        if (! is_array($template)) {
-            return null;
         }
 
         $reviewers = [];
-        foreach ((array) ($template['reviewers'] ?? []) as $row) {
-            $name = trim((string) (is_array($row) ? ($row['name'] ?? '') : $row));
-            if ($name !== '') {
-                $reviewers[] = ['name' => $name];
+        $seenRev = [];
+        $pushReviewer = static function (string $name) use (&$reviewers, &$seenRev): void {
+            $clean = trim($name);
+            if ($clean === '') {
+                return;
             }
-        }
+            $k = mb_strtolower($clean);
+            if (isset($seenRev[$k])) {
+                return;
+            }
+            $seenRev[$k] = true;
+            $reviewers[] = ['name' => $clean];
+        };
+
         $approvals = [];
-        foreach ((array) ($template['approvals'] ?? []) as $row) {
-            if (! is_array($row)) {
-                continue;
+        $seenAppr = [];
+        $pushApproval = static function (string $position, string $name) use (&$approvals, &$seenAppr): void {
+            $pos = trim($position);
+            $nm = trim($name);
+            if ($pos === '' && $nm === '') {
+                return;
             }
-            $position = trim((string) ($row['position'] ?? ''));
-            $name = trim((string) ($row['name'] ?? ''));
-            if ($position === '' && $name === '') {
-                continue;
+            $k = mb_strtolower($pos).'|'.mb_strtolower($nm);
+            if (isset($seenAppr[$k])) {
+                return;
             }
-            $approvals[] = ['position' => $position, 'name' => $name];
+            $seenAppr[$k] = true;
+            $approvals[] = ['position' => $pos, 'name' => $nm];
+        };
+
+        // 1) Prefer an explicit DCN template when configured for this scope (allows flexible DCN-only overrides).
+        if (is_array($dcnTemplate)) {
+            foreach ((array) ($dcnTemplate['reviewers'] ?? []) as $row) {
+                $pushReviewer((string) (is_array($row) ? ($row['name'] ?? '') : $row));
+            }
+            foreach ((array) ($dcnTemplate['approvals'] ?? []) as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $pushApproval((string) ($row['position'] ?? ''), (string) ($row['name'] ?? ''));
+            }
+        } elseif (is_array($drfTemplate)) {
+            // 2) Otherwise auto-mirror the matching DRF template: Reviewed by (NAME ONLY) & Approved by.
+            $drfRevName = trim((string) ($drfTemplate['reviewed_by_name'] ?? ''));
+            if ($drfRevName !== '') {
+                $pushReviewer($drfRevName);
+            }
+            $drfApprName = trim((string) ($drfTemplate['approved_by_name'] ?? ''));
+            $drfApprDesig = trim((string) ($drfTemplate['approved_by_designation'] ?? ''));
+            if ($drfApprName !== '' || $drfApprDesig !== '') {
+                $pushApproval($drfApprDesig, $drfApprName);
+            }
         }
+
+        // 2b) Fall back to the office's designated active Office Head for Reviewer when none is configured in Settings.
+        if ($reviewers === [] && $resolvedOfficeId && $resolvedOfficeId > 0) {
+            $head = self::primaryOfficeHeadSignatory($resolvedOfficeId);
+            if ($head !== null && $head['name'] !== '') {
+                $pushReviewer($head['name']);
+            }
+        }
+
+        // 3) Always append the global Always-Included DCN Approver configured in DCS Settings.
+        $alwaysAppr = \App\Services\DcsGovernanceService::dcnAlwaysApprover();
+        if (is_array($alwaysAppr)) {
+            $pushApproval((string) ($alwaysAppr['position'] ?? ''), (string) ($alwaysAppr['name'] ?? ''));
+        }
+
         if ($reviewers === [] && $approvals === []) {
             return null;
         }
@@ -10166,11 +10485,53 @@ class OfficeIntakeHelper
 
         // Sub-type (+ college for syllabi, + office/cluster) → parent whole type.
         $template = self::signatoryTemplate('drf', $kind, $lookupId, $onDate, false, true, $collegeScope, $resolvedCluster, $resolvedOfficeId);
-        if (! is_array($template)) {
-            return null;
+        $normalized = is_array($template) ? self::normalizeDrfSignatoryPayload($template) : null;
+
+        // Fall back to the office's designated active Office Head for Reviewed by when not set in DCS Settings.
+        if ($resolvedOfficeId && $resolvedOfficeId > 0 && trim((string) ($normalized['reviewed_by_name'] ?? '')) === '') {
+            $head = self::primaryOfficeHeadSignatory($resolvedOfficeId);
+            if ($head !== null && $head['name'] !== '') {
+                $normalized = $normalized ?? [
+                    'reviewed_by_name' => '',
+                    'reviewed_by_designation' => '',
+                    'approved_by_name' => '',
+                    'approved_by_designation' => '',
+                ];
+                $normalized['reviewed_by_name'] = $head['name'];
+                if (trim((string) ($normalized['reviewed_by_designation'] ?? '')) === '' && $head['position'] !== '') {
+                    $normalized['reviewed_by_designation'] = $head['position'];
+                }
+            }
         }
 
-        return self::normalizeDrfSignatoryPayload($template);
+        return $normalized;
+    }
+
+    /**
+     * Resolves the primary active Office Head (name + position) for an office via OfficeHeadService.
+     *
+     * @return array{name: string, position: string}|null
+     */
+    public static function primaryOfficeHeadSignatory(?int $officeId): ?array
+    {
+        if (! $officeId || $officeId < 1 || ! class_exists(\App\Services\OfficeHeadService::class)) {
+            return null;
+        }
+        try {
+            $head = \App\Services\OfficeHeadService::getOfficeHeads($officeId)->first();
+            if (! $head) {
+                return null;
+            }
+            $name = preg_replace('/\s+/', ' ', trim(((string) ($head->first_name ?? '')) . ' ' . ((string) ($head->last_name ?? '')))) ?? '';
+            $position = trim((string) ($head->position ?? ''));
+            if ($name === '' && $position === '') {
+                return null;
+            }
+
+            return ['name' => $name, 'position' => $position];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -11357,8 +11718,9 @@ class OfficeIntakeHelper
                 422,
                 'Wait for the submitting office to edit and resubmit this form before registration.'
             );
+            $selfPrintBypass = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() || ! empty($lockedRow->office_printed_at);
             abort_if(empty($receivedAt), 422, 'Confirm receipt of the signed '.strtoupper($type).' first to unlock registration.');
-            abort_if(empty($printNotifiedAt), 422, 'Notify the submitting office that this form is correct before registration.');
+            abort_if(empty($printNotifiedAt) && ! $selfPrintBypass, 422, 'Notify the submitting office that this form is correct before registration.');
 
             if ($type === 'dcn') {
                 $linkedDrfId = self::findLinkedDrfIdForOfficeDcn($id);
@@ -12212,33 +12574,55 @@ class OfficeIntakeHelper
      */
     public static function intakeSubmitterOfficeCodes(object $record): array
     {
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy < 1) {
-            return [];
+        $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+        $recordId = (int) ($record->id ?? 0);
+        $isDcn = property_exists($record, 'dcn_no') || property_exists($record, 'document_title');
+        $linkTable = $isDcn ? self::DCN_OFFICES_TABLE : self::DRF_OFFICES_TABLE;
+        $linkFk = $isDcn ? 'office_intake_dcn_id' : 'office_intake_drf_id';
+
+        // Prefer the submitting office recorded on the intake form itself (so if the creator later
+        // transfers to another office, notifications still go to the form's owning office, not their new office).
+        $linkedOfficeIds = [];
+        if ($recordId > 0 && self::hasTableCached($linkTable)) {
+            $linkedOfficeIds = DB::table($linkTable)
+                ->where($linkFk, $recordId)
+                ->orderBy('id')
+                ->pluck('office_id')
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->values()
+                ->all();
         }
 
-        $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-        $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
-        $submitter = DB::table($accDetailsTbl . ' as ad')
-            ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
-            ->where('ad.account_id', $createdBy)
-            ->select('o.id', 'o.office_code')
-            ->first();
-        if (! $submitter) {
+        $createdBy = (int) ($record->created_by ?? 0);
+        $submitterOfficeId = 0;
+        if ($createdBy > 0) {
+            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+            $submitterOfficeId = (int) (DB::table($accDetailsTbl)->where('account_id', $createdBy)->value('office_id') ?? 0);
+        }
+
+        // If the creator is still in one of the form's owning offices, target that office;
+        // otherwise target the form's first (submitting) owning office — never the creator's new office.
+        $targetOfficeId = 0;
+        if ($linkedOfficeIds !== []) {
+            $targetOfficeId = ($submitterOfficeId > 0 && in_array($submitterOfficeId, $linkedOfficeIds, true))
+                ? $submitterOfficeId
+                : $linkedOfficeIds[0];
+        } else {
+            $targetOfficeId = $submitterOfficeId;
+        }
+
+        if ($targetOfficeId < 1) {
             return [];
         }
 
         $codes = [];
-        $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
+        $code = strtoupper(trim((string) (DB::table($officeTbl)->where('id', $targetOfficeId)->value('office_code') ?? '')));
         if ($code !== '') {
             $codes[] = $code;
         }
-
-        $oid = (int) ($submitter->id ?? 0);
-        if ($oid > 0) {
-            foreach (DcsNotificationService::officeCodesFromIds([$oid]) as $fromId) {
-                $codes[] = $fromId;
-            }
+        foreach (DcsNotificationService::officeCodesFromIds([$targetOfficeId]) as $fromId) {
+            $codes[] = $fromId;
         }
 
         // Include RFIU/RFOIU when the submitter belongs there (limited intake staff).
@@ -12284,14 +12668,18 @@ class OfficeIntakeHelper
             }
         }
 
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy > 0) {
-            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-            $submitterOfficeId = (int) (DB::table($accDetailsTbl)
-                ->where('account_id', $createdBy)
-                ->value('office_id') ?? 0);
-            if ($submitterOfficeId > 0) {
-                $officeIds[] = $submitterOfficeId;
+        // Only fall back to the creator's current office if the intake record has no recorded source offices
+        // (prevents attaching the creator's new office if they transferred after submitting).
+        if ($officeIds === []) {
+            $createdBy = (int) ($record->created_by ?? 0);
+            if ($createdBy > 0) {
+                $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+                $submitterOfficeId = (int) (DB::table($accDetailsTbl)
+                    ->where('account_id', $createdBy)
+                    ->value('office_id') ?? 0);
+                if ($submitterOfficeId > 0) {
+                    $officeIds[] = $submitterOfficeId;
+                }
             }
         }
 
@@ -12622,24 +13010,28 @@ class OfficeIntakeHelper
             }
         }
 
-        // Always include the submitter's office (source rows may lack office_code).
-        $createdBy = (int) ($record->created_by ?? 0);
-        if ($createdBy > 0) {
-            $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
-            $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
-            $submitter = DB::table($accDetailsTbl . ' as ad')
-                ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
-                ->where('ad.account_id', $createdBy)
-                ->select('o.id', 'o.office_code')
-                ->first();
-            if ($submitter) {
-                $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
-                if ($code !== '') {
-                    $officeCodes[] = $code;
-                }
-                $oid = (int) ($submitter->id ?? 0);
-                if ($oid > 0) {
-                    $officeIds[] = $oid;
+        // Only fall back to the creator's current office when the intake form has no recorded source offices.
+        // If the creator later transferred to a different office, notifications must stay with the form's
+        // original submitting office and must NOT be sent to the creator's new office.
+        if ($officeCodes === [] && $officeIds === []) {
+            $createdBy = (int) ($record->created_by ?? 0);
+            if ($createdBy > 0) {
+                $accDetailsTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : 'account_details';
+                $officeTbl = self::hasTableCached('sys_office') ? 'sys_office' : 'office';
+                $submitter = DB::table($accDetailsTbl . ' as ad')
+                    ->join($officeTbl . ' as o', 'o.id', '=', 'ad.office_id')
+                    ->where('ad.account_id', $createdBy)
+                    ->select('o.id', 'o.office_code')
+                    ->first();
+                if ($submitter) {
+                    $code = strtoupper(trim((string) ($submitter->office_code ?? '')));
+                    if ($code !== '') {
+                        $officeCodes[] = $code;
+                    }
+                    $oid = (int) ($submitter->id ?? 0);
+                    if ($oid > 0) {
+                        $officeIds[] = $oid;
+                    }
                 }
             }
         }
@@ -13064,7 +13456,8 @@ class OfficeIntakeHelper
             422,
             'Wait for the submitting office to edit and resubmit this form before confirming receipt.'
         );
-        if (self::hasColumnCached($table, 'rfio_print_notified_at')) {
+        $selfPrintBypass = \App\Services\DcsGovernanceService::isOfficeSelfPrintAllowed() || ! empty($record->office_printed_at);
+        if (self::hasColumnCached($table, 'rfio_print_notified_at') && ! $selfPrintBypass) {
             abort_if(
                 empty($record->rfio_print_notified_at),
                 422,
@@ -13163,11 +13556,15 @@ class OfficeIntakeHelper
         abort_if(self::isIntakeRegistered($type, $id), 422, 'This submission is already registered.');
 
         if (self::hasColumnCached($table, 'rfio_received_at')) {
+            $wasReceived = ! empty($record->rfio_received_at);
             DB::table($table)->where('id', $id)->update([
                 'rfio_received_at' => null,
                 'rfio_received_by' => null,
                 'updated_at' => now(),
             ]);
+            if ($wasReceived) {
+                self::recordIntakeTrail($type, $id, 'received_cleared');
+            }
             $record = $type === 'dcn' ? self::findOfficeDcn($id) : self::findOfficeDrf($id);
 
             $peerType = $type === 'dcn' ? 'drf' : 'dcn';
@@ -13361,8 +13758,25 @@ class OfficeIntakeHelper
                     $batchProgramIds = [(int) $syllabi['program_id']];
                 }
 
+                $targetCollegeId = (int) ($syllabi['college_id'] ?? 0);
+                if ($targetCollegeId < 1 && $batchProgramIds !== [] && self::hasTableCached('dcs_programs')) {
+                    $targetCollegeId = (int) (DB::table('dcs_programs')->where('id', $batchProgramIds[0])->value('college_id') ?? 0);
+                }
+                $leadCollegeId = $targetCollegeId;
+                $ctForServicing = trim((string) ($syllabi['course_type'] ?? ''));
+                if ($ctForServicing !== ''
+                    && strcasecmp($ctForServicing, CourseTypeRules::MAJOR) !== 0
+                    && ($targetCollegeId < 1 || ! \App\Services\DcsGovernanceService::isSelfContainedCollege($targetCollegeId))
+                ) {
+                    $servicingId = \App\Services\DcsGovernanceService::servicingCollegeIdForCourseType($ctForServicing);
+                    if ($servicingId !== null && $servicingId > 0) {
+                        $leadCollegeId = $servicingId;
+                    }
+                }
+
                 return [
-                    'college_id' => $syllabi['college_id'],
+                    'college_id' => $leadCollegeId > 0 ? $leadCollegeId : $syllabi['college_id'],
+                    'program_college_id' => $targetCollegeId > 0 ? $targetCollegeId : $syllabi['college_id'],
                     'program_id' => $syllabi['program_id'],
                     'program_ids' => $batchProgramIds,
                     'course_id' => $syllabi['course_id'],
@@ -14201,6 +14615,22 @@ class OfficeIntakeHelper
 
         if ($receiptFilter === 'all' || $officeId < 1) {
             return;
+        }
+        // While Historical Backfill / Mute Client Notifications is enabled, hide only documents
+        // tagged as historical backfill; live/urgent distributions still appear in Office Incoming.
+        if (($receiptFilter === 'pending' || $keepAwaitingAppraisal) && \App\Services\DcsGovernanceService::isClientNotificationsMuted()) {
+            if (self::hasColumnCached('dcs_document_requests', 'is_historical_backfill')) {
+                $query->whereNotExists(function ($q) {
+                    $q->select(DB::raw(1))
+                        ->from('dcs_document_requests as dr_bf')
+                        ->whereColumn('dr_bf.id', 'ml.request_id')
+                        ->where('dr_bf.is_historical_backfill', true);
+                });
+            } else {
+                $query->whereRaw('1 = 0');
+
+                return;
+            }
         }
         if (! self::hasColumnCached('dcs_distribution_offices', 'office_received_at')) {
             if ($receiptFilter === 'received') {
@@ -15404,11 +15834,14 @@ class OfficeIntakeHelper
             }
         }
 
+        $dateEditFeatureEnabled = \App\Services\DcsGovernanceService::isDateEditRequestEnabled();
+
         return [
             'status' => $status,
             'isControlled' => $isControlledOrPrinted,
+            'featureEnabled' => $dateEditFeatureEnabled,
             'currentDateYmd' => $currentDateYmd,
-            'canRequest' => ! $isReviewer && $isControlledOrPrinted && ! in_array($status, ['pending', 'approved'], true),
+            'canRequest' => $dateEditFeatureEnabled && ! $isReviewer && $isControlledOrPrinted && ! in_array($status, ['pending', 'approved'], true),
             'canReview' => self::canReviewDateEdit($record),
             'canApply' => $status === 'approved',
             'reason' => trim((string) ($record->date_edit_reason ?? '')),
@@ -15432,6 +15865,11 @@ class OfficeIntakeHelper
     public static function requestDateEdit(\Illuminate\Http\Request $request, string $type, int $id)
     {
         self::assertCanAccessIntake();
+        abort_unless(
+            \App\Services\DcsGovernanceService::isDateEditRequestEnabled(),
+            403,
+            'Date edit requests are currently disabled by the Administrator.'
+        );
         $type = strtolower($type);
         abort_unless(in_array($type, ['drf', 'dcn'], true), 404);
         $table = $type === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
@@ -15690,29 +16128,45 @@ class OfficeIntakeHelper
         $regRequestId = (int) ($record->registered_request_id ?? 0);
         if ($regRequestId > 0) {
             if ($type === 'drf') {
-                if (self::hasTableCached('dcs_document_requests') && self::hasColumnCached('dcs_document_requests', 'drf_date')) {
-                    DB::table('dcs_document_requests')
-                        ->where('id', $regRequestId)
-                        ->update(['drf_date' => $newDate, 'updated_at' => $now]);
+                if (self::hasTableCached('dcs_document_request_form') && self::hasColumnCached('dcs_document_request_form', 'drf_date')) {
+                    $drfPayload = ['drf_date' => $newDate];
+                    if (self::hasColumnCached('dcs_document_request_form', 'updated_at')) {
+                        $drfPayload['updated_at'] = $now;
+                    }
+                    DB::table('dcs_document_request_form')
+                        ->where('request_id', $regRequestId)
+                        ->update($drfPayload);
                 }
-                if (self::hasTableCached('dcs_syllabi_drfs') && self::hasColumnCached('dcs_syllabi_drfs', 'drf_date')) {
+                if (
+                    self::hasTableCached('dcs_syllabi_drf')
+                    && self::hasColumnCached('dcs_syllabi_drf', 'drf_date')
+                    && self::hasTableCached('dcs_syllabi')
+                ) {
                     $courseIds = self::drfBatchCourseIds($id, $record);
-                    $sylQ = DB::table('dcs_syllabi_drfs as sd')
-                        ->join('dcs_syllabi_courses as sc', 'sc.id', '=', 'sd.syllabi_course_id')
-                        ->where('sc.request_id', $regRequestId);
-                    if ($courseIds !== [] && self::hasColumnCached('dcs_syllabi_courses', 'course_id')) {
-                        $sylQ->whereIn('sc.course_id', $courseIds);
+                    $sylQ = DB::table('dcs_syllabi_drf as sd')
+                        ->join('dcs_syllabi as s', 's.id', '=', 'sd.syllabi_id')
+                        ->where('s.request_id', $regRequestId);
+                    if ($courseIds !== [] && self::hasColumnCached('dcs_syllabi', 'course_id')) {
+                        $sylQ->whereIn('s.course_id', $courseIds);
                     }
                     $sdIds = $sylQ->pluck('sd.id')->all();
                     if ($sdIds !== []) {
-                        DB::table('dcs_syllabi_drfs')->whereIn('id', $sdIds)->update(['drf_date' => $newDate]);
+                        $sdPayload = ['drf_date' => $newDate];
+                        if (self::hasColumnCached('dcs_syllabi_drf', 'updated_at')) {
+                            $sdPayload['updated_at'] = $now;
+                        }
+                        DB::table('dcs_syllabi_drf')->whereIn('id', $sdIds)->update($sdPayload);
                     }
                 }
             } else {
-                if (self::hasTableCached('dcs_document_change_notices') && self::hasColumnCached('dcs_document_change_notices', 'dcn_date')) {
-                    DB::table('dcs_document_change_notices')
+                if (self::hasTableCached('dcs_document_change_notice') && self::hasColumnCached('dcs_document_change_notice', 'dcn_date')) {
+                    $dcnPayload = ['dcn_date' => $newDate];
+                    if (self::hasColumnCached('dcs_document_change_notice', 'updated_at')) {
+                        $dcnPayload['updated_at'] = $now;
+                    }
+                    DB::table('dcs_document_change_notice')
                         ->where('request_id', $regRequestId)
-                        ->update(['dcn_date' => $newDate, 'updated_at' => $now]);
+                        ->update($dcnPayload);
                 }
             }
         }
@@ -15818,9 +16272,13 @@ class OfficeIntakeHelper
         }
 
         $ctx = self::officeDrfSyllabiContextFromRow($drf);
-        $nextSy = self::nextSchoolYearOption(! empty($ctx['school_year_id']) ? (int) $ctx['school_year_id'] : null);
-        $targetSyId = $nextSy ? (int) $nextSy['id'] : (int) ($ctx['school_year_id'] ?? 0);
-        $targetSyLabel = $nextSy ? (string) $nextSy['label'] : '';
+        $prevSyId = ! empty($ctx['school_year_id']) ? (int) $ctx['school_year_id'] : 0;
+        $prevSyLabel = ($prevSyId > 0 && self::hasTableCached('dcs_school_years'))
+            ? trim((string) (DB::table('dcs_school_years')->where('id', $prevSyId)->value('school_year') ?? ''))
+            : '';
+        $nextSy = self::nextSchoolYearOption($prevSyId > 0 ? $prevSyId : null);
+        $targetSyId = $nextSy ? (int) $nextSy['id'] : $prevSyId;
+        $targetSyLabel = $nextSy ? (string) $nextSy['label'] : $prevSyLabel;
 
         $batchItems = self::drfBatchItems($sourceDrfId, $drf);
         $sourceCourseIds = self::drfBatchCourseIds($sourceDrfId, $drf);
@@ -15837,9 +16295,16 @@ class OfficeIntakeHelper
         $hasCourseSyCol = $hasCoursesTable && self::hasColumnCached('dcs_program_courses', 'school_year_id');
 
         if ($hasCoursesTable && $sourceCourseIds !== []) {
+            $oldCourseCols = ['id', 'program_id', 'semester_id', 'course_code', 'course_name'];
+            if ($hasCourseSyCol) {
+                $oldCourseCols[] = 'school_year_id';
+            }
+            if (self::hasColumnCached('dcs_program_courses', 'curriculum_id')) {
+                $oldCourseCols[] = 'curriculum_id';
+            }
             $oldCourses = DB::table('dcs_program_courses')
                 ->whereIn('id', $sourceCourseIds)
-                ->get(['id', 'program_id', 'semester_id', 'course_code', 'course_name'])
+                ->get($oldCourseCols)
                 ->keyBy('id');
 
             $originatorByOldCourse = [];
@@ -15863,7 +16328,11 @@ class OfficeIntakeHelper
                 }
 
                 $newCid = $oldCid;
-                if ($hasCourseSyCol && $targetSyId > 0 && $targetSyId !== (int) ($ctx['school_year_id'] ?? 0)) {
+                $oldCourseSy = $hasCourseSyCol ? (int) ($oldC->school_year_id ?? 0) : 0;
+                $oldCourseCurr = isset($oldC->curriculum_id) ? (int) $oldC->curriculum_id : 0;
+                // Curriculum-based / shared courses (curriculum_id set or school_year_id null/0) are reused directly across school years.
+                // Only remap legacy S/Y-bound courses when the source course itself is tied to an older school_year_id.
+                if ($hasCourseSyCol && $oldCourseCurr < 1 && $oldCourseSy > 0 && $targetSyId > 0 && $targetSyId !== $oldCourseSy) {
                     $matchQ = DB::table('dcs_program_courses')
                         ->where('program_id', $pid)
                         ->where('school_year_id', $targetSyId);
@@ -15884,8 +16353,6 @@ class OfficeIntakeHelper
                     }
                     if ($hit) {
                         $newCid = (int) $hit;
-                    } else {
-                        continue;
                     }
                 }
 
@@ -15893,7 +16360,8 @@ class OfficeIntakeHelper
                 $mappedBatchItems[] = [
                     'course_id' => $newCid,
                     'drfTitle' => '', // Auto-rebuilt with new School Year by JS
-                    'originatorName' => $originatorByOldCourse[$oldCid] ?? $fallbackOrig,
+                    'originatorName' => '',
+                    'suggestedOriginator' => $originatorByOldCourse[$oldCid] ?? $fallbackOrig,
                     'descriptionReason' => trim((string) ($drf->description_reason ?? '')),
                 ];
             }
@@ -15973,6 +16441,15 @@ class OfficeIntakeHelper
             'syllabi_course_id' => (int) ($mappedCourseIds[0] ?? 0),
             'syllabi_course_ids' => $mappedCourseIds,
             'syllabi_batch_items' => $mappedBatchItems,
+            'duplicate_syllabi_lock' => [
+                'course_type' => (string) ($ctx['course_type'] ?? ''),
+                'college_id' => (int) ($ctx['college_id'] ?? 0),
+                'program_ids' => array_values($mappedProgramIds),
+                'semester_id' => (int) ($ctx['semester_id'] ?? 0),
+                'school_year' => $prevSyLabel,
+                'next_school_year_id' => $targetSyId,
+                'next_school_year' => $targetSyLabel,
+            ],
             'recurDoc' => $recurDoc,
         ];
     }
@@ -16029,11 +16506,61 @@ class OfficeIntakeHelper
             : ['drf.prepared_by_name'];
 
         $rows = $q->orderByDesc('drf.id')->limit(300)->get($cols);
+        $hiddenEntries = self::hiddenSuggestionKeys('prepared_by_entry', $resolvedOfficeId > 0 ? $resolvedOfficeId : null);
+        $hiddenDesigs = self::hiddenSuggestionKeys('prepared_by_designation', $resolvedOfficeId > 0 ? $resolvedOfficeId : null);
 
         $entries = [];
         $seenEntries = [];
         $designations = [];
         $seenDesigs = [];
+
+        // Seed suggestions from active accounts in this office (with their saved position/title),
+        // putting the current user and designated Office Heads first.
+        try {
+            $accTbl = self::hasTableCached('sys_account') ? 'sys_account' : (self::hasTableCached('account') ? 'account' : null);
+            $detTbl = self::hasTableCached('sys_account_details') ? 'sys_account_details' : (self::hasTableCached('account_details') ? 'account_details' : null);
+            if ($accTbl && $detTbl && $resolvedOfficeId > 0) {
+                $hasPos = self::hasColumnCached($detTbl, 'position');
+                $hasHead = self::hasColumnCached($detTbl, 'is_office_head');
+                $acctCols = ['a.id', 'ad.first_name', 'ad.last_name'];
+                if ($hasPos) {
+                    $acctCols[] = 'ad.position';
+                }
+                if ($hasHead) {
+                    $acctCols[] = 'ad.is_office_head';
+                }
+                $acctRows = DB::table($detTbl . ' as ad')
+                    ->join($accTbl . ' as a', 'a.id', '=', 'ad.account_id')
+                    ->where('ad.office_id', $resolvedOfficeId)
+                    ->where('a.account_active', true)
+                    ->orderByRaw($userId > 0 ? "CASE WHEN a.id = {$userId} THEN 0 ELSE 1 END" : '1')
+                    ->orderByDesc($hasHead ? 'ad.is_office_head' : 'ad.first_name')
+                    ->orderBy('ad.first_name')
+                    ->limit(30)
+                    ->get($acctCols);
+
+                foreach ($acctRows as $ar) {
+                    $name = preg_replace('/\s+/', ' ', trim(((string) ($ar->first_name ?? '')) . ' ' . ((string) ($ar->last_name ?? '')))) ?? '';
+                    $desig = $hasPos ? (preg_replace('/\s+/', ' ', trim((string) ($ar->position ?? ''))) ?? '') : '';
+                    if ($name !== '') {
+                        $entryKey = mb_strtolower($name) . '|' . mb_strtolower($desig);
+                        if (! isset($hiddenEntries[$entryKey]) && ! isset($seenEntries[$entryKey]) && count($entries) < 40) {
+                            $seenEntries[$entryKey] = true;
+                            $entries[] = ['name' => $name, 'designation' => $desig];
+                        }
+                    }
+                    if ($desig !== '') {
+                        $desigKey = mb_strtolower($desig);
+                        if (! isset($hiddenDesigs[$desigKey]) && ! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
+                            $seenDesigs[$desigKey] = true;
+                            $designations[] = $desig;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Non-fatal: fall back to historical DRF suggestions only.
+        }
 
         foreach ($rows as $row) {
             $name = preg_replace('/\s+/', ' ', trim((string) ($row->prepared_by_name ?? ''))) ?? '';
@@ -16043,7 +16570,7 @@ class OfficeIntakeHelper
 
             if ($name !== '') {
                 $entryKey = mb_strtolower($name).'|'.mb_strtolower($desig);
-                if (! isset($seenEntries[$entryKey]) && count($entries) < 40) {
+                if (! isset($hiddenEntries[$entryKey]) && ! isset($seenEntries[$entryKey]) && count($entries) < 40) {
                     $seenEntries[$entryKey] = true;
                     $entries[] = [
                         'name' => $name,
@@ -16054,7 +16581,7 @@ class OfficeIntakeHelper
 
             if ($desig !== '') {
                 $desigKey = mb_strtolower($desig);
-                if (! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
+                if (! isset($hiddenDesigs[$desigKey]) && ! isset($seenDesigs[$desigKey]) && count($designations) < 40) {
                     $seenDesigs[$desigKey] = true;
                     $designations[] = $desig;
                 }
@@ -16065,6 +16592,231 @@ class OfficeIntakeHelper
             'entries' => $entries,
             'designations' => $designations,
         ];
+    }
+
+    /**
+     * Returns latest registered documents associated with the given (or current) office
+     * so New DRF can detect yearly/periodic duplicates and offer a one-click switch to Recurring DRF.
+     *
+     * @return list<array{request_id: int, doc_no: string, title: string, revise_no: int}>
+     */
+    public static function officeControlledDocumentsForRecurHint(?int $officeId = null): array
+    {
+        $resolvedOfficeId = ($officeId !== null && $officeId > 0)
+            ? $officeId
+            : (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+
+        if (
+            $resolvedOfficeId < 1
+            || ! self::hasTableCached('dcs_masterlist_registration')
+            || ! self::hasTableCached('dcs_document_requests')
+        ) {
+            return [];
+        }
+
+        try {
+            $hasSource = self::hasTableCached('dcs_masterlist_source_offices');
+            $hasDist = self::hasTableCached('dcs_document_distribution') && self::hasTableCached('dcs_distribution_offices');
+            if (! $hasSource && ! $hasDist) {
+                return [];
+            }
+
+            $q = DB::table('dcs_masterlist_registration as ml')
+                ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                ->whereNotNull('ml.doc_title')
+                ->whereRaw("TRIM(ml.doc_title) <> ''");
+
+            if (self::hasColumnCached('dcs_document_requests', 'deleted_at')) {
+                $q->whereNull('dr.deleted_at');
+            }
+            if (self::hasColumnCached('dcs_document_requests', 'is_draft')) {
+                $q->where(function ($d) {
+                    $d->whereNull('dr.is_draft')->orWhere('dr.is_draft', false);
+                });
+            }
+
+            RegisterQueryHelper::applyLatestRevisionStatus($q, 'ml');
+
+            $q->where(function ($scope) use ($resolvedOfficeId, $hasSource, $hasDist) {
+                if ($hasSource) {
+                    $scope->whereExists(function ($s) use ($resolvedOfficeId) {
+                        $s->select(DB::raw(1))
+                            ->from('dcs_masterlist_source_offices as mso')
+                            ->whereColumn('mso.masterlist_id', 'ml.id')
+                            ->where('mso.office_id', $resolvedOfficeId);
+                    });
+                }
+                if ($hasDist) {
+                    $method = $hasSource ? 'orWhereExists' : 'whereExists';
+                    $scope->{$method}(function ($d) use ($resolvedOfficeId) {
+                        $d->select(DB::raw(1))
+                            ->from('dcs_document_distribution as dd')
+                            ->join('dcs_distribution_offices as doff', 'doff.distribution_id', '=', 'dd.id')
+                            ->whereColumn('dd.request_id', 'ml.request_id')
+                            ->where('doff.office_id', $resolvedOfficeId);
+                    });
+                }
+            });
+
+            $rows = $q->orderByDesc('ml.id')
+                ->limit(300)
+                ->get(['ml.request_id', 'ml.doc_no', 'ml.doc_title', 'ml.revise_no']);
+
+            $out = [];
+            $seenReq = [];
+            foreach ($rows as $r) {
+                $reqId = (int) ($r->request_id ?? 0);
+                $title = trim((string) ($r->doc_title ?? ''));
+                if ($reqId < 1 || $title === '' || isset($seenReq[$reqId])) {
+                    continue;
+                }
+                $seenReq[$reqId] = true;
+                $out[] = [
+                    'request_id' => $reqId,
+                    'doc_no' => trim((string) ($r->doc_no ?? '')),
+                    'title' => $title,
+                    'revise_no' => $r->revise_no !== null ? (int) $r->revise_no : 0,
+                ];
+                if (count($out) >= 250) {
+                    break;
+                }
+            }
+
+            return $out;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Ensures the table storing user/office-dismissed autocomplete suggestions exists.
+     */
+    private static function ensureHiddenSuggestionsTable(): bool
+    {
+        $table = 'dcs_office_hidden_suggestions';
+        try {
+            if (! Schema::hasTable($table)) {
+                Schema::create($table, function (\Illuminate\Database\Schema\Blueprint $t) {
+                    $t->bigIncrements('id');
+                    $t->unsignedBigInteger('office_id')->default(0);
+                    $t->unsignedBigInteger('user_id')->default(0);
+                    $t->string('kind', 32);
+                    $t->char('value_hash', 40);
+                    $t->text('value_key');
+                    $t->timestamp('created_at')->nullable();
+                    $t->unique(['office_id', 'user_id', 'kind', 'value_hash'], 'dcs_ofi_hidden_sugg_uniq');
+                    $t->index(['kind', 'office_id', 'user_id'], 'dcs_ofi_hidden_sugg_lookup');
+                });
+            }
+
+            return true;
+        } catch (\Throwable) {
+            return Schema::hasTable($table);
+        }
+    }
+
+    /**
+     * Returns a lowercase key map of suggestions dismissed by the current user/office.
+     *
+     * @return array<string, bool>
+     */
+    public static function hiddenSuggestionKeys(string $kind, ?int $officeId = null): array
+    {
+        $table = 'dcs_office_hidden_suggestions';
+        try {
+            if (! Schema::hasTable($table)) {
+                return [];
+            }
+            $resolvedOfficeId = ($officeId !== null && $officeId > 0)
+                ? $officeId
+                : (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+            $userId = (int) auth()->id();
+            if ($resolvedOfficeId < 1 && $userId < 1) {
+                return [];
+            }
+
+            $q = DB::table($table)->where('kind', $kind);
+            if ($resolvedOfficeId > 0 && $userId > 0) {
+                $q->where(function ($scope) use ($resolvedOfficeId, $userId) {
+                    $scope->where('office_id', $resolvedOfficeId)
+                        ->orWhere('user_id', $userId);
+                });
+            } elseif ($resolvedOfficeId > 0) {
+                $q->where('office_id', $resolvedOfficeId);
+            } else {
+                $q->where('user_id', $userId);
+            }
+
+            $map = [];
+            foreach ($q->pluck('value_key') as $key) {
+                $k = mb_strtolower(trim((string) $key));
+                if ($k !== '') {
+                    $map[$k] = true;
+                }
+            }
+
+            return $map;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Dismisses (hides) a suggested Originator or Signatory (Prepared By) item for the current user/office.
+     */
+    public static function dismissSuggestion(\Illuminate\Http\Request $request): \Illuminate\Http\JsonResponse
+    {
+        self::assertCanAccessIntake();
+
+        $validated = $request->validate([
+            'kind' => 'required|string|in:originator,prepared_by_entry,prepared_by_designation',
+            'value' => 'required|string|max:600',
+        ]);
+
+        $kind = (string) $validated['kind'];
+        $rawValue = (string) $validated['value'];
+        if ($kind === 'prepared_by_entry') {
+            $parts = explode('|', $rawValue, 2);
+            $name = preg_replace('/\s+/', ' ', trim((string) ($parts[0] ?? ''))) ?? '';
+            $desig = preg_replace('/\s+/', ' ', trim((string) ($parts[1] ?? ''))) ?? '';
+            $valueKey = mb_strtolower($name).'|'.mb_strtolower($desig);
+        } else {
+            $clean = preg_replace('/\s+/', ' ', trim($rawValue)) ?? '';
+            $valueKey = mb_strtolower($clean);
+        }
+
+        if ($valueKey === '' || $valueKey === '|') {
+            return response()->json(['ok' => false, 'message' => 'Invalid suggestion value.'], 422);
+        }
+
+        if (! self::ensureHiddenSuggestionsTable()) {
+            return response()->json(['ok' => false, 'message' => 'Unable to persist dismissal.'], 500);
+        }
+
+        $officeId = (int) (RegisterQueryHelper::currentOfficeId() ?? 0);
+        $userId = (int) auth()->id();
+        $hash = sha1($valueKey);
+
+        try {
+            DB::table('dcs_office_hidden_suggestions')->updateOrInsert(
+                [
+                    'office_id' => $officeId,
+                    'user_id' => $userId,
+                    'kind' => $kind,
+                    'value_hash' => $hash,
+                ],
+                [
+                    'value_key' => $valueKey,
+                    'created_at' => now(),
+                ]
+            );
+        } catch (\Throwable) {
+            // Non-fatal if already exists under concurrent request.
+        }
+
+        \Illuminate\Support\Facades\Cache::forget('dcs.report.filter-options.v4');
+
+        return response()->json(['ok' => true]);
     }
 
     /**
@@ -16122,14 +16874,31 @@ class OfficeIntakeHelper
         try {
             $actorId = (int) auth()->id();
             $actorName = trim((string) RegisterQueryHelper::currentUserDisplayName());
+            $normReason = $reason !== null && trim($reason) !== '' ? trim($reason) : null;
+            $normChanges = $changes !== [] ? json_encode(array_values($changes), JSON_UNESCAPED_UNICODE) : null;
+
+            // Avoid duplicate consecutive trail entries (e.g., refresh or repeat toggle on same state).
+            $latest = DB::table('dcs_office_intake_trails')
+                ->where('intake_type', $type)
+                ->where('intake_id', $id)
+                ->orderByDesc('id')
+                ->first(['event_type', 'reason', 'changes_json']);
+            if ($latest
+                && (string) ($latest->event_type ?? '') === $eventType
+                && ((string) ($latest->reason ?? '')) === ((string) ($normReason ?? ''))
+                && ((string) ($latest->changes_json ?? '')) === ((string) ($normChanges ?? ''))
+            ) {
+                return;
+            }
+
             DB::table('dcs_office_intake_trails')->insert([
                 'intake_type' => $type,
                 'intake_id' => $id,
                 'event_type' => $eventType,
                 'actor_id' => $actorId > 0 ? $actorId : null,
                 'actor_name' => $actorName !== '' ? mb_substr($actorName, 0, 160) : null,
-                'reason' => $reason !== null && trim($reason) !== '' ? trim($reason) : null,
-                'changes_json' => $changes !== [] ? json_encode(array_values($changes), JSON_UNESCAPED_UNICODE) : null,
+                'reason' => $normReason,
+                'changes_json' => $normChanges,
                 'created_at' => now(),
             ]);
         } catch (\Throwable) {
@@ -16164,6 +16933,7 @@ class OfficeIntakeHelper
             'correction_applied' => 'Correction applied & resubmitted',
             'notified_print' => 'Notified ready to print & sign',
             'received' => 'Signed hard copy received',
+            'received_cleared' => 'Hard copy receipt unchecked',
             'proceeded_to_registration' => 'Proceeded to registration',
             'registered' => 'Registered & completed',
         ];
@@ -16181,12 +16951,24 @@ class OfficeIntakeHelper
                 ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
                 : '';
             $ev = (string) ($row->event_type ?? '');
+            $actor = trim((string) ($row->actor_name ?? ''));
+            $rsn = trim((string) ($row->reason ?? ''));
+            $prev = $items !== [] ? $items[count($items) - 1] : null;
+            if ($prev
+                && $prev['event_type'] === $ev
+                && $prev['actor_name'] === $actor
+                && $prev['reason'] === $rsn
+                && $prev['changes'] === $decoded
+                && $prev['created_at'] === $at
+            ) {
+                continue;
+            }
             $items[] = [
                 'id' => (int) $row->id,
                 'event_type' => $ev,
                 'label' => $labels[$ev] ?? ucwords(str_replace('_', ' ', $ev)),
-                'actor_name' => trim((string) ($row->actor_name ?? '')),
-                'reason' => trim((string) ($row->reason ?? '')),
+                'actor_name' => $actor,
+                'reason' => $rsn,
                 'changes' => $decoded,
                 'created_at' => $at,
             ];
@@ -16418,5 +17200,293 @@ class OfficeIntakeHelper
         }
 
         return $changes;
+    }
+
+    // =====================================================================
+    // SECTION: CLIENT-SIDE LIST PAYLOADS & LIGHTWEIGHT FINGERPRINTS
+    // =====================================================================
+
+    /**
+     * Compact JSON payload for client-side Incoming Documents list.
+     *
+     * @return array{items: list<array<string, mixed>>, group_defs: array<string, string>}
+     */
+    public static function incomingClientPayload(?int $officeId = null, int $maxRows = 2500): array
+    {
+        $officeId = $officeId ?? RegisterQueryHelper::currentOfficeId();
+        $groupDefs = self::documentGroupDefs();
+        if (! $officeId) {
+            return ['items' => [], 'group_defs' => $groupDefs];
+        }
+
+        $typeIdToGroup = [];
+        foreach (array_keys($groupDefs) as $gk) {
+            foreach (self::docTypeIdsForGroup($gk) as $tid) {
+                $typeIdToGroup[(int) $tid] = $gk;
+            }
+        }
+
+        $pendingRecords = self::officeDocumentsDistinctQuery('all', (int) $officeId, 'pending')
+            ->orderByRaw("CASE WHEN COALESCE(TRIM(doc_no), '') = '' THEN 1 ELSE 0 END")
+            ->orderBy('doc_no')
+            ->orderByDesc('revise_no')
+            ->orderBy('id')
+            ->limit($maxRows)
+            ->get();
+        $pendingRows = self::mapOfficeDocumentRows($pendingRecords, (int) $officeId, 1);
+
+        $remaining = max(0, $maxRows - count($pendingRows));
+        $appraisalRows = [];
+        if ($remaining > 0) {
+            $appraisalRecords = self::officeDocumentsDistinctQuery('all', (int) $officeId, 'received_for_appraisal')
+                ->orderByRaw("CASE WHEN COALESCE(TRIM(doc_no), '') = '' THEN 1 ELSE 0 END")
+                ->orderBy('doc_no')
+                ->orderByDesc('revise_no')
+                ->orderBy('id')
+                ->limit($remaining)
+                ->get();
+            $appraisalRows = self::mapOfficeDocumentRows($appraisalRecords, (int) $officeId, count($pendingRows) + 1);
+            $canAppraise = (bool) (auth()->user()?->permissions?->is_sadm
+                || auth()->user()?->permissions?->can_access_rdp);
+            $officeCode = RegisterQueryHelper::currentOfficeCode();
+            $appraisalUrls = \App\Services\RdpIntakeService::appraisalUrlsForReceivedOfficeDocs(
+                $officeCode,
+                $appraisalRows
+            );
+            foreach ($appraisalRows as &$ar) {
+                $reqId = (int) ($ar['request_id'] ?? 0);
+                $docNo = trim((string) ($ar['doc_no'] ?? ''));
+                $url = ($docNo !== '' ? ($appraisalUrls[$docNo] ?? null) : null)
+                    ?? ($appraisalUrls['request:'.$reqId] ?? null)
+                    ?? ($appraisalUrls[\App\Services\RdpIntakeService::documentCodeForRequest($reqId, $docNo)] ?? null);
+                $ar['appraisal_url'] = ($canAppraise && $url) ? $url : null;
+                $ar['awaiting_appraisal'] = true;
+                $ar['can_receive'] = false;
+            }
+            unset($ar);
+        }
+
+        $all = array_merge($pendingRows, $appraisalRows);
+        $items = [];
+        foreach ($all as $r) {
+            $tid = (int) ($r['doc_type_id'] ?? 0);
+            $sid = (int) ($r['sub_type_id'] ?? 0);
+            $gk = $typeIdToGroup[$sid] ?? $typeIdToGroup[$tid] ?? 'internal_docs';
+            $reqId = (int) ($r['request_id'] ?? 0);
+            $canReceive = ! empty($r['can_receive']) && $reqId > 0;
+            $appraisalUrl = (string) ($r['appraisal_url'] ?? '');
+            $awaitingAppraisal = ! $canReceive && ($appraisalUrl !== '' || ! empty($r['awaiting_appraisal']));
+
+            $items[] = [
+                'request_id' => $reqId,
+                'group_key' => $gk,
+                'doc_no' => (string) ($r['doc_no'] ?? ''),
+                'rev_no' => (int) ($r['rev_no'] ?? 0),
+                'doc_title' => (string) ($r['doc_title'] ?? ''),
+                'effectivity_date' => (string) ($r['effectivity_date'] ?? '—'),
+                'pages' => (string) ($r['pages'] ?? ''),
+                'can_receive' => $canReceive,
+                'appraisal_url' => $appraisalUrl,
+                'awaiting_appraisal' => $awaitingAppraisal,
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'group_defs' => $groupDefs,
+        ];
+    }
+
+    /**
+     * Lightweight change-detection fingerprint for My DRF or My DCN.
+     */
+    public static function intakeListFingerprint(string $kind = 'drf'): string
+    {
+        $table = $kind === 'dcn' ? self::DCN_TABLE : self::DRF_TABLE;
+        if (! self::hasTableCached($table)) {
+            return '0|';
+        }
+        $alias = $kind === 'dcn' ? 'dcn' : 'drf';
+        $q = DB::table($table . ' as ' . $alias);
+        self::applyOwnOfficeIntakeScope($q, $alias, $kind === 'dcn' ? 'dcn' : 'drf');
+        if (self::hasColumnCached($table, 'deleted_at')) {
+            $q->whereNull($alias . '.deleted_at');
+        }
+        $row = $q->selectRaw("COUNT(*) as cnt, MAX({$alias}.updated_at) as max_upd")->first();
+
+        return ((int) ($row->cnt ?? 0)) . '|' . ((string) ($row->max_upd ?? ''));
+    }
+
+    /**
+     * Compact JSON payload for client-side My DRF list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myDrfClientPayload(int $maxRows = 2500): array
+    {
+        $paginator = self::paginateMyDrf($maxRows, false, '', 'all');
+        $rows = $paginator->items();
+        $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+        $items = [];
+        $maxUpd = '';
+
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $isReg = ! empty($row->is_registered);
+            $editUnlocked = ! $isReg && ! empty($row->edit_unlocked_at);
+            $printNotified = ! empty($row->rfio_print_notified_at);
+            $printed = ! empty($row->office_printed_at);
+
+            if ($isReg) {
+                $statusKey = 'registered';
+                $statusLabel = 'Registered';
+                $statusClass = 'is-registered';
+            } elseif ($editUnlocked) {
+                $statusKey = 'correction';
+                $statusLabel = 'Needs correction';
+                $statusClass = 'is-correction';
+            } elseif ($printNotified && ! $printed) {
+                $statusKey = 'print_ready';
+                $statusLabel = 'Ready to print';
+                $statusClass = 'is-print-ready';
+            } elseif ($printNotified && $printed) {
+                $statusKey = 'printed';
+                $statusLabel = 'Printed';
+                $statusClass = 'is-printed';
+            } else {
+                $statusKey = 'submitted';
+                $statusLabel = 'Awaiting RFIU';
+                $statusClass = 'is-pending';
+            }
+
+            $isQueued = $whNowRestricted
+                && ! $isReg
+                && ! empty($row->visible_to_rfiu_at)
+                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
+
+            $canPrint = self::officeMayPrintIntake($row);
+            $orig = trim((string) data_get($row, 'originator_name', ''));
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'title' => (string) ($row->doc_title ?: 'Untitled DRF'),
+                'drf_no' => (string) ($row->drf_no ?? ''),
+                'doc_no' => (string) ($row->document_no ?? $row->doc_no ?? ''),
+                'originator' => $orig,
+                'status_key' => $statusKey,
+                'status_label' => $statusLabel,
+                'status_class' => $statusClass,
+                'is_queued' => $isQueued,
+                'date' => $row->drf_date ? RegisterQueryHelper::formatRdpPeriodDate($row->drf_date) : '—',
+                'created_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.drf.show', $row->id, absolute: false),
+                'edit_url' => $editUnlocked ? route('dcs.office.drf.edit', $row->id, absolute: false) : '',
+                'print_url' => $canPrint ? route('dcs.office.drf.print', $row->id, absolute: false) : '',
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
+    }
+
+    /**
+     * Compact JSON payload for client-side My DCN list.
+     *
+     * @return array{items: list<array<string, mixed>>, fingerprint: string}
+     */
+    public static function myDcnClientPayload(int $maxRows = 2500): array
+    {
+        $paginator = self::paginateMyDcn($maxRows, false, '', 'all');
+        $rows = $paginator->items();
+        $whNowRestricted = \App\Services\DcsWorkingHoursService::isRestrictedNow();
+        $items = [];
+        $maxUpd = '';
+
+        foreach ($rows as $row) {
+            $upd = (string) ($row->updated_at ?? '');
+            if ($upd > $maxUpd) {
+                $maxUpd = $upd;
+            }
+            $isReg = ! empty($row->is_registered);
+            $nonOriginSt = strtolower(trim((string) ($row->non_origin_approval_status ?? '')));
+            $editUnlocked = ! $isReg && ! empty($row->edit_unlocked_at);
+            $printNotified = ! empty($row->rfio_print_notified_at);
+            $printed = ! empty($row->office_printed_at);
+
+            if ($isReg) {
+                $statusKey = 'registered';
+                $statusLabel = 'Registered';
+                $statusClass = 'is-registered';
+            } elseif ($nonOriginSt === 'rejected') {
+                $statusKey = 'rejected';
+                $statusLabel = 'Rejected';
+                $statusClass = 'is-rejected';
+            } elseif ($nonOriginSt === 'pending') {
+                $statusKey = 'pending_approval';
+                $statusLabel = 'Awaiting approval';
+                $statusClass = 'is-approval';
+            } elseif ($editUnlocked) {
+                $statusKey = 'correction';
+                $statusLabel = 'Needs correction';
+                $statusClass = 'is-correction';
+            } elseif ($printNotified && ! $printed) {
+                $statusKey = 'print_ready';
+                $statusLabel = 'Ready to print';
+                $statusClass = 'is-print-ready';
+            } elseif ($printNotified && $printed) {
+                $statusKey = 'printed';
+                $statusLabel = 'Printed';
+                $statusClass = 'is-printed';
+            } else {
+                $statusKey = 'submitted';
+                $statusLabel = 'Awaiting RFIU';
+                $statusClass = 'is-pending';
+            }
+
+            $isQueued = $whNowRestricted
+                && ! $isReg
+                && $nonOriginSt !== 'rejected'
+                && ! empty($row->visible_to_rfiu_at)
+                && \Carbon\Carbon::parse($row->visible_to_rfiu_at)->isFuture();
+
+            $canPrint = self::officeMayPrintIntake($row);
+            $orig = trim((string) data_get($row, 'originator_name', ''));
+            $linkedDrfId = (int) ($row->linked_drf_id ?? 0);
+
+            $items[] = [
+                'id' => (int) $row->id,
+                'title' => (($row->document_title ?? '') !== '' ? (string) $row->document_title : 'Untitled DCN'),
+                'doc_no' => (string) ($row->document_no ?? $row->doc_no ?? ''),
+                'originator' => $orig,
+                'status_key' => $statusKey,
+                'status_label' => $statusLabel,
+                'status_class' => $statusClass,
+                'rejection_reason' => (string) ($row->non_origin_rejection_reason ?? ''),
+                'is_queued' => $isQueued,
+                'date' => $row->dcn_date ? RegisterQueryHelper::formatRdpPeriodDate($row->dcn_date) : '—',
+                'created_at' => $row->created_at
+                    ? \Carbon\Carbon::parse($row->created_at)->timezone('Asia/Manila')->format('M d, Y g:i A')
+                    : '—',
+                'show_url' => route('dcs.office.dcn.show', $row->id, absolute: false),
+                'edit_url' => $editUnlocked ? route('dcs.office.dcn.edit', $row->id, absolute: false) : '',
+                'linked_drf_url' => $linkedDrfId > 0 ? route('dcs.office.drf.show', $linkedDrfId, absolute: false) : '',
+                'create_drf_url' => ($linkedDrfId < 1 && ! empty($row->expects_drf))
+                    ? route('dcs.office.drf.create', ['from_dcn' => $row->id], absolute: false)
+                    : '',
+                'print_url' => $canPrint ? route('dcs.office.dcn.print', $row->id, absolute: false) : '',
+            ];
+        }
+
+        return [
+            'items' => $items,
+            'fingerprint' => count($items) . '|' . $maxUpd,
+        ];
     }
 }

@@ -82,13 +82,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $curriculumId = $this->curriculumId !== '' ? (int) $this->curriculumId : null;
         $courseType = $this->courseType !== '' ? $this->courseType : null;
 
-        if ($courseType && ! in_array($courseType, SyllabiMonitoringHelper::COURSE_TYPES, true)) {
-            $this->courseType = '';
-            $courseType = null;
-        }
-
-        $contextYears = SyllabiMonitoringHelper::yearLevelsForContext($collegeId, $semesterId, $courseType, $schoolYearId);
-
         $lookups = Cache::remember('dcs.syllabi.lookups.v2', 90, function () {
             return [
                 'colleges' => DB::table('dcs_colleges')->orderBy('college_name')->get(['id', 'college_code', 'college_name']),
@@ -96,6 +89,20 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'semesters' => DB::table('dcs_semesters')->orderBy('id')->get(['id', 'semester_name']),
             ];
         });
+
+        $allowedCourseTypes = $collegeId
+            ? \App\Services\DcsGovernanceService::allowedCourseTypesForCollege((int) $collegeId)
+            : SyllabiMonitoringHelper::COURSE_TYPES;
+        if ($allowedCourseTypes === []) {
+            $allowedCourseTypes = SyllabiMonitoringHelper::COURSE_TYPES;
+        }
+
+        if ($courseType && ! in_array($courseType, $allowedCourseTypes, true)) {
+            $this->courseType = '';
+            $courseType = null;
+        }
+
+        $contextYears = SyllabiMonitoringHelper::yearLevelsForContext($collegeId, $semesterId, $courseType, $schoolYearId);
 
         $curricula = collect();
         if ($collegeId && \Illuminate\Support\Facades\Schema::hasTable('dcs_program_curricula')) {
@@ -121,7 +128,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'schoolYears' => $lookups['schoolYears'],
             'semesters' => $lookups['semesters'],
             'curricula' => $curricula,
-            'courseTypes' => SyllabiMonitoringHelper::COURSE_TYPES,
+            'courseTypes' => $allowedCourseTypes,
             'contextYears' => $contextYears,
             'report' => SyllabiMonitoringHelper::build($collegeId, $schoolYearId, $semesterId, null, null, $courseType, $curriculumId),
         ];
@@ -223,16 +230,86 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     </section>
 
     <div class="rpt-body-slot">
+        @php
+            $hasCol = $collegeId !== '';
+            $hasSy = $schoolYearId !== '';
+            $hasSem = $semesterId !== '';
+            if ($hasCol && $hasSy && $hasSem) {
+                $adminSylLoadingTarget = 'collegeId,schoolYearId,semesterId,curriculumId,courseType';
+            } elseif ($hasCol && $hasSy) {
+                $adminSylLoadingTarget = 'semesterId';
+            } elseif ($hasCol && $hasSem) {
+                $adminSylLoadingTarget = 'schoolYearId';
+            } elseif ($hasSy && $hasSem) {
+                $adminSylLoadingTarget = 'collegeId';
+            } else {
+                $adminSylLoadingTarget = '__none__';
+            }
+        @endphp
         <div
-            class="rpt-preview-loading rpt-body-loading"
-            wire:loading.flex
-            wire:target="collegeId,schoolYearId,semesterId,courseType,saveRemark"
+            wire:loading
+            wire:target="{{ $adminSylLoadingTarget }}"
+            style="width:100%;"
+            aria-hidden="true"
         >
-            <div class="rpt-state-spinner" aria-hidden="true"></div>
-            <h4>Loading report…</h4>
-            <p>Fetching records and preparing the preview.</p>
+            <section class="mon-kpi-strip">
+                @for($k = 0; $k < 4; $k++)
+                    <div class="mon-kpi-card" style="gap:12px;">
+                        <span class="ofi-ghost-bar" style="width:40px;height:40px;border-radius:10px;flex-shrink:0;"></span>
+                        <div class="mon-kpi-body" style="display:flex;flex-direction:column;gap:8px;flex:1;">
+                            <span class="ofi-ghost-bar" style="width:55%;height:11px;"></span>
+                            <span class="ofi-ghost-bar" style="width:42%;height:22px;"></span>
+                            <span class="ofi-ghost-bar" style="width:74%;height:10px;"></span>
+                        </div>
+                    </div>
+                @endfor
+            </section>
+            <section class="rpt-results">
+                <div class="rpt-results-head">
+                    <div class="rpt-results-meta">
+                        <span class="ofi-ghost-bar" style="width:280px;height:15px;"></span>
+                        <span class="ofi-ghost-bar" style="width:140px;height:11px;"></span>
+                    </div>
+                    <span class="ofi-ghost-bar" style="width:132px;height:32px;border-radius:8px;"></span>
+                </div>
+                <div class="rpt-table-scroll mon-table-wrap mon-table-wrap--simple is-all-collapsed">
+                    <table class="rpt-table mon-table mon-table--simple">
+                        <thead>
+                            <tr class="mon-head-primary">
+                                <th class="mon-sticky" rowspan="2">Programs</th>
+                                <th colspan="3">SYLLABI</th>
+                                <th class="mon-section-gap" rowspan="2" aria-hidden="true"></th>
+                                <th colspan="3">TOS/RUBRICS</th>
+                            </tr>
+                            <tr class="mon-head-secondary">
+                                <th class="mon-group-cell is-collapsed">▶ Syllabi</th>
+                                <th class="mon-group-cell is-collapsed">▶ DRF</th>
+                                <th class="mon-remark-head">Remarks</th>
+                                <th class="mon-group-cell is-collapsed">▶ TOS</th>
+                                <th class="mon-group-cell is-collapsed">▶ DRF</th>
+                                <th class="mon-remark-head">Remarks</th>
+                            </tr>
+                        </thead>
+                        <tbody class="ofi-ghost-tbody">
+                            @for($gr = 0; $gr < 6; $gr++)
+                                <tr class="ofi-ghost-row">
+                                    <td class="mon-sticky"><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '74%' : '58%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:58px;"></span></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:48px;"></span></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:92px;height:26px;border-radius:7px;"></span></td>
+                                    <td class="mon-section-gap" aria-hidden="true"></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:58px;"></span></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:48px;"></span></td>
+                                    <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:92px;height:26px;border-radius:7px;"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    </table>
+                </div>
+            </section>
         </div>
 
+        <div wire:loading.remove wire:target="{{ $adminSylLoadingTarget }}">
     @if(! $report['ready'])
         <section
             class="rpt-state-pick"
@@ -646,5 +723,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             </div>
         </section>
     @endif
+        </div>
     </div>
 </main>

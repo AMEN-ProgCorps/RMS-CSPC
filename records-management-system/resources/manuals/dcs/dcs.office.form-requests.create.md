@@ -9,6 +9,7 @@ Use this module whenever your office wants to have a **new Form** (operational, 
    - Choose **Request Type**: `Form` or `Logbook`.
    - Enter the **Proposed Title**, **Proposed Effectivity Date** (select your target date), **Revision No.** (typically `0` for new), and **Purpose**.
    - Paste your **Template Link for Review** (Google Docs / Drive / Sheets) and ensure `documentcontroller@cspc.edu.ph` has **Commenter** or **Editor** access.
+   - If **Request Letter upload** is enabled by Admin, attach your signed request letter (PDF/image).
    - Click **Submit Request**.
 2. **Document Controller Review & Remarks**:
    - The Document Controller reviews your template via the link and may assign an official **Assigned Document No.**, **Effectivity Date**, and **Revision No.**, along with **Remarks** and **Additional Notes**.

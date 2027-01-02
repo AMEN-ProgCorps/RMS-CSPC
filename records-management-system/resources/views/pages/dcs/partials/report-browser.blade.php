@@ -69,119 +69,234 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
             @if(!$filterOpen) aria-hidden="true" @endif
         >
             <div class="rpt-filter-panel-head">
-                <h3><i class="fa-solid fa-filter"></i> Filters</h3>
+                <div class="rpt-filter-head-copy">
+                    <h3><i class="fa-solid fa-sliders"></i> Report Filters</h3>
+                    <span>Refine the records included in the preview and export.</span>
+                </div>
                 <button type="button" class="rpt-filter-close" wire:click="closeFilters" aria-label="Close filters">&times;</button>
             </div>
-            <div class="rpt-filter-form">
-                <div class="rpt-filter-group">
-                    <label>Show documents from</label>
-                    <select wire:model.live="period">
-                        @if(in_array($category, ['masterlist', 'monitoring', 'opcr'], true))
-                            <option value="all">Up to a date</option>
-                        @endif
-                        <option value="weekly">This week (Mon–ending date)</option>
-                        <option value="monthly">This month (1st–ending date)</option>
-                        <option value="quarterly">This quarter (start–ending date)</option>
-                        <option value="annually">This year (Jan 1–ending date)</option>
-                        <option value="custom">Custom dates</option>
-                    </select>
-                    <span class="rpt-filter-hint">{{ $periodWindow['label'] }}</span>
+            @php
+                $defaultRevStatus = 'all';
+                $defaultPeriod = in_array($category, ['masterlist', 'monitoring', 'opcr', 'others'], true) ? 'all' : 'annually';
+                $activeChips = [];
+                if ($period !== $defaultPeriod) {
+                    $activeChips[] = ['key' => 'period', 'label' => 'Period: ' . $periodWindow['label']];
+                }
+                if ($revisionStatus !== $defaultRevStatus) {
+                    $activeChips[] = ['key' => 'revisionStatus', 'label' => 'Revision: ' . ucfirst($revisionStatus)];
+                }
+                if ($originator !== '') {
+                    $activeChips[] = ['key' => 'originator', 'label' => 'Originator: ' . $originator];
+                }
+                if ($sourceUnit !== '') {
+                    $srcOfficeName = collect($offices)->firstWhere('id', (int) $sourceUnit)?->office_name ?? $sourceUnit;
+                    $activeChips[] = ['key' => 'sourceUnit', 'label' => 'Office: ' . $srcOfficeName];
+                }
+                if ($isMonitoring && $formYear !== '') {
+                    $activeChips[] = ['key' => 'formYear', 'label' => 'Year: ' . $formYear];
+                }
+                if ($sortBy !== 'effectivity_date') {
+                    $sortChipLabel = match ($sortBy) {
+                        'office' => 'Office (Grouped)',
+                        'doc_no' => 'Doc. No.',
+                        'doc_title' => 'Title',
+                        'originator' => 'Originator',
+                        'rev_no' => 'Rev. No.',
+                        'registered' => 'Date registered',
+                        default => $sortBy,
+                    };
+                    $activeChips[] = ['key' => 'sortBy', 'label' => 'Sort: ' . $sortChipLabel];
+                }
+                $activeFilterCount = count($activeChips);
+            @endphp
+            @if($activeFilterCount > 0)
+                <div class="rpt-drawer-active-chips" aria-label="Active filters">
+                    <div class="rpt-drawer-active-head">
+                        <span>Active filters ({{ $activeFilterCount }})</span>
+                        <button type="button" class="rpt-active-chips-clear" wire:click="resetFilters">Clear all</button>
+                    </div>
+                    <div class="rpt-drawer-chips-list">
+                        @foreach($activeChips as $chip)
+                            <span class="rpt-active-chip" title="{{ $chip['label'] }}">
+                                <span class="rpt-active-chip-text">{{ $chip['label'] }}</span>
+                                <button
+                                    type="button"
+                                    wire:click="clearFilter('{{ $chip['key'] }}')"
+                                    aria-label="Remove {{ $chip['label'] }}"
+                                    title="Remove filter"
+                                >&times;</button>
+                            </span>
+                        @endforeach
+                    </div>
                 </div>
-                @if($period === 'custom')
+            @endif
+            <div class="rpt-filter-form">
+                <div class="rpt-filter-section">
+                    <div class="rpt-filter-section-title"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Date Range</div>
                     <div class="rpt-filter-group">
-                        <label>From</label>
-                        <input type="date" wire:model.live="dateFrom">
+                        <label>Period</label>
+                        <select wire:model.live="period">
+                            @if(in_array($category, ['masterlist', 'monitoring', 'opcr', 'others'], true))
+                                <option value="all">Up to a date (As of)</option>
+                            @endif
+                            <option value="weekly">Weekly (Mon–ending date)</option>
+                            <option value="monthly">Monthly (1st–ending date)</option>
+                            <option value="quarterly">Quarterly (start–ending date)</option>
+                            <option value="sem1">1st Semester (Jan 1 – Jun 30)</option>
+                            <option value="sem2">2nd Semester (Jul 1 – Dec 31)</option>
+                            <option value="annually">Annually (Jan 1–ending date)</option>
+                            <option value="custom">Custom dates</option>
+                        </select>
+                        <span class="rpt-filter-hint">{{ $periodWindow['label'] }}</span>
                     </div>
+                    @if($period === 'custom')
+                        <div class="rpt-filter-two-col">
+                            <div class="rpt-filter-group">
+                                <label>From</label>
+                                <input type="date" wire:model="dateFrom">
+                            </div>
+                            <div class="rpt-filter-group">
+                                <label>To</label>
+                                <input type="date" wire:model="dateTo">
+                            </div>
+                        </div>
+                    @else
+                        <div class="rpt-filter-group">
+                            <label>{{ $periodWindow['dateLabel'] }}</label>
+                            <input type="date" wire:model="asOf">
+                        </div>
+                    @endif
+                    @if($isMonitoring && $formYears !== [])
+                        <div class="rpt-filter-group">
+                            <label>Year</label>
+                            <select wire:model="formYear">
+                                <option value="">All years</option>
+                                @foreach($formYears as $year)
+                                    <option value="{{ $year }}">{{ $year }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                </div>
+
+                <div class="rpt-filter-section" x-data="{ rev: @entangle('revisionStatus') }">
+                    <div class="rpt-filter-section-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Revision Status</div>
                     <div class="rpt-filter-group">
-                        <label>To</label>
-                        <input type="date" wire:model.live="dateTo">
-                    </div>
-                @else
-                    <div class="rpt-filter-group">
-                        <label>{{ $periodWindow['dateLabel'] }}</label>
-                        <input type="date" wire:model.live="asOf">
-                    </div>
-                @endif
-                @if($isMonitoring && $formYears !== [])
-                    <div class="rpt-filter-group">
-                        <label>Year</label>
-                        <select wire:model="formYear">
-                            <option value="">All years</option>
-                            @foreach($formYears as $year)
-                                <option value="{{ $year }}">{{ $year }}</option>
+                        <div class="rpt-rev-segment" role="radiogroup" aria-label="Revision status">
+                            @foreach(['all' => 'All', 'latest' => 'Latest', 'superseded' => 'Superseded', 'obsolete' => 'Obsolete'] as $revVal => $revLbl)
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="rpt-rev-seg-btn"
+                                    :class="{ 'is-active': rev === '{{ $revVal }}' }"
+                                    :aria-checked="(rev === '{{ $revVal }}').toString()"
+                                    @click="rev = '{{ $revVal }}'"
+                                >{{ $revLbl }}</button>
                             @endforeach
+                        </div>
+                        <span class="rpt-filter-hint">Blank Item No. = older revision of the row above.</span>
+                    </div>
+                </div>
+
+                <div class="rpt-filter-section">
+                    <div class="rpt-filter-section-title"><i class="fa-solid fa-building-user" aria-hidden="true"></i> Scope &amp; Sorting</div>
+                    @php
+                        $origOptions = collect($originators)->map(fn ($o) => (string) $o->originator_name)->filter()->values()->all();
+                        $officeOptions = collect($offices)->map(fn ($o) => ['id' => (string) $o->id, 'name' => (string) $o->office_name])->values()->all();
+                    @endphp
+                    <div
+                        class="rpt-filter-group rpt-combo"
+                        x-data="{
+                            open: false,
+                            q: '',
+                            val: @entangle('originator'),
+                            items: @js($origOptions),
+                            filtered() {
+                                const s = this.q.trim().toLowerCase();
+                                return s === '' ? this.items : this.items.filter(n => n.toLowerCase().includes(s));
+                            },
+                            pick(v) { this.val = v; this.q = ''; this.open = false; }
+                        }"
+                        @click.outside="open = false"
+                    >
+                        <label>Originator</label>
+                        <button type="button" class="rpt-combo-trigger" @click="open = !open" :aria-expanded="open">
+                            <span class="rpt-combo-val" :class="{ 'is-placeholder': !val }" x-text="val || 'All Originators'"></span>
+                            <span class="rpt-combo-icons">
+                                <span x-show="val" x-cloak class="rpt-combo-clear" @click.stop="pick('')" title="Clear originator">&times;</span>
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </span>
+                        </button>
+                        <div class="rpt-combo-menu" x-show="open" x-cloak>
+                            <div class="rpt-combo-search">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                                <input type="text" x-model="q" placeholder="Search originator..." autocomplete="off">
+                            </div>
+                            <div class="rpt-combo-list">
+                                <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Originators</button>
+                                <template x-for="name in filtered()" :key="name">
+                                    <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': val === name }" @click="pick(name)" x-text="name"></button>
+                                </template>
+                                <div class="rpt-combo-empty" x-show="filtered().length === 0">No matching originators</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div
+                        class="rpt-filter-group rpt-combo"
+                        x-data="{
+                            open: false,
+                            q: '',
+                            val: @entangle('sourceUnit'),
+                            items: @js($officeOptions),
+                            label() {
+                                const found = this.items.find(o => String(o.id) === String(this.val));
+                                return found ? found.name : '';
+                            },
+                            filtered() {
+                                const s = this.q.trim().toLowerCase();
+                                return s === '' ? this.items : this.items.filter(o => o.name.toLowerCase().includes(s));
+                            },
+                            pick(id) { this.val = String(id); this.q = ''; this.open = false; }
+                        }"
+                        @click.outside="open = false"
+                    >
+                        <label>Source Office</label>
+                        <button type="button" class="rpt-combo-trigger" @click="open = !open" :aria-expanded="open">
+                            <span class="rpt-combo-val" :class="{ 'is-placeholder': !val }" x-text="label() || 'All Offices'"></span>
+                            <span class="rpt-combo-icons">
+                                <span x-show="val" x-cloak class="rpt-combo-clear" @click.stop="pick('')" title="Clear source office">&times;</span>
+                                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                            </span>
+                        </button>
+                        <div class="rpt-combo-menu" x-show="open" x-cloak>
+                            <div class="rpt-combo-search">
+                                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                                <input type="text" x-model="q" placeholder="Search office..." autocomplete="off">
+                            </div>
+                            <div class="rpt-combo-list">
+                                <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Offices</button>
+                                <template x-for="o in filtered()" :key="o.id">
+                                    <button type="button" class="rpt-combo-opt" :class="{ 'is-selected': String(val) === String(o.id) }" @click="pick(o.id)" x-text="o.name"></button>
+                                </template>
+                                <div class="rpt-combo-empty" x-show="filtered().length === 0">No matching offices</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="rpt-filter-group">
+                        <label>Sort &amp; Grouping</label>
+                        <select wire:model="sortBy">
+                            <option value="effectivity_date">Effectivity date</option>
+                            <option value="office">Office / Source Unit (Grouped)</option>
+                            <option value="doc_no">Doc. No.</option>
+                            <option value="doc_title">Document title</option>
+                            <option value="originator">Originator</option>
+                            <option value="rev_no">Rev. No.</option>
+                            <option value="registered">Date registered</option>
                         </select>
                     </div>
-                @endif
-                <div class="rpt-filter-group">
-                    <label>Sort by</label>
-                    <select wire:model="sortBy">
-                        <option value="effectivity_date">Effectivity date</option>
-                        <option value="doc_no">Doc. No.</option>
-                        <option value="doc_title">Document title</option>
-                        <option value="originator">Originator</option>
-                        <option value="rev_no">Rev. No.</option>
-                        <option value="registered">Date registered</option>
-                    </select>
                 </div>
-                <div class="rpt-filter-group">
-                    <label>Revision</label>
-                    <select wire:model="revisionStatus">
-                        <option value="all">All</option>
-                        <option value="latest">Latest only</option>
-                        <option value="superseded">Superseded only</option>
-                        <option value="obsolete">Obsolete only</option>
-                    </select>
-                    <span class="rpt-filter-hint">Blank Item No. = older revision of the row above.</span>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Originator</label>
-                    <select wire:model="originator">
-                        <option value="">All Originators</option>
-                        @foreach($originators as $o)
-                            <option value="{{ $o->originator_name }}">{{ $o->originator_name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Source Office</label>
-                    <select wire:model="sourceUnit">
-                        <option value="">All Offices</option>
-                        @foreach($offices as $o)
-                            <option value="{{ $o->id }}">{{ $o->office_name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="rpt-filter-group">
-                    <label>Revision No.</label>
-                    <select wire:model="revNo">
-                        <option value="">Any</option>
-                        @forelse($revisionNos as $rev)
-                            <option value="{{ $rev }}">{{ $rev }}</option>
-                        @empty
-                            @for($i = 0; $i <= 10; $i++)
-                                <option value="{{ $i }}">{{ $i }}</option>
-                            @endfor
-                        @endforelse
-                    </select>
-                </div>
-                @if($childTypes->isNotEmpty() && ! $isMonitoring)
-                    <div class="rpt-subtype-block">
-                        <div class="rpt-subtype-head">
-                            <span class="rpt-subtype-title">Sub-types</span>
-                            <button type="button" class="rpt-link-btn" wire:click="selectAllSubTypes">Select all</button>
-                            <button type="button" class="rpt-link-btn" wire:click="clearSubTypes">Clear</button>
-                        </div>
-                        <div class="rpt-subtype-grid">
-                            @foreach($childTypes as $child)
-                                <label class="rpt-subtype-item">
-                                    <input type="checkbox" value="{{ $child->id }}" wire:model="subTypeIds">
-                                    <span>{{ $child->doc_type_name }}</span>
-                                </label>
-                            @endforeach
-                        </div>
-                    </div>
-                @endif
             </div>
             <div class="rpt-filter-panel-foot">
                 <button type="button" class="rpt-btn rpt-btn-outline" wire:click="resetFilters">Reset</button>
@@ -204,14 +319,14 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
             @if($category === 'opcr')
                 <button class="rpt-sub {{ $sub === 'update_masterlist' ? 'active' : '' }}" type="button" wire:click="selectSub('update_masterlist')" wire:loading.attr="disabled" wire:target="selectSub">Updating of Masterlist</button>
                 <button class="rpt-sub {{ $sub === 'issuance_internal' ? 'active' : '' }}" type="button" wire:click="selectSub('issuance_internal')" wire:loading.attr="disabled" wire:target="selectSub">Issuance of Internal</button>
+                <button class="rpt-sub {{ $sub === 'control_internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Internal Forms</button>
                 <button class="rpt-sub {{ $sub === 'issuance_external' ? 'active' : '' }}" type="button" wire:click="selectSub('issuance_external')" wire:loading.attr="disabled" wire:target="selectSub">Issuance of External</button>
                 <button class="rpt-sub {{ $sub === 'control_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Forms</button>
                 <button class="rpt-sub {{ $sub === 'control_logbooks' ? 'active' : '' }}" type="button" wire:click="selectSub('control_logbooks')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Logbooks</button>
-                <button class="rpt-sub {{ $sub === 'control_internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('control_internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Controlling of Internal Forms</button>
             @else
                 <button class="rpt-sub {{ $sub === 'internal_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_docs')" wire:loading.attr="disabled" wire:target="selectSub">Internal</button>
-                <button class="rpt-sub {{ $sub === 'external_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('external_docs')" wire:loading.attr="disabled" wire:target="selectSub">External</button>
                 <button class="rpt-sub {{ $sub === 'internal_forms' ? 'active' : '' }}" type="button" wire:click="selectSub('internal_forms')" wire:loading.attr="disabled" wire:target="selectSub">Internal Forms</button>
+                <button class="rpt-sub {{ $sub === 'external_docs' ? 'active' : '' }}" type="button" wire:click="selectSub('external_docs')" wire:loading.attr="disabled" wire:target="selectSub">External</button>
                 <button class="rpt-sub {{ $sub === 'forms' ? 'active' : '' }}" type="button" wire:click="selectSub('forms')" wire:loading.attr="disabled" wire:target="selectSub">Forms</button>
                 <button class="rpt-sub {{ $sub === 'logbooks' ? 'active' : '' }}" type="button" wire:click="selectSub('logbooks')" wire:loading.attr="disabled" wire:target="selectSub">Logbooks</button>
                 @if($category === 'monitoring')
@@ -227,28 +342,371 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     <button class="rpt-sub {{ $subTypeIds === [(string) $child->id] ? 'active' : '' }}" type="button" wire:click="selectSubType('{{ $child->id }}')" wire:loading.attr="disabled" wire:target="selectSubType">{{ $child->doc_type_name }}</button>
                 @endforeach
             </nav>
+        @elseif(! $isMonitoring && $sub !== '' && $childTypes->isNotEmpty())
+            @php
+                $selectedSubIds = array_map('strval', $subTypeIds ?? []);
+                $allSubsActive = $selectedSubIds === [] || count($selectedSubIds) === $childTypes->count();
+            @endphp
+            <div class="rpt-outside-subtypes" aria-label="Document sub-types">
+                <span class="rpt-outside-subtypes-label"><i class="fa-solid fa-tags" aria-hidden="true"></i> Sub-types</span>
+                <div class="rpt-outside-subtypes-list">
+                    <button
+                        type="button"
+                        class="rpt-sub-chip {{ $allSubsActive ? 'is-active' : '' }}"
+                        wire:click="selectSubType('all')"
+                        wire:loading.attr="disabled"
+                        wire:target="selectSubType,toggleSubType"
+                    >
+                        <i class="fa-solid fa-check" aria-hidden="true"></i>
+                        <span>All ({{ $childTypes->count() }})</span>
+                    </button>
+                    @foreach($childTypes as $child)
+                        @php $isSubChecked = in_array((string) $child->id, $selectedSubIds, true); @endphp
+                        <button
+                            type="button"
+                            class="rpt-sub-chip {{ $isSubChecked ? 'is-active' : '' }}"
+                            wire:click="toggleSubType('{{ $child->id }}')"
+                            wire:loading.attr="disabled"
+                            wire:target="selectSubType,toggleSubType"
+                        >
+                            <i class="fa-solid {{ $isSubChecked ? 'fa-check' : 'fa-plus' }}" aria-hidden="true"></i>
+                            <span>{{ $child->doc_type_name }}</span>
+                        </button>
+                    @endforeach
+                </div>
+            </div>
         @endif
-    @endif
-
-    <div class="rpt-body-slot">
-        <div
-            class="rpt-preview-loading rpt-body-loading"
-            wire:loading.flex
-            wire:target="selectSub,selectSubType,applyFilters,resetFilters,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir"
-        >
-            <div class="rpt-loading-card">
-                <div class="rpt-loading-spinner" aria-hidden="true"></div>
-                <h4>Loading report</h4>
-                <p>Fetching records and preparing the preview.</p>
+    @elseif($childTypes->isNotEmpty())
+        @php
+            $selectedSubIds = array_map('strval', $subTypeIds ?? []);
+            $allSubsActive = $selectedSubIds === [] || count($selectedSubIds) === $childTypes->count();
+        @endphp
+        <div class="rpt-outside-subtypes" aria-label="Document sub-types">
+            <span class="rpt-outside-subtypes-label"><i class="fa-solid fa-tags" aria-hidden="true"></i> Sub-types</span>
+            <div class="rpt-outside-subtypes-list">
+                <button
+                    type="button"
+                    class="rpt-sub-chip {{ $allSubsActive ? 'is-active' : '' }}"
+                    wire:click="selectSubType('all')"
+                    wire:loading.attr="disabled"
+                    wire:target="selectSubType,toggleSubType"
+                >
+                    <i class="fa-solid fa-check" aria-hidden="true"></i>
+                    <span>All</span>
+                </button>
+                @foreach($childTypes as $child)
+                    @php $isSubChecked = in_array((string) $child->id, $selectedSubIds, true); @endphp
+                    <button
+                        type="button"
+                        class="rpt-sub-chip {{ $isSubChecked ? 'is-active' : '' }}"
+                        wire:click="toggleSubType('{{ $child->id }}')"
+                        wire:loading.attr="disabled"
+                        wire:target="selectSubType,toggleSubType"
+                    >
+                        <i class="fa-solid {{ $isSubChecked ? 'fa-check' : 'fa-plus' }}" aria-hidden="true"></i>
+                        <span>{{ $child->doc_type_name }}</span>
+                    </button>
+                @endforeach
             </div>
         </div>
+    @endif
+
+    @php
+        $rptSkeletonTargets = 'selectSubType,toggleSubType,applyFilters,resetFilters,clearFilter,loadReport,selectAllSubTypes,clearSubTypes,formYear,toggleSortDir,goPreviewPage';
+        if ($isMonitoring) {
+            $parentMap = \App\Helpers\RegisterQueryHelper::parentTypeIdMap();
+            $parentIdsWithChildren = \Illuminate\Support\Facades\DB::table('dcs_doc_types')
+                ->whereNotNull('parent_id')
+                ->distinct()
+                ->pluck('parent_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $directSubs = ['drf', 'dcn'];
+            foreach (['internal_docs', 'internal_forms', 'external_docs', 'forms', 'logbooks'] as $subKey) {
+                $pid = (int) ($parentMap[$subKey] ?? 0);
+                if ($pid === 0 || ! in_array($pid, $parentIdsWithChildren, true)) {
+                    $directSubs[] = $subKey;
+                }
+            }
+            $rptSkeletonTargets = implode(',', array_map(fn ($s) => "selectSub('{$s}')", $directSubs)) . ',' . $rptSkeletonTargets;
+        } else {
+            $rptSkeletonTargets = 'selectSub,' . $rptSkeletonTargets;
+        }
+    @endphp
+    <div
+        class="rpt-body-slot"
+        wire:loading.class="is-skeleton-loading"
+        wire:target="{{ $rptSkeletonTargets }}"
+    >
+        <section class="rpt-results rpt-ghost-card" aria-hidden="true">
+            <div class="rpt-results-head">
+                <div class="rpt-results-meta" style="display:flex;align-items:center;gap:12px;">
+                    <span class="rpt-ghost-bar" style="width:180px;height:18px;"></span>
+                    <span class="rpt-ghost-bar" style="width:240px;height:12px;"></span>
+                </div>
+                <div class="rpt-results-actions">
+                    <span class="rpt-ghost-bar is-btn" style="width:68px;"></span>
+                    <span class="rpt-ghost-bar is-btn" style="width:76px;"></span>
+                    <span class="rpt-ghost-bar is-btn" style="width:88px;"></span>
+                </div>
+            </div>
+            @php
+                $opcrWithTimes = true;
+                $opcrColWidths12 = [
+                    'no' => '3.5%',
+                    'control_number' => '21%',
+                    'doc_number' => '21%',
+                    'doc_no' => '21%',
+                    'date_received' => '7.5%',
+                    'time_received' => '6%',
+                    'date_registered' => '8%',
+                    'time_registered' => '6%',
+                    'date_released' => '8%',
+                    'time_released' => '6%',
+                    'days_diff' => '4.5%',
+                    'rating_q' => '4.25%',
+                    'rating_e' => '4.25%',
+                    'rating_t' => '4.25%',
+                    'rating_a' => '4.25%',
+                    'remarks' => '26.5%',
+                ];
+                $opcrColWidths10 = [
+                    'no' => '3.5%',
+                    'control_number' => '24%',
+                    'doc_number' => '24%',
+                    'doc_no' => '24%',
+                    'date_received' => '11%',
+                    'date_released' => '11%',
+                    'days_diff' => '5%',
+                    'rating_q' => '4.5%',
+                    'rating_e' => '4.5%',
+                    'rating_t' => '4.5%',
+                    'rating_a' => '4.5%',
+                    'remarks' => '27.5%',
+                ];
+                $mlColWidths = [
+                    'item_no' => '5.5%',
+                    'no' => '5.5%',
+                    'doc_no' => '14%',
+                    'control_number' => '14%',
+                    'rev_no' => '6%',
+                    'doc_title' => '30%',
+                    'effectivity_date' => '12%',
+                    'originator' => '21%',
+                    'source_unit' => '21%',
+                    'pages' => '8%',
+                ];
+            @endphp
+            <div class="rpt-ghost-table-wrap">
+                <table class="rpt-table rpt-ghost-table">
+                    @if($isOpcr)
+                        @if($opcrWithTimes)
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                <col style="width:21%;">
+                                <col style="width:7.5%;">
+                                <col style="width:6%;">
+                                <col style="width:8%;">
+                                <col style="width:6%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:4.25%;">
+                                <col style="width:26.5%;">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th colspan="2"><span class="rpt-ghost-th" style="width:64px;"></span></th>
+                                    <th colspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
+                                    <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
+                                </tr>
+                                <tr>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:28px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for($rg = 0; $rg < 9; $rg++)
+                                    <tr>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                        @else
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                <col style="width:24%;">
+                                <col style="width:11%;">
+                                <col style="width:11%;">
+                                <col style="width:5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:4.5%;">
+                                <col style="width:27.5%;">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:22px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:110px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:74px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:74px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:32px;"></span></th>
+                                    <th colspan="4"><span class="rpt-ghost-th" style="width:58px;"></span></th>
+                                    <th rowspan="2"><span class="rpt-ghost-th" style="width:72px;"></span></th>
+                                </tr>
+                                <tr>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                    <th><span class="rpt-ghost-th is-sub" style="width:12px;"></span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for($rg = 0; $rg < 9; $rg++)
+                                    <tr>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '68%' : '56%' }};"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar is-input"></span></td>
+                                        <td><span class="rpt-ghost-bar is-remark"></span></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                        @endif
+                    @elseif($isMonitoring)
+                        <colgroup>
+                            <col style="width:3.5%;">
+                            <col style="width:6.5%;">
+                            <col style="width:7%;">
+                            <col style="width:6%;">
+                            <col style="width:7%;">
+                            <col style="width:6%;">
+                            <col style="width:6%;">
+                            <col style="width:11%;">
+                            <col style="width:14%;">
+                            <col style="width:12%;">
+                            <col style="width:21%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:20px;"></span></th>
+                                <th colspan="3"><span class="rpt-ghost-th" style="width:86px;"></span></th>
+                                <th colspan="3"><span class="rpt-ghost-th" style="width:130px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:52px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:68px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:94px;"></span></th>
+                                <th rowspan="2"><span class="rpt-ghost-th" style="width:104px;"></span></th>
+                            </tr>
+                            <tr>
+                                <th><span class="rpt-ghost-th is-sub" style="width:26px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:56px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:30px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:32px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:30px;"></span></th>
+                                <th><span class="rpt-ghost-th is-sub" style="width:56px;"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for($rg = 0; $rg < 9; $rg++)
+                                <tr>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:52px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:64px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:46px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:64px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:46px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:24px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:68%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:78%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '80%' : '62%' }};"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    @else
+                        <colgroup>
+                            @if($category === 'masterlist')
+                                <col style="width:3.5%;">
+                            @endif
+                            <col style="width:5.5%;">
+                            <col style="width:14%;">
+                            <col style="width:6%;">
+                            <col style="width:30%;">
+                            <col style="width:12%;">
+                            <col style="width:21%;">
+                            <col style="width:8%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                @if($category === 'masterlist')
+                                    <th><span class="rpt-ghost-th" style="width:14px;"></span></th>
+                                @endif
+                                <th><span class="rpt-ghost-th" style="width:34px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:78px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:34px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:130px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:88px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:90px;"></span></th>
+                                <th><span class="rpt-ghost-th" style="width:48px;"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for($rg = 0; $rg < 9; $rg++)
+                                <tr>
+                                    @if($category === 'masterlist')
+                                        <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:14px;height:14px;border-radius:3px;"></span></td>
+                                    @endif
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:18px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:74%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:16px;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 2 === 0 ? '72%' : '54%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:72%;"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:{{ $rg % 3 === 0 ? '68%' : '56%' }};"></span></td>
+                                    <td style="text-align:center;"><span class="rpt-ghost-bar" style="width:24px;"></span></td>
+                                </tr>
+                            @endfor
+                        </tbody>
+                    @endif
+                </table>
+            </div>
+        </section>
     @if($awaitingSubType)
         <div class="rpt-state rpt-state-pick">
             <div class="rpt-state-icon"><i class="fa-solid fa-layer-group"></i></div>
             <h4>Select a sub-type</h4>
             <p>Choose a document sub-type above to open the monitoring table.</p>
         </div>
-    @elseif($sub !== '' || $category === 'others')
+    @elseif($isOthers && !empty($customReportCatalog))
+        @include('pages.dcs.partials.custom-report-inline', ['customReportCatalog' => $customReportCatalog])
+    @elseif($sub !== '')
         <section class="rpt-results">
             <div class="rpt-results-head">
                 <div class="rpt-results-meta">
@@ -262,6 +720,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         · {{ match(true) {
                             $sub === 'drf' => 'DRF date',
                             $sub === 'dcn' => 'DCN date',
+                            $sortBy === 'office' => 'Office (Grouped)',
                             $sortBy === 'doc_no' => 'Doc. No.',
                             $sortBy === 'doc_title' => 'Title',
                             $sortBy === 'originator' => 'Originator',
@@ -277,8 +736,16 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="toggleSortDir"></i>
                         {{ $sortDir === 'asc' ? 'Asc' : 'Desc' }}
                     </button>
-                    <button type="button" class="rpt-btn rpt-btn-outline" wire:click="openFilters" x-on:click.prevent="$wire.openFilters()">
-                        <i class="fa-solid fa-filter"></i> Filter
+                    @if($isOthers)
+                        <button type="button" class="rpt-btn rpt-btn-primary" @click="$dispatch('open-db-custom-report')" title="Choose columns and generate a PDF or Excel report">
+                            <i class="fa-solid fa-file-export"></i> Custom Report
+                        </button>
+                    @endif
+                    <button type="button" class="rpt-btn rpt-btn-outline {{ $activeFilterCount > 0 ? 'has-active-filters' : '' }}" wire:click="openFilters" x-on:click.prevent="$wire.openFilters()">
+                        <i class="fa-solid fa-sliders"></i> Filter
+                        @if($activeFilterCount > 0)
+                            <span class="rpt-filter-count-badge">{{ $activeFilterCount }}</span>
+                        @endif
                     </button>
                     <div class="rpt-export-wrap" :class="{ open: open }" x-data="{ open: false }" @click.outside="open = false">
                         <button class="rpt-btn rpt-btn-outline" type="button" @click="open = !open">
@@ -357,7 +824,15 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         };
                     @endphp
                     <div class="rpt-table-scroll">
-                            <table class="rpt-table">
+                            @php
+                                $activeOpcrWidths = count($keys) >= 12 ? $opcrColWidths12 : $opcrColWidths10;
+                            @endphp
+                            <table class="rpt-table rpt-opcr-table">
+                                <colgroup>
+                                    @foreach($keys as $key)
+                                        <col @if(isset($activeOpcrWidths[$key])) style="width:{{ $activeOpcrWidths[$key] }};" @endif>
+                                    @endforeach
+                                </colgroup>
                                 <thead>
                                     @php
                                         $hasGroups = collect($groups)->contains(fn ($g) => $g !== null && $g !== '');
@@ -414,8 +889,24 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                                                             x-on:blur="$wire.saveRatingField({{ (int) $row['request_id'] }}, '{{ $key }}', $event.target.value)">
                                                     </td>
                                                 @elseif($key === 'days_diff')
-                                                    <td class="opcr-days-td {{ $withSplit($key) }} {{ ($row[$key] ?? 0) > 0 ? 'opcr-days-advanced' : (($row[$key] ?? 0) < 0 ? 'opcr-days-delayed' : 'opcr-days-zero') }}">
-                                                        {{ $row[$key] === null ? '—' : abs((int) $row[$key]) }}
+                                                    @php
+                                                        $dType = (string) ($row['days_type'] ?? '');
+                                                        $dVal = $row[$key] ?? null;
+                                                        $dClass = match ($dType) {
+                                                            'advanced' => 'opcr-days-advanced',
+                                                            'delayed' => 'opcr-days-delayed',
+                                                            default => 'opcr-days-zero',
+                                                        };
+                                                        $dTitle = $dVal === null ? '' : match ($dType) {
+                                                            'advanced' => abs((int) $dVal) . ' day(s) ahead of deadline',
+                                                            'delayed' => abs((int) $dVal) . ' day(s) past deadline',
+                                                            'on_time' => 'On time',
+                                                            'elapsed' => abs((int) $dVal) . ' day(s) elapsed (no deadline set)',
+                                                            default => '',
+                                                        };
+                                                    @endphp
+                                                    <td class="opcr-days-td {{ $withSplit($key) }} {{ $dClass }}" @if($dTitle !== '') title="{{ $dTitle }}" @endif>
+                                                        {{ $dVal === null ? '—' : abs((int) $dVal) }}
                                                     </td>
                                                 @elseif($key === 'remarks')
                                                     <td class="opcr-remarks-td {{ $withSplit($key) }}">
@@ -595,6 +1086,12 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                     @endif
                     <div class="rpt-table-scroll">
                         <table class="rpt-table rpt-ml-table">
+                            <colgroup>
+                                <col style="width:3.5%;">
+                                @foreach($keys as $key)
+                                    <col @if(isset($mlColWidths[$key])) style="width:{{ $mlColWidths[$key] }};" @endif>
+                                @endforeach
+                            </colgroup>
                             <thead>
                                 <tr>
                                     <th class="rpt-select-col">
@@ -607,11 +1104,6 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                             </thead>
                             <tbody>
                                 @forelse($rows as $row)
-                                    @if(!empty($row['show_series_separator']))
-                                        <tr class="rpt-series-sep" aria-hidden="true">
-                                            <td colspan="{{ max(count($keys), 1) + 1 }}"></td>
-                                        </tr>
-                                    @endif
                                     <tr>
                                         <td class="rpt-select-col">
                                             @if(!empty($row['ml_id']))
@@ -626,6 +1118,15 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                                                         <x-dcs.originator-lines :name="$row[$key] ?? ''" />
                                                     </td>
                                                 @endif
+                                            @elseif($key === 'doc_title')
+                                                @php
+                                                    $mlTitleCell = ($row[$key] ?? '') !== '' && ($row[$key] ?? null) !== null ? $row[$key] : '—';
+                                                    $mlNoteRaw = trim((string) ($row['masterlist_note'] ?? ''));
+                                                    $mlNoteFormatted = $mlNoteRaw !== ''
+                                                        ? ((str_starts_with($mlNoteRaw, '(') && str_ends_with($mlNoteRaw, ')')) ? $mlNoteRaw : '(' . $mlNoteRaw . ')')
+                                                        : '';
+                                                @endphp
+                                                <td class="rpt-ml-center">{{ $mlTitleCell }}@if($mlNoteFormatted !== '') <span style="color:#dc2626;font-size:9pt;font-weight:400;">{{ $mlNoteFormatted }}</span>@endif</td>
                                             @else
                                                 <td class="{{ in_array($key, ['doc_no', 'rev_no', 'doc_title', 'effectivity_date'], true) ? 'rpt-ml-center' : '' }}">{{ ($row[$key] ?? '') !== '' && ($row[$key] ?? null) !== null ? $row[$key] : '—' }}</td>
                                             @endif
@@ -658,7 +1159,7 @@ DCS file: On-screen Generate Report and Monitoring table. Masterlist originators
                         }"
                     >
                         @php $rptHoursLocked = \App\Services\DcsWorkingHoursService::isRestrictedNow(); @endphp
-                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0;" @click="{{ $rptHoursLocked ? "window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'))" : 'open = true; loading = true' }}">
+                        <button type="button" class="rpt-btn rpt-btn-outline" style="margin: 16px 0 16px 16px;" @click="{{ $rptHoursLocked ? "window.dispatchEvent(new CustomEvent('dcs-working-hours-blocked'))" : 'open = true; loading = true' }}">
                             <i class="fa-solid fa-print"></i>
                             <span>Show print preview</span>
                         </button>

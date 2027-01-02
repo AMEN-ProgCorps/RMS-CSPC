@@ -66,11 +66,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         <form method="POST" action="{{ route('dcs.office.dcn.store', absolute: false) }}" id="ofiDcnForm">
             @csrf
             <input type="hidden" name="submissionToken" value="{{ $submissionToken }}">
+            @php
+                $dcnDocConfirmed = old('documentNoConfirmed') === '1';
+            @endphp
             @include('pages.dcs.office.partials.dcn-docno-fields', [
                 'initialDocNo' => old('documentNo', ''),
                 'initialDocTitle' => old('documentTitle', ''),
                 'initialReviseNo' => null,
             ])
+            <div id="ofiDcnDocGateBanner" class="ofi-doc-gate-banner" role="status" @if($dcnDocConfirmed) hidden @endif>
+                <i class="fa-solid fa-lock" aria-hidden="true"></i>
+                <div>
+                    <strong>Select a document first</strong>
+                    <span>Search and select the registered document above before filling out the Document Change Notice.</span>
+                </div>
+            </div>
+            <fieldset id="ofiDcnFormFieldset" class="ofi-doc-gate-fieldset" @if(! $dcnDocConfirmed) disabled inert @endif>
             <section class="reg-card ofi-dcn-card">
                 <div class="reg-card-header">
                     <span>Document Change Notice</span>
@@ -223,6 +234,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     <i class="fa-solid fa-lock"></i> <span id="ofiDcnSaveLabel">Save (cannot edit later)</span>
                 </button>
             </div>
+            </fieldset>
         </form>
     </div>
 </div>

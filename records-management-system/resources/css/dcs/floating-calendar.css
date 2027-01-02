@@ -292,10 +292,27 @@ body:has(.dash-welcome-calendar) .dcs-calendar-trigger-host {
     max-height: min(220px, 30vh);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1180px) {
     .dcs-float-cal-panel {
-        width: calc(100vw - 16px);
-        max-height: calc(100dvh - 16px);
+        left: auto !important;
+        right: 12px !important;
+        max-width: calc(100vw - 24px) !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .dcs-float-cal-panel {
+        position: fixed !important;
+        top: 76px !important;
+        left: 10px !important;
+        right: 10px !important;
+        bottom: auto !important;
+        transform: none !important;
+        width: auto !important;
+        max-width: none !important;
+        max-height: calc(100dvh - 88px) !important;
+        overflow-y: auto !important;
+        z-index: 45000 !important;
     }
 }
 

@@ -115,18 +115,70 @@ header.rms-app-header .actions-container {
 }
 
 @media (max-width: 900px) {
+    header.rms-app-header {
+        gap: 8px;
+        padding-left: 10px;
+        width: calc(100% - 10px);
+    }
+
+    header.rms-app-header .label-container {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        padding-right: 248px;
+    }
+
     header.rms-app-header .label-container .title {
-        font-size: 18px;
+        font-size: 16px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     header.rms-app-header .label-container .subtitle {
-        font-size: 12px;
+        font-size: 10.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     header.rms-app-header .cspc-logo {
-        width: 52px;
-        height: 52px;
-        padding: 0 8px;
+        width: 44px;
+        height: 44px;
+        padding: 0 4px !important;
+    }
+}
+
+@media (max-width: 600px) {
+    header.rms-app-header {
+        gap: 6px;
+        padding-left: 8px;
+        width: calc(100% - 8px);
+    }
+
+    header.rms-app-header .label-container {
+        padding-right: 222px;
+    }
+
+    header.rms-app-header .label-container .subtitle {
+        display: block;
+        font-size: 9.5px;
+        line-height: 1.2;
+    }
+
+    header.rms-app-header .label-container .title {
+        font-size: 12.5px;
+        line-height: 1.2;
+    }
+
+    header.rms-app-header .cspc-logo {
+        width: 36px;
+        height: 36px;
+        padding: 0 2px !important;
+    }
+
+    header.rms-app-header .actions-container {
+        right: 8px;
     }
 }
 

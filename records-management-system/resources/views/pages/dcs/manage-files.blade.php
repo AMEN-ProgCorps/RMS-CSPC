@@ -22,6 +22,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
     use WithPagination;
 
+    public bool $ready = false;
     public int $perPage = 12;
     public string $search = '';
     public string $selectedOffice = '';
@@ -253,6 +254,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
      */
+    public function loadFiles(): void
+    {
+        $this->ready = true;
+    }
+
     public function with(): array
     {
         $user = Auth::user();
@@ -271,6 +277,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 'selectedReport' => null,
                 'hasOfficeAccess' => false,
                 'totalReports' => 0,
+            ];
+        }
+
+        if (! $this->ready) {
+            return [
+                'reports' => new LengthAwarePaginator([], 0, $this->perPage),
+                'offices' => [],
+                'canViewAll' => $canViewAll,
+                'userOfficeCode' => $userOfficeCode,
+                'selectedReport' => null,
+                'hasOfficeAccess' => true,
+                'totalReports' => 0,
+                'drive' => [
+                    'crumbs' => [['name' => 'DCS', 'path' => 'DCS']],
+                    'folders' => [],
+                    'files' => [],
+                    'searching' => false,
+                    'isReports' => false,
+                    'totalFiles' => 0,
+                    'filePage' => 1,
+                    'fileLastPage' => 1,
+                    'fileFrom' => 0,
+                    'fileTo' => 0,
+                ],
             ];
         }
 
@@ -637,7 +667,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div x-data="{ layoutOpen: false }">
+<div x-data="{ layoutOpen: false }" wire:init="loadFiles">
 @if(isset($hasOfficeAccess) && !$hasOfficeAccess)
     <main class="mf-page">
         <div class="mf-restricted">
@@ -656,7 +686,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <div class="mf-breadcrumb">Document Control System / <span>Manage Files</span></div>
                 <h1>Manage Files</h1>
             </div>
-            <span class="mf-count-badge">{{ number_format($drive['fileTotal'] ?? 0) }} file{{ ($drive['fileTotal'] ?? 0) === 1 ? '' : 's' }}</span>
+            <span class="mf-count-badge">
+                @if(! $ready)
+                    <span class="ofi-ghost-bar" style="width:44px;height:13px;"></span>
+                @else
+                    {{ number_format($drive['fileTotal'] ?? 0) }} file{{ ($drive['fileTotal'] ?? 0) === 1 ? '' : 's' }}
+                @endif
+            </span>
         </header>
 
         @if(!$canViewAll && $userOfficeCode)
@@ -700,14 +736,25 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </section>
 
         <div class="mf-stage {{ !empty($drive['isReports']) ? 'mf-stage-reports' : '' }}">
-            <div class="mf-loading" wire:loading.flex wire:target="search, openFolder, setLayoutMode, filePerPage, goToFilePage">
-                <div class="rpt-loading-card">
-                    <div class="rpt-loading-spinner" aria-hidden="true"></div>
-                    <h4>Loading files</h4>
-                    <p>Opening this folder.</p>
-                </div>
+            <div @if($ready) wire:loading wire:target="search, openFolder, setLayoutMode, filePerPage, goToFilePage" @endif style="width:100%;" aria-hidden="true">
+                <nav class="mf-crumbs" aria-label="Folders">
+                    <span class="mf-crumb">My Drive</span>
+                    <span class="mf-crumb-sep">/</span>
+                    <span class="mf-crumb mf-crumb-current">DCS</span>
+                </nav>
+                <section class="mf-folder-grid" aria-label="Folders">
+                    @foreach(['62px', '128px', '78px', '122px', '134px'] as $gFolderW)
+                        <div class="mf-folder" style="pointer-events:none;">
+                            <span class="ofi-ghost-bar" style="width:20px;height:17px;border-radius:4px;flex-shrink:0;"></span>
+                            <span class="ofi-ghost-bar" style="width:{{ $gFolderW }};height:13px;"></span>
+                            <span class="ofi-ghost-bar" style="width:28px;height:22px;border-radius:999px;margin-left:auto;flex-shrink:0;"></span>
+                        </div>
+                    @endforeach
+                </section>
             </div>
 
+            @if($ready)
+            <div wire:loading.remove wire:target="search, openFolder, setLayoutMode, filePerPage, goToFilePage">
             <nav class="mf-crumbs" aria-label="Folders">
                 @foreach($drive['crumbs'] as $crumb)
                     @if(!$loop->first)<span class="mf-crumb-sep">/</span>@endif
@@ -833,6 +880,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <p>{{ !empty($drive['searching']) ? 'Try another document number, title, or folder name.' : 'Documents saved to this Google Drive folder will show up here.' }}</p>
                     </div>
                 @endif
+            @endif
+            </div>
             @endif
         </div>
 

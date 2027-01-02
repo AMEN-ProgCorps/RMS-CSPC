@@ -22,6 +22,8 @@ use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
+
     #[Url]
     public string $q = '';
 
@@ -141,15 +143,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
     }
 
-    public function with(): array
+    public function fetchBoardData(): array
     {
+        abort_unless(RegisterQueryHelper::canAccessDcsModule('reports'), 403);
+
         try {
             $monitor = DistributionRetrievalMonitorHelper::monitor('', 'all', true);
         } catch (\Throwable $e) {
             return [
-                'boardCards' => [],
-                'boardRevisionSig' => 'err',
-                'loadError' => ErrorDiagnosis::from($e),
+                'cards' => [],
+                'sig' => 'err',
+                'currentUserName' => '',
+                'workingHoursRestricted' => \App\Services\DcsWorkingHoursService::isRestrictedNow(),
+                'error' => ErrorDiagnosis::from($e)->message,
             ];
         }
 
@@ -260,19 +266,30 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         }
 
         return [
-            'boardCards' => $cards,
-            'boardRevisionSig' => md5(implode('|', $sigParts)),
+            'cards' => $cards,
+            'sig' => md5(implode('|', $sigParts)),
             'currentUserName' => $currentUserName,
             'workingHoursRestricted' => \App\Services\DcsWorkingHoursService::isRestrictedNow(),
-            'loadError' => null,
+            'error' => null,
+        ];
+    }
+
+    public function with(): array
+    {
+        return [
+            'workingHoursRestricted' => \App\Services\DcsWorkingHoursService::isRestrictedNow(),
         ];
     }
 }; ?>
 
 <div
     class="rpt-page"
-    wire:poll.8s.visible
+    wire:ignore
     x-data="{
+        loading: true,
+        _fetching: false,
+        _poll: null,
+        loadError: null,
         cards: [],
         lastSig: '',
         type: @js($type),
@@ -283,30 +300,49 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         modalFilter: 'all',
         selected: [],
         actionDate: @js($actionDate ?: now('Asia/Manila')->format('Y-m-d')),
-        currentUserName: @js($currentUserName ?? ''),
+        currentUserName: '',
         workingHoursRestricted: @js(! empty($workingHoursRestricted)),
         pendingSaves: 0,
         busy: false,
         preferredTypes: ['Internal', 'Internal Forms', 'External', 'Forms', 'Logbooks'],
 
-        init() {
-            this.syncFromPayload(@js($boardRevisionSig));
+        async init() {
+            await this.fetchBoard(true);
+            this._poll = setInterval(() => {
+                if (!document.hidden && this.pendingSaves === 0) {
+                    this.fetchBoard(false);
+                }
+            }, 15000);
         },
 
-        syncFromPayload(newSig) {
-            if (this.pendingSaves > 0) return;
-            if (newSig === this.lastSig && this.cards.length > 0) return;
-            const el = this.$refs.payload;
-            if (!el) return;
+        destroy() {
+            if (this._poll) clearInterval(this._poll);
+        },
+
+        async fetchBoard(force = false) {
+            if (this._fetching) return;
+            this._fetching = true;
             try {
-                const parsed = JSON.parse(el.textContent || '[]');
-                this.cards = Array.isArray(parsed) ? parsed : [];
-                this.lastSig = newSig;
-                if (this.openId !== null) {
-                    const valid = new Set(this.visibleSelectableIds());
-                    this.selected = this.selected.filter(id => valid.has(id));
+                const res = await this.$wire.fetchBoardData();
+                if (res) {
+                    this.loadError = res.error || null;
+                    if (Array.isArray(res.cards) && (force || res.sig !== this.lastSig)) {
+                        this.cards = res.cards;
+                        this.lastSig = res.sig || '';
+                        if (res.currentUserName) this.currentUserName = res.currentUserName;
+                        this.workingHoursRestricted = !!res.workingHoursRestricted;
+                        if (this.openId !== null) {
+                            const valid = new Set(this.visibleSelectableIds());
+                            this.selected = this.selected.filter(id => valid.has(id));
+                        }
+                    }
                 }
-            } catch (_) {}
+            } catch (_) {
+                if (force) this.loadError = 'Failed to load Distribution & Retrieval board.';
+            } finally {
+                this.loading = false;
+                this._fetching = false;
+            }
         },
 
         formatShortDate(ymd) {
@@ -688,7 +724,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 .finally(() => {
                     this.pendingSaves = Math.max(0, this.pendingSaves - 1);
                     if (this.pendingSaves === 0) {
-                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                        this.$nextTick(() => this.fetchBoard(true));
                     }
                 });
         },
@@ -706,7 +742,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 .finally(() => {
                     this.pendingSaves = Math.max(0, this.pendingSaves - 1);
                     if (this.pendingSaves === 0) {
-                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                        this.$nextTick(() => this.fetchBoard(true));
                     }
                 });
         },
@@ -724,7 +760,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 .finally(() => {
                     this.pendingSaves = Math.max(0, this.pendingSaves - 1);
                     if (this.pendingSaves === 0) {
-                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                        this.$nextTick(() => this.fetchBoard(true));
                     }
                 });
         },
@@ -742,15 +778,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 .finally(() => {
                     this.pendingSaves = Math.max(0, this.pendingSaves - 1);
                     if (this.pendingSaves === 0) {
-                        this.$nextTick(() => this.syncFromPayload('force-' + Date.now()));
+                        this.$nextTick(() => this.fetchBoard(true));
                     }
                 });
         }
     }"
-    x-effect="$nextTick(() => syncFromPayload(@js($boardRevisionSig)))"
     @keydown.escape.window="if (openId !== null) closeModal()"
 >
-    <script type="application/json" x-ref="payload">{!! json_encode($boardCards, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) !!}</script>
     <header class="rpt-hdr">
         <div class="rpt-hdr-copy">
             <div class="rpt-crumb">Document Control System / Monitoring / <span>Distribution &amp; Retrieval</span></div>
@@ -758,6 +792,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </header>
 
+    <template x-if="loadError">
+        <div class="drt-error is-error" role="alert">
+            <strong>Unable to load board</strong>
+            <p x-text="loadError"></p>
+        </div>
+    </template>
+
+    <div>
     {{-- KPI Summary Strip --}}
     <div class="mon-kpi-strip drt-kpi-strip">
         <div class="mon-kpi-card is-syllabi">
@@ -765,8 +807,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Active Documents</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val" x-text="summary().documents">0</span>
-                    <template x-if="summary().completed_documents > 0">
+                    <template x-if="loading">
+                        <span class="ofi-ghost-bar" style="width:44px;height:24px;"></span>
+                    </template>
+                    <template x-if="!loading">
+                        <span class="mon-kpi-val" x-text="summary().documents">0</span>
+                    </template>
+                    <template x-if="!loading && summary().completed_documents > 0">
                         <span class="mon-kpi-pct" x-text="summary().completed_documents + ' completed'"></span>
                     </template>
                 </div>
@@ -779,8 +826,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Pending Distribution</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val" x-text="summary().pending_distribution">0</span>
-                    <template x-if="summary().overdue_distribution_docs > 0">
+                    <template x-if="loading">
+                        <span class="ofi-ghost-bar" style="width:44px;height:24px;"></span>
+                    </template>
+                    <template x-if="!loading">
+                        <span class="mon-kpi-val" x-text="summary().pending_distribution">0</span>
+                    </template>
+                    <template x-if="!loading && summary().overdue_distribution_docs > 0">
                         <span class="drt-kpi-alert" x-text="summary().overdue_distribution_docs + ' overdue'"></span>
                     </template>
                 </div>
@@ -793,7 +845,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Awaiting Office Receipt</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val" x-text="summary().awaiting_receipt">0</span>
+                    <template x-if="loading">
+                        <span class="ofi-ghost-bar" style="width:44px;height:24px;"></span>
+                    </template>
+                    <template x-if="!loading">
+                        <span class="mon-kpi-val" x-text="summary().awaiting_receipt">0</span>
+                    </template>
                 </div>
                 <span class="mon-kpi-sub">Distributed copies waiting for office receipt confirmation</span>
             </div>
@@ -804,8 +861,13 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             <div class="mon-kpi-body">
                 <span class="mon-kpi-label">Old Copies to Retrieve</span>
                 <div class="mon-kpi-row">
-                    <span class="mon-kpi-val" x-text="summary().previous_out">0</span>
-                    <template x-if="summary().retrieved > 0">
+                    <template x-if="loading">
+                        <span class="ofi-ghost-bar" style="width:44px;height:24px;"></span>
+                    </template>
+                    <template x-if="!loading">
+                        <span class="mon-kpi-val" x-text="summary().previous_out">0</span>
+                    </template>
+                    <template x-if="!loading && summary().retrieved > 0">
                         <span class="mon-kpi-pct" x-text="summary().retrieved + ' returned'"></span>
                     </template>
                 </div>
@@ -816,7 +878,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
 
     {{-- Instant Document Type + Subtype Pills & Status/Search Bar --}}
     <section class="rpt-inline-filters drt-filters">
-        <template x-if="typeOptions().length > 0">
+        <template x-if="!loading && typeOptions().length > 0">
             <div class="drt-inline-nav">
                 <div class="drt-type-pills" role="tablist" aria-label="Document types">
                     <button
@@ -886,17 +948,54 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    @if($loadError)
-        <div class="drt-error is-{{ $loadError->kind }}" role="alert">
-            <strong>{{ $loadError->title }}</strong>
-            <p>{{ $loadError->message }}</p>
-            @if($loadError->reference)
-                <p>Reference {{ $loadError->reference }}</p>
-            @endif
-        </div>
-    @endif
+    <template x-if="loading">
+        <section class="rpt-results" aria-hidden="true">
+            <div class="rpt-results-head">
+                <div class="rpt-results-meta">
+                    <span class="ofi-ghost-bar" style="width:140px;height:15px;"></span>
+                    <span class="ofi-ghost-bar" style="width:82px;height:18px;border-radius:999px;"></span>
+                </div>
+            </div>
+            <div class="rpt-table-scroll">
+                <table class="rpt-table drt-board drt-board-v3">
+                    <colgroup>
+                        <col class="drt-col-no">
+                        <col class="drt-col-title">
+                        <col class="drt-col-rev">
+                        <col class="drt-col-prog">
+                        <col class="drt-col-prog">
+                        <col class="drt-col-act">
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th>Document No.</th>
+                            <th>Title</th>
+                            <th>Rev</th>
+                            <th>Distributed</th>
+                            <th>Office Receipt</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody class="ofi-ghost-tbody">
+                        @for($gr = 0; $gr < 6; $gr++)
+                            <tr class="ofi-ghost-row">
+                                <td><span class="ofi-ghost-bar" style="width:116px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:{{ $gr % 2 === 0 ? '74%' : '58%' }};"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:36px;height:20px;border-radius:999px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:84%;height:14px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:84%;height:14px;"></span></td>
+                                <td style="text-align:right;"><span class="ofi-ghost-bar" style="width:78px;height:28px;border-radius:7px;"></span></td>
+                            </tr>
+                        @endfor
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </template>
 
-    <template x-for="group in visibleGroups()" :key="group.name">
+    <template x-if="!loading">
+        <div>
+        <template x-for="group in visibleGroups()" :key="group.name">
         <section class="rpt-results">
             <div class="rpt-results-head">
                 <div class="rpt-results-meta">
@@ -994,11 +1093,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </section>
     </template>
 
-    <template x-if="visibleGroups().length === 0">
+    <template x-if="!loading && visibleGroups().length === 0">
         <section class="rpt-results drt-empty">
             <p x-text="(status === 'all' && String(q || '').trim() === '') ? 'All distributed documents have been received by their offices and all old copies retrieved.' : 'No documents match this filter.'"></p>
         </section>
     </template>
+        </div>
+    </template>
+    </div>
 
     {{-- Instant Unified Rev N Distribution & Retrieval Modal --}}
     <template x-teleport="body">

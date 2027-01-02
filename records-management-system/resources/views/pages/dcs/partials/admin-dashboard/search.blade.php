@@ -41,9 +41,23 @@
             </div>
 
             <template x-if="loading && results.length === 0">
-                <div class="dash-search-state">
-                    <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-                    <span>Searching masterlist records...</span>
+                <div class="dash-search-list" aria-hidden="true">
+                    @for($sg = 0; $sg < 4; $sg++)
+                        <div class="dash-search-item" style="pointer-events:none;">
+                            <div class="dash-search-row">
+                                <div class="dash-search-item-main" style="display:flex;flex-direction:column;gap:8px;width:100%;">
+                                    <div class="dash-search-title-line" style="display:flex;align-items:center;gap:8px;">
+                                        <span class="ofi-ghost-bar" style="width:96px;height:20px;border-radius:6px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:46px;height:20px;border-radius:999px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:{{ $sg % 2 === 0 ? '48%' : '36%' }};height:14px;"></span>
+                                    </div>
+                                    <div class="dash-search-sub-line">
+                                        <span class="ofi-ghost-bar" style="width:{{ $sg % 2 === 0 ? '130px' : '92px' }};height:18px;border-radius:6px;"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    @endfor
                 </div>
             </template>
 
@@ -190,11 +204,29 @@
 
                         <div class="dash-detail-preview">
                             <template x-if="checklistLoading">
-                                <div class="dash-cl-loading">
-                                    <div class="dash-cl-spinner">
-                                        <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+                                <div class="dash-cl-body" style="display:flex;flex-direction:column;gap:14px;" aria-hidden="true">
+                                    <div style="border:1px solid rgba(148,163,184,0.18);border-radius:10px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:14px 20px;">
+                                        @for($fg = 0; $fg < 4; $fg++)
+                                            <div style="display:flex;flex-direction:column;gap:6px;">
+                                                <span class="ofi-ghost-bar" style="width:78px;height:10px;"></span>
+                                                <span class="ofi-ghost-bar" style="width:{{ $fg % 2 === 0 ? '110px' : '96px' }};height:14px;"></span>
+                                            </div>
+                                        @endfor
+                                        <div style="grid-column:1 / -1;padding-top:10px;border-top:1px solid rgba(148,163,184,0.14);display:flex;flex-direction:column;gap:8px;">
+                                            <span class="ofi-ghost-bar" style="width:136px;height:10px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:64%;height:14px;"></span>
+                                        </div>
                                     </div>
-                                    <span>Loading checklist details...</span>
+                                    <div style="border:1px solid rgba(148,163,184,0.18);border-radius:10px;overflow:hidden;">
+                                        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(148,163,184,0.14);">
+                                            <span class="ofi-ghost-bar" style="width:82px;height:12px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:58px;height:18px;border-radius:999px;"></span>
+                                        </div>
+                                        <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+                                            <span class="ofi-ghost-bar" style="width:56%;height:13px;"></span>
+                                            <span class="ofi-ghost-bar" style="width:42%;height:13px;"></span>
+                                        </div>
+                                    </div>
                                 </div>
                             </template>
 
@@ -381,9 +413,19 @@
                             <span class="dash-detail-rev-count" x-show="!revisionsLoading && revisions.length > 0" x-text="revisions.length"></span>
                         </div>
                         <template x-if="revisionsLoading">
-                            <div class="dash-detail-rev-loading">
-                                <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-                                <span>Loading revisions...</span>
+                            <div class="dash-detail-rev-timeline" aria-hidden="true">
+                                @for($rvg = 0; $rvg < 4; $rvg++)
+                                    <div class="dash-detail-rev-btn" style="pointer-events:none;">
+                                        <span class="dash-detail-rev-node" aria-hidden="true"></span>
+                                        <div class="dash-detail-rev-card-inner" style="width:100%;display:flex;flex-direction:column;gap:8px;">
+                                            <div class="dash-detail-rev-row">
+                                                <span class="ofi-ghost-bar" style="width:42px;height:13px;"></span>
+                                                <span class="ofi-ghost-bar" style="width:62px;height:18px;border-radius:999px;"></span>
+                                            </div>
+                                            <span class="ofi-ghost-bar" style="width:88px;height:11px;"></span>
+                                        </div>
+                                    </div>
+                                @endfor
                             </div>
                         </template>
                         <template x-if="!revisionsLoading && revisions.length === 0">

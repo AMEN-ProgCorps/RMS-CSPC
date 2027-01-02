@@ -175,8 +175,11 @@ Route::get('/auth/google/callback', function () use ($resolveGoogleSsoCredential
             }
         }
 
+        $unregisteredCacheKey = 'rms_unregistered_login:' . sha1($email);
+
         if (!$accountDetail) {
             $logSecurityEvent(2, null); // Failed Login
+            \Illuminate\Support\Facades\Cache::put($unregisteredCacheKey, true, now()->addDays(30));
 
             return redirect('/')->with('error', "No registered RMS account found for '{$email}'. Please contact your administrator.");
         }
@@ -187,6 +190,15 @@ Route::get('/auth/google/callback', function () use ($resolveGoogleSsoCredential
             $logSecurityEvent(2, $accountDetail->account_id); // Failed Login
 
             return redirect('/')->with('error', 'Your account is deactivated. Please contact your administrator.');
+        }
+
+        // If this user previously attempted login before the admin registered their account,
+        // show a one-time confirmation notice on the login page first; the next login enters the portal.
+        if (\Illuminate\Support\Facades\Cache::pull($unregisteredCacheKey)) {
+            return redirect('/')->with(
+                'account_ready',
+                "Your RMS account for '{$email}' has been registered by the administrator. Please click Login with Google again to access the portal."
+            );
         }
 
         // Authenticate user
@@ -1660,6 +1672,11 @@ Route::middleware(['auth'])
                 return OfficeIntakeHelper::updateDrf($request, $id);
             })->whereNumber('id')->name('office.drf.update');
 
+            // Dismiss suggested originator / signatory (Prepared By) autocomplete entries
+            Route::post('/office/suggestions/dismiss', function (Request $request) {
+                return OfficeIntakeHelper::dismissSuggestion($request);
+            })->name('office.suggestions.dismiss');
+
             // Post-registration / controlled date-only edit request + Admin approval workflow
             Route::post('/office/{type}/{id}/date-edit/request', function (Request $request, string $type, int $id) {
                 return OfficeIntakeHelper::requestDateEdit($request, $type, $id);
@@ -1692,7 +1709,24 @@ Route::middleware(['auth'])
                 ->whereNumber('id')->name('office.form-requests.update');
             Route::post('/office/form-requests/{id}/resubmit', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::resubmitApplied($request, (int) $id))
                 ->whereNumber('id')->name('office.form-requests.resubmit');
+            Route::get('/office/form-requests/{id}/request-letter', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::serveRequestLetter((int) $id, $request->boolean('download')))
+                ->whereNumber('id')->name('office.form-requests.request-letter');
             Volt::route('/office/form-requests/{id}', 'pages.dcs.office.form-requests-show')->whereNumber('id')->name('office.form-requests.show');
+
+            // Controlled Copy Requests & Secure Soft-Copy Sharing (Office Intake)
+            Volt::route('/office/copy-requests', 'pages.dcs.office.copy-requests')->name('office.copy-requests.index');
+            Route::get('/office/copy-requests/{id}/download', function (int $id) {
+                $payload = \App\Services\DcsCopyRequestService::buildProtectedPdfDownload($id);
+
+                return response($payload['bytes'], 200)
+                    ->header('Content-Type', 'application/pdf')
+                    ->header('Content-Disposition', 'attachment; filename="' . addslashes($payload['filename']) . '"')
+                    ->header('X-Content-Type-Options', 'nosniff')
+                    ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+            })->whereNumber('id')->name('office.copy-requests.download');
+            Route::get('/office/copy-requests/{id}/incident', function (int $id) {
+                return \App\Services\DcsCopyRequestService::streamIncidentAttachment($id);
+            })->whereNumber('id')->name('office.copy-requests.incident');
             Route::get('/office/dcn/{id}/print', function (int $id) {
                 OfficeIntakeHelper::assertCanAccessIntake();
                 $dcn = OfficeIntakeHelper::findOfficeDcn($id);
@@ -1814,8 +1848,15 @@ Route::middleware(['auth'])
                     }
 
                     return response()->json([
-                        'total' => OfficeIntakeHelper::pendingOfficeRequestTotal(),
-                        'items' => OfficeIntakeHelper::dashboardRequestAttentionItems(6),
+                        'total' => OfficeIntakeHelper::pendingOfficeRequestTotal() + \App\Services\DcsCopyRequestService::pendingCount(),
+                        'items' => array_slice(
+                            array_merge(
+                                \App\Services\DcsCopyRequestService::adminDashboardAttentionItems(6),
+                                OfficeIntakeHelper::dashboardRequestAttentionItems(6)
+                            ),
+                            0,
+                            6
+                        ),
                     ]);
                 })->name('api.dashboard.request-attention');
 
@@ -1910,7 +1951,7 @@ Route::middleware(['auth'])
                 Route::post('/api/form-requests/{id}/complete', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::markCompleted($request, (int) $id))
                     ->whereNumber('id')
                     ->name('api.form-requests.complete');
-                Route::post('/api/form-requests/{id}/begin-register', fn ($id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id))
+                Route::post('/api/form-requests/{id}/begin-register', fn (Request $request, $id) => \App\Helpers\FormLogbookRequestHelper::beginRegister((int) $id, $request))
                     ->whereNumber('id')
                     ->name('api.form-requests.begin-register');
                 Route::get('/api/requests/{type}/{id}/lock-status', fn (string $type, $id) => \App\Helpers\FormLogbookRequestHelper::lockStatusForRequest($type, (int) $id))
@@ -1948,6 +1989,49 @@ Route::middleware(['auth'])
                     Volt::route('/monitoring', 'pages.dcs.monitoring.index')->name('reports.monitoring');
                     Volt::route('/monitoring/distribution-retrieval', 'pages.dcs.monitoring.distribution-retrieval')->name('reports.distributionRetrieval');
                     Volt::route('/monitoring/syllabi-tos', 'pages.dcs.monitoring.syllabi-tos')->name('reports.syllabiTos');
+                    Volt::route('/monitoring/copy-requests', 'pages.dcs.monitoring.copy-requests')->name('reports.copyRequests');
+                    Route::get('/monitoring/copy-requests/{id}/incident', function (int $id) {
+                        return \App\Services\DcsCopyRequestService::streamIncidentAttachment($id);
+                    })->whereNumber('id')->name('reports.copyRequests.incident');
+                    Route::get('/monitoring/copy-requests/export', function (Request $request) {
+                        $payload = \App\Services\DcsCopyRequestService::adminMonitoringPayload();
+                        $rows = $payload['requests'] ?? [];
+                        $format = strtolower((string) $request->query('format', 'csv'));
+
+                        if ($format === 'print') {
+                            return response()->view('pages.dcs.monitoring.copy-requests-print', [
+                                'requests' => $rows,
+                                'stats' => $payload['stats'] ?? [],
+                                'generatedAt' => now()->format('F d, Y h:i A'),
+                            ]);
+                        }
+
+                        $filename = 'CSPC_DCS_Copy_Requests_Register_' . date('Ymd_His') . '.csv';
+                        return response()->streamDownload(function () use ($rows) {
+                            $out = fopen('php://output', 'w');
+                            fwrite($out, "\xEF\xBB\xBF");
+                            fputcsv($out, [
+                                'Ref No.', 'Date Requested', 'Requester Name', 'Requester Email', 'Office',
+                                'Document No.', 'Rev.', 'Document Title', 'Reason', 'Incident Details',
+                                'Format', 'Status', 'Date Issued/Given', 'Processed By',
+                                'Date Received / Last Download', 'Downloads', 'Hard Copy No.', 'Admin Remarks',
+                            ]);
+                            $csvDate = static fn (?string $val): string => ($val && $val !== '—') ? ' ' . $val : '—';
+                            foreach ($rows as $r) {
+                                fputcsv($out, [
+                                    $r['reference_no'], $csvDate($r['created_at'] ?? null), $r['requested_by_name'], $r['requested_by_email'],
+                                    $r['office_name'] ?: $r['office_code'], $r['document_no'], $r['revision_no'],
+                                    $r['document_title'], $r['reason_label'], $r['incident_details'],
+                                    $r['copy_format_label'], $r['status_label'], $csvDate($r['released_at'] ?? null),
+                                    $r['processed_by_name'] ?: '—',
+                                    $csvDate($r['copy_format'] === 'hard' ? ($r['received_at'] ?? null) : ($r['last_downloaded_at'] ?? null)),
+                                    $r['copy_format'] === 'soft' ? $r['download_count'] : '—',
+                                    $r['hard_copy_no'] ?: '—', $r['admin_remarks'] ?: '—',
+                                ]);
+                            }
+                            fclose($out);
+                        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+                    })->name('reports.copyRequests.export');
                     Route::get('/reports/export', function (Request $request) {
                         if (\App\Services\DcsWorkingHoursService::isRestrictedNow()) {
                             $msg = \App\Services\DcsWorkingHoursService::restrictionMessage();

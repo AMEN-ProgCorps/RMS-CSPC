@@ -178,7 +178,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endif
                 @endunless
                 @if($canPrint ?? false)
-                    <a href="{{ route('dcs.office.dcn.print', $dcn->id, absolute: false) }}" target="_blank" class="reg-btn reg-btn-save">
+                    <a id="ofiPrintControl" href="{{ route('dcs.office.dcn.print', $dcn->id, absolute: false) }}" target="_blank" class="reg-btn reg-btn-save"
+                        data-locked="0"
+                        data-intake-id="{{ $dcn->id }}"
+                        data-status-url="{{ route('dcs.api.office-intake.print-ready', ['type' => 'dcn', 'ids' => $dcn->id], false) }}"
+                        data-print-url="{{ route('dcs.office.dcn.print', $dcn->id, false) }}"
+                        data-lock-title="{{ $printHint }}">
                         <i class="fa-solid fa-print"></i> Print form
                     </a>
                 @else
@@ -186,7 +191,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         data-locked="1"
                         data-intake-id="{{ $dcn->id }}"
                         data-status-url="{{ route('dcs.api.office-intake.print-ready', ['type' => 'dcn', 'ids' => $dcn->id], false) }}"
-                        data-print-url="{{ route('dcs.office.dcn.print', $dcn->id, false) }}">
+                        data-print-url="{{ route('dcs.office.dcn.print', $dcn->id, false) }}"
+                        data-lock-title="{{ $printHint }}">
                         <i class="fa-solid fa-print"></i> Print form
                     </span>
                 @endif

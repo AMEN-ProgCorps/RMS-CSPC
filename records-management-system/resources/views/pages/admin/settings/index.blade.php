@@ -72,9 +72,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
     public bool $dcsIntakeFreezeEnabled = false;
     public bool $dcsMuteClientNotifications = false;
     public bool $dcsOfficeSelfPrintEnabled = false;
+    public bool $dcsDateEditRequestEnabled = false;
+    public bool $dcsFormRequestLetterUploadEnabled = false;
+    public bool $dcsCopyRequestAttachmentUploadEnabled = false;
     public string $dcsServicingGeCollegeId = '';
     public string $dcsServicingPeCollegeId = '';
     public string $dcsServicingNstpCollegeId = '';
+    public array $dcsSelfContainedCollegeIds = [];
     public array $dcsCollegeOptions = [];
     public string $dcsIntakeFreezeMessage = '';
     public bool $dcsNonOriginDcnAllowed = true;
@@ -721,10 +725,14 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         $this->dcsIntakeFreezeEnabled = (bool) $dcsGov['intake_freeze_enabled'];
         $this->dcsMuteClientNotifications = (bool) ($dcsGov['mute_client_notifications_enabled'] ?? false);
         $this->dcsOfficeSelfPrintEnabled = (bool) ($dcsGov['office_self_print_enabled'] ?? false);
+        $this->dcsDateEditRequestEnabled = (bool) ($dcsGov['date_edit_request_enabled'] ?? false);
+        $this->dcsFormRequestLetterUploadEnabled = (bool) ($dcsGov['form_request_letter_upload_enabled'] ?? false);
+        $this->dcsCopyRequestAttachmentUploadEnabled = (bool) ($dcsGov['copy_request_attachment_upload_enabled'] ?? false);
         $servicingMap = \App\Services\DcsGovernanceService::courseTypeServicingMap();
         $this->dcsServicingGeCollegeId = $servicingMap['GE Courses'] ? (string) $servicingMap['GE Courses'] : '';
         $this->dcsServicingPeCollegeId = $servicingMap['PE Courses'] ? (string) $servicingMap['PE Courses'] : '';
         $this->dcsServicingNstpCollegeId = $servicingMap['NSTP'] ? (string) $servicingMap['NSTP'] : '';
+        $this->dcsSelfContainedCollegeIds = array_map('strval', \App\Services\DcsGovernanceService::selfContainedCollegeIds());
         $this->dcsCollegeOptions = \Illuminate\Support\Facades\Schema::hasTable('dcs_colleges')
             ? \Illuminate\Support\Facades\DB::table('dcs_colleges')
                 ->whereNull('deleted_at')
@@ -2342,11 +2350,16 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                     'PE Courses' => $this->dcsServicingPeCollegeId !== '' ? (int) $this->dcsServicingPeCollegeId : null,
                     'NSTP' => $this->dcsServicingNstpCollegeId !== '' ? (int) $this->dcsServicingNstpCollegeId : null,
                 ]);
+                \App\Services\DcsGovernanceService::setSelfContainedCollegeIds($this->dcsSelfContainedCollegeIds);
+                \App\Helpers\OfficeIntakeHelper::bumpOfficeInventoryCache();
 
                 \App\Services\DcsGovernanceService::savePairs([
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_ENABLED => $this->dcsIntakeFreezeEnabled,
                     \App\Services\DcsGovernanceService::KEY_MUTE_CLIENT_NOTIFS => $this->dcsMuteClientNotifications,
                     \App\Services\DcsGovernanceService::KEY_OFFICE_SELF_PRINT_ENABLED => $this->dcsOfficeSelfPrintEnabled,
+                    \App\Services\DcsGovernanceService::KEY_DATE_EDIT_REQUEST_ENABLED => $this->dcsDateEditRequestEnabled,
+                    \App\Services\DcsGovernanceService::KEY_FORM_REQUEST_LETTER_UPLOAD_ENABLED => $this->dcsFormRequestLetterUploadEnabled,
+                    \App\Services\DcsGovernanceService::KEY_COPY_REQUEST_ATTACHMENT_UPLOAD_ENABLED => $this->dcsCopyRequestAttachmentUploadEnabled,
                     \App\Services\DcsGovernanceService::KEY_INTAKE_FREEZE_MESSAGE => mb_substr(trim($this->dcsIntakeFreezeMessage), 0, 300),
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_DCN_ALLOWED => $this->dcsNonOriginDcnAllowed,
                     \App\Services\DcsGovernanceService::KEY_NON_ORIGIN_APPROVAL_REQUIRED => $this->dcsNonOriginApprovalRequired,
@@ -3097,6 +3110,59 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
         }
         [data-theme="dark"] .setting-desc {
             color: #94a3b8 !important;
+        }
+        .admin-campus-box {
+            margin-top: 10px;
+            padding: 10px 12px;
+            border-radius: 9px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+        }
+        .admin-campus-box-title {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: #334155;
+            margin-bottom: 4px;
+        }
+        .admin-campus-box-sub {
+            font-size: 0.74rem;
+            color: #64748b;
+            margin-bottom: 8px;
+        }
+        .admin-campus-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            font-size: 0.78rem;
+            color: #1e293b;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .admin-campus-pill:hover {
+            border-color: #3b82f6;
+        }
+        [data-theme="dark"] .admin-campus-box {
+            background: #0f172a !important;
+            border-color: #1e293b !important;
+        }
+        [data-theme="dark"] .admin-campus-box-title {
+            color: #f1f5f9 !important;
+        }
+        [data-theme="dark"] .admin-campus-box-sub {
+            color: #94a3b8 !important;
+        }
+        [data-theme="dark"] .admin-campus-pill {
+            background: #1e293b !important;
+            border-color: #334155 !important;
+            color: #e2e8f0 !important;
+        }
+        [data-theme="dark"] .admin-campus-pill:hover {
+            background: #273549 !important;
+            border-color: #3b82f6 !important;
         }
         [data-theme="dark"] .slider {
             background-color: #334155 !important;
@@ -4018,7 +4084,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                             <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Active</span>
                                         @endif
                                     </span>
-                                    <span class="setting-desc">Silences DCS registration and distribution notifications to receiving offices while encoding historical records (e.g. 2013–present). Obsolete/superseded revisions and document stamping never send notifications to client offices.</span>
+                                    <span class="setting-desc">Silences DCS registration and distribution notifications to receiving offices and hides registered distributions from Office Intake Incoming while encoding historical records (e.g. 2013–present). When disabled, only latest registered documents appear in Office Intake Incoming (obsolete and superseded revisions are never shown).</span>
                                 </div>
                                 <label class="switch" style="flex-shrink: 0;">
                                     <input type="checkbox" wire:model.live="dcsMuteClientNotifications">
@@ -4042,6 +4108,66 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                 </div>
                                 <label class="switch" style="flex-shrink: 0;">
                                     <input type="checkbox" wire:model.live="dcsOfficeSelfPrintEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Allow Office Intake Date Edit Requests (DRF &amp; DCN)</span>
+                                        @if($dcsDateEditRequestEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Enabled</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">When enabled, Office Intake users can see the Request Date Edit button on controlled/registered DRFs and DCNs to request Admin approval for a date-only correction. When disabled, the button is hidden from office forms.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsDateEditRequestEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Allow Form &amp; Logbook Request Letter Upload (PDF)</span>
+                                        @if($dcsFormRequestLetterUploadEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Enabled</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">When enabled, offices can attach an optional signed Request Letter / Memo (PDF) when submitting or editing a Form &amp; Logbook Registration Request. Keep disabled while offices do not yet have dedicated document server storage.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsFormRequestLetterUploadEnabled">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-item settings-landscape-span" style="flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0 16px; border-bottom: 1px dashed #e2e8f0;">
+                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;">
+                                <div class="setting-details">
+                                    <span class="setting-title" style="display: flex; align-items: center; gap: 8px;">
+                                        <span>Allow Copy Request Incident / Loss Report Upload</span>
+                                        @if($dcsCopyRequestAttachmentUploadEnabled)
+                                            <span style="font-size: 11px; font-weight: 700; background: #ecfdf5; color: #059669; padding: 2px 7px; border-radius: 5px; border: 1px solid #a7f3d0; text-transform: uppercase;">Enabled</span>
+                                        @else
+                                            <span style="font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; text-transform: uppercase;">Disabled</span>
+                                        @endif
+                                    </span>
+                                    <span class="setting-desc">When enabled, offices can attach an optional Incident / Loss Report file (PDF/JPG/PNG) when submitting a Controlled Copy Request. Keep disabled while offices do not yet have dedicated document server storage.</span>
+                                </div>
+                                <label class="switch" style="flex-shrink: 0;">
+                                    <input type="checkbox" wire:model.live="dcsCopyRequestAttachmentUploadEnabled">
                                     <span class="slider"></span>
                                 </label>
                             </div>
@@ -4079,6 +4205,22 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - System Settings')] class
                                             <option value="{{ $colOpt['id'] }}">{{ $colOpt['label'] }}</option>
                                         @endforeach
                                     </select>
+                                </div>
+                            </div>
+                            <div class="admin-campus-box">
+                                <div class="admin-campus-box-title">
+                                    Self-Contained Campuses / Colleges (Manage Own Major, GE, PE &amp; NSTP)
+                                </div>
+                                <div class="admin-campus-box-sub">
+                                    Check satellite campuses (e.g., Buhi Campus) that request and monitor their own GE, PE, and NSTP separately from Main Campus servicing colleges (CAS / CTDE).
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    @foreach($dcsCollegeOptions as $colOpt)
+                                        <label class="admin-campus-pill">
+                                            <input type="checkbox" wire:model="dcsSelfContainedCollegeIds" value="{{ $colOpt['id'] }}" style="accent-color: #3b82f6;">
+                                            <span>{{ $colOpt['label'] }}</span>
+                                        </label>
+                                    @endforeach
                                 </div>
                             </div>
                         </div>

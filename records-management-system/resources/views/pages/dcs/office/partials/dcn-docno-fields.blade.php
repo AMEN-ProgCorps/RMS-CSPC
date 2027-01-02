@@ -61,7 +61,24 @@ DCS file: DCN finder. The office types the current document number, title, and o
                     <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Select a different document
                 </button>
             </div>
-            <p id="dcnSelectedDuplicate" class="ofi-alert err" hidden></p>
+            <div id="dcnSelectedDuplicate" class="ofi-blocked-card" role="alert" hidden>
+                <div class="ofi-blocked-icon" aria-hidden="true">
+                    <i class="fa-solid fa-ban"></i>
+                </div>
+                <div class="ofi-blocked-body">
+                    <div class="ofi-blocked-head">
+                        <span class="ofi-blocked-pill" id="dcnSelectedDuplicatePill">Pending Request</span>
+                        <strong class="ofi-blocked-title" id="dcnSelectedDuplicateTitle">Cannot start a Document Change Notice</strong>
+                    </div>
+                    <p id="dcnSelectedDuplicateText" class="ofi-blocked-text"></p>
+                    <div class="ofi-blocked-actions">
+                        <a id="dcnSelectedDuplicateLink" class="ofi-blocked-btn" hidden href="#">
+                            <span id="dcnSelectedDuplicateLinkLabel">Open existing request</span>
+                            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                        </a>
+                    </div>
+                </div>
+            </div>
             <div class="ofi-recur-selected-title-row">
                 <span class="ofi-recur-meta-label">Document title</span>
                 <div id="dcnSelectedTitle" class="ofi-recur-selected-title">{{ $finderTitle !== '' ? $finderTitle : '—' }}</div>

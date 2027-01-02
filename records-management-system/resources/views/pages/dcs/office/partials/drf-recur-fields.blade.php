@@ -58,12 +58,22 @@ document number + current title + originator. Only the latest revision can be re
                     <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Select a different document
                 </button>
             </div>
-            <div id="drfSelectedDuplicate" class="ofi-alert err ofi-recur-blocked" hidden>
-                <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-                <div class="ofi-alert-body">
-                    <strong>Cannot start another Recurring DRF</strong>
-                    <span id="drfSelectedDuplicateText"></span>
-                    <a id="drfSelectedDuplicateLink" class="ofi-recur-blocked-link" hidden href="#">Open Recurring DRF</a>
+            <div id="drfSelectedDuplicate" class="ofi-blocked-card ofi-recur-blocked" role="alert" hidden>
+                <div class="ofi-blocked-icon" aria-hidden="true">
+                    <i class="fa-solid fa-ban"></i>
+                </div>
+                <div class="ofi-blocked-body">
+                    <div class="ofi-blocked-head">
+                        <span class="ofi-blocked-pill" id="drfSelectedDuplicatePill">Pending Request</span>
+                        <strong class="ofi-blocked-title">Cannot start another Recurring DRF</strong>
+                    </div>
+                    <p id="drfSelectedDuplicateText" class="ofi-blocked-text"></p>
+                    <div class="ofi-blocked-actions">
+                        <a id="drfSelectedDuplicateLink" class="ofi-blocked-btn" hidden href="#">
+                            <span id="drfSelectedDuplicateLinkLabel">Open Recurring DRF</span>
+                            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+                        </a>
+                    </div>
                 </div>
             </div>
             <div class="ofi-recur-selected-title-row">

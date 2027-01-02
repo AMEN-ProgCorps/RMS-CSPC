@@ -16,6 +16,8 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class extends Component {
+    public bool $ready = false;
+
     public string $screen = 'home';
 
     public int $selectedYear = 0;
@@ -528,12 +530,33 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         return $this->exportResult('pdf', $filter);
     }
 
+    public function loadRandomCheck(): void
+    {
+        $this->ready = true;
+    }
+
     /**
      * Supplies view data, query collections, and metrics to the Blade template.
      * @return array
      */
     public function with(): array
     {
+        if (! $this->ready) {
+            return [
+                'yearSummaries' => [],
+                'clusterOffices' => [],
+                'officeStatusCounts' => ['all' => 0, 'finalized' => 0, 'draft' => 0],
+                'scheduleClusters' => [],
+                'visibleRows' => [],
+                'actionCount' => 0,
+                'compare' => null,
+                'activeSchedule' => null,
+                'yearForWindow' => $this->selectedYear ?: (int) now()->format('Y'),
+                'minNoticeDate' => now()->addDays(RandomCheckHelper::noticeLeadDays())->format('Y-m-d'),
+                'scheduleWindowError' => null,
+            ];
+        }
+
         $years = RandomCheckHelper::yearSummaries();
         $clusterOffices = $this->screen === 'year'
             ? $this->filterClusterOffices(
@@ -797,18 +820,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     }
 }; ?>
 
-<div class="rc-root">
+<div class="rc-root" wire:init="loadRandomCheck">
 <main class="rc-page">
-    <div
-        class="rc-loading"
-        wire:loading.class="is-visible"
-        wire:target="openYear,openOffice,openCheck,saveDraft,finalize,toggleCompare"
-    >
-        <div class="dcs-loading-spinner" aria-hidden="true"></div>
-        <h4>Loading…</h4>
-        <p>Preparing random check.</p>
-    </div>
-
     <header class="rc-header">
         <div class="rc-header-left">
             <div class="rc-breadcrumb">
@@ -897,7 +910,186 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         <div class="rc-banner rc-banner-{{ $noticeType }}" role="status">{{ $notice }}</div>
     @endif
 
-    @if($screen === 'home')
+    <div
+        wire:loading
+        wire:target="openYear,backYear,selectCycle"
+        style="width:100%;"
+        aria-hidden="true"
+    >
+        <section class="rc-cycle-row" style="margin-bottom:16px;">
+            @for($gc = 0; $gc < 2; $gc++)
+                <div class="rc-cycle-card" style="pointer-events:none;display:flex;flex-direction:column;gap:8px;padding:16px 18px;">
+                    <span class="ofi-ghost-bar" style="width:160px;height:15px;"></span>
+                    <span class="ofi-ghost-bar" style="width:210px;height:12px;"></span>
+                    <span class="ofi-ghost-bar" style="width:140px;height:11px;"></span>
+                </div>
+            @endfor
+        </section>
+        <section class="rc-panel" style="padding:18px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+                <span class="ofi-ghost-bar" style="width:220px;height:16px;"></span>
+                <div style="display:flex;gap:8px;">
+                    <span class="ofi-ghost-bar" style="width:62px;height:26px;border-radius:999px;"></span>
+                    <span class="ofi-ghost-bar" style="width:82px;height:26px;border-radius:999px;"></span>
+                    <span class="ofi-ghost-bar" style="width:68px;height:26px;border-radius:999px;"></span>
+                </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;">
+                @for($go = 0; $go < 6; $go++)
+                    <div class="rc-office-card" style="pointer-events:none;padding:14px;display:flex;flex-direction:column;gap:8px;">
+                        <span class="ofi-ghost-bar" style="width:{{ $go % 2 === 0 ? '78%' : '64%' }};height:14px;"></span>
+                        <span class="ofi-ghost-bar" style="width:46%;height:11px;"></span>
+                        <span class="ofi-ghost-bar" style="width:62%;height:11px;"></span>
+                    </div>
+                @endfor
+            </div>
+        </section>
+    </div>
+
+    <div
+        wire:loading
+        wire:target="openOffice,openCheck,toggleCompare"
+        style="width:100%;"
+        aria-hidden="true"
+    >
+        <section class="rc-meta-bar" style="pointer-events:none;">
+            <label>
+                <span class="rc-meta-label">Visit date</span>
+                <span class="ofi-ghost-bar" style="width:190px;height:38px;border-radius:8px;"></span>
+            </label>
+            <label>
+                <span class="rc-meta-label">Conducted by</span>
+                <span class="ofi-ghost-bar" style="width:190px;height:38px;border-radius:8px;"></span>
+            </label>
+            <label>
+                <span class="rc-meta-label">Tested by <span class="rc-required">*</span></span>
+                <span class="ofi-ghost-bar" style="width:190px;height:38px;border-radius:8px;"></span>
+            </label>
+            <div class="rc-meta-actions">
+                <span class="ofi-ghost-bar" style="width:154px;height:36px;border-radius:8px;"></span>
+            </div>
+        </section>
+
+        <section class="rc-panel">
+            <div class="rc-panel-head">
+                <h2><i class="fa-solid fa-clipboard-check"></i> Documents checked</h2>
+                <div class="rc-filter-pills">
+                    <span class="ofi-ghost-bar" style="width:42px;height:28px;border-radius:999px;"></span>
+                    <span class="ofi-ghost-bar" style="width:180px;height:28px;border-radius:999px;"></span>
+                    <span class="ofi-ghost-bar" style="width:94px;height:28px;border-radius:999px;"></span>
+                </div>
+            </div>
+            <div class="rc-table-wrap">
+                <table class="rc-table rc-table-wide">
+                    <thead>
+                        <tr>
+                            <th style="width:70px;">Item No.</th>
+                            <th style="width:200px;">Document No.</th>
+                            <th style="width:70px;">Rev No.</th>
+                            <th style="width:120px;">Effectivity Date</th>
+                            <th style="width:150px;">Availability</th>
+                            <th>Remarks</th>
+                            <th>Recommended Actions</th>
+                            <th class="col-comp">Status of Compliance</th>
+                            <th>Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody class="ofi-ghost-tbody">
+                        @for($gr = 0; $gr < 6; $gr++)
+                            <tr class="ofi-ghost-row">
+                                <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:18px;"></span></td>
+                                <td>
+                                    <div style="display:flex;flex-direction:column;gap:6px;">
+                                        <span class="ofi-ghost-bar" style="width:118px;height:13px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:146px;height:10px;"></span>
+                                    </div>
+                                </td>
+                                <td style="text-align:center;"><span class="ofi-ghost-bar" style="width:16px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:82px;"></span></td>
+                                <td>
+                                    <div style="display:flex;gap:6px;">
+                                        <span class="ofi-ghost-bar" style="width:54px;height:32px;border-radius:8px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:50px;height:32px;border-radius:8px;"></span>
+                                    </div>
+                                </td>
+                                <td><span class="ofi-ghost-bar" style="width:100%;height:46px;border-radius:8px;"></span></td>
+                                <td><span class="ofi-ghost-bar" style="width:100%;height:46px;border-radius:8px;"></span></td>
+                                <td>
+                                    <div style="display:flex;gap:6px;">
+                                        <span class="ofi-ghost-bar" style="width:82px;height:32px;border-radius:8px;"></span>
+                                        <span class="ofi-ghost-bar" style="width:52px;height:32px;border-radius:8px;"></span>
+                                    </div>
+                                </td>
+                                <td><span class="ofi-ghost-bar" style="width:100%;height:46px;border-radius:8px;"></span></td>
+                            </tr>
+                        @endfor
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <div
+        wire:loading
+        wire:target="backHome"
+        style="width:100%;"
+        aria-hidden="true"
+    >
+        <section class="rc-home">
+            <article class="rc-current-year">
+                <div class="rc-current-head">
+                    <div>
+                        <p class="rc-kicker">This year</p>
+                        <h2>{{ now()->format('Y') }} Random Checking</h2>
+                    </div>
+                    <span class="ofi-ghost-bar" style="width:96px;height:36px;border-radius:8px;"></span>
+                </div>
+                <div class="rc-cycle-stats">
+                    @foreach(['June', 'December'] as $gCycleName)
+                        <div class="rc-stat" style="pointer-events:none;">
+                            <strong>{{ $gCycleName }}</strong>
+                            <span class="rc-stat-num"><span class="ofi-ghost-bar" style="width:42px;height:28px;"></span></span>
+                            <span><span class="ofi-ghost-bar" style="width:82px;height:12px;"></span></span>
+                            <span class="rc-year-meta" style="margin-top:4px;"><span class="ofi-ghost-bar" style="width:144px;height:11px;"></span></span>
+                        </div>
+                    @endforeach
+                </div>
+            </article>
+        </section>
+    </div>
+
+    <div wire:loading.remove wire:target="openYear,openOffice,openCheck,backHome,backYear,selectCycle,toggleCompare">
+    @if(! $ready)
+        <section class="rc-home" aria-hidden="true">
+            <article class="rc-current-year">
+                <div class="rc-current-head">
+                    <div>
+                        <p class="rc-kicker">This year</p>
+                        <h2>{{ now()->format('Y') }} Random Checking</h2>
+                    </div>
+                    <span class="ofi-ghost-bar" style="width:96px;height:36px;border-radius:8px;"></span>
+                </div>
+                <div class="rc-cycle-stats">
+                    @foreach(['June', 'December'] as $gCycleName)
+                        <div class="rc-stat" style="pointer-events:none;">
+                            <strong>{{ $gCycleName }}</strong>
+                            <span class="rc-stat-num"><span class="ofi-ghost-bar" style="width:42px;height:28px;"></span></span>
+                            <span><span class="ofi-ghost-bar" style="width:82px;height:12px;"></span></span>
+                            <span class="rc-year-meta" style="margin-top:4px;"><span class="ofi-ghost-bar" style="width:144px;height:11px;"></span></span>
+                        </div>
+                    @endforeach
+                </div>
+            </article>
+
+            <section class="rc-summary">
+                <div class="rc-empty rc-empty-compact" style="display:flex;flex-direction:column;align-items:center;gap:10px;">
+                    <span class="ofi-ghost-bar" style="width:32px;height:32px;border-radius:8px;"></span>
+                    <span class="ofi-ghost-bar" style="width:180px;height:15px;"></span>
+                    <span class="ofi-ghost-bar" style="width:320px;max-width:80%;height:12px;"></span>
+                </div>
+            </section>
+        </section>
+    @elseif($screen === 'home')
         @php
             $homeCurrentYear = (int) now()->format('Y');
             $homeCurrent = collect($yearSummaries)->firstWhere('year', $homeCurrentYear);
@@ -1239,6 +1431,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             @endif
         </div>
     @endif
+    </div>
 </main>
 
 @if($showSchedule)

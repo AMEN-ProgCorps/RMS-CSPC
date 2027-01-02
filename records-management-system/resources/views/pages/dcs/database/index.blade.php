@@ -36,7 +36,9 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     public string $dateTo = '';
     public string $revNo = '';
     public int $page = 1;
+    public int $allLimit = 40;
     public string $notice = '';
+    public bool $filterOpen = false;
     public bool $exportAllColumns = false;
     public string $customReportTitle = 'DOCUMENT MASTERLIST';
     public string $customReportOrientation = 'landscape';
@@ -76,10 +78,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
      */
     public function updated($name): void
     {
-        if (in_array($name, ['page', 'notice', 'customReportOpen', 'customReportPreview', 'customReportTitle', 'customReportOrientation', 'customReportIncludeRevisions', 'customReportColumns', 'customReportError'], true) || str_starts_with((string) $name, 'customReportColumns.')) {
+        if (in_array($name, ['page', 'allLimit', 'notice', 'filterOpen', 'customReportOpen', 'customReportPreview', 'customReportTitle', 'customReportOrientation', 'customReportIncludeRevisions', 'customReportColumns', 'customReportError'], true) || str_starts_with((string) $name, 'customReportColumns.')) {
             return;
         }
         $this->page = 1;
+        $this->allLimit = 40;
     }
 
     /**
@@ -93,6 +96,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     {
         $this->docTypeId = $id;
         $this->page = 1;
+        $this->allLimit = 40;
     }
 
     /**
@@ -111,12 +115,43 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         $this->dateTo = '';
         $this->revNo = '';
         $this->page = 1;
+        $this->allLimit = 40;
+        $this->filterOpen = false;
     }
 
     /** Apply deferred filter panel values (shows loading overlay). */
     public function applyFilters(): void
     {
         $this->page = 1;
+        $this->allLimit = 40;
+        $this->filterOpen = false;
+    }
+
+    /** Clear a single active filter chip without resetting other filters. */
+    public function clearFilter(string $key): void
+    {
+        match ($key) {
+            'subTypeId' => $this->subTypeId = 'all',
+            'originator' => $this->originator = '',
+            'sourceUnit' => $this->sourceUnit = '',
+            'receivedBy' => $this->receivedBy = '',
+            'status' => $this->status = '',
+            'revisionStatus' => $this->revisionStatus = 'all',
+            'dateRange' => (function () {
+                $this->dateFrom = '';
+                $this->dateTo = '';
+            })(),
+            'revNo' => $this->revNo = '',
+            default => null,
+        };
+        $this->page = 1;
+        $this->allLimit = 40;
+    }
+
+    /** Load next batch for ALL tab infinite scroll. */
+    public function loadMoreAll(): void
+    {
+        $this->allLimit = min(5000, max(40, $this->allLimit) + 40);
     }
 
     /**
@@ -480,7 +515,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'Originator',
             'Pages',
             'Status',
-            'PDF File',
             'Source Unit',
             'Related Docs',
             'Courses',
@@ -498,22 +532,19 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'DCN Receipt Date',
             'DCN Receipt Time',
             'Purpose of Revision',
-            'Scanned DCN',
             'DRF No.',
             'DRF Date',
             'DRF Receipt Date',
             'DRF Receipt Time',
-            'Scanned DRF',
             'Dist. On File Date',
             'Dist. On File Time',
             'Dist. Actual Date',
             'Dist. Actual Time',
             'Receiving Office(s)',
-            'Scanned Dist.',
             'Retrieved Office(s)',
         ];
 
-        $mainIndexes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 21];
+        $mainIndexes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20];
         $headers = $this->exportAllColumns
             ? $allHeaders
             : array_values(array_intersect_key($allHeaders, array_flip($mainIndexes)));
@@ -623,7 +654,32 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             'offices' => $allOffices,
             'distributionOffices' => $distributionOffices,
             'originators' => Schema::hasTable('dcs_originators')
-                ? DB::table('dcs_originators')->orderBy('originator_name')->get()
+                ? DB::table('dcs_originators as o')
+                    ->where(function ($w) {
+                        if (Schema::hasTable('dcs_masterlist_originators')) {
+                            $w->whereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_originators as mo')
+                                    ->join('dcs_masterlist_registration as ml', 'ml.id', '=', 'mo.masterlist_id')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('mo.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at');
+                            });
+                        }
+                        if (Schema::hasColumn('dcs_masterlist_registration', 'originator_id')) {
+                            $w->orWhereExists(function ($sub) {
+                                $sub->select(DB::raw(1))
+                                    ->from('dcs_masterlist_registration as ml')
+                                    ->join('dcs_document_requests as dr', 'dr.id', '=', 'ml.request_id')
+                                    ->whereColumn('ml.originator_id', 'o.id')
+                                    ->whereNull('dr.deleted_at');
+                            });
+                        }
+                    })
+                    ->orderBy('o.originator_name')
+                    ->get()
+                    ->filter(fn ($row) => trim((string) ($row->originator_name ?? '')) !== '' && ! ctype_digit(trim((string) $row->originator_name)))
+                    ->values()
                 : collect(),
         ];
     }
@@ -1039,7 +1095,26 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             })->values();
 
             $total = $groups->count();
-            $perPage = ($this->docTypeId === 'all' || $this->docTypeId === '') ? 40 : 20;
+            $isAllTab = ($this->docTypeId === 'all' || $this->docTypeId === '');
+            if ($paginate && $isAllTab) {
+                $data = $groups->values()->all();
+                if ($usedLight) {
+                    $data = $this->hydrateListingPage($data);
+                }
+
+                return [
+                    'data' => $data,
+                    'total' => $total,
+                    'shown' => count($data),
+                    'is_all_unpaginated' => true,
+                    'page' => 1,
+                    'per_page' => max(1, $total),
+                    'last_page' => 1,
+                    'category_totals' => $typeCounters,
+                ];
+            }
+
+            $perPage = 20;
             $lastPage = max(1, (int) ceil($total / $perPage));
             $page = min(max(1, $this->page), $lastPage);
 
@@ -1054,6 +1129,8 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             return [
                 'data' => $data,
                 'total' => $total,
+                'shown' => count($data),
+                'is_all_unpaginated' => false,
                 'page' => $paginate ? $page : 1,
                 'per_page' => $paginate ? $perPage : $total,
                 'last_page' => $paginate ? $lastPage : 1,
@@ -1772,7 +1849,6 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $r['originator'] ?? '',
             $r['pages'] ?? '',
             $r['status'] ?? '',
-            $this->exportFileUrl($r['pdf_path'] ?? null),
             $r['source_unit'] ?? '',
             $related,
             $courses,
@@ -1790,18 +1866,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $r['dcn_receipt_date'] ?? '',
             $r['dcn_receipt_time'] ?? '',
             $r['dcn_purpose'] ?? '',
-            $this->exportFileUrl($r['dcn_scan'] ?? null),
             $r['drf_no'] ?? '',
             $r['drf_date'] ?? '',
             $r['drf_receipt_date'] ?? '',
             $r['drf_receipt_time'] ?? '',
-            $this->exportFileUrl($r['drf_scan'] ?? null),
             $r['dist_onfile_date'] ?? '',
             $r['dist_onfile_time'] ?? '',
             $r['dist_actual_date'] ?? '',
             $r['dist_actual_time'] ?? '',
             $r['dist_offices'] ?? '',
-            $this->exportFileUrl($r['dist_scan'] ?? null),
             $r['ret_offices'] ?? '',
         ];
     }
@@ -1897,7 +1970,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     :data-vis-distribution="visible.distribution ? '1' : '0'"
     :data-vis-retrieval="visible.retrieval ? '1' : '0'"
     x-data="{
-    filterOpen: false,
+    filterOpen: @entangle('filterOpen'),
     notice: @js($notice),
     groupLabels: @js($groupLabels ?? []),
     groupMenu: { open: false, x: 0, y: 0, group: null },
@@ -1907,6 +1980,10 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     visible: @js($visibleGroups),
     forceDistributionOpen: @js($forceDistributionOpen),
     categories: {{ json_encode($categoryState) }},
+    expandingCats: {},
+    _catGhostTimers: {},
+    expandingRevs: {},
+    _revGhostTimers: {},
     expandedRevs: {},
     openCourses: {},
     collapsedCoursePrograms: {},
@@ -2612,32 +2689,47 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     },
     toggleCategory(slug) {
         const willExpand = !this.categories[slug];
+        if (this._catGhostTimers[slug]) {
+            clearTimeout(this._catGhostTimers[slug]);
+            delete this._catGhostTimers[slug];
+        }
         if (willExpand) {
-            this.withTableBusy('Expanding category…', 'Showing documents in this group.', () => {
-                // New object so Alpine always notices the change.
+            this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: true });
+            this._catGhostTimers[slug] = setTimeout(() => {
+                delete this._catGhostTimers[slug];
+                this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: false });
                 this.categories = Object.assign({}, this.categories, { [slug]: true });
                 this.applyCategoryVisibility();
                 // Re-assert column hide attrs so newly shown rows honor data-vis-*.
                 this.paintVisibilityDom();
                 this.paintOpenDom();
                 this.persistExpand();
-            });
+            }, 280);
             return;
         }
+        this.expandingCats = Object.assign({}, this.expandingCats, { [slug]: false });
         this.categories = Object.assign({}, this.categories, { [slug]: false });
         this.applyCategoryVisibility();
         this.persistExpand();
     },
     toggleRev(id) {
         const willExpand = !this.expandedRevs[id];
+        if (this._revGhostTimers[id]) {
+            clearTimeout(this._revGhostTimers[id]);
+            delete this._revGhostTimers[id];
+        }
         if (willExpand) {
-            this.withTableBusy('Expanding revisions…', 'Showing older revisions for this document.', () => {
+            this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: true });
+            this._revGhostTimers[id] = setTimeout(() => {
+                delete this._revGhostTimers[id];
+                this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: false });
                 this.expandedRevs = Object.assign({}, this.expandedRevs, { [id]: true });
                 this.applyCategoryVisibility();
                 this.persistExpand();
-            });
+            }, 260);
             return;
         }
+        this.expandingRevs = Object.assign({}, this.expandingRevs, { [id]: false });
         this.expandedRevs = Object.assign({}, this.expandedRevs, { [id]: false });
         this.applyCategoryVisibility();
         this.persistExpand();
@@ -2654,90 +2746,263 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
     slug(name) { return String(name || 'uncategorized').toLowerCase().replace(/[^a-z0-9]+/g, '-') }
 }" @keydown.escape.window="rowMenu.open = false; paintRowMenuDom(); closeGroupMenu()">
 
-<div class="db-filter-overlay" :class="{ 'db-open': filterOpen }" @click="filterOpen = false"></div>
-<aside class="db-filter-panel" :class="{ 'db-open': filterOpen }" id="filterPanel">
+<div class="db-filter-overlay {{ $filterOpen ? 'db-open' : '' }}" :class="{ 'db-open': filterOpen }" @click="filterOpen = false"></div>
+<aside class="db-filter-panel {{ $filterOpen ? 'db-open' : '' }}" :class="{ 'db-open': filterOpen }" id="filterPanel" role="dialog" aria-modal="true" aria-label="Inventory filters">
     <div class="db-filter-head">
-        <h3>Filters</h3>
-        <button class="db-close-btn" type="button" @click="filterOpen = false">&times;</button>
+        <div class="db-filter-head-copy">
+            <h3><i class="fa-solid fa-sliders" aria-hidden="true"></i> Inventory Filters</h3>
+            <span>Refine documents shown in the inventory and CSV export.</span>
+        </div>
+        <button class="db-close-btn" type="button" @click="filterOpen = false" aria-label="Close filters">&times;</button>
     </div>
+    @php
+        $dbOrigOptions = collect($originators ?? [])->map(fn ($o) => (string) ($o->originator_name ?? ''))->filter()->values()->all();
+        $dbOfficeOptions = collect($offices ?? [])->map(fn ($o) => ['id' => (string) $o->id, 'name' => (string) $o->office_name])->values()->all();
+        $dbDistOfficeOptions = collect($distributionOffices ?? [])->map(fn ($o) => ['id' => (string) $o->id, 'name' => (string) $o->office_name])->values()->all();
+        $dbActiveChips = [];
+        if ($revisionStatus !== 'all') {
+            $dbActiveChips[] = ['key' => 'revisionStatus', 'label' => 'Revision: ' . ucfirst($revisionStatus)];
+        }
+        if ($subTypeId !== 'all' && $subTypeId !== '') {
+            $subName = collect($subTypes ?? [])->firstWhere('id', (int) $subTypeId)?->doc_type_name ?? $subTypeId;
+            $dbActiveChips[] = ['key' => 'subTypeId', 'label' => 'Sub-type: ' . $subName];
+        }
+        if ($originator !== '') {
+            $dbActiveChips[] = ['key' => 'originator', 'label' => 'Originator: ' . $originator];
+        }
+        if ($sourceUnit !== '') {
+            $srcName = collect($offices ?? [])->firstWhere('id', (int) $sourceUnit)?->office_name ?? $sourceUnit;
+            $dbActiveChips[] = ['key' => 'sourceUnit', 'label' => 'Office: ' . $srcName];
+        }
+        if ($receivedBy !== '') {
+            $rcvName = collect($distributionOffices ?? [])->firstWhere('id', (int) $receivedBy)?->office_name ?? $receivedBy;
+            $dbActiveChips[] = ['key' => 'receivedBy', 'label' => 'Received: ' . $rcvName];
+        }
+        if ($status !== '') {
+            $dbActiveChips[] = ['key' => 'status', 'label' => 'Approval: ' . ($status === 'applicable' ? 'Applicable' : 'N/A')];
+        }
+        if ($dateFrom !== '' || $dateTo !== '') {
+            $dbActiveChips[] = ['key' => 'dateRange', 'label' => 'Effectivity: ' . ($dateFrom ?: '…') . ' – ' . ($dateTo ?: '…')];
+        }
+        if ($revNo !== '') {
+            $dbActiveChips[] = ['key' => 'revNo', 'label' => 'Rev ' . $revNo];
+        }
+        $dbActiveCount = count($dbActiveChips);
+    @endphp
+    @if($dbActiveCount > 0)
+        <div class="db-drawer-active-chips" aria-label="Active filters">
+            <div class="db-drawer-active-head">
+                <span>Active filters ({{ $dbActiveCount }})</span>
+                <button type="button" class="db-active-chips-clear" wire:click="resetFilters" @click="filterOpen = false">Clear all</button>
+            </div>
+            <div class="db-drawer-chips-list">
+                @foreach($dbActiveChips as $chip)
+                    <span class="db-active-chip" title="{{ $chip['label'] }}">
+                        <span class="db-active-chip-text">{{ $chip['label'] }}</span>
+                        <button type="button" wire:click="clearFilter('{{ $chip['key'] }}')" aria-label="Remove {{ $chip['label'] }}" title="Remove filter">&times;</button>
+                    </span>
+                @endforeach
+            </div>
+        </div>
+    @endif
     <div class="db-filter-body">
-        <div class="db-filter-group">
-        <label>Sub-type</label>
-        <select wire:model="subTypeId">
-            <option value="all">All Sub-types</option>
-            @foreach($subTypes ?? [] as $sub)
-                <option value="{{ $sub->id }}">{{ $sub->doc_type_name }}</option>
-            @endforeach
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Originator</label>
-        <select wire:model="originator">
-            <option value="">All Originators</option>
-            @foreach($originators as $orig)
-                <option value="{{ $orig->originator_name }}">{{ $orig->originator_name }}</option>
-            @endforeach
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Source Unit</label>
-        <select wire:model="sourceUnit">
-            <option value="">All Units</option>
-            @foreach($offices ?? [] as $office)
-                <option value="{{ $office->id }}">{{ $office->office_name }}</option>
-            @endforeach
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Received By</label>
-        <select wire:model="receivedBy">
-            <option value="">All distribution offices</option>
-            @forelse($distributionOffices ?? [] as $office)
-                <option value="{{ $office->id }}">{{ $office->office_name }}</option>
-            @empty
-                <option value="" disabled>No distribution offices yet</option>
-            @endforelse
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Approval Status</label>
-        <select wire:model="status">
-            <option value="">Any</option>
-            <option value="applicable">Applicable</option>
-            <option value="not_applicable">Not Applicable</option>
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Status</label>
-        <select wire:model="revisionStatus">
-            <option value="all">All</option>
-            <option value="latest">Latest Only</option>
-            <option value="superseded">Superseded Only</option>
-            <option value="obsolete">Obsolete Only</option>
-        </select>
-    </div>
-    <div class="db-filter-group">
-        <label>Effectivity Date From</label>
-        <input type="date" wire:model="dateFrom">
-    </div>
-    <div class="db-filter-group">
-        <label>Effectivity Date To</label>
-        <input type="date" wire:model="dateTo">
-    </div>
-    <div class="db-filter-group">
-        <label>Revision No</label>
-        <input type="text" wire:model="revNo" placeholder="e.g. 3">
-    </div>
-    <div class="db-filter-group">
-        <label class="db-check-label">
-            <input type="checkbox" wire:model="exportAllColumns">
-            Include all columns in CSV export
-        </label>
-        <p class="db-filter-hint">Export uses the filters above. Leave unchecked for the main inventory columns only.</p>
-    </div>
+        <div class="db-filter-section" x-data="{ rev: @entangle('revisionStatus') }">
+            <div class="db-filter-section-title"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Revision Status &amp; Date</div>
+            <div class="db-filter-group">
+                <label>Revision Status</label>
+                <div class="db-rev-segment" role="radiogroup" aria-label="Revision status">
+                    @foreach(['all' => 'All', 'latest' => 'Latest', 'superseded' => 'Superseded', 'obsolete' => 'Obsolete'] as $revVal => $revLbl)
+                        <button
+                            type="button"
+                            role="radio"
+                            class="db-rev-seg-btn"
+                            :class="{ 'is-active': rev === '{{ $revVal }}' }"
+                            :aria-checked="(rev === '{{ $revVal }}').toString()"
+                            @click="rev = '{{ $revVal }}'"
+                        >{{ $revLbl }}</button>
+                    @endforeach
+                </div>
+            </div>
+            <div class="db-filter-two-col">
+                <div class="db-filter-group">
+                    <label>Effectivity From</label>
+                    <input type="date" wire:model="dateFrom">
+                </div>
+                <div class="db-filter-group">
+                    <label>Effectivity To</label>
+                    <input type="date" wire:model="dateTo">
+                </div>
+            </div>
+            <div class="db-filter-group">
+                <label>Revision No.</label>
+                <input type="text" wire:model="revNo" placeholder="e.g. 0, 1, 2...">
+            </div>
+        </div>
+
+        <div class="db-filter-section">
+            <div class="db-filter-section-title"><i class="fa-solid fa-building-user" aria-hidden="true"></i> Document Scope</div>
+            <div class="db-filter-group">
+                <label>Sub-type</label>
+                <select wire:model="subTypeId">
+                    <option value="all">All Sub-types</option>
+                    @foreach($subTypes ?? [] as $sub)
+                        <option value="{{ $sub->id }}">{{ $sub->doc_type_name }}</option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div
+                class="db-filter-group db-combo"
+                x-data="{
+                    open: false,
+                    q: '',
+                    val: @entangle('originator'),
+                    items: @js($dbOrigOptions),
+                    filtered() {
+                        const s = this.q.trim().toLowerCase();
+                        return s === '' ? this.items : this.items.filter(n => n.toLowerCase().includes(s));
+                    },
+                    pick(v) { this.val = v; this.q = ''; this.open = false; }
+                }"
+                @click.outside="open = false"
+            >
+                <label>Originator</label>
+                <button type="button" class="db-combo-trigger" @click="open = !open" :aria-expanded="open">
+                    <span class="db-combo-val" :class="{ 'is-placeholder': !val }" x-text="val || 'All Originators'"></span>
+                    <span class="db-combo-icons">
+                        <span x-show="val" x-cloak class="db-combo-clear" @click.stop="pick('')" title="Clear originator">&times;</span>
+                        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                    </span>
+                </button>
+                <div class="db-combo-menu" x-show="open" x-cloak>
+                    <div class="db-combo-search">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="text" x-model="q" placeholder="Search originator..." autocomplete="off">
+                    </div>
+                    <div class="db-combo-list">
+                        <button type="button" class="db-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Originators</button>
+                        <template x-for="name in filtered()" :key="name">
+                            <button type="button" class="db-combo-opt" :class="{ 'is-selected': val === name }" @click="pick(name)" x-text="name"></button>
+                        </template>
+                        <div class="db-combo-empty" x-show="filtered().length === 0">No matching originators</div>
+                    </div>
+                </div>
+            </div>
+
+            <div
+                class="db-filter-group db-combo"
+                x-data="{
+                    open: false,
+                    q: '',
+                    val: @entangle('sourceUnit'),
+                    items: @js($dbOfficeOptions),
+                    label() {
+                        const found = this.items.find(o => String(o.id) === String(this.val));
+                        return found ? found.name : '';
+                    },
+                    filtered() {
+                        const s = this.q.trim().toLowerCase();
+                        return s === '' ? this.items : this.items.filter(o => o.name.toLowerCase().includes(s));
+                    },
+                    pick(id) { this.val = String(id); this.q = ''; this.open = false; }
+                }"
+                @click.outside="open = false"
+            >
+                <label>Source Office</label>
+                <button type="button" class="db-combo-trigger" @click="open = !open" :aria-expanded="open">
+                    <span class="db-combo-val" :class="{ 'is-placeholder': !val }" x-text="label() || 'All Offices'"></span>
+                    <span class="db-combo-icons">
+                        <span x-show="val" x-cloak class="db-combo-clear" @click.stop="pick('')" title="Clear source office">&times;</span>
+                        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                    </span>
+                </button>
+                <div class="db-combo-menu" x-show="open" x-cloak>
+                    <div class="db-combo-search">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="text" x-model="q" placeholder="Search office..." autocomplete="off">
+                    </div>
+                    <div class="db-combo-list">
+                        <button type="button" class="db-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All Offices</button>
+                        <template x-for="o in filtered()" :key="o.id">
+                            <button type="button" class="db-combo-opt" :class="{ 'is-selected': String(val) === String(o.id) }" @click="pick(o.id)" x-text="o.name"></button>
+                        </template>
+                        <div class="db-combo-empty" x-show="filtered().length === 0">No matching offices</div>
+                    </div>
+                </div>
+            </div>
+
+            <div
+                class="db-filter-group db-combo"
+                x-data="{
+                    open: false,
+                    q: '',
+                    val: @entangle('receivedBy'),
+                    items: @js($dbDistOfficeOptions),
+                    label() {
+                        const found = this.items.find(o => String(o.id) === String(this.val));
+                        return found ? found.name : '';
+                    },
+                    filtered() {
+                        const s = this.q.trim().toLowerCase();
+                        return s === '' ? this.items : this.items.filter(o => o.name.toLowerCase().includes(s));
+                    },
+                    pick(id) { this.val = String(id); this.q = ''; this.open = false; }
+                }"
+                @click.outside="open = false"
+            >
+                <label>Received By</label>
+                <button type="button" class="db-combo-trigger" @click="open = !open" :aria-expanded="open">
+                    <span class="db-combo-val" :class="{ 'is-placeholder': !val }" x-text="label() || 'All distribution offices'"></span>
+                    <span class="db-combo-icons">
+                        <span x-show="val" x-cloak class="db-combo-clear" @click.stop="pick('')" title="Clear received by">&times;</span>
+                        <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+                    </span>
+                </button>
+                <div class="db-combo-menu" x-show="open" x-cloak>
+                    <div class="db-combo-search">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="text" x-model="q" placeholder="Search distribution office..." autocomplete="off">
+                    </div>
+                    <div class="db-combo-list">
+                        <button type="button" class="db-combo-opt" :class="{ 'is-selected': !val }" @click="pick('')">All distribution offices</button>
+                        <template x-for="o in filtered()" :key="o.id">
+                            <button type="button" class="db-combo-opt" :class="{ 'is-selected': String(val) === String(o.id) }" @click="pick(o.id)" x-text="o.name"></button>
+                        </template>
+                        <div class="db-combo-empty" x-show="filtered().length === 0">No matching offices</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="db-filter-group" x-data="{ appSt: @entangle('status') }">
+                <label>Approval Status</label>
+                <div class="db-rev-segment db-rev-segment--3" role="radiogroup" aria-label="Approval status">
+                    @foreach(['' => 'Any', 'applicable' => 'Applicable', 'not_applicable' => 'N/A'] as $appVal => $appLbl)
+                        <button
+                            type="button"
+                            role="radio"
+                            class="db-rev-seg-btn"
+                            :class="{ 'is-active': appSt === '{{ $appVal }}' }"
+                            :aria-checked="(appSt === '{{ $appVal }}').toString()"
+                            @click="appSt = '{{ $appVal }}'"
+                        >{{ $appLbl }}</button>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+
+        <div class="db-filter-section">
+            <div class="db-filter-section-title"><i class="fa-solid fa-file-csv" aria-hidden="true"></i> Export Options</div>
+            <div class="db-filter-group">
+                <label class="db-check-label">
+                    <input type="checkbox" wire:model="exportAllColumns">
+                    Include all columns in CSV export
+                </label>
+                <p class="db-filter-hint">Export uses the filters above. Leave unchecked for the main inventory columns only.</p>
+            </div>
+        </div>
     </div>
     <div class="db-filter-foot">
-        <button class="db-btn db-btn-ghost" type="button" wire:click="resetFilters">Reset</button>
+        <button class="db-btn db-btn-ghost" type="button" wire:click="resetFilters" @click="filterOpen = false">Reset</button>
         <button class="db-btn db-btn-primary" type="button" wire:click="applyFilters" @click="filterOpen = false">Apply Filters</button>
     </div>
 </aside>
@@ -2800,16 +3065,12 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                 <i class="fa-solid fa-expand" x-show="allCollapsed" x-cloak></i>
                 <span class="btn-label" x-text="allCollapsed ? 'Expand' : 'Collapse'">Collapse</span>
             </button>
-            <button class="db-filter-btn {{ $receivedBy !== '' || $originator !== '' || $sourceUnit !== '' || $status !== '' || $revisionStatus !== 'all' || $dateFrom !== '' || $dateTo !== '' || $revNo !== '' || $subTypeId !== 'all' ? 'is-active' : '' }}" type="button" @click="filterOpen = true">
-                <i class="fa-solid fa-filter"></i>
+            <button class="db-filter-btn {{ $dbActiveCount > 0 ? 'is-active' : '' }}" type="button" @click="filterOpen = true">
+                <i class="fa-solid fa-sliders"></i>
                 <span class="btn-label">Filter</span>
-                @if($receivedBy !== '')
-                    <span class="db-filter-dot" title="Received By filter active"></span>
+                @if($dbActiveCount > 0)
+                    <span class="db-filter-count-badge">{{ $dbActiveCount }}</span>
                 @endif
-            </button>
-            <button class="db-custom-rpt-btn" type="button" @click="$dispatch('open-db-custom-report')" title="Choose columns and generate a PDF or Excel report">
-                <i class="fa-solid fa-file-export"></i>
-                <span class="btn-label">Custom Report</span>
             </button>
             <button class="db-export-btn" type="button" wire:click="export" title="Download CSV using the current filters">
                 <i class="fa-solid fa-download"></i>
@@ -2818,19 +3079,27 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
     </section>
 
-    <section class="db-table-wrap" wire:loading.class="is-loading" wire:target="setType,applyFilters,resetFilters,goToPage,search" :class="{ 'is-loading': tableBusy }">
-        <div class="dcs-loading-overlay" wire:loading.class="is-visible" wire:target="setType,applyFilters,resetFilters,goToPage,search">
-            <div class="dcs-loading-spinner" aria-hidden="true"></div>
-            <h4>Loading documents…</h4>
-            <p>Fetching records and preparing the preview.</p>
-        </div>
+    <section class="db-table-wrap" :class="{ 'is-loading': tableBusy }">
         <div class="dcs-loading-overlay" x-show="tableBusy" x-cloak :class="{ 'is-visible': tableBusy }">
             <div class="dcs-loading-spinner" aria-hidden="true"></div>
             <h4 x-text="busyLabel">Loading documents…</h4>
             <p x-text="busyHint">Fetching records and preparing the preview.</p>
         </div>
-        <div class="db-table-scroll">
+        <div class="db-table-scroll" wire:loading.class="is-type-loading" wire:target="setType,applyFilters,resetFilters,clearFilter,goToPage,search">
             <table class="db-table" id="inventoryTable">
+                <colgroup>
+                    <col class="db-col-sticky-1">
+                    <col class="db-col-sticky-2">
+                    <col class="db-col-sticky-3">
+                    <col class="db-col-sticky-4">
+                    <col class="db-col-eff">
+                    <col class="db-col-orig">
+                    <col class="db-col-pages">
+                    <col class="db-col-status">
+                    <col class="db-col-pdf">
+                    <col class="db-col-source">
+                    <col class="db-col-related">
+                </colgroup>
                 <thead>
                     <tr class="db-head-primary">
                         <th rowspan="3" class="db-sticky-col db-sticky-1">ITEM NO.</th>
@@ -2907,7 +3176,15 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     </tr>
                 </thead>
 
-                <tbody wire:key="db-tbody-{{ $docTypeId }}-{{ ! empty($forceCategoriesOpen) ? 'forced' : 'plain' }}-{{ $list['page'] ?? 1 }}">
+                <tbody class="db-type-ghost-tbody" aria-hidden="true">
+                    @for($tg = 0; $tg < 8; $tg++)
+                        <tr class="db-ghost-row">
+                            @include('pages.dcs.database._ghost-row')
+                        </tr>
+                    @endfor
+                </tbody>
+
+                <tbody class="db-main-tbody" wire:key="db-tbody-{{ $docTypeId }}-{{ ! empty($forceCategoriesOpen) ? 'forced' : 'plain' }}-{{ $list['page'] ?? 1 }}">
                     @php $lastCategory = null; @endphp
                     @forelse(($list['data'] ?? []) as $i => $group)
                         @php
@@ -2945,13 +3222,18 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                             @endphp
                             <tr class="db-category-row" x-on:click="toggleCategory('{{ $catSlug }}')" style="cursor:pointer;">
                                 <td colspan="47">
-                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] }">
-                                        <span class="db-category-chevron" x-text="categories['{{ $catSlug }}'] ? '▼' : '▶'">{{ ! empty($categoryState[$catSlug]) ? '▼' : '▶' }}</span>
+                                    <span class="db-category-toggle" :class="{ expanded: categories['{{ $catSlug }}'] || expandingCats['{{ $catSlug }}'] }">
+                                        <span class="db-category-chevron" x-text="(categories['{{ $catSlug }}'] || expandingCats['{{ $catSlug }}']) ? '▼' : '▶'">{{ ! empty($categoryState[$catSlug]) ? '▼' : '▶' }}</span>
                                         {{ strtoupper($catName) }}
                                         <span class="db-category-count">{{ $catTotal }}</span>
                                     </span>
                                 </td>
                             </tr>
+                            @for($cg = 0; $cg < min(4, max(2, $catTotal)); $cg++)
+                                <tr class="db-ghost-row db-cat-ghost-row" :class="{ 'is-showing': !!expandingCats['{{ $catSlug }}'] }" aria-hidden="true">
+                                    @include('pages.dcs.database._ghost-row')
+                                </tr>
+                            @endfor
                             @php $lastCategory = $catName; @endphp
                         @elseif(! $showCategoryRows)
                             @php $lastCategory = $catName; @endphp
@@ -2961,7 +3243,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                         <tr class="db-parent-row @if(!empty($r['is_deleted'])) db-deleted-row @endif @if($showCategoryRows && ! $catStartsOpen) db-row-collapsed @endif @if($showCategoryRows && $catStartsOpen) db-cat-open @endif" @if($showCategoryRows) data-cat="{{ $catSlug }}" :class="{ 'db-row-collapsed': !categories['{{ $catSlug }}'], 'db-cat-open': !!categories['{{ $catSlug }}'] }" @endif data-row-actions-b64="{{ base64_encode(json_encode($rowActions, JSON_UNESCAPED_UNICODE)) }}" @contextmenu.prevent="openRowMenu($event)" @if(!empty($r['is_deleted'])) title="Moved to Recycle Bin{{ !empty($r['deleted_at']) ? ' on ' . $r['deleted_at'] : '' }}" @endif>
                             <td>
                                 @if(!empty($group['children']))
-                                    <span class="db-expand-btn" :class="{ expanded: expandedRevs['{{ $revKey }}'] }" x-on:click.stop="toggleRev('{{ $revKey }}')" title="Show {{ $group['stack_label'] ?? 'older revisions' }}" x-text="expandedRevs['{{ $revKey }}'] ? '▼' : '▶'">▶</span>
+                                    <span class="db-expand-btn" :class="{ expanded: expandedRevs['{{ $revKey }}'] || expandingRevs['{{ $revKey }}'] }" x-on:click.stop="toggleRev('{{ $revKey }}')" title="Show {{ $group['stack_label'] ?? 'older revisions' }}" x-text="(expandedRevs['{{ $revKey }}'] || expandingRevs['{{ $revKey }}']) ? '▼' : '▶'">▶</span>
                                 @endif
                                 {{ $itemNo }}
                             </td>
@@ -3010,6 +3292,14 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                                     </tr>
                                 @endforeach
                             @endforeach
+                        @endif
+
+                        @if(!empty($group['children']))
+                            @for($rg = 0; $rg < min(3, count($group['children'])); $rg++)
+                                <tr class="db-ghost-row db-rev-ghost-row" :class="{ 'is-showing': !!expandingRevs['{{ $revKey }}'] }" aria-hidden="true">
+                                    @include('pages.dcs.database._ghost-row')
+                                </tr>
+                            @endfor
                         @endif
 
                         @foreach($group['children'] ?? [] as $ci => $child)
@@ -3088,6 +3378,7 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
         </div>
 
         @php
+            $isAllUnpaginated = !empty($list['is_all_unpaginated']);
             $pg = (int) ($list['page'] ?? 1);
             $pgLast = (int) ($list['last_page'] ?? 1);
             $pgTotal = (int) ($list['total'] ?? 0);
@@ -3095,14 +3386,22 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
             $pgFrom = $pgTotal === 0 ? 0 : (($pg - 1) * $pgSize) + 1;
             $pgTo = min($pgTotal, $pg * $pgSize);
         @endphp
-        @include('pages.dcs.partials.list-pagination', [
-            'from' => $pgFrom,
-            'to' => $pgTo,
-            'total' => $pgTotal,
-            'page' => $pg,
-            'lastPage' => $pgLast,
-            'loadingTarget' => 'goToPage',
-        ])
+        @if($isAllUnpaginated)
+            <div class="db-infinite-footer">
+                <span class="db-infinite-count">
+                    Showing all <strong>{{ number_format($pgTotal) }}</strong> documents across all categories
+                </span>
+            </div>
+        @else
+            @include('pages.dcs.partials.list-pagination', [
+                'from' => $pgFrom,
+                'to' => $pgTo,
+                'total' => $pgTotal,
+                'page' => $pg,
+                'lastPage' => $pgLast,
+                'loadingTarget' => 'goToPage',
+            ])
+        @endif
 
     </section>
 <div

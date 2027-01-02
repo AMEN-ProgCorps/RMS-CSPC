@@ -8,7 +8,8 @@ Your office Document Control System (DCS) home for submitting requests, receivin
 - **My DRF (New DRF)**: Request registration of a brand-new controlled document (form `CSPC-F-DCC-06`), including **Single** or **Batch** mode for Syllabi and TOS/Rubrics.
 - **Recurring DRF**: Submit a periodic/yearly update for an already-registered recurring document (e.g., Operational Plan, Annual Report, or next-semester Syllabi / TOS-Rubrics).
 - **My DCN (Document Change Notice)**: Request a revision to an existing controlled document (form `CSPC-F-DCC-01`). If revising a document originated by another office, you must provide a **Reason for Non-Originating Revision** for Document Controller approval.
-- **Form & Logbook Requests**: Digitally request control of a new **Form** or **Logbook** by sharing a Google Docs / Drive / Sheets template link (no printing required).
+- **Form & Logbook Requests**: Digitally request control of a new **Form** or **Logbook** by sharing a Google Docs / Drive / Sheets template link (with optional Request Letter upload when enabled by Admin — no printing required).
+- **Controlled Copy Requests**: Request additional or replacement controlled copies of registered documents, attach an incident report when needed, and track RFIU approval and release.
 - **Incoming**: Controlled copies distributed to your office waiting to be marked received (and appraised, if applicable) before moving to your Masterlist.
 - **Masterlist**: Active controlled documents in your office's custody, organized with the latest revision as the parent row and superseded/obsolete copies collapsible underneath.
 - **Program & Courses** *(Colleges / Deans)*: Manage academic programs, curriculum versions, school years, and course catalogs used by Syllabi & TOS/Rubrics DRFs.

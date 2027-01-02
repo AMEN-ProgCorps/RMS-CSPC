@@ -406,12 +406,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     'dcs_signatory_templates', 'dcs_signatory_template_fields',
                     'dcs_print_form_templates', 'dcs_print_form_template_revisions',
                     'dcs_report_templates',
+                    'dcs_db_custom_columns',
                     'dcs_calendar_categories', 'dcs_calendar_events',
                 ],
             ],
             'dcs' => [
                 'name' => 'DCS Documents & Operations',
-                'description' => 'Registered documents, masterlist, DRF/DCN requests, office intake, distribution, retrieval, syllabi, stamps, OPCR, random checks, reports, edit history & activity logs',
+                'description' => 'Registered documents, masterlist, DRF/DCN requests, office intake, form/logbook & copy requests, distribution, retrieval, syllabi, stamps, OPCR, random checks, reports, edit history & activity logs',
                 'icon' => 'fa-solid fa-file-circle-check',
                 'color' => '#1d4ed8',
                 'tables' => [
@@ -423,6 +424,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     'dcs_office_dcn_offices', 'dcs_office_dcn_reviewers', 'dcs_office_dcn_approvals', 'dcs_office_dcn_originators',
                     'dcs_form_logbook_requests', 'dcs_form_logbook_request_logs',
                     'dcs_copy_requests', 'dcs_copy_request_logs', 'dcs_office_hidden_suggestions',
+                    'dcs_db_custom_column_values', 'dcs_intake_review_links',
                     'dcs_document_distribution', 'dcs_document_retrieval',
                     'dcs_masterlist_registration', 'dcs_masterlist_keywords', 'dcs_masterlist_originators',
                     'dcs_syllabi', 'dcs_syllabi_drf', 'dcs_syllabi_monitoring_status',

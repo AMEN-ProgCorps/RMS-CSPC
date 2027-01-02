@@ -18,6 +18,11 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
     public $uploadedBackupFile = null;
     public string $selectedTargetBackup = '';
     public bool $showRevertConfirmModal = false;
+    public bool $showDeleteConfirmModal = false;
+    public string $deleteTargetFilename = '';
+    public string $deleteTargetType = '';
+    public string $deleteTargetLocation = '';
+    public string $deleteTargetSize = '';
     public bool $isBackupProcessing = false;
     public string $backupConfirmInput = '';
 
@@ -416,6 +421,7 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     'dcs_office_drf_batch_items', 'dcs_office_intake_trails',
                     'dcs_office_drf_offices', 'dcs_office_drf_distribute_offices', 'dcs_office_drf_originators',
                     'dcs_office_dcn_offices', 'dcs_office_dcn_reviewers', 'dcs_office_dcn_approvals', 'dcs_office_dcn_originators',
+                    'dcs_form_logbook_requests', 'dcs_form_logbook_request_logs', 'dcs_office_hidden_suggestions',
                     'dcs_document_distribution', 'dcs_document_retrieval',
                     'dcs_masterlist_registration', 'dcs_masterlist_keywords', 'dcs_masterlist_originators',
                     'dcs_syllabi', 'dcs_syllabi_drf', 'dcs_syllabi_monitoring_status',
@@ -1258,6 +1264,43 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
      *
      * @return void
      */
+    public function openDeleteModal(string $filename, string $type = '', string $location = '', string $size = ''): void
+    {
+        $this->errorMessage = '';
+        $this->deleteTargetFilename = basename($filename);
+        $this->deleteTargetType = $type;
+        $this->deleteTargetLocation = $location;
+        $this->deleteTargetSize = $size;
+        $this->showDeleteConfirmModal = true;
+    }
+
+    public function cancelDeleteModal(): void
+    {
+        $this->showDeleteConfirmModal = false;
+        $this->deleteTargetFilename = '';
+        $this->deleteTargetType = '';
+        $this->deleteTargetLocation = '';
+        $this->deleteTargetSize = '';
+    }
+
+    public function confirmDeleteBackup(): void
+    {
+        $target = trim($this->deleteTargetFilename);
+        if ($target === '') {
+            $this->cancelDeleteModal();
+            return;
+        }
+        $this->deleteBackup($target);
+        $this->cancelDeleteModal();
+    }
+
+    /**
+     * Permanently removes the specified backup file from storage.
+     *
+     * @param string $filename
+     *
+     * @return void
+     */
     public function deleteBackup(string $filename): void
     {
         $filename = basename($filename);
@@ -1270,8 +1313,12 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 \Illuminate\Support\Facades\Storage::disk('local')->delete($localPath);
             }
 
-            if (\Illuminate\Support\Facades\Storage::disk('google')->exists($googlePath)) {
-                \Illuminate\Support\Facades\Storage::disk('google')->delete($googlePath);
+            try {
+                if (\Illuminate\Support\Facades\Storage::disk('google')->exists($googlePath)) {
+                    \Illuminate\Support\Facades\Storage::disk('google')->delete($googlePath);
+                }
+            } catch (\Throwable $e) {
+                logger()->warning("Failed deleting from Google Drive: " . $e->getMessage());
             }
 
             try {
@@ -1297,8 +1344,18 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                 'when_changes' => now(),
             ]);
 
-            $this->successMessage = "Backup file [{$filename}] deleted successfully.";
+            $this->backupsList = array_values(array_filter(
+                $this->backupsList,
+                fn ($b) => basename((string) ($b['filename'] ?? '')) !== $filename
+            ));
+
             $this->checkBackups();
+            $this->backupsList = array_values(array_filter(
+                $this->backupsList,
+                fn ($b) => basename((string) ($b['filename'] ?? '')) !== $filename
+            ));
+            $this->successMessage = "Backup file [{$filename}] deleted successfully.";
+            $this->errorMessage = '';
 
         } catch (\Throwable $e) {
             $this->errorMessage = "Failed to delete backup file: " . $e->getMessage();
@@ -2191,7 +2248,13 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                                         <i class="fa-solid fa-rotate-left"></i> Revert
                                     </button>
 
-                                    <button type="button" wire:click="deleteBackup(@js($backup['filename']))" wire:confirm="Are you sure you want to delete this backup file?" wire:loading.attr="disabled" style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;" title="Delete backup file">
+                                    <button
+                                        type="button"
+                                        wire:click="openDeleteModal(@js($backup['filename']), @js($backup['type'] ?? ''), @js($backup['location'] ?? ''), @js($backup['size'] ?? ''))"
+                                        wire:loading.attr="disabled"
+                                        style="background: #ef4444; color: white; border: none; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                                        title="Delete backup file"
+                                    >
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -2443,6 +2506,80 @@ new #[Layout('layouts.admin')] #[Title('Admin Console - Backup & Recovery Manage
                     <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="createBackup"></i>
                     <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="createBackup"></i>
                     <span>Start Backup Generation</span>
+                </button>
+            </div>
+        </div>
+    </div>
+    @endif
+
+    <!-- Delete Backup Confirmation Modal -->
+    @if ($showDeleteConfirmModal)
+    <div
+        wire:key="delete-backup-confirm-modal"
+        @keydown.escape.window="$wire.cancelDeleteModal()"
+        style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(5px); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 20px;"
+    >
+        <div style="background: #ffffff; color: #0f172a; padding: 26px 28px; border-radius: 16px; box-shadow: 0 25px 55px -12px rgba(0, 0, 0, 0.45); width: 100%; max-width: 480px; border: 1.5px solid #fca5a5;">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="width: 42px; height: 42px; border-radius: 11px; background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                        <i class="fa-solid fa-trash-can" style="font-size: 17px;"></i>
+                    </div>
+                    <div>
+                        <h3 style="font-size: 17px; font-weight: 800; margin: 0; color: #0f172a;">Delete Backup File</h3>
+                        <p style="font-size: 12px; color: #64748b; margin: 2px 0 0;">This action permanently removes the backup bundle.</p>
+                    </div>
+                </div>
+                <button type="button" wire:click="cancelDeleteModal" aria-label="Close" style="background: transparent; border: none; color: #94a3b8; font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px;">&times;</button>
+            </div>
+
+            <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px 14px; margin-bottom: 18px;">
+                <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #991b1b; margin-bottom: 6px;">
+                    Backup File to Delete
+                </div>
+                <div style="font-family: monospace; font-size: 13px; font-weight: 700; color: #7f1d1d; word-break: break-all; background: #ffffff; border: 1px solid #fecaca; border-radius: 7px; padding: 8px 10px;">
+                    {{ $deleteTargetFilename }}
+                </div>
+                @if ($deleteTargetType !== '' || $deleteTargetLocation !== '' || $deleteTargetSize !== '')
+                <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 11.5px; color: #991b1b;">
+                    @if ($deleteTargetType !== '')
+                        <span><strong>Type:</strong> {{ $deleteTargetType }}</span>
+                    @endif
+                    @if ($deleteTargetLocation !== '')
+                        <span><strong>Storage:</strong> {{ $deleteTargetLocation }}</span>
+                    @endif
+                    @if ($deleteTargetSize !== '')
+                        <span><strong>Size:</strong> {{ $deleteTargetSize }}</span>
+                    @endif
+                </div>
+                @endif
+            </div>
+
+            <p style="font-size: 12.5px; color: #475569; line-height: 1.5; margin: 0 0 18px;">
+                The selected file will be permanently deleted from <strong>Local</strong>, <strong>S3 / NAS</strong>, and <strong>Google Drive</strong> storage and cannot be recovered.
+            </p>
+
+            <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button
+                    type="button"
+                    wire:click="cancelDeleteModal"
+                    wire:loading.attr="disabled"
+                    wire:target="confirmDeleteBackup"
+                    style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 9px 16px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer;"
+                >
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    wire:click="confirmDeleteBackup"
+                    wire:loading.attr="disabled"
+                    wire:target="confirmDeleteBackup"
+                    style="background: #dc2626; color: #ffffff; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);"
+                >
+                    <i class="fa-solid fa-trash-can" wire:loading.remove wire:target="confirmDeleteBackup"></i>
+                    <i class="fa-solid fa-spinner fa-spin" wire:loading wire:target="confirmDeleteBackup"></i>
+                    <span wire:loading.remove wire:target="confirmDeleteBackup">Delete Backup</span>
+                    <span wire:loading wire:target="confirmDeleteBackup">Deleting…</span>
                 </button>
             </div>
         </div>

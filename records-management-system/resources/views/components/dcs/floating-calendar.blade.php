@@ -176,6 +176,16 @@
                             </div>
                         </template>
                     </div>
+                    @php
+                        $calWorkingWindow = \App\Services\DcsWorkingHoursService::windowLabel();
+                    @endphp
+                    <div style="margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.22);background:rgba(37,99,235,0.06);font-size:11.5px;line-height:1.4;display:flex;align-items:flex-start;gap:8px;">
+                        <i class="fa-regular fa-clock" style="margin-top:2px;color:#3b82f6;flex-shrink:0;" aria-hidden="true"></i>
+                        <div>
+                            <strong style="display:block;font-size:11.5px;">Working Hours: {{ $calWorkingWindow }}</strong>
+                            <span style="opacity:0.78;">Non-working hours, weekends, and excluded events are not counted in OPCR &amp; 3-day distribution.</span>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>

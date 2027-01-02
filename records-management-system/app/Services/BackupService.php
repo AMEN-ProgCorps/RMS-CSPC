@@ -183,6 +183,9 @@ class BackupService
             'dcs_office_dcn_reviewers' => 112,
             'dcs_office_dcn_approvals' => 113,
             'dcs_office_dcn_originators' => 113,
+            'dcs_form_logbook_requests' => 111,
+            'dcs_form_logbook_request_logs' => 112,
+            'dcs_office_hidden_suggestions' => 112,
             'dcs_activity_events' => 112,
             'dcs_activity_event_meta' => 113,
 
@@ -419,6 +422,7 @@ class BackupService
                 'dcs_office_drf_batch_items', 'dcs_office_intake_trails',
                 'dcs_office_drf_offices', 'dcs_office_drf_distribute_offices', 'dcs_office_drf_originators',
                 'dcs_office_dcn_offices', 'dcs_office_dcn_reviewers', 'dcs_office_dcn_approvals', 'dcs_office_dcn_originators',
+                'dcs_form_logbook_requests', 'dcs_form_logbook_request_logs', 'dcs_office_hidden_suggestions',
                 'dcs_document_distribution', 'dcs_document_retrieval',
                 'dcs_masterlist_registration', 'dcs_masterlist_keywords', 'dcs_masterlist_originators',
                 'dcs_syllabi', 'dcs_syllabi_drf', 'dcs_syllabi_monitoring_status',

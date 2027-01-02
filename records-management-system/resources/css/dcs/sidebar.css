@@ -73,9 +73,14 @@ body:has(#dcs-nav-open:checked) .nav-backdrop {
 
 .mobile-nav-toggle svg,
 .mobile-nav-toggle i {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 22px;
     height: 22px;
     font-size: 1.1rem;
+    line-height: 1;
+    margin: 0;
 }
 
 /* ─── Base ─── */
@@ -973,42 +978,83 @@ html[data-dcs-sidebar-collapsed="1"] .side-nav .dropdown-float a:hover .sub-dot 
         box-shadow: 4px 0 24px rgba(15, 23, 42, 0.15);
     }
 
-    /* When open on mobile, always show full sidebar */
-    body:has(#dcs-nav-open:checked) .side-nav {
-        width: var(--nav-width);
+    /* When open on mobile, always show full sidebar (override desktop collapsed width) */
+    body:has(#dcs-nav-open:checked) .side-nav,
+    html[data-dcs-sidebar-collapsed="1"] body:has(#dcs-nav-open:checked) .side-nav,
+    html[data-dcs-sidebar-collapsed="1"] .side-nav {
+        width: var(--nav-width) !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .collapse-text {
-        opacity: 1;
-        width: auto;
-        transform: translateX(0);
-        pointer-events: auto;
+        opacity: 1 !important;
+        width: auto !important;
+        transform: translateX(0) !important;
+        pointer-events: auto !important;
+        display: flex !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .collapse-btn {
-        justify-content: space-between;
-        padding: 16px;
+        justify-content: space-between !important;
+        padding: 16px !important;
+    }
+
+    body:has(#dcs-nav-open:checked) .side-nav .collapse-btn-inner {
+        gap: 12px !important;
+    }
+
+    body:has(#dcs-nav-open:checked) .side-nav .collapse-indicator .chevron-path {
+        transform: none !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .nav-item > a,
     body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown > span,
     body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown summary {
-        justify-content: flex-start;
-        padding: 12px 14px;
+        justify-content: flex-start !important;
+        padding: 12px 14px !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .nav-item i:not(.arrow) {
-        margin-right: 10px;
+        margin-right: 10px !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .nav-item > a span:not(.tooltip),
     body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown > span > span:not(.tooltip),
-    body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown summary > span:not(.tooltip) {
-        opacity: 1;
-        width: auto;
-        overflow: visible;
-        transform: translateX(0);
-        pointer-events: auto;
+    body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown summary > span:not(.tooltip),
+    body:has(#dcs-nav-open:checked) .side-nav .nav-label,
+    body:has(#dcs-nav-open:checked) .side-nav .nav-footer,
+    body:has(#dcs-nav-open:checked) .side-nav .nav-user-meta {
+        opacity: 1 !important;
+        width: auto !important;
+        max-width: none !important;
+        overflow: visible !important;
+        transform: none !important;
+        pointer-events: auto !important;
+        visibility: visible !important;
+    }
+
+    body:has(#dcs-nav-open:checked) .side-nav .dcs-account-footer {
+        display: flex !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+    }
+
+    body:has(#dcs-nav-open:checked) .side-nav .collapse-indicator {
+        display: flex !important;
+        opacity: 1 !important;
+        width: auto !important;
+        transform: none !important;
+    }
+
+    body:has(#dcs-nav-open:checked) .side-nav .nav-item > a > .ofi-nav-badge,
+    body:has(#dcs-nav-open:checked) .side-nav .nav-item > a .nav-badge,
+    body:has(#dcs-nav-open:checked) .side-nav .nav-item.dropdown > details > summary > .ofi-nav-badge-parent {
+        position: static !important;
+        top: auto !important;
+        right: auto !important;
+        transform: none !important;
+        margin-left: auto !important;
+        border: none !important;
+        box-shadow: none !important;
     }
 
     body:has(#dcs-nav-open:checked) .side-nav .arrow {

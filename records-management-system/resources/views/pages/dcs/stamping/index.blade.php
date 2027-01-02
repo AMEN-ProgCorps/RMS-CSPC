@@ -422,9 +422,11 @@ new #[Layout('layouts.dcs')] #[Title('CSPC - Document Control System')] class ex
                     @endforeach
                 </optgroup>
             </select>
-            <button type="button" id="stClearBtn" class="st-btn-clear" wire:click="$set('search', ''); $set('typeId', 'all'); $set('stampType', 'all')">
-                <i class="fa-solid fa-xmark"></i> Clear
-            </button>
+            @if($search !== '' || ($typeId !== '' && $typeId !== 'all') || ($stampType !== '' && $stampType !== 'all'))
+                <button type="button" id="stClearBtn" class="st-btn-clear" wire:click="$set('search', ''); $set('typeId', 'all'); $set('stampType', 'all')">
+                    <i class="fa-solid fa-xmark"></i> Clear
+                </button>
+            @endif
         </div>
 
         {{-- ═══ Table ═══ --}}

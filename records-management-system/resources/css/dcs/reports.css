@@ -518,10 +518,16 @@ body {
     background: #fff;
 }
 
-.rpt-ml-table,
+.rpt-ml-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 820px;
+}
+
 .rpt-opcr-table {
     table-layout: fixed;
     width: 100%;
+    min-width: 1120px;
 }
 
 .rpt-ml-table {
@@ -2699,6 +2705,17 @@ body {
     overflow: auto;
     border: 1px solid var(--rpt-border, #e2e8f0);
     border-radius: 8px;
+}
+.drt-modal-table table,
+.drt-modal-table-flex table {
+    min-width: 620px;
+    width: 100%;
+}
+.drt-modal-table td:nth-child(2),
+.drt-modal-table-flex td:nth-child(2) {
+    min-width: 190px;
+    word-break: normal;
+    overflow-wrap: break-word;
 }
 .drt-modal-table .rpt-na { display: block; margin-top: 2px; }
 
